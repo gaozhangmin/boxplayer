@@ -67,7 +67,7 @@ export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
   position: number; duration: number; bufferedPosition?: number; volume: number; speed: number; tracks: PlayerTrack[]
-  videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
+  videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   cloudQuality?: string | null
   serverPlayback?: { mediaSourceId: string; playSessionId: string; playMethod: string } | null
   chapters?: { start: number; title: string }[]

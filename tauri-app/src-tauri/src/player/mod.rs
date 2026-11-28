@@ -119,6 +119,7 @@ pub struct Snapshot {
     pub tracks: Vec<Track>,
     pub(crate) chapters: Vec<panel::Chapter>,
     pub(crate) captions: panel::Captions,
+    pub video_ready: bool,
     pub video_width: u32,
     pub video_height: u32,
     pub queue_index: usize,
@@ -151,6 +152,7 @@ impl Default for Snapshot {
             tracks: Vec::new(),
             chapters: Vec::new(),
             captions: panel::Captions::default(),
+            video_ready: false,
             video_width: 0,
             video_height: 0,
             queue_index: 0,
@@ -487,6 +489,7 @@ fn load(
     }
     snapshot.duration = 0.0;
     snapshot.buffered_position = 0.0;
+    snapshot.video_ready = false;
     snapshot.video_width = 0;
     snapshot.video_height = 0;
     snapshot.cloud_quality = snapshot.server_selection.as_ref().map(|selection| selection.quality.clone());
@@ -715,6 +718,7 @@ fn run_worker(
                                 recovery_position = Some(position);
                                 recovery_tracks = Some(tracks);
                                 state.position = position;
+                                state.video_ready = false;
                                 state.state = "loading".into();
                                 state.error = None;
                                 state.buffered_position = position;
@@ -848,6 +852,14 @@ fn run_worker(
         if !event.is_null() {
             unsafe {
                 match (*event).id {
+                    6 => { // MPV_EVENT_START_FILE
+                        state.video_ready = false;
+                    }
+                    21 if loaded => { // MPV_EVENT_PLAYBACK_RESTART, after initial buffering or a seek.
+                        #[cfg(any(target_os = "linux", target_os = "windows"))]
+                        mpv.update_renderer();
+                        state.video_ready = true;
+                    }
                     8 => {
                         if let Some(change) = &pending_quality {
                             if mpv.string("path").as_deref() != Some(&change.proxy) {
@@ -967,8 +979,10 @@ fn run_worker(
                                     );
                                     loaded = false;
                                     reload_hls_session(&mut mpv, &url)?;
+                                    state.video_ready = false;
                                     state.state = "loading".into();
                                     state.error = None;
+                                    owner.publish(app, state.clone());
                                 } else {
                                     if end.error == ffi::ERROR_LOADING_FAILED
                                         && !loaded
@@ -989,6 +1003,7 @@ fn run_worker(
                                         }
                                     }
                                     loaded = false;
+                                    state.video_ready = false;
                                     state.state = "error".into();
                                     state.error = Some(format!("mpv playback failed ({})", end.error));
                                     log::warn!("Media playback ended with mpv error {}", end.error);

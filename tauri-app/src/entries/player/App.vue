@@ -26,8 +26,10 @@ const { snapshot, error, control } = usePlayer()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
 const videoReady = computed(() => {
   const media = snapshot.value
-  return Boolean(media && active.value && media.embedded && media.state !== 'loading' && media.videoWidth > 0 && media.videoHeight > 0)
+  return Boolean(media && active.value && media.embedded && media.videoReady && media.state !== 'loading' && media.videoWidth > 0 && media.videoHeight > 0)
 })
+const waitingForVideo = computed(() => snapshot.value?.state === 'loading' ||
+  Boolean(active.value && snapshot.value?.embedded && snapshot.value.videoWidth > 0 && !videoReady.value && snapshot.value.state !== 'ended'))
 const paused = computed(() => snapshot.value?.state !== 'playing')
 const tracks = computed<BoxPlayer[]>(() => snapshot.value?.tracks.map(track => ({ ...track, track_type: track.kind, lang: track.language })) ?? [])
 const audio = computed(() => tracks.value.filter(track => track.track_type === 'audio'))
@@ -269,7 +271,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
       <DanmakuOverlay :comments="danmaku" :position="snapshot?.position||0" :playing="!paused" :speed="snapshot?.speed||1" :enabled="danmakuEnabled" :filter="danmakuFilter" :presentation="danmakuPresentation"/>
       <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
       <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" hide-playlist :is-playlist-open="false" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="0" hwdec-current="" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" />
-      <ContentLoading v-if="snapshot?.state === 'loading'" class="soia-loading" :label="t('loadingVideo')" />
+      <ContentLoading v-if="waitingForVideo" class="soia-loading" :label="t('loadingVideo')" />
       <p v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
       <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
       <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
