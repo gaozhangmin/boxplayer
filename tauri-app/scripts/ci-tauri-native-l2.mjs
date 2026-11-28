@@ -196,7 +196,17 @@ async function runNativeWebdriver(bin, dataDir, platform) {
       { kind: 'settings', view: 'general', file: 'l2-native-settings.png' },
       { kind: 'player', view: undefined, file: 'l2-native-player.png' },
     ]) {
-      await wdInvoke(sid, 'window_open', { kind: win.kind, view: win.view })
+      if (platform === 'windows' && win.kind === 'player') {
+        const fixture = join(outDir, 'l2-video.mp4')
+        const ffmpeg = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
+          '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24',
+          '-t', '8', '-c:v', 'mpeg4', '-an', fixture,
+        ], { encoding: 'utf8' })
+        if (ffmpeg.status !== 0) throw new Error(`Could not generate playback fixture: ${ffmpeg.stderr || ffmpeg.error}`)
+        await wdInvoke(sid, 'player_open_file', { path: fixture })
+      } else {
+        await wdInvoke(sid, 'window_open', { kind: win.kind, view: win.view })
+      }
       if (platform === 'linux') await new Promise(r => setTimeout(r, 1000))
       const deadline = Date.now() + (platform === 'windows' ? 15000 : 0)
       let newHandle
@@ -214,6 +224,20 @@ async function runNativeWebdriver(bin, dataDir, platform) {
         await wdReq('POST', `/session/${sid}/window`, { handle: newHandle })
         if (platform === 'windows') await waitForMounted(sid)
         else await new Promise(r => setTimeout(r, 600))
+        if (platform === 'windows' && win.kind === 'player') {
+          const playbackDeadline = Date.now() + 15000
+          let snapshot
+          do {
+            snapshot = await wdInvoke(sid, 'player_state')
+            if (snapshot.error) throw new Error(`Native player failed: ${snapshot.error}`)
+            if (snapshot.embedded && snapshot.position > 0 && snapshot.videoWidth === 320 && snapshot.videoHeight === 180) {
+              summary.nativePlayback = { width: snapshot.videoWidth, height: snapshot.videoHeight, position: snapshot.position }
+              break
+            }
+            await new Promise(r => setTimeout(r, 200))
+          } while (Date.now() < playbackDeadline)
+          if (!summary.nativePlayback) throw new Error(`Native player did not decode and advance: ${JSON.stringify(snapshot)}`)
+        }
         await wdScreenshot(sid, win.file)
         summary.windows.push(win.kind)
         summary.screenshots.push(win.file)

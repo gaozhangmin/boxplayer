@@ -722,7 +722,7 @@ pub fn run() {
         ])
         .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))
         .on_window_event(|window, event| {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             if window.label() == "player" {
                 if let tauri::WindowEvent::Resized(size) = event {
                     window.state::<commands::Backend>().player.resize(size.width, size.height);

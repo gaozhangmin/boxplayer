@@ -1,5 +1,5 @@
-#[cfg(target_os = "linux")]
-mod soia_linux;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod soia;
 #[cfg(debug_assertions)]
 mod audit;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -175,7 +175,7 @@ pub struct Control {
 enum Message {
     Control(Control),
     Panel { session: String, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Resize(u32, u32),
     Reconcile(mpsc::Sender<Result<(), AppError>>),
     SubtitleFile{session:String,title:String,path:PathBuf,reply:mpsc::Sender<Result<(),AppError>>},
@@ -215,7 +215,7 @@ impl Player {
         drop(current);
         let _ = app.emit("player:state", snapshot);
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn resize(&self, width: u32, height: u32) {
         if let Ok(worker) = self.worker.try_lock() {
             if let Some(worker) = worker.as_ref() {
@@ -633,9 +633,9 @@ fn run_worker(
     let mut mpv = match host {
         #[cfg(target_os = "macos")]
         VideoOutput::Embedded(host) => ffi::Mpv::new(runtime, Some(host))?,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         VideoOutput::Soia(target) => ffi::Mpv::soia(runtime, target)?,
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         _ => return Err(AppError::new("RENDER_PLATFORM", "Native video output is unavailable", false)),
     };
     let mut hdr = hdr::HdrOutput::default();
@@ -681,7 +681,7 @@ fn run_worker(
                     if result.is_ok(){owner.publish(app,state.clone());}
                     let _=reply.send(result);
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 Message::Resize(width, height) => mpv.resize_renderer(width, height),
                 Message::Stop => {
                     stopping = true;
@@ -837,7 +837,7 @@ fn run_worker(
         if stopping {
             break;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
             let change = pending_quality.take().unwrap();
@@ -1179,10 +1179,10 @@ pub fn configure_vulkan() {
 pub(crate) enum VideoOutput {
     #[cfg(target_os = "macos")]
     Embedded(usize),
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     Unsupported,
-    #[cfg(target_os = "linux")]
-    Soia(soia_linux::Target),
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    Soia(soia::Target),
 }
 
 pub async fn render_host(window: tauri::WebviewWindow) -> Result<VideoOutput, AppError> {
@@ -1215,18 +1215,18 @@ pub async fn render_host(window: tauri::WebviewWindow) -> Result<VideoOutput, Ap
             .map_err(|_| AppError::new("RENDER_HOST", "Native window closed", true))?
             .map(VideoOutput::Embedded)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
         let (send, receive) = tokio::sync::oneshot::channel();
         let target_window = window.clone();
         window.run_on_main_thread(move || {
-            let _ = send.send(soia_linux::target(&target_window));
-        }).map_err(|_| AppError::new("RENDER_HOST", "无法读取 Linux 播放窗口", true))?;
+            let _ = send.send(soia::target(&target_window));
+        }).map_err(|_| AppError::new("RENDER_HOST", "无法读取播放窗口", true))?;
         receive.await
-            .map_err(|_| AppError::new("RENDER_HOST", "Linux 播放窗口已关闭", true))?
+            .map_err(|_| AppError::new("RENDER_HOST", "播放窗口已关闭", true))?
             .map(VideoOutput::Soia)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
         let _ = window;
         Err(AppError::new(

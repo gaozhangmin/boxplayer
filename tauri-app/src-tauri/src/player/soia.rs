@@ -1,7 +1,12 @@
-// Linux render target selection and ABI follow Soia baec808 (GPL-3.0-only).
+// Native render target selection and ABI follow Soia baec808 (GPL-3.0-only).
 use crate::settings::AppError;
 use libloading::Library;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+#[cfg(target_os = "windows")]
+pub(super) const LIBRARY_NAME: &str = "libsoia_utils.dll";
+#[cfg(target_os = "linux")]
+pub(super) const LIBRARY_NAME: &str = "libsoia_utils.so";
+
 use std::{ffi::{c_char, c_int, c_void}, path::Path};
 
 pub(super) struct Target {
@@ -14,6 +19,8 @@ pub(super) struct Target {
 pub(super) fn target(window: &tauri::WebviewWindow) -> Result<Target, AppError> {
     let handle = window.window_handle().map_err(|_| unavailable())?;
     let (window_id, display, mode) = match handle.as_raw() {
+        #[cfg(target_os = "windows")]
+        RawWindowHandle::Win32(raw) => (raw.hwnd.get() as usize, 0, 1),
         RawWindowHandle::Wayland(raw) => {
             let display = window.display_handle().map_err(|_| unavailable())?;
             let RawDisplayHandle::Wayland(display) = display.as_raw() else { return Err(unavailable()) };
@@ -28,7 +35,7 @@ pub(super) fn target(window: &tauri::WebviewWindow) -> Result<Target, AppError> 
 }
 
 fn unavailable() -> AppError {
-    AppError::new("RENDER_PLATFORM", "无法初始化 Linux 视频渲染窗口", true)
+    AppError::new("RENDER_PLATFORM", "无法初始化视频渲染窗口", true)
 }
 
 type Create = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void, c_int, *const c_char, *const c_char) -> *mut c_void;
@@ -47,7 +54,8 @@ pub(super) struct Renderer {
 
 impl Renderer {
     pub(super) unsafe fn attach(runtime: &Path, mpv: *mut c_void, target: Target) -> Result<Self, AppError> {
-        let library = Library::new(runtime.join("libsoia_utils.so")).map_err(|_| unavailable())?;
+        let library = super::ffi::load_runtime_library(runtime.join(LIBRARY_NAME))
+            .map_err(|_| unavailable())?;
         let create: Create = *library.get(b"soia_utils_create\0").map_err(|_| unavailable())?;
         let release: Release = *library.get(b"soia_utils_destroy\0").map_err(|_| unavailable())?;
         let update: Release = *library.get(b"soia_utils_render_context_update\0").map_err(|_| unavailable())?;

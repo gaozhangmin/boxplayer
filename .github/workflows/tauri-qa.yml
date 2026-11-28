@@ -188,7 +188,20 @@ jobs:
           Write-Host "Using MSYS2 runtime dir: $bin"
           $runtime = Join-Path $PWD ".local/runtime/windows"
           $readobj = Join-Path $env:ProgramFiles 'LLVM/bin/llvm-readobj.exe'
-          node scripts/stage-windows-mpv.mjs $bin $runtime $readobj (Join-Path $env:SystemRoot 'System32')
+          $release = "v0.41.0-r20"
+          $asset = "libmpv-0.41.0-r20-windows-mingw64-x86_64.tar.gz"
+          $source = Join-Path $env:RUNNER_TEMP "boxplayer-soia-windows"
+          New-Item -ItemType Directory -Path $source | Out-Null
+          $archive = Join-Path $source $asset
+          $url = "https://github.com/FengZeng/mpv/releases/download/$release/$asset"
+          Invoke-WebRequest $url -OutFile $archive
+          $expected = "5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978"
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw "Soia runtime checksum mismatch"
+          }
+          tar -xzf $archive -C $source
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract the Soia runtime" }
+          node scripts/stage-windows-mpv.mjs (Join-Path $source 'bin') $runtime $readobj (Join-Path $env:SystemRoot 'System32')
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the libmpv runtime" }
           "BOXPLAYER_FFMPEG=$(Join-Path $bin 'ffmpeg.exe')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -260,6 +273,9 @@ jobs:
           $packaged = Get-ChildItem $runtime -Filter '*.dll' | Select-Object -ExpandProperty Name
           if (Compare-Object $staged $packaged) { throw "Installer DLLs differ from the staged runtime" }
           "BOXPLAYER_MPV_RUNTIME=$runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $executable = Join-Path $installed 'boxplayer-tauri-dev.exe'
+          if (-not (Test-Path $executable)) { throw "The installer did not package the BoxPlayer executable" }
+          "BOXPLAYER_L2_BINARY=$executable" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Upload QA package
         uses: actions/upload-artifact@v4

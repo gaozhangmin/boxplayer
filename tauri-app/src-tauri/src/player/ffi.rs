@@ -65,8 +65,8 @@ pub struct Mpv {
     free: Free,
     free_node: FreeNode,
     _library: Library,
-    #[cfg(target_os = "linux")]
-    renderer: Option<super::soia_linux::Renderer>,
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    renderer: Option<super::soia::Renderer>,
 }
 fn error() -> AppError {
     AppError::new(
@@ -93,16 +93,17 @@ fn load_library(runtime: &Path) -> Result<Library, AppError> {
             false,
         )
     };
-    let path = runtime.join(RUNTIME_LIBRARY);
+    load_runtime_library(runtime.join(RUNTIME_LIBRARY)).map_err(unavailable)
+}
+
+pub(super) fn load_runtime_library(path: std::path::PathBuf) -> Result<Library, Box<dyn std::error::Error>> {
     #[cfg(target_os = "windows")]
     let result = unsafe {
         use libloading::os::windows::{
             Library as WindowsLibrary, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
         };
-        let path = std::path::absolute(path).map_err(|_| {
-            AppError::new("MPV_RUNTIME", "Invalid libmpv runtime path", false)
-        })?;
+        let path = std::path::absolute(path)?;
         WindowsLibrary::load_with_flags(
             path,
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
@@ -111,28 +112,28 @@ fn load_library(runtime: &Path) -> Result<Library, AppError> {
     };
     #[cfg(not(target_os = "windows"))]
     let result = unsafe { Library::new(path) };
-    result.map_err(unavailable)
+    Ok(result?)
 }
 
 impl Mpv {
     pub fn new(runtime: &Path, host: Option<usize>) -> Result<Self, AppError> { Self::initialize(runtime, host, false, false) }
     pub(crate) fn audio(runtime:&Path)->Result<Self,AppError>{Self::initialize(runtime, None, true, false)}
-    #[cfg(target_os = "linux")]
-    pub(super) fn soia(runtime: &Path, target: super::soia_linux::Target) -> Result<Self, AppError> {
-        if !runtime.join("libmpv.so.2").is_file() || !runtime.join("libsoia_utils.so").is_file() {
-            return Err(AppError::new("MPV_RUNTIME", "Linux 安装包缺少配套播放器运行库", false));
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    pub(super) fn soia(runtime: &Path, target: super::soia::Target) -> Result<Self, AppError> {
+        if !runtime.join(RUNTIME_LIBRARY).is_file() || !runtime.join(super::soia::LIBRARY_NAME).is_file() {
+            return Err(AppError::new("MPV_RUNTIME", "安装包缺少配套播放器运行库", false));
         }
         let mut mpv = Self::initialize(runtime, None, false, true)?;
-        mpv.renderer = Some(unsafe { super::soia_linux::Renderer::attach(runtime, mpv.ctx, target)? });
+        mpv.renderer = Some(unsafe { super::soia::Renderer::attach(runtime, mpv.ctx, target)? });
         Ok(mpv)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) fn update_renderer(&self) {
         if let Some(renderer) = &self.renderer { renderer.update(); }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(super) fn resize_renderer(&self, width: u32, height: u32) {
         if let Some(renderer) = &self.renderer { renderer.resize(width, height); }
     }
@@ -165,7 +166,7 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
             };
             mpv.ctx = create();
@@ -247,7 +248,7 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
             };
             mpv.ctx = create();
@@ -459,12 +460,12 @@ mod audio_frame_tests{
 }
 impl Drop for Mpv {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         if self.renderer.as_ref().is_some_and(|renderer| renderer.uses_context) {
             drop(self.renderer.take());
         }
         if !self.ctx.is_null() { unsafe { (self.destroy)(self.ctx) } }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         drop(self.renderer.take());
     }
 }
