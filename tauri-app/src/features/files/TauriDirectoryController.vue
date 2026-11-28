@@ -88,14 +88,45 @@ const filePorts=useFilesPorts((event:string,...args:unknown[])=>{if(event==='sel
 function currentFolderAction(action:string){if(!manageCurrentFavorite.value)return;const card=sources.cards.find(card=>card.id===(currentBookmark.value?.id||props.source?.sourceId));if(card)void filePorts.action((card.favorite||card.local?'folder:':card.server?'server:':'root:')+card.id,action)}
 const downloading=ref<string>()
 async function download(entry:SourceEntry){const account=remoteAccount.value;if(!account||downloading.value)return;downloading.value=entry.id;try{await nativeCall<boolean>('source_download',{accountId:account.id,fileId:entry.id,name:entry.name})}catch(cause){error.value=asAppError(cause).message}finally{downloading.value=undefined}}
-const bookmarkBusy=ref(false)
-async function changeBookmark(sourceId:string,path:string,name:string,local:boolean){
- if(bookmarkBusy.value)return
- const folderCatalog=props.folderCatalog||catalog
- bookmarkBusy.value=true
- try{await toggleFolderFavorite(sources,folderCatalog,sourceId,path,name,local)}
- catch(cause){error.value=asAppError(cause).message}finally{bookmarkBusy.value=false}
+const bookmarkBusy = ref(false)
+const favoritePrompt = ref<{ sourceId: string; path: string; name: string; local: boolean }>()
+const favoriteError = ref('')
+
+async function changeBookmark(sourceId: string, path: string, name: string, local: boolean) {
+  if (bookmarkBusy.value) return
+  if (!isBookmarked(path)) {
+    favoriteError.value = ''
+    favoritePrompt.value = { sourceId, path, name, local }
+    return
+  }
+  bookmarkBusy.value = true
+  try {
+    await toggleFolderFavorite(sources, props.folderCatalog || catalog, sourceId, path, name, local)
+  } catch (cause) {
+    error.value = asAppError(cause).message
+  } finally {
+    bookmarkBusy.value = false
+  }
 }
+
+async function saveFavorite() {
+  const target = favoritePrompt.value
+  const name = target?.name.trim()
+  if (!target || !name || bookmarkBusy.value || target.sourceId !== props.source?.sourceId) return
+  bookmarkBusy.value = true
+  favoriteError.value = ''
+  try {
+    if (!isBookmarked(target.path)) {
+      await toggleFolderFavorite(sources, props.folderCatalog || catalog, target.sourceId, target.path, name, target.local)
+    }
+    if (favoritePrompt.value === target) favoritePrompt.value = undefined
+  } catch (cause) {
+    if (favoritePrompt.value === target) favoriteError.value = asAppError(cause).message
+  } finally {
+    bookmarkBusy.value = false
+  }
+}
+
 function toggleFolder(path:string,name:string,local:boolean){if(props.source?.sourceId)void changeBookmark(props.source.sourceId,path,name,local)}
 function isBookmarked(path:string){return sources.preferences.favorites.some(f=>f.sourceId===props.source?.sourceId&&f.path===path)}
 function sortedVisible<T extends LocalEntry|SourceEntry>(rows:T[]):T[]{
@@ -183,7 +214,8 @@ function remoteBack() {
 async function openRemote(entry:SourceEntry){if(selection.value){selected.value=selected.value.includes(entry.id)?selected.value.filter(id=>id!==entry.id):[...selected.value,entry.id];return}if(entry.isDirectory){await browseRemote(entry.id,undefined,'',entry.name,true)}else if(remoteAccount.value){try{if(await openMediaFile({sourceId:remoteAccount.value.id,fileId:entry.id,name:entry.name,size:entry.size,parentId:remotePath.value}))return;await playSource(remoteAccount.value,entry,remoteEntries.value)}catch(e){error.value=asAppError(e).message}}}
 const listing = ref<LocalListing>()
 const directoryElement = ref<HTMLElement>()
-watch([() => listing.value?.relativePath, remotePath], () => {
+watch([() => props.source?.id, () => props.source?.sourceId, () => listing.value?.relativePath, remotePath], () => {
+  favoritePrompt.value = undefined
  const container = directoryElement.value
  if (container) container.scrollTop = 0
 }, { flush: 'post' })
@@ -292,6 +324,22 @@ watch(
     <div v-if="error" class="browser-error" role="alert"><strong>无法显示文件</strong><span>{{error}}</span><button v-if="retryDirectory" data-glass-control="off" type="button" @click="retryDirectory()">{{t('retry')}}</button></div>
     <ContentLoading v-else-if="loading" class="files-loading" :label="t('loadingFiles')" />
     <MediaEmptyFolder v-else-if="!error&&!browserFiles.length"/><MediaPanRight v-else-if="browserFiles.length" :files="browserFiles" :media="browserMedia" :posters="browserPosters" :selected="browserSelected" :favorite-ids="browserFavorites" :favorite-browse="!!currentBookmark||canBrowse" :browse-mode="gridView?'grid':'list'" :browse-selection="selection" :descending="sources.preferences.descending" @enter-folder="openBrowserFile" @open-file="openBrowserFile" @open-media="item=>catalog.play(item)" @select="selectBrowserFiles" @file-action="browserAction"/>
+    <a-modal
+      :visible="!!favoritePrompt"
+      title="添加到收藏夹"
+      ok-text="保存"
+      cancel-text="取消"
+      :width="400"
+      :confirm-loading="bookmarkBusy"
+      :ok-button-props="{ disabled: !favoritePrompt?.name.trim() }"
+      @ok="saveFavorite"
+      @cancel="!bookmarkBusy && (favoritePrompt = undefined)"
+    >
+      <a-form-item v-if="favoritePrompt" label="名称">
+        <a-input v-model="favoritePrompt.name" aria-label="名称" autofocus :disabled="bookmarkBusy" @press-enter="saveFavorite" />
+      </a-form-item>
+      <p v-if="favoriteError" role="alert">{{ favoriteError }}</p>
+    </a-modal>
     <NativeFilesDialogs :ports="filePorts"/><MediaCollectionPicker :visible="!!assignment" :heading="assignment?.kind==='series'?'系列':'播放列表'" item-title="添加到集合" :rows="collectionRows" :editing="collectionEditing" v-model:name="collectionName" :renamable="false" :removable="false" @toggle="toggleCollection" @create="collectionEditing='new'" @cancel-name="collectionEditing=null" @confirm-name="createCollection" @done="saveAssignmentSelection(true)" @close="assignment=undefined"/><MediaMetadataEditorModal :visible="!!editingMetadata" :item="metadataTarget" @close="editingMetadata=undefined" @save="saveMetadata"/><MediaPersonalRatingModal/><MediaShareModal/>  </section>
 </template>
 
