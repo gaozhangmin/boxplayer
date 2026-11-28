@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { Folder, Download } from 'lucide-vue-next'
 import FileTypeIcon from './FileTypeIcon.vue'
+import {sourceArtwork,remoteThumbnail} from '../thumbnails'
 
 const props = withDefaults(defineProps<{
-  name: string
+  sourceId?: string
+  fileId?: string
+  video?: boolean
   filename?: string
-  category?: string
   icon?: string
+  category?: string
   fileSize?: number
+  name: string
   directory: boolean
   poster?: string
   thumbnail?: string
@@ -25,9 +29,21 @@ const failedPoster = ref<string>()
 const poster = computed(() => props.poster && props.poster !== failedPoster.value ? props.poster : '')
 watch(() => props.poster, () => { failedPoster.value = undefined })
 
+const root=ref<HTMLElement>(),resolved=ref('')
+let observer:IntersectionObserver|undefined,version=0,visible=false
+async function load(){const current=++version;resolved.value='';if(poster.value||props.directory||!props.sourceId||!props.fileId)return
+ const active=()=>current===version
+ let image=nativeImage(props.thumbnail)?props.thumbnail!:await sourceArtwork(props.sourceId,props.fileId,props.thumbnail||'',active)
+ if(!image&&props.video&&active())image=await remoteThumbnail(props.sourceId,props.fileId,active)
+ if(active())resolved.value=image||''
+}
+watch(()=>[props.sourceId,props.fileId,props.directory,props.thumbnail,poster.value],()=>{if(visible)void load()})
+onMounted(()=>{observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){visible=true;observer?.disconnect();void load()}},{rootMargin:'200px'});if(root.value)observer.observe(root.value)})
+onUnmounted(()=>{version++;observer?.disconnect()})
+const nativeImage=(value:string|undefined)=>!!value&&(/^(data:image\/|mscache:\/\/localhost\/file-thumbnail\?)/.test(value)||/^https?:\/\/mscache\.localhost\/file-thumbnail\?/.test(value))
+const image=computed(()=>poster.value||resolved.value||(nativeImage(props.thumbnail)?props.thumbnail!:''))
 const imageFailed = ref(false)
-const image = computed(() => poster.value || props.thumbnail)
-watch(image, () => { imageFailed.value = false })
+watch(() => image.value, () => { imageFailed.value = false })
 const showThumbnail = computed(() => !!image.value && !imageFailed.value)
 
 function onImageError() {
@@ -39,7 +55,7 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
 </script>
 
 <template>
-  <div class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }">
+  <div ref="root" class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }">
   <button type="button" class="folder-browser-card" :class="{ 'folder-browser-card-list': mode === 'list' }" :aria-label="name" @click="emit('open', $event)" @contextmenu.prevent="emit('context', $event)">
     <span class="folder-browser-art">
       <img v-if="showThumbnail" :src="image" loading="lazy" alt="" @error="onImageError" />
@@ -53,14 +69,14 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
       <small v-if="mode === 'list' && !directory && sizeText">{{ sizeText }}</small>
     </span>
   </button>
-  <button v-if="downloadable && !selection && mode === 'list'" type="button" class="folder-browser-download" :aria-label="downloadLabel" @click.stop="emit('download')"><Download :size="22" /></button>
+  <button v-if="downloadable && !selection && mode === 'list'" type="button" class="folder-browser-download" data-glass-control="off" :aria-label="downloadLabel" @click.stop="emit('download')"><Download :size="22" /></button>
   </div>
 </template>
 
 <style scoped>
 .folder-browser-entry{min-width:0}.folder-browser-entry-list{display:flex;align-items:center}.folder-browser-entry-list>.folder-browser-card{flex:1;min-width:0}.folder-browser-download{flex-shrink:0;padding:12px;border:0;background:transparent;color:var(--color-text-2);cursor:pointer}.folder-browser-download:focus-visible{outline:2px solid #ff8b25}
 .folder-browser-card{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;width:100%;max-width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left;cursor:pointer}
-.folder-browser-art{position:relative;width:100%;aspect-ratio:2/3;background:var(--color-fill-2);border-radius:16px;display:grid;place-items:center;color:#ff8b25;overflow:hidden}
+.folder-browser-art{position:relative;width:100%;aspect-ratio:2/3;background:var(--secondary);box-shadow:inset 0 0 0 1px var(--border);transition:background-color .16s ease,box-shadow .16s ease;border-radius:16px;display:grid;place-items:center;color:#ff8b25;overflow:hidden}
 .folder-browser-art img{width:100%;height:100%;object-fit:cover}
 .folder-browser-art input{position:absolute;top:8px;right:8px;accent-color:#ff8b25}
 .folder-browser-card strong{display:block;width:100%;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
@@ -70,8 +86,9 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
 .folder-browser-card-list .folder-browser-art{width:86px;height:129px;flex-shrink:0;border-radius:8px}
 .folder-browser-card-list .folder-browser-info{flex:1;width:0}
 .folder-browser-card-list strong{font-size:14px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.folder-browser-card:hover .folder-browser-art{filter:brightness(1.12)}
+.folder-browser-card:hover .folder-browser-art,
+.folder-browser-card:focus-visible .folder-browser-art{background:color-mix(in srgb,var(--secondary) 88%,var(--foreground));box-shadow:inset 0 0 0 1px var(--border)}
+.folder-browser-art:has(input:checked){background:color-mix(in srgb,var(--primary) 16%,var(--secondary));box-shadow:inset 0 0 0 2px var(--primary)}
+.folder-browser-card:hover .folder-browser-art:has(input:checked){background:color-mix(in srgb,var(--primary) 24%,var(--secondary));box-shadow:inset 0 0 0 2px var(--primary)}
 .folder-browser-card:focus-visible{outline:2px solid #ff8b25;outline-offset:-2px}
-:global(body[arco-theme='dark']) .folder-browser-art{background:#222!important}
-:global(body[arco-theme='dark']) .folder-browser-card-list .folder-browser-art{background:#333!important}
 </style>

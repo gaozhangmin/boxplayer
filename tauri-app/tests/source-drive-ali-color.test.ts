@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,describe,it,expect,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises} from '@vue/test-utils'
@@ -30,10 +32,10 @@ describe('original Ali color menu and per-file native description preservation',
   const {wrapper}=await browser();await wrapper.trigger('keydown',{key:'a',metaKey:true});await getDrivePane().action('color',[false,'#00bc99']);await flushPromises();expect(descriptions).toEqual({a:'xbyEncrypt-a,c00bc99',b:'xbyEncrypt-b,c00bc99'});expect(request).toHaveBeenCalledTimes(2);wrapper.unmount()
  })
  it('updates only confirmed files when a batch partially fails',async()=>{
-  failSecond=true;const {wrapper}=await browser();await wrapper.trigger('keydown',{key:'a',metaKey:true});await getDrivePane().action('color',[false,'#00bc99']);await flushPromises();expect(getDrivePane().store.ListDataRaw.map(file=>file.description)).toEqual(['xbyEncrypt-a,c00bc99','xbyEncrypt-b,c654321']);expect(wrapper.text()).toContain('部分颜色标记失败');wrapper.unmount()
+  failSecond=true;const {wrapper}=await browser();await wrapper.trigger('keydown',{key:'a',metaKey:true});await getDrivePane().action('color',[false,'#00bc99']);await flushPromises();expect(getDrivePane().store.ListDataRaw.map(file=>file.description)).toEqual(['xbyEncrypt-a,c00bc99','xbyEncrypt-b,c654321']);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('部分颜色标记失败'),position:'bottom-right'}));wrapper.unmount()
  })
  it('does not apply a mismatched metadata receipt',async()=>{
-  wrongReply=true;const {wrapper}=await browser();await wrapper.findAll('.fileitem')[0]!.trigger('click');await getDrivePane().action('color',[false,'#00bc99']);await flushPromises();expect(getDrivePane().store.ListDataRaw[0]!.description).toBe('xbyEncrypt-a,c123456');expect(wrapper.text()).toContain('未确认完成');wrapper.unmount()
+  wrongReply=true;const {wrapper}=await browser();await wrapper.findAll('.fileitem')[0]!.trigger('click');await getDrivePane().action('color',[false,'#00bc99']);await flushPromises();expect(getDrivePane().store.ListDataRaw[0]!.description).toBe('xbyEncrypt-a,c123456');expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('未确认完成'),position:'bottom-right'}));wrapper.unmount()
  })
  it('does not rewrite encryption through the color-only native port',async()=>{
   const {wrapper}=await browser();await wrapper.findAll('.fileitem')[0]!.trigger('click');await getDrivePane().action('color',[false,'notEncrypt']);await flushPromises();expect(request).not.toHaveBeenCalled();expect(getDrivePane().store.ListDataRaw[0]!.description).toBe('xbyEncrypt-a,c123456');wrapper.unmount()

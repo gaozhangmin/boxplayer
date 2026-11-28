@@ -7,7 +7,7 @@ export const yearGroup=(year:string)=>Number(year)>=2020?'2020+':Number(year)<19
 export const ratingGroup=(rating:number)=>rating>=8?'rating:8-10':rating>=5?`rating:${Math.floor(rating)}`:'rating:1-4'
 export function categoryItems(all:VideoItem[],address:string){
  const [root,category='all',encoded='']=categoryRoute(address).split('/'),value=decodeURIComponent(encoded)
- let items=all.filter(item=>root==='movies'?item.type==='movie':root==='tv'?item.type==='tv':root==='other'?item.type==='unmatched':true)
+ let items=all.filter(item=>root==='movies'?item.type==='movie':root==='tv'?item.type==='tv':root==='other'?item.type==='unmatched':(root==='unwatched'||root==='recent')?(item.type==='movie'||item.type==='tv'):true)
  if(root==='unwatched'||category==='unwatched')items=items.filter(item=>!item.watched)
  if(category==='genres'&&value)items=items.filter(item=>item.genres.includes(value))
  if(category==='ratings'&&value){if(value==='rating:top30')return [...items].filter(item=>(item.rating||0)>0).sort((a,b)=>(b.rating||0)-(a.rating||0)).slice(0,30);items=items.filter(item=>!!item.rating&&item.rating<=10&&ratingGroup(item.rating)===value)}

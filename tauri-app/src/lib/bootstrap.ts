@@ -3,11 +3,16 @@ import type { Component, App } from 'vue'
 import { createPinia } from 'pinia'
 import { useSettingsStore } from '@/stores/settings'
 import '@/styles/glass-controls.css'
+import {Message} from '@arco-design/web-vue'
+import {placeErrorMessagesAtBottom} from './errorMessagePlacement'
 
-export function mountApp(component: Component, configure?: (app:App)=>void) {
+export async function mountApp(component: Component, configure?: (app:App)=>void|Promise<void>) {
   const app = createApp(component)
   app.use(createPinia())
-  configure?.(app)
+  await configure?.(app)
+  placeErrorMessagesAtBottom(Message)
+  const legacyMessage=app.config.globalProperties.$message
+  if(typeof legacyMessage==='object'&&legacyMessage)placeErrorMessagesAtBottom(legacyMessage)
   const settings = useSettingsStore()
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   function apply() {

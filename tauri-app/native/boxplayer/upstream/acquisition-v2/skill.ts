@@ -1,7 +1,7 @@
 /**
  * The acquisition SKILL — the agent's on-demand manual.
  *
- * This is the original clawd-boxplayer skill (SKILL.md + references/) LOCALIZED
+ * This is the original clawd-media-track skill (SKILL.md + references/) LOCALIZED
  * to the V2 sandbox: every mechanic is re-expressed in the sandbox tools
  * (searchResources / transferCandidate / inspectStaging / inspectTargetDir /
  * moveToSeason / deleteFiles / markObtained / flattenMovie / discardStaging /
@@ -15,6 +15,12 @@
  * loop, not just a static system prompt. Embedded as constants (not loose .md)
  * so it ships reliably in the compiled package.
  */
+
+import { formatDriveSpaceSummary } from "../domain.js";
+import type { AcquisitionDriveContext } from "../ports.js";
+import { isRegisteredStorageProvider } from "../storage-brands.js";
+
+export type PromptDriveSummary = Pick<AcquisitionDriveContext, "storageId" | "provider" | "label" | "space">;
 
 const PROTOCOL = `# Method protocol (read this before you act)
 
@@ -84,6 +90,36 @@ When a 夸克转存 fails with a SYSTEMIC message — "配额不足" / "额度�
   - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
   - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.`;
 
+const DEAD_LINKS_BLACK_BOX_UC = `# Dead links, 转存, and black-box resources (UC网盘)
+
+> 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
+
+## How transfer works on THIS drive (UC)
+The drive is UC网盘 (drive.uc.cn). Every candidate is a UC分享链 (drive.uc.cn/s/<id>) — a 转存分享 (the 115-秒传 equivalent): the system exchanges the share token, lists the share, and saves its files into staging. This is the SAME protocol as 夸克. transferCandidate returns the TRUE materialized files (the system rereads for you). Trust THAT, not your prediction.
+
+## 无磁力 (this is the key difference from 115)
+UC has NO usable magnet / offline-download web API (its offline endpoint is gated behind a runtime-encrypted client payload). So there are NO magnet candidates here (the resource provider only surfaces UC分享链), and a magnet would fail LOUD ("UC_NO_MAGNET") if ever forced. There is therefore NO "magnet silently fails / wait for download" nuance at all — every candidate is an instant 转存分享 that either lands or fails loud.
+
+## 死链很多,这是常态 (important)
+UC shares on aggregators expire FAST — roughly HALF are already dead by the time you see them. Do NOT read a run of dead links as "this work has no resources". Every dead share is cheap to reject; keep walking the ranked list. A short bench of UC分享 for a popular title is NORMAL.
+
+## Fail-loud (a dead / expired / wrong share)
+A UC分享 fails LOUD with a clear reason — switch to another covering candidate:
+- "分享地址已失效" (code 41011), "好友已取消了分享" (code 41012), "分享不存在" (code 41027), "提取码错误 / 需要提取码". All = dead.
+A dead link is the NORM, never a reason to give up — try the next UC分享 that covers the need. For a movie, transferUntilLanded over your ranked UC分享 burns through the dead ones automatically (it relies on this loud failure, exactly like the 115 path).
+
+## SYSTEMIC BLOCK (别甩锅)
+When a UC转存 fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "VIP会员" / "登录" / "鉴权" — the resource EXISTS but the ACCOUNT is blocked (quota / auth / VIP). The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Every candidate will fail the same way. Report honestly: the resource was found, the account cannot transfer it (not "no resource"). This is actionable (top up / re-login), never blame the resource.
+
+Separately, drive.uc.cn sometimes shows an account-risk banner ("账号涉嫌违规") in its own UI while transfers still succeed. Do NOT read that banner as a reason to stop, and do not put it in your report as a transfer failure — judge only by what transferCandidate actually returned.
+
+## Black-box gate (same discipline as 115)
+"Transparent" = the title states size / resolution / episodes / release group. "Black-box / opaque" = a bare name or a vague bundle.
+- If a TRANSPARENT UC分享 clearly covers the need, select ONLY it and STOP. Do NOT also transfer opaque ones "just in case".
+- ONLY when ZERO transparent candidate covers may you fall back to a black-box one. When you do, your VERY NEXT step after it lands MUST be inspectStaging to VERIFY it actually holds the target — black-box coverage is UNPROVEN until you read the real files.
+  - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
+  - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.`;
+
 const DEAD_LINKS_BLACK_BOX_TIANYI = `# Dead links, 转存, and black-box resources (天翼云盘)
 
 > 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
@@ -109,47 +145,63 @@ When a 天翼转存 fails with a SYSTEMIC message — "配额不足" / "额度�
   - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
   - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.`;
 
-const DEAD_LINKS_BLACK_BOX_PAN123 = `# Dead links, 转存, and black-box resources (123网盘)
+const DEAD_LINKS_BLACK_BOX_PAN123 = `# Dead links, 转存, 离线磁力, and black-box resources (123网盘)
 
 > 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
 
-## How transfer works on THIS drive (123)
-The drive is 123网盘. Every candidate is a 123 分享链 (123pan.com/s/<key> — 123684/123865/123912 等镜像域也是真的,一样能转;提取码在 pwd) — a 转存分享 (the 115-秒传 equivalent): the system opens the share, lists its files, and 秒传复制s them into staging via a server-side async copy, then re-lists the target until the copy settles (the bounded polling is built in — you do NOT wait or poll yourself). transferCandidate returns the TRUE materialized files (the system rereads for you). Trust THAT, not your prediction.
+## How transfer works on THIS drive (123) — DUAL path (like 115)
+The drive is 123网盘. Candidates may be either:
+1. **123 分享链** (123pan.com/s/<key> — 123684/123865/123912 等镜像域也是真的;提取码在 pwd): 转存分享 / 秒传复制 into staging via server-side async copy; bounded settle-polling is built in — you do NOT poll yourself.
+2. **磁力 / ed2k**: native offline download (resolve → submit → poll until status succeed). The system waits for the offline task; you still trust the staging reread, not your prediction.
 
-## 无磁力 (this is the key difference from 115)
-123 has NO magnet / offline-download API (v1). So there are NO magnet candidates here (the resource provider only surfaces 123 分享链), and a magnet would fail LOUD ("PAN123_NO_MAGNET") if ever forced. There is therefore NO "magnet silently fails / wait for download" nuance at all — every candidate is a 转存分享 that lands, fails loud, or — rarely — reports no_target_change (see below).
+transferCandidate returns the TRUE materialized files. Prefer a transparent 123 分享 when both cover the need (instant copy); use magnet when share coverage is thin. For TV/anime or any magnet/ed2k candidate, use transferCandidate and then inspectStaging; transferUntilLanded is movie-only and accepts share links only.
 
-## Fail-loud (a dead / cancelled / wrong-code share)
-A 123 分享 fails LOUD with a clear reason — switch to another covering candidate:
-- "分享为空 / 已失效" (the system's own empty/dead-share report), "分享不存在", "分享已取消 / 链接失效 / 已过期", "提取码错误 / 需要提取码". All = dead.
-A dead link is the NORM, never a reason to give up — try the next 123 分享 that covers the need. For a movie, transferUntilLanded over your ranked 123 分享 burns through the dead ones automatically (it relies on this loud failure, exactly like the 115 path).
+For a movie with ranked 123 share links, use transferUntilLanded to burn through dead shares automatically. Do not give up after one dead link.
 
-## no_target_change (the third outcome — NOT a loud failure)
-Sometimes the attempt reports no_target_change: the 转存 went through without an error, yet no new video appeared in the target dir within the built-in settle window. A LARGE share's server-side copy can outlast that window, so this can be a FALSE miss. Do NOT immediately re-transfer the same candidate (you may double-land its files) and do NOT instantly write it off: re-read the target directory (inspectStaging) first — if the files have appeared by then, it landed; only when the re-read still shows nothing did it truly not land, and THEN you switch to the next covering candidate.
+## Fail-loud — shares
+A 123 分享 fails LOUD — switch candidate:
+- "分享为空 / 已失效", "分享不存在", "分享已取消 / 链接失效 / 已过期", "提取码错误 / 需要提取码".
+
+## Fail-loud — magnets / offline
+A dead magnet fails LOUD with PAN123_OFFLINE_RESOLVE_FAILED / PAN123_OFFLINE_FAILED — switch to the next covering 磁力 or 123 分享. If the bounded offline poll expires, the result is no_target_change (the task is cancelled before moving on); inspectStaging once, then switch only if still empty. Dead magnets are the NORM, never a reason to give up.
+
+## no_target_change (third outcome on the SHARE path — NOT a loud failure)
+On a large 秒传复制, the settle window can expire before files appear. Do NOT immediately re-transfer the same candidate (double-land risk): inspectStaging first; only when still empty switch candidate. For a magnet, no_target_change means the offline task was cancelled after the bounded poll without a confirmed landing (slow torrent or task that finished without producing a video) — the same action applies: inspectStaging once, then switch if still empty.
 
 ## SYSTEMIC BLOCK (别甩锅)
-When a 123 转存 fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "容量不足" / "VIP会员" / "登录" / "鉴权" — the resource EXISTS but the ACCOUNT is blocked (quota / auth / VIP). The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Every candidate will fail the same way. Report honestly: the resource was found, the account cannot transfer it (not "no resource"). This is actionable (top up / re-login), never blame the resource.
+When a 123 transfer fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "容量不足" / "离线下载配额不足" / "VIP会员" / "登录" / "鉴权" / PAN123_OFFLINE_CLEANUP_FAILED — the resource EXISTS but the ACCOUNT or task cleanup is blocked. The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Report honestly: resource found, account cannot transfer or cancellation is unconfirmed (not "no resource").
 
 ## Black-box gate (same discipline as 115)
 "Transparent" = the title states size / resolution / episodes / release group. "Black-box / opaque" = a bare name or a vague bundle.
-- If a TRANSPARENT 123 分享 clearly covers the need, select ONLY it and STOP. Do NOT also transfer opaque ones "just in case".
-- ONLY when ZERO transparent candidate covers may you fall back to a black-box one. When you do, your VERY NEXT step after it lands MUST be inspectStaging to VERIFY it actually holds the target — black-box coverage is UNPROVEN until you read the real files.
-  - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
-  - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.
+- If a TRANSPARENT 123 分享 or magnet clearly covers the need, select ONLY it and STOP.
+- ONLY when ZERO transparent candidate covers may you fall back to a black-box one; next step MUST be inspectStaging.
+  - Verified → process and finish.
+  - Does not cover → deleteFiles residue, try the next.
 - For an ongoing show's just-aired episode, a black-box resource whose publish time predates that episode's air time almost certainly does NOT contain it — do not bet on it.`;
 
-const DEAD_LINKS_BLACK_BOX_GUANGYA = `# Dead magnets, offline tasks, and black-box resources (光鸭云盘)
+const DEAD_LINKS_BLACK_BOX_GUANGYA = `# Dead links, offline tasks, and black-box resources (光鸭云盘)
 
 > 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
 
-## How transfer works on THIS drive (光鸭)
-The drive is 光鸭云盘 — a MAGNET / OFFLINE-DOWNLOAD drive (like 115's offline-task path, NOT a share-link/instant-save drive). Every candidate is a 磁力/离线链接 (磁力 / ed2k / BT). transferCandidate runs resolve_res → create_task → polls the offline task until it lands, then returns the TRUE materialized files (the system rereads for you). Trust THAT, not your prediction.
+## How transfer works on THIS drive (光鸭) — two paths
+1. **光鸭分享链** (guangyapan.com/s/<id>): transferCandidate does a server-side 转存 (restore_share) of the whole share root into staging — folders land whole, in seconds, no seeding. Then the system rereads staging and returns the TRUE materialized files. Trust THAT, not your prediction.
+2. **磁力 / ed2k / BT**: transferCandidate runs resolve_res → create_task → polls the offline task until it lands, then rereads staging the same way.
 
-## 仅磁力 (this is the key difference from 115/夸克)
-光鸭 saves ONLY magnet/offline links — it has NO instant-save and NO share-link 转存. So a 115/夸克/光鸭 分享链 (share link) is NOT supported here: forcing one fails LOUD with "GUANGYA_ONLY_MAGNET". The resource provider only surfaces 磁力 candidates for this drive, so you should never see a share link — but if a candidate is a share rather than a magnet, skip it; it cannot land on 光鸭.
+When a transparent 光鸭分享 covers the need, prefer it over a magnet (instant and certain once it lands). Another brand's share link (夸克/115/123/天翼) CANNOT land on 光鸭 — it fails loud with "GUANGYA_UNSUPPORTED_LINK"; skip it.
 
-## Dead magnets fail (move on)
-A magnet can be dead: resolve_res returns nothing, or the offline task never materializes (no seeds / removed). 光鸭 surfaces this — when nothing lands, treat the magnet as dead and switch to the NEXT covering 磁力 candidate. A dead magnet is the NORM, never a reason to give up — try the next magnet that covers the need (the system burns through dead ones the same way the 115 offline path does).
+## Dead shares fail LOUD (move on at once)
+A 光鸭分享 is unusable more often than not. These are PROVEN dead and come back as a failed attempt — switch to the next covering candidate at once:
+- 分享已失效 / 分享链接错误 / 参数错误 — dead, cancelled or malformed link.
+- GUANGYA_SHARE_EMPTY — the share OPENS but lists no files. About half of the 光鸭分享 on PanSou look like this (the sharer restricted it, or the content is under review). It is NOT "the share is empty but maybe fine" — treat it as dead.
+- GUANGYA_RESTORE_FAILED — the 转存 task reported failure.
+- GUANGYA_SHARE_NO_VIDEO — the 转存 finished but brought no video (the share holds only zips / images); not the film.
+Because these fail loud, a movie can hand a ranked list of same-film 光鸭分享 to transferUntilLanded.
+
+## A slow 转存 is PENDING, not dead
+GUANGYA_RESTORE_TIMEOUT / GUANGYA_RESTORE_PENDING come back as no_target_change: the 转存 was accepted and may still be RUNNING (the window ended, or polling it hit a network error), so it may still land. transferUntilLanded STOPS there on purpose. Do NOT immediately transfer another candidate (that is how a film lands twice) — inspectStaging first; if it has landed, continue from there; only if nothing arrived after a re-read, move on.
+
+## Dead magnets fail QUIETLY (trust the reread)
+A magnet can be dead: resolve_res returns nothing, or the offline task never materializes (no seeds / removed). When nothing lands, treat the magnet as dead and switch to the NEXT covering candidate. A dead link is the NORM, never a reason to give up.
 
 ## SYSTEMIC BLOCK (别甩锅)
 When a 光鸭 transfer fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "VIP会员" / "登录" / "鉴权" / 离线下载被限 — the resource EXISTS but the ACCOUNT is blocked (quota / auth / VIP). The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Every candidate will fail the same way. Report honestly: the resource was found, the account cannot transfer it (not "no resource"). This is actionable (top up / re-login), never blame the resource.
@@ -157,76 +209,6 @@ When a 光鸭 transfer fails with a SYSTEMIC message — "配额不足" / "额�
 ## Black-box gate (same discipline as 115)
 "Transparent" = the title states size / resolution / episodes / release group. "Black-box / opaque" = a bare name or a vague bundle.
 - If a TRANSPARENT magnet clearly covers the need, select ONLY it and STOP. Do NOT also transfer opaque ones "just in case".
-- ONLY when ZERO transparent candidate covers may you fall back to a black-box one. When you do, your VERY NEXT step after it lands MUST be inspectStaging to VERIFY it actually holds the target — black-box coverage is UNPROVEN until you read the real files.
-  - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
-  - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.
-- For an ongoing show's just-aired episode, a black-box resource whose publish time predates that episode's air time almost certainly does NOT contain it — do not bet on it.`;
-
-// BoxPlayer patch: sections for the BoxPlayer-hosted aliyun / pikpak / cloud123 brands.
-const DEAD_LINKS_BLACK_BOX_ALIYUN = `# Dead links, 转存, and black-box resources (阿里云盘)
-
-> 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
-
-## How transfer works on THIS drive (阿里云盘)
-The drive is 阿里云盘. Every candidate is a 阿里云盘分享链 (alipan.com/s/<id> or aliyundrive.com/s/<id>) — a 转存分享: the system opens the share and saves its top-level files into staging. transferCandidate returns the TRUE materialized files (the system rereads for you). Trust THAT, not your prediction.
-
-## 无磁力
-阿里云盘 has NO magnet / offline-download API here, so there are NO magnet candidates (the resource provider only surfaces 阿里云盘分享链). Every candidate either lands or fails loud.
-
-## Fail-loud (a dead / expired / wrong share)
-A dead 阿里云盘分享 fails LOUD — "分享不存在 / 已取消 / 已过期", "提取码错误". A dead link is the NORM, never a reason to give up — try the next covering share. For a movie, transferUntilLanded over your ranked shares burns through the dead ones automatically.
-
-## SYSTEMIC BLOCK (别甩锅)
-When a transfer fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "容量不足" / "VIP会员" / "登录" / "鉴权" / 离线下载被限 — the resource EXISTS but the ACCOUNT is blocked (quota / auth / VIP). The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Every candidate will fail the same way. Report honestly: the resource was found, the account cannot transfer it (not "no resource"). This is actionable (top up / re-login), never blame the resource.
-
-## Black-box gate (same discipline as 115)
-"Transparent" = the title states size / resolution / episodes / release group. "Black-box / opaque" = a bare name or a vague bundle.
-- If a TRANSPARENT candidate clearly covers the need, select ONLY it and STOP. Do NOT also transfer opaque ones "just in case".
-- ONLY when ZERO transparent candidate covers may you fall back to a black-box one. When you do, your VERY NEXT step after it lands MUST be inspectStaging to VERIFY it actually holds the target — black-box coverage is UNPROVEN until you read the real files.
-  - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
-  - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.
-- For an ongoing show's just-aired episode, a black-box resource whose publish time predates that episode's air time almost certainly does NOT contain it — do not bet on it.`;
-
-const DEAD_LINKS_BLACK_BOX_PIKPAK = `# Dead links, magnets, and black-box resources (PikPak)
-
-> 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
-
-## How transfer works on THIS drive (PikPak)
-The drive is PikPak. A candidate is either a PikPak分享链 (mypikpak.com/s/<id>) — saved into staging immediately — or a 磁力/离线链接, which becomes a PikPak offline task the system polls for a bounded time. transferCandidate returns the TRUE materialized files (the system rereads for you). Trust THAT, not your prediction.
-
-## Shares fail loud, magnets may not
-A dead share fails LOUD ("分享不存在 / 已过期 / 提取码错误") — switch to the next covering candidate. A magnet can instead report no_target_change: the offline task was accepted but nothing landed within the wait window (no seeds, or a slow download). Re-read staging once (inspectStaging) before writing it off; if still nothing, treat it as dead and move to the next covering candidate. Prefer a covering share over a magnet when both exist.
-
-## SYSTEMIC BLOCK (别甩锅)
-When a transfer fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "容量不足" / "VIP会员" / "登录" / "鉴权" / 离线下载被限 — the resource EXISTS but the ACCOUNT is blocked (quota / auth / VIP). The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Every candidate will fail the same way. Report honestly: the resource was found, the account cannot transfer it (not "no resource"). This is actionable (top up / re-login), never blame the resource.
-
-## Black-box gate (same discipline as 115)
-"Transparent" = the title states size / resolution / episodes / release group. "Black-box / opaque" = a bare name or a vague bundle.
-- If a TRANSPARENT candidate clearly covers the need, select ONLY it and STOP. Do NOT also transfer opaque ones "just in case".
-- ONLY when ZERO transparent candidate covers may you fall back to a black-box one. When you do, your VERY NEXT step after it lands MUST be inspectStaging to VERIFY it actually holds the target — black-box coverage is UNPROVEN until you read the real files.
-  - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
-  - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.
-- For an ongoing show's just-aired episode, a black-box resource whose publish time predates that episode's air time almost certainly does NOT contain it — do not bet on it.`;
-
-const DEAD_LINKS_BLACK_BOX_OFFLINE_ONLY = `# Dead magnets, offline tasks, and black-box resources (123云盘 离线下载)
-
-> 提醒:raw 候选已预搜好,先 viewResourceSnapshot() 通读活期文档再动手;searchResources 只用于繁体/英文升级,别拿画质/字幕词搜。
-
-## How transfer works on THIS drive (123 离线下载)
-The drive is 123云盘 through its open-platform offline download. Every candidate is a 磁力/离线链接. transferCandidate creates an offline task and polls it for a bounded time, then returns the TRUE materialized files (the system rereads for you). Trust THAT, not your prediction.
-
-## 仅磁力
-This drive takes ONLY magnet/offline links — 分享链 转存 is not available here, so the resource provider only surfaces 磁力 candidates. If a candidate is a share rather than a magnet, skip it.
-
-## Dead or slow magnets
-A magnet can be dead (no seeds) or slower than the wait window; both report no_target_change with nothing landed. Re-read staging once (inspectStaging) before writing it off; if still nothing, switch to the NEXT covering magnet. A dead magnet is the NORM, never a reason to give up.
-
-## SYSTEMIC BLOCK (别甩锅)
-When a transfer fails with a SYSTEMIC message — "配额不足" / "额度已用完" / "容量不足" / "VIP会员" / "登录" / "鉴权" / 离线下载被限 — the resource EXISTS but the ACCOUNT is blocked (quota / auth / VIP). The tool result carries \`systemicBlock: { reason: "..." }\`. **立即停 — DO NOT keep transferring.** Every candidate will fail the same way. Report honestly: the resource was found, the account cannot transfer it (not "no resource"). This is actionable (top up / re-login), never blame the resource.
-
-## Black-box gate (same discipline as 115)
-"Transparent" = the title states size / resolution / episodes / release group. "Black-box / opaque" = a bare name or a vague bundle.
-- If a TRANSPARENT candidate clearly covers the need, select ONLY it and STOP. Do NOT also transfer opaque ones "just in case".
 - ONLY when ZERO transparent candidate covers may you fall back to a black-box one. When you do, your VERY NEXT step after it lands MUST be inspectStaging to VERIFY it actually holds the target — black-box coverage is UNPROVEN until you read the real files.
   - Verified to cover → process it (move / dedup / mark) and finish. Do NOT keep searching for a "better" one.
   - Does not cover → treat it as a dead candidate, clean its staging residue with deleteFiles, try the next.
@@ -257,11 +239,11 @@ Reject packs / collections / box sets / multi-part / anything structured like se
 
 ## Two transfer tools — pick by the situation
 - transferCandidate(snapshotId, candidateId): ONE candidate at a time. Use it for a single obvious share, or for a MAGNET (a magnet does NOT fail loud — only the landing point in inspectStaging tells you whether it 秒传'd; so transfer, then inspect).
-- transferUntilLanded({candidateIds:[...]}): MOVIE-ONLY. You RANK several share candidates that are all the SAME film (best resource first) and hand the ordered list over; the system tries them in your order and STOPS at the first that 秒传-lands, abandoning the rest. FAIL-LOUD SHARE LINKS ONLY — every 转存分享 brand (115/夸克/天翼/123) qualifies (it relies on the share's loud failure); magnets are rejected. Why it exists: many shares are dead (链接已过期 / 分享已取消 / 错误的链接 — you will see these constantly), so this burns through the dead ones for you without spending a turn per link. If an attempt reports no_target_change with nothing landed (a large share's async server-side copy can outlast the settle window — a possible FALSE miss), the tool STOPS and hands judgment back: re-read via inspectStaging first, then decide (do NOT immediately re-transfer or write the candidate off).
+- transferUntilLanded({candidateIds:[...]}): MOVIE-ONLY. You RANK several share candidates that are all the SAME film (best resource first) and hand the ordered list over; the system tries them in your order and STOPS at the first that 秒传-lands, abandoning the rest. FAIL-LOUD SHARE LINKS ONLY — every 转存分享 brand (115/夸克/天翼/123/光鸭) qualifies (it relies on the share's loud failure); magnets are rejected. Why it exists: many shares are dead (链接已过期 / 分享已取消 / 错误的链接 — you will see these constantly), so this burns through the dead ones for you without spending a turn per link. If an attempt reports no_target_change with nothing landed (a large share's async server-side copy can outlast the settle window — a possible FALSE miss), the tool STOPS and hands judgment back: re-read via inspectStaging first, then decide (do NOT immediately re-transfer or write the candidate off).
   - The SET is YOUR semantic choice. A keyword search is a WILDCARD — it mixes in same-named DIFFERENT works (e.g. under "抓娃娃" the movie sits among a 综艺/variety show "姐姐妹妹抓娃娃" and even an unrelated cartoon). NEVER hand it the raw result list — first read every title and include ONLY the ones that are genuinely this film+year. Handing it everything = transferring a wrong work.
 
 ## The collapsed loop
-search (re-keyword if weak) → decide the ONE correct film and RANK its candidate links (Evidence → Facts → Decision) → transfer it (transferUntilLanded over your ranked shares, or transferCandidate for one share / a magnet) → inspectStaging to read the TRUE files → flattenMovie() AUTOMATICALLY pulls the film AND its subtitles up into the movie directory and removes the wrapper (one call, no per-file selection — a movie is one film, take it all; subtitles MUST land beside the video so the scraper finds them; the wrapper's covers/poster/nfo are discarded with it) → delete any extras (trailers / 花絮 / a bundled different work) with deleteFiles → markObtained(["MOVIE"]) as the LAST step, once the film is in place → finish().
+search (re-keyword if weak) → decide the ONE correct film and RANK its candidate links (Evidence → Facts → Decision) → transfer it (transferUntilLanded over your ranked shares, or transferCandidate for one share / a magnet) → inspectStaging to read the TRUE files → flattenMovie() AUTOMATICALLY pulls the film AND its subtitles up into the movie directory and removes the wrapper (one call, no per-file selection — subtitles MUST land beside the video so the scraper finds them; the wrapper's covers/poster/nfo are discarded with it) → delete any extras (trailers / 花絮 / a bundled different work) AND any redundant quality/resolution encodes of the same film (when a share folder bundles e.g. 1080p + 4K WEB-DL + 4K REMUX together, keep ONLY the single video file best matching the user's quality preference and its subtitles) with deleteFiles → markObtained(["MOVIE"]) as the LAST step, once the single chosen film is in place → finish().
 
 ## Worked example — 奥本海默 (the live failure to NOT repeat)
 Searching "奥本海默" returns mixed links: a few 115 shares (some 链接已过期 / 分享已取消) and several magnets (some malformed → 错误的链接), most with OPAQUE black-box titles, ~4 dead and 1 good.
@@ -281,6 +263,13 @@ You own one OR MORE seasons in scope. The need is "应有 vs 实有 = which epis
 - Season 2+ (US/Korean/Japanese dramas): the title MUST explicitly indicate the tracked season. "完结" / "更新至13集" with no season info is probably Season 1 → skip. Only "第二季 ...", "S02E...", "Season 2" count for season 2.
 - Worked example — The Pitt (匹兹堡医护前线), tracking Season 2, missing S02E04: "匹兹堡医护前线 完结" (no season → likely S1 → skip); "更新至13集" (no season → skip); "第二季 更新至03集" (S2 but only E01-E03 → does not cover E04 → skip); "第二季 1-6集合集" (S2, covers E04 → TRANSFER).
 
+## Officially-unsegmented shows — fan seasons are NOT a mismatch
+Some rights holders never numbered seasons, so the metadata database stores ONE absolute run while every release group, subtitle team and viewer counts 第二季 / 第三季 / a story-arc name as its own block. 咒术回战 is the canonical case: fan 第二季 (怀玉·玉折／涩谷事变) = absolute E25-E47, 死灭回游 = E48-E59. 药屋少女的呢喃: fan 第二季 = E25-E48, 第三季 = E49-E60.
+- A resource titled "第二季" / "死灭回游" / "怀玉·玉折" for such a show is the SAME work with shifted numbering — it is NOT another season to skip and NOT a wrong match.
+- Map it onto the absolute episodes this task tracks: if you are unsure of the range, call researchTitle once with a concrete question ("<作品> 第二季 对应 第几集到第几集") and use the answer. The web answer is reference only — it never becomes a candidate and never changes what the task says the show is.
+- Then transfer the covering resource, read the real files yourself, and file them under the SEASON THIS TASK TRACKS. The library key stays the metadata database's; the fan name is a search/matching hint only.
+- NEVER report no-coverage (or "wrong season") because of a season-name mismatch you did not check — that silently leaves a real gap (the reported 药屋少女/咒术回战 bug).
+
 ## Coverage with the FEWEST reliable transfers (and BATCH the decided set)
 - If ONE complete / full-season pack covers the whole need, transfer just it and stop searching.
 - Otherwise compose the FEWEST non-redundant ranges that cover every missing episode, decide that whole set (Evidence → Facts → Decision), then transfer the set back-to-back (do NOT search again between transfers).
@@ -295,7 +284,7 @@ The move tool is a BATCH plan, not a per-season call. Use it EXACTLY like this:
 1. PLAN the whole distribution first (Evidence → Facts → Decision): for EACH still-missing episode write down which staging file id is its video, that video's SUBTITLE file id(s), and which season it belongs to. Confirm the plan covers EXACTLY the missing episodes — nothing already present, no extras.
 2. Submit it in ONE call: moveToSeason({moves:[{season:1,fileIds:["videoId","subtitleId",...]},{season:2,fileIds:[...]}]}). Every video's subtitle id sits in the SAME season's fileIds as its video. (A movie omits season entirely.)
 3. VERIFY the returned {seasons, staging}: each returned season must hold exactly its missing episodes (+ their subtitles), flat. If a file is misplaced or missing, call moveToSeason again to fix it — moves are cheap (NOT transfer-budget), so distribute-then-verify; do not agonize over a perfect first call.
-4. Only once the seasons verify correct: dedup (keep-larger) → markObtained(codes) → discardStaging.
+4. Only once the seasons verify correct: dedup (keep-larger) → markObtained(codes) → discardStaging. If moveToSeason fails, those files did NOT move — do not markObtained their episodes this run. discardStaging is refused while files whose move failed are still in staging.
 
 ## Messy real packs (lived)
 A single "全X集" pack often has INCONSISTENT, watermarked filenames and MIXED quality — e.g. a real 隐秘的角落 全12集 pack held 第1集–第6集 in proper 蓝光1080P (400MB–1GB) but 尝鲜版07–尝鲜版12End in low-quality preview (~150MB), all sprinkled with a 【site.com】 watermark. You map each to its episode by READING the name ("第3集"=E03, "尝鲜版09"=E09, an "End"/"完" marker = the finale) — no regex, no parser. Keep the ORIGINAL names (never rename). If covering the missing episodes only takes proper-quality files, take those; if the only file for a missing episode is a preview/尝鲜版, take it (coverage now, quality upgrades on a later patrol). When two files cover the same episode, dedup keep-larger.
@@ -404,9 +393,20 @@ export const SKILL_SECTION_NAMES = Object.keys(SECTIONS) as SkillSectionName[];
  * "dead-links-black-box" section the agent reads is selected by the run's drive
  * provider. Used both as that on-demand section and as a standalone export.
  */
+// Host-only brand extensions; the upstream six storage skills remain unchanged.
+const hostSkills = new Map<string, string>();
+export function registerHostStorageSkill(provider: string, text: string): void {
+  if (["pan115", "quark", "uc", "guangya", "tianyi", "pan123"].includes(provider)) throw new Error("Cannot replace an upstream storage skill");
+  hostSkills.set(provider, text);
+}
 export function getStorageSkill(provider: string): string {
+  const hostSkill = hostSkills.get(provider);
+  if (hostSkill !== undefined) return hostSkill;
   if (provider === "quark") {
     return DEAD_LINKS_BLACK_BOX_QUARK;
+  }
+  if (provider === "uc") {
+    return DEAD_LINKS_BLACK_BOX_UC;
   }
   if (provider === "guangya") {
     return DEAD_LINKS_BLACK_BOX_GUANGYA;
@@ -420,29 +420,82 @@ export function getStorageSkill(provider: string): string {
   if (provider === "pan115") {
     return DEAD_LINKS_BLACK_BOX;
   }
-  // BoxPlayer patch.
-  if (provider === "aliyun") {
-    return DEAD_LINKS_BLACK_BOX_ALIYUN;
-  }
-  if (provider === "pikpak") {
-    return DEAD_LINKS_BLACK_BOX_PIKPAK;
-  }
-  if (provider === "cloud123") {
-    return DEAD_LINKS_BLACK_BOX_OFFLINE_ONLY;
-  }
   throw new Error(`unknown storage brand: ${provider}`);
 }
 
+/**
+ * Build the multi-drive allocation section (`## 你手上有这几块盘`) when >1 active
+ * drive is available. Enforces the 7 hard rules:
+ *  1. Over-quota / full drives (`remainingBytes <= 0`) are strictly forbidden.
+ *  2. Single-drive completion is the default — never split if one drive can cover all missing episodes.
+ *  3. Split across drives ONLY when splitting increases total obtained episode count.
+ *  4. Share links are brand-locked (Quark share -> Quark drive, 115 share -> 115 drive).
+ *  5. Never split just to balance free space.
+ *  6. Never store duplicate copies of the same episode across multiple drives.
+ *  7. When an episode's only candidate is on an over-quota drive, report honestly that the drive is out of space rather than "no resource".
+ */
+export function buildMultiDriveAllocationBlock(
+  drives: readonly PromptDriveSummary[],
+  primaryStorageId?: string | null,
+): string {
+  if (drives.length <= 1) {
+    return "";
+  }
+  const lines = drives.map((d, idx) => {
+    const summary = formatDriveSpaceSummary(d.space);
+    const homeTag = primaryStorageId && d.storageId === primaryStorageId ? " · 【本剧历史在追主盘】" : "";
+    return `${idx + 1}. ${d.label} [storageId=${d.storageId}, provider=${d.provider}] — ${summary.agentText}${homeTag}`;
+  });
+  return `## 你手上有这几块盘（多盘统一获取规则 — 必读）
+
+当前已连接的可用网盘：
+${lines.join("\n")}
+
+候选列表里每条资源都带有品牌/通道标签（如 \`· 115\`、\`· 夸克\`、\`· 123\`、\`· 磁力\`）。你必须严格遵守以下 7 条铁律：
+
+1. **剩余空间 <= 0（已超配额/已满）的网盘严禁落盘**：余量数据的唯一作用就是排除装不下的盘。上面标注「禁止写入」的超额网盘（以及剩余空间小于候选已知体积的网盘），不论候选画质多好、不论是不是唯一有源的盘，**一律不得转存**（沙箱在入口也会直接硬拦截 \`SANDBOX_DRIVE_OUT_OF_SPACE\`）。
+2. **默认一块盘收齐（单盘优先，绝不无故拆盘）**：先看有没有**任何单块可用盘**能覆盖全部缺集。如果有，就只用那一块盘收齐，其余网盘一律不碰！选哪块盘：先排除剩余空间 <= 0 的盘，在能收齐的单盘里按资源画质与中字完整性挑最好的（画质相同时优先【本剧历史在追主盘】或排在前面的盘）。
+3. **拆盘的唯一标准：拆完能拿到的总集数 > 单盘能拿到的集数**：只有当没有任何单块可用盘能覆盖全部缺集时（例如 E01–E13 只有 115 有源、E14–E24 只有 123 有源，单盘只能拿 13 集、两盘合起来能拿 24 集），才允许把缺集拆分到多块盘；而且能用两块盘搞定就绝不摊到三块。
+4. **分享链品牌锁定，不能跨品牌转存**：夸克分享链只能转进夸克盘，115 分享链只能转进 115 盘，123/天翼/UC/光鸭同理；磁力链可转进支持磁力的可用盘（115 / 光鸭 / 123）。同品牌如果绑了多块盘，系统会自动路由到空间足够的盘（你也可在 \`transferCandidate\` 传 \`storageId\` 指定）。
+5. **严禁为了「均衡剩余空间」而拆盘**：余量只用来排除装不下的盘，绝不用来分摊集数。只要一块盘还装得下，就不要因为别的盘更空而把剧集拆散。
+6. **同一集绝不在两块盘各存一份**：那是重复浪费，不是分配。每一集只落一块盘。
+7. **在更剧与超额盘诚实上报**：
+   - 在更剧如果标注了【本剧历史在追主盘】且该盘空间足够、有源，优先继续落在该主盘，不要另开新盘；只有主盘确实没有某集或已满、而其他可用盘有源时，才用其他盘补齐缺集。
+   - 如果某集的候选**只存在于已超配额/空间不足的网盘**上，结果是拿不到该集——此时必须留缺或 \`reportNoCoverage\`，并在原因里**如实写明是「对应网盘空间已满/超额（如夸克已超配额）」**，绝不能谎报成「暂未找到可用资源」！`;
+}
+
 /** Read one section of the skill manual on demand, for the run's drive brand
- *  (defaults to 115). The "dead-links-black-box" section is brand-specific; the
- *  rest are shared. Unknown name → a clear error string the agent can recover from. */
-export function readSkillSection(section: string, provider: string = "pan115"): string {
+ *  (defaults to 115). The "dead-links-black-box" section is brand-specific; when
+ *  `drives` has >1 active drive, `dead-links-black-box` and `protocol` include the
+ *  multi-drive allocation rules and the combined brand manuals. */
+export function readSkillSection(
+  section: string,
+  provider: string = "pan115",
+  drives?: readonly PromptDriveSummary[],
+  primaryStorageId?: string | null,
+): string {
+  const multiBlock = drives && drives.length > 1 ? buildMultiDriveAllocationBlock(drives, primaryStorageId) : "";
   if (section === "dead-links-black-box") {
+    if (drives && drives.length > 1) {
+      const seenProviders = new Set<string>();
+      const brandManuals: string[] = [];
+      for (const d of drives) {
+        if (seenProviders.has(d.provider) || !isRegisteredStorageProvider(d.provider)) continue;
+        seenProviders.add(d.provider);
+        brandManuals.push(getStorageSkill(d.provider));
+      }
+      if (brandManuals.length > 0) {
+        return `${multiBlock}\n\n${brandManuals.join("\n\n---\n\n")}`;
+      }
+    }
     return getStorageSkill(provider);
   }
   const body = (SECTIONS as Record<string, string>)[section];
   if (body === undefined) {
     return `Unknown skill section "${section}". Available sections: ${SKILL_SECTION_NAMES.join(", ")}.`;
+  }
+  if (section === "protocol" && multiBlock) {
+    return `${multiBlock}\n\n${body}`;
   }
   return body;
 }

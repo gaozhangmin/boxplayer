@@ -1,0 +1,32 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/12-lyrics-row-layers.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__12-lyrics-row-layers.js.txt",
+      "sha256": "c440a842264b47483463d8cca1c2bdb03acfbbc65e2615000870a9aea99b0fb9"
+    },
+    {
+      "source": "public/js/modules/02-visual/14-stage-lyrics-rendering.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__14-stage-lyrics-rendering.js.txt",
+      "sha256": "eb1f2ea10fda8e557aad9aad53173685522eadc4b90028ec51116e4812f28a61"
+    },
+    {
+      "source": "public/js/modules/07-fx/04-preset-grid-uniforms.js",
+      "snapshot": "source-audit/public__js__modules__07-fx__04-preset-grid-uniforms.js.txt",
+      "sha256": "959d2f79f8e91fd0802fc357b27eb44e8b6bb7571664d12680e7cc465b1a6f3e"
+    }
+  ],
+  "generated": {
+    "path": "lyric-rows-upstream.js",
+    "sha256": "04071500f9754b9b300e88ba17fe3969df9830be4cd7451d756b0af883572214"
+  },
+  "scope": "Original numeric shared scroll phase, row/translation step and anchoring, depth/scale, visible window, glyph opacity/active mix and live viewport fit. Includes original peer readability/glow transforms and alpha; original one-turn frame upload/reveal/prewarm ordering is retained; quality selection uses the separately extracted shared pool; original lyric readability color/alpha and glow attenuation are retained.",
+  "adaptations": [
+    "Original display helpers are shared through the existing display runtime rather than duplicated.",
+    "Host supplies actual CPU glyph readiness, a camera/viewport/time frame, bounded row anchors and the actual glyph mesh used for viewport projection.",
+    "CPU readiness and confirmed renderer upload are separate gates. Host supplies a synchronous upload confirmation port; budget is consumed once per attempt before the original reveal flag is set. Quality candidates/commits use the separately extracted pool with the same frame budget. Backdrop color/alpha/glow adaptation uses the original functions. Browser-global diagnostic writes and quality-frame initialization are excluded from the budget helper bodies; the caller begins the quality frame explicitly.",
+    "Rows are primed at the displayed scroll phase; host resets shared phase after an explicit time discontinuity, while adjacent playback remains persistent."
+  ]
+}

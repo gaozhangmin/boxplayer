@@ -722,6 +722,50 @@ impl Reader {
         }
     }
 }
+pub async fn read_file_bounded(
+    state: &Backend,
+    account_id: &str,
+    file_id: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, AppError> {
+    let c = config(&state.accounts, account_id)?;
+    let file = path(file_id.strip_prefix("network:/").ok_or_else(invalid)?)?;
+    if file.is_empty() {
+        return Err(invalid());
+    }
+    c.full(&file)?;
+    let (mut reader, size) = Reader::open(&c, &file, 0).await?;
+    if size > max_bytes as u64 {
+        reader.close().await;
+        return Err(AppError::new("FILE_TOO_LARGE", "File exceeds read limit", false));
+    }
+    let mut data = Vec::with_capacity((size as usize).min(max_bytes));
+    let mut offset: u64 = 0;
+    let mut read_err: Option<AppError> = None;
+    while (offset as usize) < max_bytes && offset < size {
+        let want = ((max_bytes - offset as usize).min(64 * 1024)) as u32;
+        match reader.read(offset, want).await {
+            Ok(chunk) if chunk.is_empty() => break,
+            Ok(chunk) => {
+                offset += chunk.len() as u64;
+                if data.len() + chunk.len() > max_bytes {
+                    read_err = Some(AppError::new("FILE_TOO_LARGE", "File exceeds read limit", false));
+                    break;
+                }
+                data.extend_from_slice(&chunk);
+            }
+            Err(error) => {
+                read_err = Some(error);
+                break;
+            }
+        }
+    }
+    reader.close().await;
+    if let Some(error) = read_err {
+        return Err(error);
+    }
+    Ok(data)
+}
 fn range(value: Option<&str>, size: u64) -> Result<(u64, u64, bool), ()> {
     let Some(value) = value else {
         return Ok((0, size, false));

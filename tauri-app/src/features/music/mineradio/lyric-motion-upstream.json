@@ -1,0 +1,28 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/14-stage-lyrics-rendering.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__14-stage-lyrics-rendering.js.txt",
+      "sha256": "eb1f2ea10fda8e557aad9aad53173685522eadc4b90028ec51116e4812f28a61"
+    },
+    {
+      "source": "public/js/modules/02-visual/13-lyrics-mesh-build.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__13-lyrics-mesh-build.js.txt",
+      "sha256": "c9cbcec83ccf78ced3bdd66594380f61c113560fdeb953a2c50d4cff01d5b10e"
+    }
+  ],
+  "generated": {
+    "path": "lyric-motion-upstream.js",
+    "sha256": "1a1b09997c685377bfbe5cb9a9c9329a48769fd348e372541f0ec2b35888eaca"
+  },
+  "scope": "Original per-mesh glitch burst/hold/decay, karaoke progress easing, jitter, float/root transforms, exit and spark drift. No provider or scene ownership.",
+  "adaptations": [
+    "Host supplies bounded row meshes and their visibility/layout; this factory does not create full-track resident rows.",
+    "Original Math.random calls accept an optional RNG, defaulting to Math.random.",
+    "Skull-mouth anchoring and camera/group layout remain separate host responsibilities; the per-mesh branch accepts explicit skullMouth only.",
+    "Spark motion is a second call after original glow/follow offsets, retaining source update order.",
+    "Shelf/readability alpha and row retirement remain host-owned."
+  ]
+}

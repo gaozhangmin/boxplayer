@@ -1,0 +1,1224 @@
+{
+  "source": "Local cc-switch 4.0.31 (source archive without Git metadata)",
+  "license": "MIT",
+  "files": [
+    {
+      "source": "src/lib/api/types.ts",
+      "target": "src/vendor/cc-switch/src/lib/api/types.ts",
+      "sourceSha256": "f01f5f2dfe7b4f3ade663c441dfb7176faf9c9bbf0f174623f7d5c9fc2819521",
+      "targetSha256": "f01f5f2dfe7b4f3ade663c441dfb7176faf9c9bbf0f174623f7d5c9fc2819521",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/constants.ts",
+      "target": "src/vendor/cc-switch/src/config/constants.ts",
+      "sourceSha256": "16b63d011ec99e95c2e69061c709b33afa8099bbeaf90b6190ab981c2b54e88d",
+      "targetSha256": "16b63d011ec99e95c2e69061c709b33afa8099bbeaf90b6190ab981c2b54e88d",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/types.ts",
+      "target": "src/vendor/cc-switch/src/types.ts",
+      "sourceSha256": "9f443d7e8b3d0e10eee014d88fc16061772f4f30905745eb8c9e74bf508f7fd5",
+      "targetSha256": "9f443d7e8b3d0e10eee014d88fc16061772f4f30905745eb8c9e74bf508f7fd5",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/presetFamilies.ts",
+      "target": "src/vendor/cc-switch/src/config/presetFamilies.ts",
+      "sourceSha256": "3d68f273a36a4cf8657390a0de8b632147eac027e693572ad8853cfc97d75715",
+      "targetSha256": "3d68f273a36a4cf8657390a0de8b632147eac027e693572ad8853cfc97d75715",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/presetSearchAliases.ts",
+      "target": "src/vendor/cc-switch/src/config/presetSearchAliases.ts",
+      "sourceSha256": "970e4372fb559ad135bef35ddfebf3de5ad1a6fc12ceb6fd07d2cea507f645a4",
+      "targetSha256": "970e4372fb559ad135bef35ddfebf3de5ad1a6fc12ceb6fd07d2cea507f645a4",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/copilotConfig.ts",
+      "target": "src/vendor/cc-switch/src/config/copilotConfig.ts",
+      "sourceSha256": "05e6b0b435dd9538accce1eef0c559567b1ddfe95981653f6fd81d5067a1cff4",
+      "targetSha256": "05e6b0b435dd9538accce1eef0c559567b1ddfe95981653f6fd81d5067a1cff4",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/lib/authBinding.ts",
+      "target": "src/vendor/cc-switch/src/lib/authBinding.ts",
+      "sourceSha256": "a8e09e2e1c8415fc75d472a2b84198ee7bd3b8efbbed87951a2ec44e23b22bdb",
+      "targetSha256": "91ec98dc6318d7b08a738d553540839cfeaabc2f864c4e2c009a75655322268f",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/claudeProviderPresets.ts",
+      "target": "src/vendor/cc-switch/src/config/claudeProviderPresets.ts",
+      "sourceSha256": "767bc31c173aaaec1d4cc939c44ec0de7839592535205e269e61c9f9122fb253",
+      "targetSha256": "767bc31c173aaaec1d4cc939c44ec0de7839592535205e269e61c9f9122fb253",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/utils/textNormalization.ts",
+      "target": "src/vendor/cc-switch/src/utils/textNormalization.ts",
+      "sourceSha256": "ec6309f82ab27ec994186764f484ddf1d1527d607867ed3849a0a9d54569f1e4",
+      "targetSha256": "ec6309f82ab27ec994186764f484ddf1d1527d607867ed3849a0a9d54569f1e4",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/utils/providerConfigUtils.ts",
+      "target": "src/vendor/cc-switch/src/utils/providerConfigUtils.ts",
+      "sourceSha256": "47712f2bde6001ce5e5d0e0b0a54ba8d51632c6698ff99ec348eb0b4d8bd7615",
+      "targetSha256": "9f9898c4434397e61e2ae1e9797769fd090e55f17f6c7167d2fe0543bade5304",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/utils/providerCapabilities.ts",
+      "target": "src/vendor/cc-switch/src/utils/providerCapabilities.ts",
+      "sourceSha256": "df3deea1243264fc0d9e344b278a4e5bf64500dc8f9034ae0b864f55109b2244",
+      "targetSha256": "a49e6dff1e1221932c48bc407c94a20871a58db28717930623300e3894a734b4",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/components/providers/forms/presetGroups.ts",
+      "target": "src/vendor/cc-switch/src/components/providers/forms/presetGroups.ts",
+      "sourceSha256": "396eb59e3c27e3d45e32e242c0b2e203ba5269ddb1eba5166f5862f2190055d1",
+      "targetSha256": "10396a1f169ba2b253ae9278a0d1378a985bbdd9634168db6813b22316f0f274",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/icons/extracted/tokenplus.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/tokenplus.png",
+      "sourceSha256": "79529c6a8819d3bf9953809a88873868ee0c17c99eb2c47c0b21634425a66406",
+      "targetSha256": "79529c6a8819d3bf9953809a88873868ee0c17c99eb2c47c0b21634425a66406",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/types/icon.ts",
+      "target": "src/vendor/cc-switch/src/types/icon.ts",
+      "sourceSha256": "ad04af0c78f05c0b3792a46675eb2a43bf402180208329ddcd0164d863b09c1c",
+      "targetSha256": "ad04af0c78f05c0b3792a46675eb2a43bf402180208329ddcd0164d863b09c1c",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/icons/extracted/metadata.ts",
+      "target": "src/vendor/cc-switch/src/icons/extracted/metadata.ts",
+      "sourceSha256": "e4ac0d82cae2aa369bdce1ac30818fd79e636fc0707f782c75b992b8cb7717b8",
+      "targetSha256": "5bf52bb5bf4d9dbfad9a56cd784701f138fa05b3e40b37f2b950a939157b936f",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/icons/extracted/88api.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/88api.png",
+      "sourceSha256": "42af0676b8a6b6009fe500b56d58fefd4eec03d33327718e23ca3c565e024bdc",
+      "targetSha256": "42af0676b8a6b6009fe500b56d58fefd4eec03d33327718e23ca3c565e024bdc",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/alltokens.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/alltokens.png",
+      "sourceSha256": "0588ed8f5992413c97c6f3d63d24f0a6996712674552045bb4fa5e1e02ace85a",
+      "targetSha256": "0588ed8f5992413c97c6f3d63d24f0a6996712674552045bb4fa5e1e02ace85a",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/alltokens-si.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/alltokens-si.png",
+      "sourceSha256": "d0f156c4603c767319d053a0649e7d9b21f3d40cda4a20a01e868b6c018ab391",
+      "targetSha256": "d0f156c4603c767319d053a0649e7d9b21f3d40cda4a20a01e868b6c018ab391",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/a6-icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/a6-icon.png",
+      "sourceSha256": "0e6639aabb63e7155e27b25712d1725ee4e8758fbb7642f193cc5166dc26fb05",
+      "targetSha256": "0e6639aabb63e7155e27b25712d1725ee4e8758fbb7642f193cc5166dc26fb05",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/antigravity.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/antigravity.svg",
+      "sourceSha256": "652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca",
+      "targetSha256": "652128cf55a28bb958563ee372d0bd00208d9e6fd446f523f77aafd811eef8ca",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/apikeyfun.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/apikeyfun.png",
+      "sourceSha256": "7694155a5aea1c9cd45e3dc9a3047329e2c30911548b03b4485ca88201f12f0e",
+      "targetSha256": "7694155a5aea1c9cd45e3dc9a3047329e2c30911548b03b4485ca88201f12f0e",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/apinebula_icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/apinebula_icon.png",
+      "sourceSha256": "1f54cd12e53c42af05bf06740d4a2d67502030a9a3738d977e3d97d164ebb8fe",
+      "targetSha256": "1f54cd12e53c42af05bf06740d4a2d67502030a9a3738d977e3d97d164ebb8fe",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/astron.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/astron.png",
+      "sourceSha256": "a3235184156137ad361937f076860417406094e2152c363be8fabeaf479e60ac",
+      "targetSha256": "a3235184156137ad361937f076860417406094e2152c363be8fabeaf479e60ac",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/atlascloud_icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/atlascloud_icon.png",
+      "sourceSha256": "f458076f30f7eb371aff556f1bc322f78df3af19792f0918948c55f97869bd0a",
+      "targetSha256": "f458076f30f7eb371aff556f1bc322f78df3af19792f0918948c55f97869bd0a",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/bailing.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/bailing.png",
+      "sourceSha256": "062350e9d69395eac6363dbd1fdedea74337005bdadef359dd29926321e4b200",
+      "targetSha256": "062350e9d69395eac6363dbd1fdedea74337005bdadef359dd29926321e4b200",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/ClaudeApi.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/ClaudeApi.png",
+      "sourceSha256": "0b8e35eafb4158668b3bb8300e94a4a825bfbb810afbee5dc2dd917c6753a9c7",
+      "targetSha256": "0b8e35eafb4158668b3bb8300e94a4a825bfbb810afbee5dc2dd917c6753a9c7",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/byteplus.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/byteplus.png",
+      "sourceSha256": "8ab3647b3ee56bdb1e58518a79e1258cdd5bd0d343526b7aebc8283dcd374e41",
+      "targetSha256": "8ab3647b3ee56bdb1e58518a79e1258cdd5bd0d343526b7aebc8283dcd374e41",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/ccsub.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/ccsub.svg",
+      "sourceSha256": "8ff5629f53f6abd0b8ca7a03464cea8c8002880adc2562248f39b4609a1baf09",
+      "targetSha256": "8ff5629f53f6abd0b8ca7a03464cea8c8002880adc2562248f39b4609a1baf09",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/claudecn.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/claudecn.png",
+      "sourceSha256": "42ec32dc8cc97f1b37afcad8e0270c9c97e5efc1d7f0e08ea79115d7510602a2",
+      "targetSha256": "42ec32dc8cc97f1b37afcad8e0270c9c97e5efc1d7f0e08ea79115d7510602a2",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/cherryin.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/cherryin.png",
+      "sourceSha256": "dedd71146982a85173ad38715beefc040eecb3d4e8ee8fbe298d85b54dffaebc",
+      "targetSha256": "dedd71146982a85173ad38715beefc040eecb3d4e8ee8fbe298d85b54dffaebc",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/code0.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/code0.png",
+      "sourceSha256": "2e8d93301a2676ca3c9d0b753933f9618e279253cd845dd10aae4cfd36850e6a",
+      "targetSha256": "2e8d93301a2676ca3c9d0b753933f9618e279253cd845dd10aae4cfd36850e6a",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/dmxapi.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/dmxapi.png",
+      "sourceSha256": "32d4344dab07a63671433aa274629ae8b383efac09559aeecaf2c564e22cd7d1",
+      "targetSha256": "32d4344dab07a63671433aa274629ae8b383efac09559aeecaf2c564e22cd7d1",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/eflowcode.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/eflowcode.png",
+      "sourceSha256": "53ed22a6613f059ba69366b37c09a827bf1edff954b5c6a6145c85c44704eb55",
+      "targetSha256": "53ed22a6613f059ba69366b37c09a827bf1edff954b5c6a6145c85c44704eb55",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/etok.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/etok.png",
+      "sourceSha256": "2070acfa0dde8b423510961d3f3f13d37d59757704d6ba32d6a51fc0ad3feb0e",
+      "targetSha256": "2070acfa0dde8b423510961d3f3f13d37d59757704d6ba32d6a51fc0ad3feb0e",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/everyapi.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/everyapi.svg",
+      "sourceSha256": "54af81b9b33c13e2f9e3f39a40acca04e8294e7537d882dd156d8667c83c0616",
+      "targetSha256": "54af81b9b33c13e2f9e3f39a40acca04e8294e7537d882dd156d8667c83c0616",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/fenno-icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/fenno-icon.png",
+      "sourceSha256": "ae73e221e3c59fd37e4edb71a3ce9c58a65943e32ac43c3b9056d9ab64eefeca",
+      "targetSha256": "ae73e221e3c59fd37e4edb71a3ce9c58a65943e32ac43c3b9056d9ab64eefeca",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/fluxa.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/fluxa.png",
+      "sourceSha256": "743b4190d2f628c5712efc09ed081f35a115b9c91915d19d2257c066c62f3299",
+      "targetSha256": "743b4190d2f628c5712efc09ed081f35a115b9c91915d19d2257c066c62f3299",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/genesis.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/genesis.svg",
+      "sourceSha256": "5029bb89170c2da4c0d62ae6ae89c01f494301f388c5408b43153196113b57ec",
+      "targetSha256": "5029bb89170c2da4c0d62ae6ae89c01f494301f388c5408b43153196113b57ec",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/grooroute.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/grooroute.jpg",
+      "sourceSha256": "7ae9d3f0d20b41eb9d70f747821207f5106321f2fc6dfdd337d9a288af7bc1f3",
+      "targetSha256": "7ae9d3f0d20b41eb9d70f747821207f5106321f2fc6dfdd337d9a288af7bc1f3",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/hermes.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/hermes.png",
+      "sourceSha256": "8cf371872844d07db84bc2831c4c80e6ebc7b65e448930e034ce1fde17f4bc7e",
+      "targetSha256": "8cf371872844d07db84bc2831c4c80e6ebc7b65e448930e034ce1fde17f4bc7e",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/huoshan.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/huoshan.png",
+      "sourceSha256": "768a3c1bc491b55cc3e631e1b68c1f26d522014a5926350006b968e0b5974543",
+      "targetSha256": "768a3c1bc491b55cc3e631e1b68c1f26d522014a5926350006b968e0b5974543",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/ikuncode.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/ikuncode.jpg",
+      "sourceSha256": "c144fe47dc9d54c8d2bbf790e09f6278a39ddfa7f9344fd3f8f70f9a617cc26d",
+      "targetSha256": "c144fe47dc9d54c8d2bbf790e09f6278a39ddfa7f9344fd3f8f70f9a617cc26d",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/modelflare.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/modelflare.jpg",
+      "sourceSha256": "a5af237f7b787103e609c6d4e7f74cdd9198636934da0e815c053519ddf52c8e",
+      "targetSha256": "a5af237f7b787103e609c6d4e7f74cdd9198636934da0e815c053519ddf52c8e",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/nekocode-icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/nekocode-icon.png",
+      "sourceSha256": "057c41e127d2d846dd76795885a66e80b68301c9d856e601e659220795421c26",
+      "targetSha256": "057c41e127d2d846dd76795885a66e80b68301c9d856e601e659220795421c26",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/openmodel.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/openmodel.jpg",
+      "sourceSha256": "00e6e05ddb6c5c154ae0f8c2d8387194491144ccaeacad107926223a7996f70b",
+      "targetSha256": "00e6e05ddb6c5c154ae0f8c2d8387194491144ccaeacad107926223a7996f70b",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/ospreyai.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/ospreyai.png",
+      "sourceSha256": "8a981f27e9a2d343afcef34b7ad7b56ea1762cb47bfb6b4f9ef8f3770ef68daa",
+      "targetSha256": "8a981f27e9a2d343afcef34b7ad7b56ea1762cb47bfb6b4f9ef8f3770ef68daa",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/pateway.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/pateway.jpg",
+      "sourceSha256": "366f9b519917b45a9d9e0c92c2ec87a162cf9a346eed1eb3b1d03fca60526d13",
+      "targetSha256": "366f9b519917b45a9d9e0c92c2ec87a162cf9a346eed1eb3b1d03fca60526d13",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/pipellm.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/pipellm.png",
+      "sourceSha256": "97ee53d37f4c45b48c135b098afed59f38e4fe356a1c59582fd857ab7fad9659",
+      "targetSha256": "97ee53d37f4c45b48c135b098afed59f38e4fe356a1c59582fd857ab7fad9659",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/qiniu.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/qiniu.png",
+      "sourceSha256": "ba7c77f49bc8ed75df6d62f3509270aca59453949675d1dfb4cf3a79f542f0fc",
+      "targetSha256": "ba7c77f49bc8ed75df6d62f3509270aca59453949675d1dfb4cf3a79f542f0fc",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/relaxcode.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/relaxcode.png",
+      "sourceSha256": "4bbcc5171dfe1d96153cfa7292e078304f28150cafe8a591459fb1f5e191f873",
+      "targetSha256": "4bbcc5171dfe1d96153cfa7292e078304f28150cafe8a591459fb1f5e191f873",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/runapi.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/runapi.jpg",
+      "sourceSha256": "49f5427e9f1948d7e33a6b85607e29ab1fe66ab2e6a16bc3d76ba3bbbcc416be",
+      "targetSha256": "49f5427e9f1948d7e33a6b85607e29ab1fe66ab2e6a16bc3d76ba3bbbcc416be",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/runtoken.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/runtoken.jpg",
+      "sourceSha256": "3eb6a444780da7b836cf5f3c8254e61906586b54be934810e0ef6c43ae96f85c",
+      "targetSha256": "3eb6a444780da7b836cf5f3c8254e61906586b54be934810e0ef6c43ae96f85c",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/tokenflux.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/tokenflux.jpg",
+      "sourceSha256": "3e22c19796c593352a6928d0513893c70bd0a33fa042189572d98ee146846bb3",
+      "targetSha256": "3e22c19796c593352a6928d0513893c70bd0a33fa042189572d98ee146846bb3",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/shengsuanyun.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/shengsuanyun.svg",
+      "sourceSha256": "ed386a14bb2b16441509b24196fc8d6aeb0aa4af5764a6b990d9c0b7aa7a7e49",
+      "targetSha256": "ed386a14bb2b16441509b24196fc8d6aeb0aa4af5764a6b990d9c0b7aa7a7e49",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/soruxgpt.jpg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/soruxgpt.jpg",
+      "sourceSha256": "e4f8aac0d54442e9f6a97d7fd86e7a8d29fe8776dc9446d83662611b5c48abb4",
+      "targetSha256": "e4f8aac0d54442e9f6a97d7fd86e7a8d29fe8776dc9446d83662611b5c48abb4",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/soshow.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/soshow.png",
+      "sourceSha256": "650df357001054c5b2a7ea16dddc7c6098560c126a17cb74128fd5dcd726e885",
+      "targetSha256": "650df357001054c5b2a7ea16dddc7c6098560c126a17cb74128fd5dcd726e885",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/streamlake.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/streamlake.svg",
+      "sourceSha256": "b57ea5f5d5c4683779b2987d8d6f30808a8f1e9fd4f4ee011a500466085b3a58",
+      "targetSha256": "b57ea5f5d5c4683779b2987d8d6f30808a8f1e9fd4f4ee011a500466085b3a58",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/sub2api.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/sub2api.svg",
+      "sourceSha256": "ce1f2ac07efcfff80904a9582578b5db8fdd14a3118a5c7b58f408ed06df18e1",
+      "targetSha256": "ce1f2ac07efcfff80904a9582578b5db8fdd14a3118a5c7b58f408ed06df18e1",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/subrouter.svg",
+      "target": "src/vendor/cc-switch/src/icons/extracted/subrouter.svg",
+      "sourceSha256": "352a7a7ecbd06d4b4208bab0654597aacab89f06e35a2f4379573e355b0d0c85",
+      "targetSha256": "352a7a7ecbd06d4b4208bab0654597aacab89f06e35a2f4379573e355b0d0c85",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/sudocode.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/sudocode.png",
+      "sourceSha256": "6979f2f6044300140c99d21950a1bcf60f6917d43ad710b1b40f13b1101e0d49",
+      "targetSha256": "6979f2f6044300140c99d21950a1bcf60f6917d43ad710b1b40f13b1101e0d49",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/sudocode-us.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/sudocode-us.png",
+      "sourceSha256": "21a9a8c00ef9b340bb88bd006aa3c3b830e7b11b1e4bc2f2d33466e53ff7e65a",
+      "targetSha256": "21a9a8c00ef9b340bb88bd006aa3c3b830e7b11b1e4bc2f2d33466e53ff7e65a",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/TeamoRouter-icon-dark.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/TeamoRouter-icon-dark.png",
+      "sourceSha256": "cb22723d6c41d606be2b4795450d272aef7c613cd81f508c169c3fc6660070eb",
+      "targetSha256": "cb22723d6c41d606be2b4795450d272aef7c613cd81f508c169c3fc6660070eb",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/tuzi.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/tuzi.png",
+      "sourceSha256": "697cc06c6758de6cb1a14fa7ffddac82db6bbb6c02619b7561b3b23785da5967",
+      "targetSha256": "697cc06c6758de6cb1a14fa7ffddac82db6bbb6c02619b7561b3b23785da5967",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/unity2.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/unity2.png",
+      "sourceSha256": "5ef8d0dbb10fb96066327ad27e2c4588752a9962c2301092d848465b21d80c77",
+      "targetSha256": "5ef8d0dbb10fb96066327ad27e2c4588752a9962c2301092d848465b21d80c77",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/xycai-icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/xycai-icon.png",
+      "sourceSha256": "313a9c47877b8ecac8dddbee52426fbb348e73df334e6a9d1bcf8f93f390e088",
+      "targetSha256": "313a9c47877b8ecac8dddbee52426fbb348e73df334e6a9d1bcf8f93f390e088",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/zetaapi-icon.png",
+      "target": "src/vendor/cc-switch/src/icons/extracted/zetaapi-icon.png",
+      "sourceSha256": "907c2e9a613c3b64575913b2e135d4294a531d83a6d9755b5114c6660ba8da4e",
+      "targetSha256": "907c2e9a613c3b64575913b2e135d4294a531d83a6d9755b5114c6660ba8da4e",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/icons/extracted/index.ts",
+      "target": "src/vendor/cc-switch/src/icons/extracted/index.ts",
+      "sourceSha256": "9dd9999fac31812ec18eefe17a8b7cbb0edb9314d815e36af0f616cb80ba4752",
+      "targetSha256": "9dd9999fac31812ec18eefe17a8b7cbb0edb9314d815e36af0f616cb80ba4752",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/claudeDesktopProviderPresets.ts",
+      "target": "src/vendor/cc-switch/src/config/claudeDesktopProviderPresets.ts",
+      "sourceSha256": "979f7a803b553deb6b038e622ac7f2bcefd39abe3e35a35e0def94f056731afc",
+      "targetSha256": "979f7a803b553deb6b038e622ac7f2bcefd39abe3e35a35e0def94f056731afc",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/codexProviderPresets.ts",
+      "target": "src/vendor/cc-switch/src/config/codexProviderPresets.ts",
+      "sourceSha256": "9c418a92393e1d805d032500f9d6078a174c8481d6169bd5cd054d62f827c69e",
+      "targetSha256": "9c418a92393e1d805d032500f9d6078a174c8481d6169bd5cd054d62f827c69e",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/config/geminiProviderPresets.ts",
+      "target": "src/vendor/cc-switch/src/config/geminiProviderPresets.ts",
+      "sourceSha256": "e2c341f922ba880acae4a62e41c65a3ba95fd0b222113da6f36bb4190d53b0f3",
+      "targetSha256": "b6522f1145902f4019d1a06f45421966d7eb8cf8e7a18e2ed3878c574bc59637",
+      "adaptations": "Import namespace and Vue-only preset types; no React renderer"
+    },
+    {
+      "source": "src/i18n/locales/zh.json",
+      "target": "src/vendor/cc-switch/src/i18n/locales/zh.json",
+      "sourceSha256": "0d2ff638d610ddf9a0a0cfb82877c863169c30696c1acebd5035e43d7da8958d",
+      "targetSha256": "0d2ff638d610ddf9a0a0cfb82877c863169c30696c1acebd5035e43d7da8958d",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src/i18n/locales/en.json",
+      "target": "src/vendor/cc-switch/src/i18n/locales/en.json",
+      "sourceSha256": "ed8001a8d2ccae37c54152a0c2a04df4672bb96b3937e1fe8b54c1f4ec8fb6d6",
+      "targetSha256": "ed8001a8d2ccae37c54152a0c2a04df4672bb96b3937e1fe8b54c1f4ec8fb6d6",
+      "adaptations": "exact"
+    },
+    {
+      "source": "LICENSE",
+      "target": "src/vendor/cc-switch/LICENSE",
+      "sourceSha256": "912b6a597d10c43b40a0909349ed95b052b17efb6502b4898e1b35dafb896755",
+      "targetSha256": "912b6a597d10c43b40a0909349ed95b052b17efb6502b4898e1b35dafb896755",
+      "adaptations": "exact"
+    },
+    {
+      "source": "src-tauri/src/proxy/body_filter.rs",
+      "target": "native/cc-switch/proxy/body_filter.rs",
+      "sourceSha256": "64b6e6c0f69ac17e6531584512c99f08bf2a6d5398615a2f3e330ebb478db824",
+      "targetSha256": "64b6e6c0f69ac17e6531584512c99f08bf2a6d5398615a2f3e330ebb478db824",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/browser_guard.rs",
+      "target": "native/cc-switch/proxy/browser_guard.rs",
+      "sourceSha256": "5f0b1a29da707fec952bdbeb3e925f56664a8da86129fd27cf0d2ebe498ecb3a",
+      "targetSha256": "5f0b1a29da707fec952bdbeb3e925f56664a8da86129fd27cf0d2ebe498ecb3a",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/cache_injector.rs",
+      "target": "native/cc-switch/proxy/cache_injector.rs",
+      "sourceSha256": "e5f57fe0330dc626fad8e84b001b5ab7b92f0bd497c923983bbf321134b6522f",
+      "targetSha256": "e5f57fe0330dc626fad8e84b001b5ab7b92f0bd497c923983bbf321134b6522f",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/circuit_breaker.rs",
+      "target": "native/cc-switch/proxy/circuit_breaker.rs",
+      "sourceSha256": "21055322d11a4318ab39b5a600f64d8df1df7e0c8d14714b66860e5fcc512ed5",
+      "targetSha256": "21055322d11a4318ab39b5a600f64d8df1df7e0c8d14714b66860e5fcc512ed5",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/classifier_guard.rs",
+      "target": "native/cc-switch/proxy/classifier_guard.rs",
+      "sourceSha256": "dbcb56f7719de30648ab0a2a6539ef0b09dead98a86c5e51d4c7b43389f6f0c6",
+      "targetSha256": "dbcb56f7719de30648ab0a2a6539ef0b09dead98a86c5e51d4c7b43389f6f0c6",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/codex_models_passthrough.rs",
+      "target": "native/cc-switch/proxy/codex_models_passthrough.rs",
+      "sourceSha256": "ea1fba35323020503f926bfe474324574afa32e72cf74d6652a146399a66819f",
+      "targetSha256": "ea1fba35323020503f926bfe474324574afa32e72cf74d6652a146399a66819f",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/codex_quota_protection.rs",
+      "target": "native/cc-switch/proxy/codex_quota_protection.rs",
+      "sourceSha256": "ad7f9105c1a6849680fb16c7eb4a1225bd5f76a011014372228a652193213fd1",
+      "targetSha256": "ad7f9105c1a6849680fb16c7eb4a1225bd5f76a011014372228a652193213fd1",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/content_encoding.rs",
+      "target": "native/cc-switch/proxy/content_encoding.rs",
+      "sourceSha256": "225dd9317c894fec6dffa8b66e7fd01a238e4403738ac9e3cb8094048375048d",
+      "targetSha256": "225dd9317c894fec6dffa8b66e7fd01a238e4403738ac9e3cb8094048375048d",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/copilot_optimizer.rs",
+      "target": "native/cc-switch/proxy/copilot_optimizer.rs",
+      "sourceSha256": "bfeedb7ed08f365ed9173e80c5bf25e304f00b49acb27edf0de7efa60f076183",
+      "targetSha256": "bfeedb7ed08f365ed9173e80c5bf25e304f00b49acb27edf0de7efa60f076183",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/error.rs",
+      "target": "native/cc-switch/proxy/error.rs",
+      "sourceSha256": "a0abd912cc8cb5ac3381f21e3b7f7d9be8d18e8257949da66dbc4120436e4d3d",
+      "targetSha256": "a0abd912cc8cb5ac3381f21e3b7f7d9be8d18e8257949da66dbc4120436e4d3d",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/error_mapper.rs",
+      "target": "native/cc-switch/proxy/error_mapper.rs",
+      "sourceSha256": "606a24da04c75107eac86b9c24b6a3f381128c578a606adbc469b3347e8b61a7",
+      "targetSha256": "606a24da04c75107eac86b9c24b6a3f381128c578a606adbc469b3347e8b61a7",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/failover_switch.rs",
+      "target": "native/cc-switch/proxy/failover_switch.rs",
+      "sourceSha256": "b814ed12b9166ac97872f14ab8df47490f2a5da52362a97b654836f367458ddb",
+      "targetSha256": "b814ed12b9166ac97872f14ab8df47490f2a5da52362a97b654836f367458ddb",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/forwarder.rs",
+      "target": "native/cc-switch/proxy/forwarder.rs",
+      "sourceSha256": "558955b2398fc25881213861bc227b906d42e09140df7a0d0769a3945a136f8f",
+      "targetSha256": "558955b2398fc25881213861bc227b906d42e09140df7a0d0769a3945a136f8f",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/gemini_url.rs",
+      "target": "native/cc-switch/proxy/gemini_url.rs",
+      "sourceSha256": "d92adf389a2abac34b6c83220cadea445d3147c6ebcd5c8b2b786df91431dacf",
+      "targetSha256": "d92adf389a2abac34b6c83220cadea445d3147c6ebcd5c8b2b786df91431dacf",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/handler_config.rs",
+      "target": "native/cc-switch/proxy/handler_config.rs",
+      "sourceSha256": "5d3fa367381100f24ab0e18a04911b80d68249206705a638c60d9a2b71299d75",
+      "targetSha256": "5d3fa367381100f24ab0e18a04911b80d68249206705a638c60d9a2b71299d75",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/handler_context.rs",
+      "target": "native/cc-switch/proxy/handler_context.rs",
+      "sourceSha256": "e46634268cd872ac3b88da164ad61f93928e9631b12d44422d41aa18ce6c1bec",
+      "targetSha256": "e46634268cd872ac3b88da164ad61f93928e9631b12d44422d41aa18ce6c1bec",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/handlers.rs",
+      "target": "native/cc-switch/proxy/handlers.rs",
+      "sourceSha256": "31e26bcabbc7157ff430d89502aad325475f86557fca42e8d149e5d00b6c852d",
+      "targetSha256": "31e26bcabbc7157ff430d89502aad325475f86557fca42e8d149e5d00b6c852d",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/http_client.rs",
+      "target": "native/cc-switch/proxy/http_client.rs",
+      "sourceSha256": "76b6d9e29339afd881ce2f573c28cd12d0a36790b3da44fca0307fbef56378e7",
+      "targetSha256": "76b6d9e29339afd881ce2f573c28cd12d0a36790b3da44fca0307fbef56378e7",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/hyper_client.rs",
+      "target": "native/cc-switch/proxy/hyper_client.rs",
+      "sourceSha256": "0283344e415b2c2899b449718d2e5029604d5adc2c9673b27330222bad6980b6",
+      "targetSha256": "0283344e415b2c2899b449718d2e5029604d5adc2c9673b27330222bad6980b6",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/json_canonical.rs",
+      "target": "native/cc-switch/proxy/json_canonical.rs",
+      "sourceSha256": "c02077c1c330af29d41ee9b63e7d90424894f92d839e2d06a8bbdbb534b4b68b",
+      "targetSha256": "c02077c1c330af29d41ee9b63e7d90424894f92d839e2d06a8bbdbb534b4b68b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/log_codes.rs",
+      "target": "native/cc-switch/proxy/log_codes.rs",
+      "sourceSha256": "27edd36c50b270e1ac02a62d7ac7804768a65e06fe76da5e7a60301f913dda55",
+      "targetSha256": "27edd36c50b270e1ac02a62d7ac7804768a65e06fe76da5e7a60301f913dda55",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/loopback_probe.rs",
+      "target": "native/cc-switch/proxy/loopback_probe.rs",
+      "sourceSha256": "92ea9cd19d46e86424184c2e9f45a1e40a54e5693f7f25d9ea905aee6d6f7221",
+      "targetSha256": "92ea9cd19d46e86424184c2e9f45a1e40a54e5693f7f25d9ea905aee6d6f7221",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/media_sanitizer.rs",
+      "target": "native/cc-switch/proxy/media_sanitizer.rs",
+      "sourceSha256": "4f5713458642d588df2d87a05bdd2b522a4dd3c10d8252dbd3e97e5ce8558690",
+      "targetSha256": "4f5713458642d588df2d87a05bdd2b522a4dd3c10d8252dbd3e97e5ce8558690",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/mod.rs",
+      "target": "native/cc-switch/proxy/mod.rs",
+      "sourceSha256": "27a5a77f60c6da3c2a0ca4eef3ef2cb9480355efcc2b609505ddd845941b9052",
+      "targetSha256": "27a5a77f60c6da3c2a0ca4eef3ef2cb9480355efcc2b609505ddd845941b9052",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/model_mapper.rs",
+      "target": "native/cc-switch/proxy/model_mapper.rs",
+      "sourceSha256": "dad1eb690d8bcf798680ac587857608e163bf2c6d88067402a0d3b8b8ee2a8dd",
+      "targetSha256": "dad1eb690d8bcf798680ac587857608e163bf2c6d88067402a0d3b8b8ee2a8dd",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/opaque_state_rectifier.rs",
+      "target": "native/cc-switch/proxy/opaque_state_rectifier.rs",
+      "sourceSha256": "3b6fb988b1bb139925e0f64a96532ab4fdbac58cf3b722daf6beedf48619ec0c",
+      "targetSha256": "3b6fb988b1bb139925e0f64a96532ab4fdbac58cf3b722daf6beedf48619ec0c",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/privacy_filter/gitleaks.toml",
+      "target": "native/cc-switch/proxy/privacy_filter/gitleaks.toml",
+      "sourceSha256": "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf",
+      "targetSha256": "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/privacy_filter/mod.rs",
+      "target": "native/cc-switch/proxy/privacy_filter/mod.rs",
+      "sourceSha256": "7edf8c4abc81ab431bcfa343044d63b49c02d284a893d37ef05fe7f902382a68",
+      "targetSha256": "7edf8c4abc81ab431bcfa343044d63b49c02d284a893d37ef05fe7f902382a68",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/privacy_filter/pii.rs",
+      "target": "native/cc-switch/proxy/privacy_filter/pii.rs",
+      "sourceSha256": "340e78d799e4f3dc0eb9f4c9ceb1fc997332e625269f4e75c7ce5abe25892dc5",
+      "targetSha256": "340e78d799e4f3dc0eb9f4c9ceb1fc997332e625269f4e75c7ce5abe25892dc5",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/privacy_filter/secrets.rs",
+      "target": "native/cc-switch/proxy/privacy_filter/secrets.rs",
+      "sourceSha256": "bf7b629e42c76455bee7258e094ec47d1d121cc4f6dce599760c59124f7e24cd",
+      "targetSha256": "bf7b629e42c76455bee7258e094ec47d1d121cc4f6dce599760c59124f7e24cd",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/privacy_filter/testdata/cases.json",
+      "target": "native/cc-switch/proxy/privacy_filter/testdata/cases.json",
+      "sourceSha256": "7cc27f8881cded52ee7bcfdce63b1b782c9defa671661caf25524a8fdfbd7d86",
+      "targetSha256": "7cc27f8881cded52ee7bcfdce63b1b782c9defa671661caf25524a8fdfbd7d86",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/privacy_filter/tests.rs",
+      "target": "native/cc-switch/proxy/privacy_filter/tests.rs",
+      "sourceSha256": "3aa0d3e305ade834095215190c05881d715511b85de494d730a1c9263f71bad1",
+      "targetSha256": "3aa0d3e305ade834095215190c05881d715511b85de494d730a1c9263f71bad1",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/provider_router.rs",
+      "target": "native/cc-switch/proxy/provider_router.rs",
+      "sourceSha256": "c75ce78015e5bff3b56bf8a73f85c2c2f93989b63cfb7c3d692b2f63b908bfb1",
+      "targetSha256": "c75ce78015e5bff3b56bf8a73f85c2c2f93989b63cfb7c3d692b2f63b908bfb1",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/adapter.rs",
+      "target": "native/cc-switch/proxy/providers/adapter.rs",
+      "sourceSha256": "245515ef2139fa22e2b9fa29ce98273d0f1dde3865e20826d5f070cbc3d716fb",
+      "targetSha256": "245515ef2139fa22e2b9fa29ce98273d0f1dde3865e20826d5f070cbc3d716fb",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/auth.rs",
+      "target": "native/cc-switch/proxy/providers/auth.rs",
+      "sourceSha256": "502aa4624ea17f0f19c9c1036878d9c5b8a45cbff18f224752fde61ad0915aa4",
+      "targetSha256": "502aa4624ea17f0f19c9c1036878d9c5b8a45cbff18f224752fde61ad0915aa4",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/claude.rs",
+      "target": "native/cc-switch/proxy/providers/claude.rs",
+      "sourceSha256": "4fca02e5ae494889fde898c55ae58303f1646f4c08ade58f904a2d2378013a05",
+      "targetSha256": "4fca02e5ae494889fde898c55ae58303f1646f4c08ade58f904a2d2378013a05",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/claude_reasoning.rs",
+      "target": "native/cc-switch/proxy/providers/claude_reasoning.rs",
+      "sourceSha256": "1105ad9b408c79a21cf7db34a7c431cdd80d5ed25a7f6876dbe29048b14aed47",
+      "targetSha256": "1105ad9b408c79a21cf7db34a7c431cdd80d5ed25a7f6876dbe29048b14aed47",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex.rs",
+      "target": "native/cc-switch/proxy/providers/codex.rs",
+      "sourceSha256": "358e0a3a7c63587d04bf3c7e8f2b7105300484234b82377b311adce02dae9633",
+      "targetSha256": "358e0a3a7c63587d04bf3c7e8f2b7105300484234b82377b311adce02dae9633",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_chat_common.rs",
+      "target": "native/cc-switch/proxy/providers/codex_chat_common.rs",
+      "sourceSha256": "b17f3f4335e16162986c2ff78de6c6216d95f29e6346a7d2614508ccae39640b",
+      "targetSha256": "b17f3f4335e16162986c2ff78de6c6216d95f29e6346a7d2614508ccae39640b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_chat_history.rs",
+      "target": "native/cc-switch/proxy/providers/codex_chat_history.rs",
+      "sourceSha256": "950fbd2390fb41bf4c401a92e61427e262474074a7c0d7f31467efc452e70bf7",
+      "targetSha256": "950fbd2390fb41bf4c401a92e61427e262474074a7c0d7f31467efc452e70bf7",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_chat_tool_history.rs",
+      "target": "native/cc-switch/proxy/providers/codex_chat_tool_history.rs",
+      "sourceSha256": "31ea22a5ecb5a450a307609884f63dcaac322c0b48b2275bcc52f9797b38f31c",
+      "targetSha256": "31ea22a5ecb5a450a307609884f63dcaac322c0b48b2275bcc52f9797b38f31c",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_compaction.rs",
+      "target": "native/cc-switch/proxy/providers/codex_compaction.rs",
+      "sourceSha256": "78c306c171821c089a8a46c42ca64f831cdd8b7ac2b345491882c26f1231c543",
+      "targetSha256": "78c306c171821c089a8a46c42ca64f831cdd8b7ac2b345491882c26f1231c543",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_oauth_auth/browser.rs",
+      "target": "native/cc-switch/proxy/providers/codex_oauth_auth/browser.rs",
+      "sourceSha256": "1d4619f67b33e10b8cd27f67337764973de17c9e10e7df7c392da78c920b4ed8",
+      "targetSha256": "1d4619f67b33e10b8cd27f67337764973de17c9e10e7df7c392da78c920b4ed8",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_oauth_auth.rs",
+      "target": "native/cc-switch/proxy/providers/codex_oauth_auth.rs",
+      "sourceSha256": "fbceba570f7f803042381fa5409bde6ea72612e4bde3b3819557fc9ee352774b",
+      "targetSha256": "fbceba570f7f803042381fa5409bde6ea72612e4bde3b3819557fc9ee352774b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_responses_arguments.rs",
+      "target": "native/cc-switch/proxy/providers/codex_responses_arguments.rs",
+      "sourceSha256": "a1f117571180471fe0303c1f8bab32050067b8b720057d52003e7af7eee1beee",
+      "targetSha256": "a1f117571180471fe0303c1f8bab32050067b8b720057d52003e7af7eee1beee",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_responses_sse.rs",
+      "target": "native/cc-switch/proxy/providers/codex_responses_sse.rs",
+      "sourceSha256": "086c2f6312bcc2ce002f8db44cad16dcb1c0b69ca4d9aeb9cc068071203999d2",
+      "targetSha256": "086c2f6312bcc2ce002f8db44cad16dcb1c0b69ca4d9aeb9cc068071203999d2",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/copilot_auth.rs",
+      "target": "native/cc-switch/proxy/providers/copilot_auth.rs",
+      "sourceSha256": "4a26aa25ea6777218ebf84981057c67623a1e49728c1d1656a32aac3d601f271",
+      "targetSha256": "4a26aa25ea6777218ebf84981057c67623a1e49728c1d1656a32aac3d601f271",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/copilot_model_map.rs",
+      "target": "native/cc-switch/proxy/providers/copilot_model_map.rs",
+      "sourceSha256": "070707d2e7f5a6ab4db06373b9c44687f197b84c3b35bd641b6cc990b84617ca",
+      "targetSha256": "070707d2e7f5a6ab4db06373b9c44687f197b84c3b35bd641b6cc990b84617ca",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/copilot_responses.rs",
+      "target": "native/cc-switch/proxy/providers/copilot_responses.rs",
+      "sourceSha256": "6a0fb65b3c275944468666727e40ed2fce4191c17492549314188ba537cabf24",
+      "targetSha256": "6a0fb65b3c275944468666727e40ed2fce4191c17492549314188ba537cabf24",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/gemini.rs",
+      "target": "native/cc-switch/proxy/providers/gemini.rs",
+      "sourceSha256": "c68532f739fe918e7509095bf035e11de4801bc2e251fd9b76070faf9dbc6ae2",
+      "targetSha256": "c68532f739fe918e7509095bf035e11de4801bc2e251fd9b76070faf9dbc6ae2",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/gemini_schema.rs",
+      "target": "native/cc-switch/proxy/providers/gemini_schema.rs",
+      "sourceSha256": "41f1919b5019381df90fe7d008ef9e3c38be4b45bb20a14cda053a5b47d1cacf",
+      "targetSha256": "41f1919b5019381df90fe7d008ef9e3c38be4b45bb20a14cda053a5b47d1cacf",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/gemini_shadow.rs",
+      "target": "native/cc-switch/proxy/providers/gemini_shadow.rs",
+      "sourceSha256": "c06ed13057e64e8f8de1df22d06c73293e7a968264bc3452de2f26eef627bd51",
+      "targetSha256": "c06ed13057e64e8f8de1df22d06c73293e7a968264bc3452de2f26eef627bd51",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/inline_think.rs",
+      "target": "native/cc-switch/proxy/providers/inline_think.rs",
+      "sourceSha256": "cf3268855dcadb824112b1e50d2b7bd2aacdf5b7832c79323fbe4de06e6bd944",
+      "targetSha256": "cf3268855dcadb824112b1e50d2b7bd2aacdf5b7832c79323fbe4de06e6bd944",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/mod.rs",
+      "target": "native/cc-switch/proxy/providers/mod.rs",
+      "sourceSha256": "7ce2829229611946123df993dbb328c3050d682cbbb1f16beb473fe33e213806",
+      "targetSha256": "7ce2829229611946123df993dbb328c3050d682cbbb1f16beb473fe33e213806",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/models/anthropic.rs",
+      "target": "native/cc-switch/proxy/providers/models/anthropic.rs",
+      "sourceSha256": "80cf0b28e509f6ec4b33de92691d89368487675cd60ae590b0851fd1faa52bc7",
+      "targetSha256": "80cf0b28e509f6ec4b33de92691d89368487675cd60ae590b0851fd1faa52bc7",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/models/mod.rs",
+      "target": "native/cc-switch/proxy/providers/models/mod.rs",
+      "sourceSha256": "5a871bc3e2cfeb73e005ed97118341fcc398504b6621f345491c88e9b64b8850",
+      "targetSha256": "5a871bc3e2cfeb73e005ed97118341fcc398504b6621f345491c88e9b64b8850",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/models/openai.rs",
+      "target": "native/cc-switch/proxy/providers/models/openai.rs",
+      "sourceSha256": "cc1d8194661d3108987633cdc94cf266c4ca81c602051e5a0b7949ad0c7b1be2",
+      "targetSha256": "cc1d8194661d3108987633cdc94cf266c4ca81c602051e5a0b7949ad0c7b1be2",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/reasoning_bridge.rs",
+      "target": "native/cc-switch/proxy/providers/reasoning_bridge.rs",
+      "sourceSha256": "a8fb6ac31261daf52012282c5c1b8aa822c190dd79f1dbd4cc24e0f92c5e13a6",
+      "targetSha256": "a8fb6ac31261daf52012282c5c1b8aa822c190dd79f1dbd4cc24e0f92c5e13a6",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/responses_late_arguments.rs",
+      "target": "native/cc-switch/proxy/providers/responses_late_arguments.rs",
+      "sourceSha256": "5c59833716b1d9c6fa6b20dc18ef8eba9dfdf37bbaaf07e73360d5d769eab693",
+      "targetSha256": "5c59833716b1d9c6fa6b20dc18ef8eba9dfdf37bbaaf07e73360d5d769eab693",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/streaming.rs",
+      "target": "native/cc-switch/proxy/providers/streaming.rs",
+      "sourceSha256": "8d9556b0edfb580b58a7a674e0f11e349ace1ddffae75df5d6ac5b5e068e1289",
+      "targetSha256": "8d9556b0edfb580b58a7a674e0f11e349ace1ddffae75df5d6ac5b5e068e1289",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/streaming_codex_anthropic.rs",
+      "target": "native/cc-switch/proxy/providers/streaming_codex_anthropic.rs",
+      "sourceSha256": "6d0e9daaaf54e703d6c32ffbcadf3376676246a63b5e223f7fa52d8f407f6407",
+      "targetSha256": "6d0e9daaaf54e703d6c32ffbcadf3376676246a63b5e223f7fa52d8f407f6407",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/streaming_codex_chat.rs",
+      "target": "native/cc-switch/proxy/providers/streaming_codex_chat.rs",
+      "sourceSha256": "74b7d4d27100fcb1c86a9012428c4818cf61e6cf07db77c461613e906ad53dd8",
+      "targetSha256": "74b7d4d27100fcb1c86a9012428c4818cf61e6cf07db77c461613e906ad53dd8",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/streaming_gemini.rs",
+      "target": "native/cc-switch/proxy/providers/streaming_gemini.rs",
+      "sourceSha256": "ce23f328f689f25997bb04443dc97b7b5e987c0c6c7521db1c1acb80cd0ef94b",
+      "targetSha256": "ce23f328f689f25997bb04443dc97b7b5e987c0c6c7521db1c1acb80cd0ef94b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/streaming_responses.rs",
+      "target": "native/cc-switch/proxy/providers/streaming_responses.rs",
+      "sourceSha256": "740e95eddc27939a06d85c3de249904ff127b9029a2abcd1438802697b2e89bd",
+      "targetSha256": "740e95eddc27939a06d85c3de249904ff127b9029a2abcd1438802697b2e89bd",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform.rs",
+      "target": "native/cc-switch/proxy/providers/transform.rs",
+      "sourceSha256": "cafd48dc3c56ae4dfb5ab40358fe26571b27a4f67fdc109cee00ff7109f022f2",
+      "targetSha256": "cafd48dc3c56ae4dfb5ab40358fe26571b27a4f67fdc109cee00ff7109f022f2",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_codex_anthropic.rs",
+      "target": "native/cc-switch/proxy/providers/transform_codex_anthropic.rs",
+      "sourceSha256": "d0aa76737e66598928c9d504d6776fc19955588046fdec95ac713bbc7113a33e",
+      "targetSha256": "d0aa76737e66598928c9d504d6776fc19955588046fdec95ac713bbc7113a33e",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_codex_chat.rs",
+      "target": "native/cc-switch/proxy/providers/transform_codex_chat.rs",
+      "sourceSha256": "e66b88a8a8a0e42aab916138ac729b0646f84a8fc1fe7fe1af4a19067e119f30",
+      "targetSha256": "e66b88a8a8a0e42aab916138ac729b0646f84a8fc1fe7fe1af4a19067e119f30",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_codex_chat_moonshot_schema.rs",
+      "target": "native/cc-switch/proxy/providers/transform_codex_chat_moonshot_schema.rs",
+      "sourceSha256": "b59f5ca1a6ffcdad0dc4567628eab6d336752480ed14a3a8809e0e4fda043bec",
+      "targetSha256": "b59f5ca1a6ffcdad0dc4567628eab6d336752480ed14a3a8809e0e4fda043bec",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_codex_responses_kimi_history.rs",
+      "target": "native/cc-switch/proxy/providers/transform_codex_responses_kimi_history.rs",
+      "sourceSha256": "4020d9f82aa985bea2f8667e09ef8af2eb4c05230ffcb08ef890fff1db62559c",
+      "targetSha256": "4020d9f82aa985bea2f8667e09ef8af2eb4c05230ffcb08ef890fff1db62559c",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_codex_responses_namespace.rs",
+      "target": "native/cc-switch/proxy/providers/transform_codex_responses_namespace.rs",
+      "sourceSha256": "d2f4bea42b89132c0766914ad9befadebdc206a447bf49949f99a2ff00d3a792",
+      "targetSha256": "d2f4bea42b89132c0766914ad9befadebdc206a447bf49949f99a2ff00d3a792",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_codex_responses_xai_sanitize.rs",
+      "target": "native/cc-switch/proxy/providers/transform_codex_responses_xai_sanitize.rs",
+      "sourceSha256": "203f745866e58e6e7a0c4c4ba0e67f86971a80f119de212957c12798ed7af04c",
+      "targetSha256": "203f745866e58e6e7a0c4c4ba0e67f86971a80f119de212957c12798ed7af04c",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_gemini.rs",
+      "target": "native/cc-switch/proxy/providers/transform_gemini.rs",
+      "sourceSha256": "9098f7fc7fd608465463d187cc0d3541f9bb7fb02976deea3f139d8a43fe66fa",
+      "targetSha256": "9098f7fc7fd608465463d187cc0d3541f9bb7fb02976deea3f139d8a43fe66fa",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_responses.rs",
+      "target": "native/cc-switch/proxy/providers/transform_responses.rs",
+      "sourceSha256": "23d6903e716cba154f94bd25b01afc362688d9d210f98247d2ac1e0cfd472288",
+      "targetSha256": "23d6903e716cba154f94bd25b01afc362688d9d210f98247d2ac1e0cfd472288",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/xai_oauth_auth.rs",
+      "target": "native/cc-switch/proxy/providers/xai_oauth_auth.rs",
+      "sourceSha256": "005a1d7fcb4e96bba6efd1f94e799158ec7c4ae273f702c2d04f9bd7a2cfced6",
+      "targetSha256": "005a1d7fcb4e96bba6efd1f94e799158ec7c4ae273f702c2d04f9bd7a2cfced6",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/response_processor.rs",
+      "target": "native/cc-switch/proxy/response_processor.rs",
+      "sourceSha256": "8a2d1640b3a194496b4bd2d09d181e2a5ea083f2688815d1f116f2ffe8b12989",
+      "targetSha256": "8a2d1640b3a194496b4bd2d09d181e2a5ea083f2688815d1f116f2ffe8b12989",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/server.rs",
+      "target": "native/cc-switch/proxy/server.rs",
+      "sourceSha256": "ba3b1220a9ffa548a22e4beeb155ac8496ad1ce470d4212bffe4e413e02e3235",
+      "targetSha256": "ba3b1220a9ffa548a22e4beeb155ac8496ad1ce470d4212bffe4e413e02e3235",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/session/header_tests.rs",
+      "target": "native/cc-switch/proxy/session/header_tests.rs",
+      "sourceSha256": "c60a65cb767597b8042f80aaefa7a083d0b9fc6576544aecbbd09b4e0b79e8de",
+      "targetSha256": "c60a65cb767597b8042f80aaefa7a083d0b9fc6576544aecbbd09b4e0b79e8de",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/session.rs",
+      "target": "native/cc-switch/proxy/session.rs",
+      "sourceSha256": "a06950283f1abb77b6f98f5de73aaefed37e08858bbf0d5562cff7951a6c48c2",
+      "targetSha256": "a06950283f1abb77b6f98f5de73aaefed37e08858bbf0d5562cff7951a6c48c2",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/sse.rs",
+      "target": "native/cc-switch/proxy/sse.rs",
+      "sourceSha256": "f77b3a47511c891eb4dcd6673725826f2472782487877c922eb782998f92f2f7",
+      "targetSha256": "f77b3a47511c891eb4dcd6673725826f2472782487877c922eb782998f92f2f7",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/switch_lock.rs",
+      "target": "native/cc-switch/proxy/switch_lock.rs",
+      "sourceSha256": "8cbd0de8b3c86ce270f88b4f4560faf1081ed0b763fe6f2195e313f634a3a25b",
+      "targetSha256": "8cbd0de8b3c86ce270f88b4f4560faf1081ed0b763fe6f2195e313f634a3a25b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/tests_issue_7271.rs",
+      "target": "native/cc-switch/proxy/tests_issue_7271.rs",
+      "sourceSha256": "6d4de2d6eaa1c43e18cfa052e8b62d9419b4ed1708e1cc5781dcb502a9e78caf",
+      "targetSha256": "6d4de2d6eaa1c43e18cfa052e8b62d9419b4ed1708e1cc5781dcb502a9e78caf",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/thinking_budget_rectifier.rs",
+      "target": "native/cc-switch/proxy/thinking_budget_rectifier.rs",
+      "sourceSha256": "c0e86c7f6122423535b3eae31f71c6f8a53f5ffee20ce7cd623d7e7021c9e662",
+      "targetSha256": "c0e86c7f6122423535b3eae31f71c6f8a53f5ffee20ce7cd623d7e7021c9e662",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/thinking_optimizer.rs",
+      "target": "native/cc-switch/proxy/thinking_optimizer.rs",
+      "sourceSha256": "87c14f78af0f9129051ffd05dac07cc4b7057eb5176aa32d51b5c90250d11b5f",
+      "targetSha256": "87c14f78af0f9129051ffd05dac07cc4b7057eb5176aa32d51b5c90250d11b5f",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/thinking_rectifier.rs",
+      "target": "native/cc-switch/proxy/thinking_rectifier.rs",
+      "sourceSha256": "47a3c9c16212c359af1f8d5a40907b6004bef938418a73badf579cedbc87af9e",
+      "targetSha256": "47a3c9c16212c359af1f8d5a40907b6004bef938418a73badf579cedbc87af9e",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/tool_media.rs",
+      "target": "native/cc-switch/proxy/tool_media.rs",
+      "sourceSha256": "c9c66b2ab9b21502589d286706cef0f54ab46c09f6bf76d744394008975c2556",
+      "targetSha256": "c9c66b2ab9b21502589d286706cef0f54ab46c09f6bf76d744394008975c2556",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/types.rs",
+      "target": "native/cc-switch/proxy/types.rs",
+      "sourceSha256": "ddaff7c68ecb3590d600dab6ef64f786b066257506897e426d0594733ae7274e",
+      "targetSha256": "ddaff7c68ecb3590d600dab6ef64f786b066257506897e426d0594733ae7274e",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/upstream_guard.rs",
+      "target": "native/cc-switch/proxy/upstream_guard.rs",
+      "sourceSha256": "5b65f928b7fa2f0e1539ee0e68adab24cfe0c4950ebaa5020f34825fff11c915",
+      "targetSha256": "5b65f928b7fa2f0e1539ee0e68adab24cfe0c4950ebaa5020f34825fff11c915",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/usage/calculator.rs",
+      "target": "native/cc-switch/proxy/usage/calculator.rs",
+      "sourceSha256": "4828753d4438b686cece2056b0855801128892f388b909aeb446cd24d0e67fde",
+      "targetSha256": "4828753d4438b686cece2056b0855801128892f388b909aeb446cd24d0e67fde",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/usage/logger.rs",
+      "target": "native/cc-switch/proxy/usage/logger.rs",
+      "sourceSha256": "fd3166692e7449e118c2808e9f62302b506d4cac6c42eb1930aa2583eb04203b",
+      "targetSha256": "fd3166692e7449e118c2808e9f62302b506d4cac6c42eb1930aa2583eb04203b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/usage/mod.rs",
+      "target": "native/cc-switch/proxy/usage/mod.rs",
+      "sourceSha256": "23abe3722d3c00bca3da206180461f791d9c04275f330c2eddfa02233acb4a0c",
+      "targetSha256": "23abe3722d3c00bca3da206180461f791d9c04275f330c2eddfa02233acb4a0c",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/proxy/usage/parser.rs",
+      "target": "native/cc-switch/proxy/usage/parser.rs",
+      "sourceSha256": "42dcc58abbfaf29f555c1ff52a079f943917f5957c99770cd2ea71eba321262b",
+      "targetSha256": "42dcc58abbfaf29f555c1ff52a079f943917f5957c99770cd2ea71eba321262b",
+      "adaptations": "exact native gateway source"
+    },
+    {
+      "source": "src-tauri/src/services/model_fetch.rs",
+      "target": "native/cc-switch/services/model_fetch.rs",
+      "sourceSha256": "5c1216a9ba9ae553e82ba5e26c45e152e3af18667d0c38e82e6b67fbf5cde113",
+      "targetSha256": "ae932fdb80c5f7a79730b13293c27514f15d1d1cf17ca30e98a8013112fd8876",
+      "adaptations": "BoxPlayer native HTTP/log-redaction ports and 2MiB bounded JSON response; original candidate URLs and model parsing retained"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/xai_oauth_auth.rs",
+      "target": "native/cc-switch/integrated/xai_oauth_auth.rs",
+      "sourceSha256": "005a1d7fcb4e96bba6efd1f94e799158ec7c4ae273f702c2d04f9bd7a2cfced6",
+      "targetSha256": "65b2a166422bba72838bf5302cbfd4f10869b6eb300724a044c196a341bb9ff7",
+      "adaptations": "Native encrypted vault storage port, typed store preflight and cancel hook under original mutation lock; OAuth/device/refresh algorithms unchanged"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/copilot_auth.rs",
+      "target": "native/cc-switch/integrated/copilot_auth.rs",
+      "sourceSha256": "4a26aa25ea6777218ebf84981057c67623a1e49728c1d1656a32aac3d601f271",
+      "targetSha256": "081116eff33f93d4b05421bc0419b5c980ff7b8e139f988ba7556739644ff6f9",
+      "adaptations": "Native encrypted vault storage port, typed v3 store preflight, cancellable pre-commit hook and rollback on persistence failure; original device/token/model algorithms retained"
+    },
+    {
+      "source": "src-tauri/src/provider.rs",
+      "target": "native/cc-switch/integrated/copilot_format.rs",
+      "sourceSha256": "d9285fcb44c2e8a6e71131e538b3d3a275d88d89e3d2cf5a5fa3931213c83b97",
+      "targetSha256": "8cb92407a2e20b0bcf1926ba780bfa58428af01af4c0683a3ec6c520f1594225",
+      "adaptations": "Copilot protocol enum extracted without CC Switch provider persistence"
+    },
+    {
+      "source": "tests/fixtures/copilot-endpoint-cases.json",
+      "target": "tests/fixtures/copilot-endpoint-cases.json",
+      "sourceSha256": "c676f96702657caf0d25abf00a7f0e1130cff26db0256845763d716bed5cb1c5",
+      "targetSha256": "c676f96702657caf0d25abf00a7f0e1130cff26db0256845763d716bed5cb1c5",
+      "adaptations": "Exact fixture for original Copilot endpoint-routing tests"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_oauth_auth.rs",
+      "target": "native/cc-switch/integrated/codex_oauth_auth.rs",
+      "sourceSha256": "fbceba570f7f803042381fa5409bde6ea72612e4bde3b3819557fc9ee352774b",
+      "targetSha256": "3b6de959315084458de7ca1c9416d5dcbd91be566b597eea127630d089f6a737",
+      "adaptations": "Native encrypted vault storage and typed preflight; external Codex CLI live-auth ports isolated; original device/browser/token/account lifecycle retained"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/codex_oauth_auth/browser.rs",
+      "target": "native/cc-switch/integrated/codex_oauth_auth/browser.rs",
+      "sourceSha256": "1d4619f67b33e10b8cd27f67337764973de17c9e10e7df7c392da78c920b4ed8",
+      "targetSha256": "1d4619f67b33e10b8cd27f67337764973de17c9e10e7df7c392da78c920b4ed8",
+      "adaptations": "Exact original browser PKCE and loopback callback implementation"
+    },
+    {
+      "source": "src-tauri/src/codex_config.rs",
+      "target": "native/cc-switch/integrated/codex_identity.rs",
+      "sourceSha256": "d557f8bc8115c087baf127d32d9673d6fd14d27a94500c86a58ab7697ff9ffc4",
+      "targetSha256": "b7f91f95c41459d321cbe25bb01665b77b6cf6816b928361d31a62f9cdcc2a99",
+      "adaptations": "Pure ID-token subject/user identity and JSON bundle helpers only; no CLI filesystem functions"
+    },
+    {
+      "source": "src-tauri/src/services/codex_oauth_models.rs",
+      "target": "native/cc-switch/services/codex_oauth_models.rs",
+      "sourceSha256": "c64c3edb7dcd480e43206e2552c16f3eeeebd023a440beb3809ea4827eaea6ef",
+      "targetSha256": "04cb6b6d799d5581de89665bfd7a7811d6b2e3a1b472c469bcbb779dc6df2d23",
+      "adaptations": "Native module namespace and bounded JSON response; original Codex model endpoint/identity/parser retained"
+    },
+    {
+      "source": "src-tauri/src/proxy/providers/transform_responses.rs",
+      "target": "native/cc-switch/integrated/codex_request_compat.rs",
+      "sourceSha256": "23d6903e716cba154f94bd25b01afc362688d9d210f98247d2ac1e0cfd472288",
+      "targetSha256": "86d084058b32ca2532abf24a8e0518125a640a22036bee0d0f877af5a6da743c",
+      "adaptations": "Exact Codex OAuth required-field/unsupported-parameter block extracted with native Responses body as input; fast mode remains off"
+    }
+  ]
+}

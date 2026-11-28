@@ -19,11 +19,10 @@ import {
   menuVideoXBT
 } from '@/features/files/drive/ports'
 import { modalRename, modalShuXing } from '@/features/files/drive/ports'
-import { useSettingStore, usePanFileStore, useAppStore, usePanTreeStore, useModalStore } from '@/features/files/drive/ports'
-import { computed, ref } from 'vue'
+import { useSettingStore, usePanFileStore, usePanTreeStore, useModalStore } from '@/features/files/drive/ports'
+import { computed } from 'vue'
+import { asAppError } from '@/platform/native'
 import { MediaScanner } from '@/features/files/drive/ports'
-import { MusicScanner } from '@/features/files/drive/ports'
-import { BookScanner } from '@/features/files/drive/ports'
 import { message } from '@/features/files/drive/ports'
 import { isAliyunUser as isAliyunAccountUser, isBoxUser, isCloud123User, isDrive115User, isDropboxUser, isGoogleUser, isGuangyaUser, isOneDriveUser, isPikPakUser } from '@/features/files/drive/ports'
 import { isWebDavDrive } from '@/features/files/drive/ports'
@@ -36,12 +35,9 @@ import { isDocumentInsightFile, MAX_DOCUMENT_INSIGHT_SOURCES, openDocumentInsigh
 let istree = false
 const settingStore = useSettingStore()
 const panFileStore = usePanFileStore()
-const appStore = useAppStore()
 const panTreeStore = usePanTreeStore()
 const modalStore = useModalStore()
 const mediaScanner = MediaScanner.getInstance()
-const musicScanner = MusicScanner.getInstance()
-const bookScanner = BookScanner.getInstance()
 const isBoxZipDownload = computed(() => {
   if (!supportsZipDownload(panTreeStore.user_id || '', panTreeStore.drive_id || '')) return false
   const files = panFileStore.GetSelected()
@@ -64,37 +60,19 @@ const pickFolderForScan = () => {
   return folder
 }
 
-// 扫描类型勾选
-const scanVideo = ref(true)
-const scanAudio = ref(false)
-const scanBook = ref(false)
-const isScanning = computed(() => mediaScanner.isCurrentlyScanning || musicScanner.isScanning || bookScanner.isScanning)
-
 const handleStartScan = async () => {
   const folder = pickFolderForScan()
   if (!folder) return
-  if (isScanning.value) { message.warning(t('file.scanning')); return }
-  if (!scanVideo.value && !scanAudio.value && !scanBook.value) { message.warning(t('file.selectScanType')); return }
-
-  const userId = (folder as any).user_id || panTreeStore.user_id || ''
-  const tasks: Promise<any>[] = []
-
-  if (scanVideo.value && !mediaScanner.isCurrentlyScanning) {
-    message.info(`开始扫描 "${folder.name}" 视频`)
-    tasks.push(mediaScanner.scanFolder(folder, folder.drive_id).catch(e => console.error('视频扫描失败:', e)))
+  if (mediaScanner.isCurrentlyScanning) {
+    message.warning(t('file.scanning'))
+    return
   }
-  if (scanAudio.value && !musicScanner.isScanning) {
-    if (!userId) { message.error(t('file.accountMissing')); return }
-    appStore.toggleTab('music')
-    tasks.push(musicScanner.scanFolder(folder, userId).then(r => message.success(`音频扫描完成: ${r.found} 首`)).catch(e => console.error('音频扫描失败:', e)))
+  message.info(`${t('file.startScan')} · ${folder.name}`)
+  try {
+    await mediaScanner.scanFolder(folder, folder.drive_id)
+  } catch (error) {
+    message.error(asAppError(error).message)
   }
-  if (scanBook.value && !bookScanner.isScanning) {
-    if (!userId) { message.error(t('file.accountMissing')); return }
-    appStore.toggleTab('book')
-    tasks.push(bookScanner.scanFolder(folder, userId).then(r => message.success(`书籍扫描完成: ${r.found} 本`)).catch(e => console.error('书籍扫描失败:', e)))
-  }
-
-  await Promise.allSettled(tasks)
 }
 
 const props = defineProps({
@@ -206,7 +184,6 @@ function openDocumentAI(initialPrompt = '') {
   const sources = selected.map(file => toDocumentInsightSource(file, panTreeStore.user_id || '')).filter(Boolean) as any[]
   const availableSources = panFileStore.ListDataShow.map(file => toDocumentInsightSource(file, panTreeStore.user_id || '')).filter(Boolean) as any[]
   openDocumentInsight({ sources, availableSources, scopeName: String(panTreeStore.selectDir?.name || ''), initialPrompt })
-  appStore.toggleTab('ai-workspace')
 }
 </script>
 
@@ -221,7 +198,13 @@ function openDocumentAI(initialPrompt = '') {
         <template #icon><IconFont name="iconfile-zip" /></template>
         <template #default>ZIP {{ t('file.download') }}</template>
       </a-doption>
-      
+      <a-dsubmenu v-if='isDocumentAIAvailable' trigger='hover'>
+        <template #default><span class='arco-dropdown-option-icon'><IconFont name="iconscan" /></span>{{ t('file.analyzeWithAi') }} <span class="ai-pro-badge">Pro</span></template>
+        <template #content>
+          <a-doption @click='openDocumentAI()'>AI 问答</a-doption>
+          <a-doption @click="openDocumentAI('总结这些来源')">AI 摘要</a-doption>
+        </template>
+      </a-dsubmenu>
       <a-doption v-if='isDrive115Torrent' @click='openDrive115Torrent'>
         <template #icon><IconFont name="icondownload" /></template>
         <template #default>{{ t('file.drive115CloudDownload') }}</template>
@@ -236,31 +219,10 @@ function openDocumentAI(initialPrompt = '') {
         <template #default>{{ t('file.quickTransfer') }}</template>
       </a-doption>
 
-      <!-- 扫描数据 -->
-      <a-dsubmenu v-if="isSelectedFolder && isShowBtn" class='rightmenu' trigger='hover'>
-        <template #default>
-          <div @click.stop='() => {}'>
-            <span class='arco-dropdown-option-icon'>
-              <IconFont name="iconscan" style='opacity: 0.8' />
-            </span>
-            {{ t('file.scan') }}
-          </div>
-        </template>
-        <template #content>
-          <a-doption @click.stop="scanVideo = !scanVideo">
-            <template #icon>
-              <IconFont :name="scanVideo ? 'iconcheckbox-full' : 'iconfangkuang'" :style="scanVideo ? 'color: rgb(var(--primary-6))' : ''" />
-            </template>
-            <template #default>{{ t('file.video') }}</template>
-          </a-doption>
-          
-          
-          <a-doption @click="handleStartScan">
-            <template #icon><IconFont name="iconstart" /></template>
-            <template #default>{{ t('file.startScan') }}</template>
-          </a-doption>
-        </template>
-      </a-dsubmenu>
+      <a-doption v-if="isSelectedFolder && isShowBtn" @click="handleStartScan">
+        <template #icon><IconFont name="iconscan" /></template>
+        <template #default>{{ t('file.scan') }}</template>
+      </a-doption>
 
       <a-dsubmenu v-if="dirtype !== 'pic' && !isWebDav && isAliyunAccount" id='rightpansubbiaoji' class='rightmenu' trigger='hover'>
         <template #default>
@@ -388,6 +350,7 @@ function openDocumentAI(initialPrompt = '') {
     </template>
   </a-dropdown>
 </template>
+
 <style>
 .ai-pro-badge { display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: linear-gradient(135deg, #f59e0b, #f97316); color: #fff; font-weight: 700; line-height: 1; height: 14px; padding: 0 5px; font-size: 9px; vertical-align: middle; margin-left: 4px; }
 </style>

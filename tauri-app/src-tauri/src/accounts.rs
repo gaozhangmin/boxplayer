@@ -50,6 +50,16 @@ fn box_text_origin(provider: &str, origins: &[String], request: &HttpRequest) ->
         && url.path() == "/api/2.0/files/content" && url.query().is_none() && url.fragment().is_none()
 }
 
+fn cloud139_quota_origin(provider: &str, origins: &[String], request: &HttpRequest) -> bool {
+    if provider != "139" || request.method != "POST" || !origins.iter().any(|origin| origin == "https://yun.139.com") {
+        return false;
+    }
+    let Ok(url) = Url::parse(&request.url) else { return false; };
+    url.origin().ascii_serialization() == "https://user-njs.yun.139.com"
+        && url.username().is_empty() && url.password().is_none()
+        && url.path() == "/user/disk/quota/detail" && url.query().is_none() && url.fragment().is_none()
+}
+
 pub const PROVIDERS: &[&str] = &[
     "aliyun",
     "alipan-open",
@@ -146,7 +156,7 @@ impl Accounts {
     pub(crate) fn with_vault(dir: &Path, vault: Box<dyn Vault>) -> Result<Self, AppError> {
         let db = Connection::open(dir.join("accounts.sqlite")).map_err(database)?;
         db.execute_batch(
-            "PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, metadata TEXT NOT NULL); CREATE TABLE IF NOT EXISTS credential_slots(id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, slot TEXT NOT NULL); CREATE TABLE IF NOT EXISTS pending_vault_deletions(slot TEXT PRIMARY KEY);",
+            "PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY, metadata TEXT NOT NULL); CREATE TABLE IF NOT EXISTS credential_slots(id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, slot TEXT NOT NULL); CREATE TABLE IF NOT EXISTS pending_refresh(id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, source_slot TEXT NOT NULL, candidate_slot TEXT NOT NULL); CREATE TABLE IF NOT EXISTS pending_vault_deletions(slot TEXT PRIMARY KEY);",
         )
         .map_err(database)?;
         let store = Self {
@@ -181,9 +191,12 @@ impl Accounts {
     }
     pub fn save(
         &self,
-        mut account: Account,
+        account: Account,
         credentials: Credentials,
     ) -> Result<Account, AppError> {
+        self.save_inner(account, credentials, false)
+    }
+    fn save_inner(&self, mut account: Account, credentials: Credentials, replace_pending: bool) -> Result<Account, AppError> {
         if !PROVIDERS.contains(&account.provider_id.as_str())
             || account.name.trim().is_empty()
             || account.name.len() > 200
@@ -194,6 +207,10 @@ impl Accounts {
         }
         // IDs are generated locally. An update must refer to an existing account of the same provider.
         let db = self.db.lock().map_err(|_| invalid())?;
+        if !account.id.is_empty() && !replace_pending {
+            let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM pending_refresh WHERE id=?1)", [&account.id], |r| r.get(0)).map_err(database)?;
+            if pending { return Err(AppError::new("REFRESH_PENDING", "账号刷新待核验，请稍后重试", true)); }
+        }
         if account.id.is_empty() {
             account.id = uuid::Uuid::new_v4().to_string();
         } else {
@@ -249,6 +266,8 @@ impl Accounts {
             .map_err(database)?;
         let result = (|| {
             db.execute_batch("BEGIN IMMEDIATE").map_err(database)?;
+            db.execute("INSERT OR IGNORE INTO pending_vault_deletions SELECT candidate_slot FROM pending_refresh WHERE id=?1", [&account.id]).map_err(database)?;
+            db.execute("DELETE FROM pending_refresh WHERE id=?1", [&account.id]).map_err(database)?;
             db.execute(
                 "INSERT INTO accounts VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata",
                 params![account.id, metadata],
@@ -298,7 +317,7 @@ impl Accounts {
                 account.id = previous.id;
             }
         }
-        self.save(account, credentials)
+        self.save_inner(account, credentials, true)
     }
     pub fn remove(&self, id: &str) -> Result<(), AppError> {
         let db = self.db.lock().map_err(|_| invalid())?;
@@ -310,6 +329,8 @@ impl Accounts {
             .map_err(database)?;
         db.execute_batch("BEGIN IMMEDIATE").map_err(database)?;
         let result = (|| {
+            db.execute("INSERT OR IGNORE INTO pending_vault_deletions SELECT candidate_slot FROM pending_refresh WHERE id=?1", [id]).map_err(database)?;
+            db.execute("DELETE FROM pending_refresh WHERE id=?1", [id]).map_err(database)?;
             if let Some(slot) = slot {
                 db.execute(
                     "INSERT OR IGNORE INTO pending_vault_deletions VALUES(?1)",
@@ -361,6 +382,45 @@ impl Accounts {
             })
             .map_err(|_| invalid())?;
         serde_json::from_str(&self.vault.get(&slot)?).map_err(|_| invalid())
+    }
+    /// Stage a rotated 115 token without making it usable before identity verification.
+    pub(crate) fn stage_115_refresh(&self, expected: &Account, previous: &Credentials, candidate: &Credentials) -> Result<(), AppError> {
+        if expected.provider_id != "115" || expected.user_id.is_empty() { return Err(invalid()); }
+        let db = self.db.lock().map_err(|_| invalid())?;
+        let (metadata, source): (String, String) = db.query_row("SELECT a.metadata,c.slot FROM accounts a JOIN credential_slots c ON c.id=a.id WHERE a.id=?1", [&expected.id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(database)?;
+        let current: Account = serde_json::from_str(&metadata).map_err(|_| invalid())?;
+        let stored: Credentials = serde_json::from_str(&self.vault.get(&source)?).map_err(|_| invalid())?;
+        if serde_json::to_value(&current).map_err(|_| invalid())? != serde_json::to_value(expected).map_err(|_| invalid())? || serde_json::to_value(&stored).map_err(|_| invalid())? != serde_json::to_value(previous).map_err(|_| invalid())? { return Err(invalid()); }
+        let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM pending_refresh WHERE id=?1)", [&expected.id], |r| r.get(0)).map_err(database)?;
+        if exists { return Err(invalid()); }
+        let slot = format!("{}:{}", expected.id, uuid::Uuid::new_v4());
+        self.vault.put(&slot, &serde_json::to_string(candidate).map_err(|_| invalid())?)?;
+        if let Err(err) = db.execute("INSERT INTO pending_refresh VALUES(?1,?2,?3)", params![expected.id, source, slot]).map_err(database) {
+            let _ = self.vault.remove(&slot); return Err(err);
+        }
+        Ok(())
+    }
+    pub(crate) fn pending_115_refresh(&self, expected: &Account) -> Result<Option<Credentials>, AppError> {
+        let db = self.db.lock().map_err(|_| invalid())?;
+        let row: Option<(String,String,String)> = db.query_row("SELECT a.metadata,p.source_slot,p.candidate_slot FROM pending_refresh p JOIN accounts a ON a.id=p.id WHERE p.id=?1", [&expected.id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional().map_err(database)?;
+        let Some((metadata, source, candidate)) = row else { return Ok(None) };
+        let current: Account = serde_json::from_str(&metadata).map_err(|_| invalid())?;
+        let current_slot: String = db.query_row("SELECT slot FROM credential_slots WHERE id=?1", [&expected.id], |r| r.get(0)).map_err(database)?;
+        if expected.provider_id != "115" || expected.user_id.is_empty() || source != current_slot || serde_json::to_value(&current).map_err(|_| invalid())? != serde_json::to_value(expected).map_err(|_| invalid())? { return Err(invalid()); }
+        Ok(Some(serde_json::from_str(&self.vault.get(&candidate)?).map_err(|_| invalid())?))
+    }
+    pub(crate) fn promote_115_refresh(&self, expected: &Account, verified: &Credentials) -> Result<(), AppError> {
+        let db = self.db.lock().map_err(|_| invalid())?;
+        let (metadata, source, candidate): (String,String,String) = db.query_row("SELECT a.metadata,p.source_slot,p.candidate_slot FROM pending_refresh p JOIN accounts a ON a.id=p.id WHERE p.id=?1", [&expected.id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(database)?;
+        let current: Account = serde_json::from_str(&metadata).map_err(|_| invalid())?;
+        let current_slot: String = db.query_row("SELECT slot FROM credential_slots WHERE id=?1", [&expected.id], |r| r.get(0)).map_err(database)?;
+        let staged: Credentials = serde_json::from_str(&self.vault.get(&candidate)?).map_err(|_| invalid())?;
+        if expected.provider_id != "115" || expected.user_id.is_empty() || source != current_slot || serde_json::to_value(&current).map_err(|_| invalid())? != serde_json::to_value(expected).map_err(|_| invalid())? || serde_json::to_value(&staged).map_err(|_| invalid())? != serde_json::to_value(verified).map_err(|_| invalid())? { return Err(invalid()); }
+        db.execute_batch("BEGIN IMMEDIATE").map_err(database)?;
+        let result = (|| { db.execute("UPDATE credential_slots SET slot=?2 WHERE id=?1", params![expected.id,candidate]).map_err(database)?; db.execute("DELETE FROM pending_refresh WHERE id=?1", [&expected.id]).map_err(database)?; db.execute("INSERT OR IGNORE INTO pending_vault_deletions VALUES(?1)", [&source]).map_err(database)?; db.execute_batch("COMMIT").map_err(database)?; Ok::<_,AppError>(()) })();
+        if let Err(err)=result { let _=db.execute_batch("ROLLBACK"); return Err(err); }
+        let _=self.cleanup(&db);
+        Ok(())
     }
     pub fn sign_date(&self, id: &str, today: &str, completed: bool) -> Result<bool, AppError> {
         let account = self
@@ -417,7 +477,8 @@ impl Accounts {
                 && !dropbox_text_origin(&account.provider_id, &account.auth_origins, request)
                 && !box_text_origin(&account.provider_id, &account.auth_origins, request)
                 && !cloud123_clear_origin(&account.provider_id, &account.auth_origins, request)
-                && !quark_share_origin(&account.provider_id, &account.auth_origins, request))
+                && !quark_share_origin(&account.provider_id, &account.auth_origins, request)
+                && !cloud139_quota_origin(&account.provider_id, &account.auth_origins, request))
         {
             return Err(AppError::new(
                 "ACCOUNT_ORIGIN",
@@ -504,6 +565,47 @@ mod tests {
             self.0.lock().unwrap().remove(id);
             Ok(())
         }
+    }
+    #[test]
+    fn staged_115_refresh_is_private_until_promoted_and_invalidated_on_relogin() {
+        use std::sync::Arc;
+        #[derive(Clone, Default)]
+        struct Shared(Arc<Mutex<HashMap<String, String>>>);
+        impl Vault for Shared {
+            fn put(&self, id: &str, value: &str) -> Result<(), AppError> { self.0.lock().unwrap().insert(id.into(), value.into()); Ok(()) }
+            fn get(&self, id: &str) -> Result<String, AppError> { self.0.lock().unwrap().get(id).cloned().ok_or_else(invalid) }
+            fn remove(&self, id: &str) -> Result<(), AppError> { self.0.lock().unwrap().remove(id); Ok(()) }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Shared::default();
+        let store = Accounts::with_vault(dir.path(), Box::new(vault.clone())).unwrap();
+        let account = store.save(Account { id: String::new(), provider_id: "115".into(), name: "fixture".into(), base_url: "https://proapi.115.com".into(), user_id: "user-a".into(), device_id: String::new(), auth_origins: vec!["https://proapi.115.com".into()] }, Credentials { refresh_token: Some("old".into()), ..Default::default() }).unwrap();
+        let old = store.credentials(&account.id).unwrap();
+        let candidate = Credentials { refresh_token: Some("new".into()), ..old.clone() };
+        store.stage_115_refresh(&account, &old, &candidate).unwrap();
+        assert_eq!(store.credentials(&account.id).unwrap().refresh_token.as_deref(), Some("old"));
+        drop(store);
+        let store = Accounts::with_vault(dir.path(), Box::new(vault)).unwrap();
+        assert_eq!(store.pending_115_refresh(&account).unwrap().unwrap().refresh_token.as_deref(), Some("new"));
+        assert!(store.promote_115_refresh(&account, &old).is_err());
+        store.promote_115_refresh(&account, &candidate).unwrap();
+        assert_eq!(store.credentials(&account.id).unwrap().refresh_token.as_deref(), Some("new"));
+        assert!(store.pending_115_refresh(&account).unwrap().is_none());
+        assert!(store.stage_115_refresh(&account, &old, &candidate).is_err());
+        let current = store.credentials(&account.id).unwrap();
+        store.stage_115_refresh(&account, &current, &old).unwrap();
+        let mut other_identity = account.clone();
+        other_identity.user_id = "user-b".into();
+        assert!(store.pending_115_refresh(&other_identity).is_err());
+        assert!(store.promote_115_refresh(&other_identity, &old).is_err());
+        assert!(store.save(account.clone(), current.clone()).is_err());
+        store.save_login(account.clone(), current).unwrap();
+        assert!(store.pending_115_refresh(&account).unwrap().is_none());
+        assert!(store.promote_115_refresh(&account, &old).is_err());
+        let current = store.credentials(&account.id).unwrap();
+        store.stage_115_refresh(&account, &current, &old).unwrap();
+        store.remove(&account.id).unwrap();
+        assert!(store.pending_115_refresh(&account).unwrap().is_none());
     }
     #[test]
     fn sign_dates_survive_reopen_and_remain_account_and_year_bound() {
@@ -861,5 +963,36 @@ mod cloud123_clear_boundary_tests {
         request.url="https://www.123pan.com/api/v1/file/trash_delete_all?t=1".into();request.method="GET".into();assert!(!cloud123_clear_origin("123",&origins,&request));
     }
 
-
+    #[test]
+    fn admits_only_official_139_quota_detail_endpoint() {
+        let origins = vec!["https://personal-kd-njs.yun.139.com".into(), "https://yun.139.com".into()];
+        let mut request = HttpRequest {
+            request_id: "fixture".into(),
+            provider_id: "139".into(),
+            account_id: "fixture".into(),
+            method: "POST".into(),
+            url: "https://user-njs.yun.139.com/user/disk/quota/detail".into(),
+            headers: Default::default(),
+            body: None,
+            timeout_ms: None,
+            proxy: None,
+        };
+        assert!(cloud139_quota_origin("139", &origins, &request));
+        assert!(!cloud139_quota_origin("189", &origins, &request));
+        assert!(!cloud139_quota_origin("139", &[], &request));
+        for url in [
+            "http://user-njs.yun.139.com/user/disk/quota/detail",
+            "https://user-njs.yun.139.com.evil.test/user/disk/quota/detail",
+            "https://user@user-njs.yun.139.com/user/disk/quota/detail",
+            "https://user-njs.yun.139.com/user/disk/quota/detail?a=1",
+            "https://user-njs.yun.139.com/user/disk/quota/detail#frag",
+            "https://user-njs.yun.139.com/user/other",
+        ] {
+            request.url = url.into();
+            assert!(!cloud139_quota_origin("139", &origins, &request));
+        }
+        request.url = "https://user-njs.yun.139.com/user/disk/quota/detail".into();
+        request.method = "GET".into();
+        assert!(!cloud139_quota_origin("139", &origins, &request));
+    }
 }

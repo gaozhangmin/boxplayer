@@ -1,0 +1,20 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/11-lyrics-shaders.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__11-lyrics-shaders.js.txt",
+      "sha256": "c1922ceffdf739a2f4d7202ffb2a735b14934b55cc2b8714999cffdd782276a5"
+    }
+  ],
+  "generated": {
+    "path": "lyrics-upstream.ts",
+    "sha256": "a9b584226b5e8be7e5c95eb0970e1e1dcde5c8782dc2993948174d595bf5db10"
+  },
+  "scope": "Exact GLSL strings and original sun-bloom drawing; material uniforms adapted explicitly to BoxPlayer. No provider or playback runtime.",
+  "adaptations": [
+    "Sun texture cache is owned/disposed by StageLyrics; strict canvas context typing.",
+    "GLSL literals extracted with TypeScript AST, never eval."
+  ]
+}

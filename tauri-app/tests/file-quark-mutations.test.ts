@@ -13,7 +13,7 @@ let detail:any,created:any,business:any
 beforeEach(()=>{
  vi.resetAllMocks();setActivePinia(createPinia());useFileSourcesStore().accounts=[account]
  detail={fid:'new',file_name:'Folder',file_type:0,pdir_fid:'0'};created={fid:'new'};business={code:0,data:{}}
- vi.mocked(request).mockImplementation(async(_account,method,url)=>response(method==='GET'?{code:0,data:{list:[detail]}}:new URL(url).pathname.endsWith('/rename')?business:{code:0,data:created}))
+ vi.mocked(request).mockImplementation(async(_account,method,url)=>response(method==='GET'?{code:0,data:detail}:new URL(url).pathname.endsWith('/rename')?business:{code:0,data:created}))
 })
 describe('original Quark folder creation and rename through native account transport',()=>{
  it('exposes the implemented operations and retains the original root create body and query',async()=>{
@@ -23,7 +23,7 @@ describe('original Quark folder creation and rename through native account trans
   expect(call[0]).toEqual(account);expect(call[1]).toBe('POST');expect(url.origin+url.pathname).toBe('https://drive-pc.quark.cn/1/clouddrive/file')
   expect(Object.fromEntries(url.searchParams)).toMatchObject({pr:'ucpro',fr:'pc',uc_param_str:'',__dt:'1000'});expect(Number(url.searchParams.get('__t'))).toBeGreaterThan(0)
   expect(JSON.parse(call[3]!)).toEqual({pdir_fid:'0',file_name:'Folder',dir_init_lock:false,dir_path:''})
-  expect(new URL(vi.mocked(request).mock.calls[1]![2]).searchParams.get('fids')).toBe('new')
+  expect(new URL(vi.mocked(request).mock.calls[1]![2]).searchParams.get('fid')).toBe('new')
  })
  it('retains nested Unicode names and numeric safe identities',async()=>{
   created={file:{fid:123}};detail={fid:123,file_name:'电影',dir:true,pdir_fid:'parent'}
@@ -66,4 +66,23 @@ describe('original Quark folder creation and rename through native account trans
   await expect(quarkRequest(account.id,'file',{headers:{Cookie:'fixture'}},{fids:'file'})).rejects.toThrow('未适配')
   expect(request).not.toHaveBeenCalled()
  })
+})
+
+it('confirms a real-shaped identity-only detail response against a fresh parent listing without resubmitting rename',async()=>{
+ vi.mocked(request).mockImplementation(async(_account,method,url)=>{
+  const path=new URL(url).pathname
+  if(method==='POST')return response({code:0,data:{}})
+  if(path.endsWith('/file/info'))return response({code:0,data:{fid:'file',pdir_fid:'parent'}})
+  return response({code:0,data:{list:[{fid:'file',pdir_fid:'parent',file_name:'New.mp4',file_type:1,size:42}]},metadata:{_total:1}})
+ })
+ expect(await renameRemoteFile(account,file,'New.mp4')).toMatchObject({name:'New.mp4',file_id:'file'})
+ expect(vi.mocked(request).mock.calls.filter(([,method])=>method==='POST')).toHaveLength(1)
+})
+it.each([{file_name:'Old.mp4'},{pdir_fid:'other-parent'},{file_type:0}])('refuses mismatched fresh-list postconditions %j',async patch=>{
+ vi.mocked(request).mockImplementation(async(_account,method,url)=>{
+  if(method==='POST')return response({code:0,data:{}})
+  return new URL(url).pathname.endsWith('/file/info')?response({code:0,data:{fid:'file',pdir_fid:'parent'}}):response({code:0,data:{list:[{fid:'file',pdir_fid:'parent',file_name:'New.mp4',file_type:1,size:42,...patch}]},metadata:{_total:1}})
+ })
+ await expect(renameRemoteFile(account,file,'New.mp4')).rejects.toThrow('夸克')
+ expect(vi.mocked(request).mock.calls.filter(([,method])=>method==='POST')).toHaveLength(1)
 })

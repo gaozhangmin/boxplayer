@@ -1,3 +1,5 @@
+#[path="catalog_metadata_language.rs"]
+pub(crate) mod catalog_metadata_language;
 use crate::{
     gateway::{Gateway, HttpRequest, HttpResponse, ResolvedMedia},
     player::{self, PlayItem, Player, Snapshot, Subtitle},
@@ -15,9 +17,12 @@ use tauri_plugin_dialog::DialogExt;
 type RefreshSender = tokio::sync::oneshot::Sender<Option<ResolvedMedia>>;
 pub struct Backend {
     pub library: Library,
+    pub catalog_scans: crate::catalog::ScanRegistry,
     pending_local: Mutex<Option<(String, PathBuf)>>,
     pub accounts: crate::accounts::Accounts,
+    pub ai_auth: crate::ai_auth::Service,
     pub gateway: Arc<Gateway>,
+    pub transfers: Arc<crate::transfer::runtime::Service>,
     pub player: Arc<Player>,
     refresh: Arc<Mutex<HashMap<String, RefreshSender>>>,
     pub exiting: AtomicBool,
@@ -47,8 +52,10 @@ impl Backend {
     pub fn new(app: tauri::AppHandle, dir: &Path) -> Result<Self, AppError> {
         let refresh: Arc<Mutex<HashMap<String, RefreshSender>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let transfer_app=app.clone();
         let pending = refresh.clone();
         let library=Library::open(dir)?;
+        crate::document_reading::recover(&library)?;
         let identity_library=library.clone();
         let gateway = Gateway::with_identity(Arc::new(move |media| {
             let app = app.clone();
@@ -102,9 +109,18 @@ impl Backend {
                 Ok(media)
             })
         }),Arc::new(move |media|crate::remote_identity::resolve_media(&identity_library,media)))?;
+        let resolver_app=transfer_app.clone();let revoke_gateway=gateway.clone();
+        let transfers=crate::transfer::runtime::Service::open(&dir.join("transfers"),Arc::new(move|task|{let app=resolver_app.clone();Box::pin(async move{
+            let backend=app.state::<Backend>();let account=backend.accounts.list()?.into_iter().find(|a|a.id==task.account_id).ok_or_else(||AppError::new("ACCOUNT_MISSING","下载来源账号已移除",false))?;
+            if task.account_identity.as_ref().is_some_and(|identity|!crate::transfer::identity_matches(identity,&account)){return Err(AppError::new("TRANSFER_IDENTITY","下载来源账号已变化",false))}
+            let media=if task.is_directory{ResolvedMedia{schema_version:1,source_id:task.source_id.clone(),account_id:task.account_id.clone(),file_id:task.file_id.clone(),url:"boxplayer-directory:".into(),headers:Default::default(),expires_at:None}}else if let Some(spec)=&task.zip{crate::transfer::zip::resolve(&backend,&account,&task,spec).await?}else if matches!(account.provider_id.as_str(),"plex"|"jellyfin"|"emby"){crate::server_playback::file_media_selected(&backend.accounts,&backend.gateway,&backend.prepared_media,&task.account_id,&task.file_id,task.preferred_source_id.as_deref()).await?}else{backend.gateway.resolve_queue_item(ResolvedMedia{schema_version:1,source_id:task.source_id,account_id:task.account_id,file_id:task.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}).await?};
+            if task.is_directory{return Ok(media)}let mut proxy=media.clone();proxy.url=backend.gateway.register(media).await?;proxy.headers.clear();Ok(proxy)
+        })}),Arc::new(move|url|{let gateway=revoke_gateway.clone();tauri::async_runtime::spawn(async move{gateway.revoke(&url).await;});}),Some(transfer_app))?;
         Ok(Self {
+            transfers,
             library,
             accounts: crate::accounts::Accounts::open(dir)?,
+            ai_auth: crate::ai_auth::Service::new(dir),
             gateway,
             player: Player::new(),
             refresh,
@@ -113,6 +129,7 @@ impl Backend {
             token_refresh: tokio::sync::Mutex::new(()),
             auth_jobs: Mutex::new(HashMap::new()),
             pending_local: Mutex::new(None),
+            catalog_scans: Default::default(),
             network_shares: Default::default(),
             prepared_media: Default::default(),
             speed_tests: Default::default(),
@@ -132,7 +149,9 @@ pub fn local_sources(state: State<'_, Backend>) -> Result<Vec<LocalSource>, AppE
 }
 #[tauri::command]
 pub fn local_remove_source(app: tauri::AppHandle, state: State<'_,Backend>, source_id:String) -> Result<(),AppError> {
+    let media_revision=crate::media_store::remove_source(&state.library,&source_id)?;
     let catalog=crate::catalog::remove_local_source(&state.library,&source_id)?;
+    let _=app.emit("media-library:changed",media_revision);
     let _=app.emit("catalog:changed",catalog.revision);let _=app.emit("library:changed",());Ok(())
 }
 #[tauri::command]
@@ -209,6 +228,63 @@ pub async fn local_list(
     tauri::async_runtime::spawn_blocking(move || library.list(&source_id, &relative_path))
         .await
         .map_err(|_| AppError::new("LOCAL_LIST", "Unable to read local directory", true))?
+}
+const MAX_NFO_TEXT_BYTES: usize = 512 * 1024;
+const MAX_LOCAL_ARTWORK_BYTES: usize = 8 * 1024 * 1024;
+#[tauri::command]
+pub async fn local_read_text(
+    state: State<'_, Backend>,
+    source_id: String,
+    relative_path: String,
+    max_bytes: Option<usize>,
+) -> Result<String, AppError> {
+    let library = state.library.clone();
+    let limit = max_bytes.unwrap_or(MAX_NFO_TEXT_BYTES).clamp(1, MAX_NFO_TEXT_BYTES);
+    let bytes = tauri::async_runtime::spawn_blocking(move || library.read_file_bounded(&source_id, &relative_path, limit))
+        .await
+        .map_err(|_| AppError::new("LOCAL_READ", "Unable to read local file", true))??;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+#[tauri::command]
+pub async fn local_cache_artwork(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    source_id: String,
+    relative_path: String,
+) -> Result<String, AppError> {
+    let library = state.library.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || library.read_file_bounded(&source_id, &relative_path, MAX_LOCAL_ARTWORK_BYTES))
+        .await
+        .map_err(|_| AppError::new("LOCAL_READ", "Unable to read local artwork", true))??;
+    app.state::<crate::artwork_cache::ArtworkCache>().store_local_artwork(&bytes)
+}
+#[tauri::command]
+pub async fn network_share_read_text(
+    state: State<'_, Backend>,
+    account_id: String,
+    file_id: String,
+    max_bytes: Option<usize>,
+) -> Result<String, AppError> {
+    let limit = max_bytes.unwrap_or(MAX_NFO_TEXT_BYTES).clamp(1, MAX_NFO_TEXT_BYTES);
+    let bytes = crate::network_share::read_file_bounded(&state, &account_id, &file_id, limit).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+#[tauri::command]
+pub async fn network_share_cache_artwork(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    account_id: String,
+    file_id: String,
+) -> Result<String, AppError> {
+    let bytes = crate::network_share::read_file_bounded(&state, &account_id, &file_id, MAX_LOCAL_ARTWORK_BYTES).await?;
+    app.state::<crate::artwork_cache::ArtworkCache>().store_local_artwork(&bytes)
+}
+#[tauri::command]
+pub fn catalog_cache_artwork_bytes(
+    app: tauri::AppHandle,
+    bytes: Vec<u8>,
+) -> Result<String, AppError> {
+    app.state::<crate::artwork_cache::ArtworkCache>().store_local_artwork(&bytes)
 }
 #[cfg(test)]
 #[derive(serde::Deserialize)]
@@ -339,8 +415,8 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
     let mut subtitles = Vec::new();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     if let Some(parent) = path.parent() {
-        for extension in ["srt", "ass", "vtt"] {
-            let sub = parent.join(format!("{stem}.{extension}"));
+        let mut candidates=std::fs::read_dir(parent).map_err(AppError::io)?.filter_map(Result::ok).map(|entry|entry.path()).filter(|candidate|{let name=candidate.file_name().and_then(|n|n.to_str()).unwrap_or("").to_ascii_lowercase();let ext=candidate.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();name.starts_with(&format!("{}.",stem.to_ascii_lowercase()))&&matches!(ext.as_str(),"srt"|"ass"|"ssa"|"vtt")}).collect::<Vec<_>>();candidates.sort();
+        for sub in candidates.into_iter().take(128) {
             if sub.is_file() {
                 let canonical = sub.canonicalize().map_err(AppError::io)?;
                 if canonical.parent() != Some(parent) {
@@ -352,7 +428,7 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
                     .map_err(|_| AppError::new("LOCAL_PATH", "Invalid subtitle path", false))?
                     .into();
                 subtitles.push(Subtitle {
-                    title: extension.into(),
+                    title: canonical.file_name().unwrap_or_default().to_string_lossy().into_owned(),
                     media: sub_media,
                 });
             }
@@ -380,7 +456,7 @@ async fn start(app: tauri::AppHandle, queue: Vec<PlayItem>, index: usize) -> Res
             false,
         ));
     }
-    crate::window_open(app.clone(), "player".into())?;
+    crate::window_open(app.clone(), "player".into(), None)?;
     let window = app
         .get_webview_window("player")
         .ok_or_else(|| AppError::new("WINDOW", "Player window is unavailable", true))?;
@@ -516,7 +592,12 @@ pub fn player_show_main(app: tauri::AppHandle) {
 pub struct RemoteQueueEntry {
     file_id: String,
     title: String,
+    #[serde(default)]
+    subtitles: Vec<RemoteSubtitleEntry>,
 }
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct RemoteSubtitleEntry{file_id:String,title:String}
 #[tauri::command]
 pub async fn player_open_source_queue(
     app: tauri::AppHandle,
@@ -554,7 +635,10 @@ pub async fn player_open_source_queue(
             },
             title: entry.title,
             tracks: None,
-            subtitles: vec![],
+            subtitles: {
+                if entry.subtitles.len()>32||entry.subtitles.iter().any(|s|s.file_id.is_empty()||s.file_id.len()>4096||s.title.len()>2048){return Err(AppError::new("SUBTITLE_INVALID","同目录字幕列表无效",false))}
+                entry.subtitles.into_iter().map(|subtitle|Subtitle{title:subtitle.title,media:ResolvedMedia{schema_version:1,source_id:account_id.clone(),account_id:account_id.clone(),file_id:subtitle.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}}).collect()
+            },
         });
     }
     drop(backend);
@@ -562,7 +646,7 @@ pub async fn player_open_source_queue(
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CatalogQueueEntry { source_id: String, file_id: String, title: String, local: bool, tracks: Option<player::StreamSelection> }
+pub struct CatalogQueueEntry { source_id: String, file_id: String, title: String, local: bool, tracks: Option<player::StreamSelection>, #[serde(default)]subtitles:Vec<RemoteSubtitleEntry> }
 #[tauri::command]
 pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<CatalogQueueEntry>, index: usize, loop_playback: bool) -> Result<(), AppError> {
     if entries.is_empty() || entries.len() > 1000 || index >= entries.len() { return Err(AppError::new("QUEUE_INVALID", "播放列表无效或超过1000项", false)); }
@@ -575,7 +659,7 @@ pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<Catal
             local_item(&backend.library.resolve(&entry.source_id,&entry.file_id)?,&entry.source_id)?
         } else {
             if !accounts.iter().any(|account| account.id==entry.source_id && account.provider_id!="boxplayer") { return Err(AppError::new("ACCOUNT_MISSING", "来源账号不存在", false)); }
-            PlayItem { direct_file: false, media: ResolvedMedia { schema_version:1,source_id:entry.source_id.clone(),account_id:entry.source_id,file_id:entry.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None },title:String::new(),subtitles:vec![],tracks:None }
+            {if entry.subtitles.len()>32||entry.subtitles.iter().any(|s|s.file_id.is_empty()||s.file_id.len()>4096||s.title.len()>2048){return Err(AppError::new("SUBTITLE_INVALID","字幕列表无效",false))}let subtitles=entry.subtitles.into_iter().map(|sub|Subtitle{title:sub.title,media:ResolvedMedia{schema_version:1,source_id:entry.source_id.clone(),account_id:entry.source_id.clone(),file_id:sub.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}}).collect();PlayItem { direct_file: false, media: ResolvedMedia { schema_version:1,source_id:entry.source_id.clone(),account_id:entry.source_id,file_id:entry.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None },title:String::new(),subtitles,tracks:None }}
         };
         item.title=entry.title;item.tracks=entry.tracks;queue.push(item);
     }
@@ -615,7 +699,7 @@ pub async fn player_close(app: tauri::AppHandle) -> Result<(), AppError> {
     }
     Ok(())
 }
-fn preserve_baidu_file_ids(body: &mut Vec<u8>) {
+pub(crate) fn preserve_baidu_file_ids(body: &mut Vec<u8>) {
     fn visit(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Array(values) => {
@@ -642,7 +726,7 @@ fn preserve_baidu_file_ids(body: &mut Vec<u8>) {
         }
     }
 }
-fn preserve_cloud189_file_ids(body: &mut Vec<u8>) {
+pub(crate) fn preserve_cloud189_file_ids(body: &mut Vec<u8>) {
     fn visit(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Array(values) => {
@@ -767,7 +851,44 @@ pub async fn http_request(
 ) -> Result<HttpResponse, AppError> {
     let baidu = request.provider_id == "baidu";
     let cloud189 = request.provider_id == "189";
+    let guangya_media = request.provider_id == "guangya"
+        && (request.url.contains("get_res_download_url")
+            || request.url.contains("get_vod_download_url"));
+    let guangya_path = url::Url::parse(&request.url)
+        .ok()
+        .map(|u| u.path().to_string())
+        .unwrap_or_default();
     let mut response = state.request(request).await?;
+    if guangya_media {
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) {
+            let code = value["code"]
+                .as_i64()
+                .or_else(|| value["code"].as_str().and_then(|s| s.parse().ok()));
+            if code.is_some_and(|c| c != 0) || value["success"] == false {
+                let msg = value["msg"]
+                    .as_str()
+                    .or_else(|| value["message"].as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect::<String>();
+                log::warn!(
+                    "guangya_media_url_failed path={} status={} code={:?} msg={}",
+                    guangya_path,
+                    response.status,
+                    code,
+                    crate::agent::middleware::redact_secrets(&msg)
+                );
+            } else {
+                log::info!(
+                    "guangya_media_url_ok path={} status={} code={:?}",
+                    guangya_path,
+                    response.status,
+                    code
+                );
+            }
+        }
+    }
     if baidu {
         preserve_baidu_file_ids(&mut response.body);
     }
@@ -1128,7 +1249,8 @@ pub async fn server_login(
 }
 
 impl Backend {
-    pub async fn request(&self, mut request: HttpRequest) -> Result<HttpResponse, AppError> {
+    pub async fn request(&self,request:HttpRequest)->Result<HttpResponse,AppError>{self.request_controlled(request,None).await}
+    pub(crate) async fn request_controlled(&self,mut request:HttpRequest,flow:Option<crate::transfer::upload::UploadFlow>)->Result<HttpResponse,AppError>{
         if request.provider_id == "aliyun" && !request.account_id.is_empty() && !crate::alipan::paired_open_request(&request) {
             let _lock = self.token_refresh.lock().await;
             crate::aliyun_web::ensure_session(
@@ -1168,7 +1290,7 @@ impl Backend {
                 crate::cloud189::sign_request(&self.accounts, &mut request)?;
             }
         }
-        let mut response = self.gateway.request(request.clone()).await?;
+        let mut response = self.gateway.request_controlled(request.clone(),flow.clone()).await?;
         if request.provider_id == "aliyun"
             && !request.account_id.is_empty()
             && !crate::alipan::paired_open_request(&request)
@@ -1183,7 +1305,7 @@ impl Backend {
             )
             .await?;
             self.accounts.authorize(&mut request)?;
-            response = self.gateway.request(request.clone()).await?;
+            response = self.gateway.request_controlled(request.clone(),flow.clone()).await?;
         }
         if request.provider_id == "quark" && !request.account_id.is_empty() {
             let _lock = self.token_refresh.lock().await;
@@ -1241,7 +1363,7 @@ impl Backend {
         }
         // Retry once only; all calls retain the original provider/account/request identity.
         crate::cloud189::sign_request(&self.accounts, &mut latest)?;
-        self.gateway.request(latest).await
+        self.gateway.request_controlled(latest,flow).await
     }
 }
 
@@ -1302,6 +1424,7 @@ pub async fn resolve_protected_media(
 #[tauri::command]
 pub async fn account_remove(app: tauri::AppHandle, account_id: String) -> Result<(), AppError> {
     let backend = app.state::<Backend>();
+    backend.transfers.cancel_account(&account_id).await?;
     if backend.player.snapshot().source_id == account_id {
         player_close(app.clone()).await?;
     }
@@ -1309,8 +1432,10 @@ pub async fn account_remove(app: tauri::AppHandle, account_id: String) -> Result
     backend.network_shares.revoke(&account_id);
     backend.prepared_media.revoke_account(&account_id);
     backend.gateway.revoke_account(&account_id).await;
+    let media_revision=crate::media_store::remove_source(&backend.library,&account_id)?;
     backend.accounts.remove(&account_id)?;
     let _ = app.emit("boxplayer:account-changed", ());
+    let _=app.emit("media-library:changed",media_revision);
     app.state::<crate::artwork_cache::ArtworkCache>().remove_account(&account_id);
     let catalog = crate::catalog::remove_source(&backend.library, &account_id)?;
     let _ = app.emit("catalog:changed", catalog.revision);
@@ -1589,6 +1714,43 @@ pub async fn auto_sign_date(
 pub fn catalog_load(state: State<'_, Backend>) -> Result<crate::catalog::Catalog, AppError> {
     crate::catalog::load(&state.library)
 }
+fn ensure_catalog_scan_window(window:&tauri::WebviewWindow)->Result<(),AppError>{
+    if window.label()!="main" { return Err(AppError::new("CATALOG_SCAN_WINDOW", "仅主窗口允许管理扫描提交",false)); }
+    Ok(())
+}
+#[tauri::command]
+pub async fn catalog_scan_begin(window:tauri::WebviewWindow,app:tauri::AppHandle,source_id:String,expected_account:Option<crate::accounts::Account>)->Result<String,AppError>{
+    ensure_catalog_scan_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move||{
+        let state=app.state::<Backend>();
+        state.catalog_scans.begin(&state.library,&state.accounts,&source_id,expected_account)
+    }).await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描注册线程失败",true))?
+}
+#[tauri::command]
+pub async fn catalog_scan_cancel(window:tauri::WebviewWindow,app:tauri::AppHandle,token:String)->Result<crate::catalog::ScanCancelReceipt,AppError>{
+    ensure_catalog_scan_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move||app.state::<Backend>().catalog_scans.cancel(&token))
+        .await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描取消线程失败",true))?
+}
+#[tauri::command]
+pub async fn catalog_scan_commit(window:tauri::WebviewWindow,app:tauri::AppHandle,token:String,expected_revision:u64,catalog:crate::catalog::Catalog,complete:bool)->Result<crate::catalog::Catalog,AppError>{
+    ensure_catalog_scan_window(&window)?;
+    let worker=app.clone();
+    let saved=tauri::async_runtime::spawn_blocking(move||{
+        let state=worker.state::<Backend>();
+        // Existing-source preflight stays OUTSIDE Accounts::with_current to avoid recursive locking.
+        validate_catalog_sources(&state,&catalog)?;
+        state.catalog_scans.save(&state.library,&state.accounts,&token,expected_revision,catalog,complete)
+    }).await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描提交线程失败",true))??;
+    let _=app.emit("catalog:changed",saved.revision);Ok(saved)
+}
+fn validate_catalog_sources(state:&Backend,catalog:&crate::catalog::Catalog)->Result<(),AppError>{
+    let previous=crate::catalog::load(&state.library)?;
+    let previous_ids:std::collections::HashSet<&str>=previous.items.iter().filter_map(|item|item["id"].as_str()).collect();
+    let source_ids:std::collections::HashSet<String>=state.library.sources()?.into_iter().map(|source|source.id).chain(state.accounts.list()?.into_iter().map(|account|account.id)).collect();
+    for item in &catalog.items{if !previous_ids.contains(item["id"].as_str().unwrap_or(""))&&!item["sourceId"].as_str().is_some_and(|source|source_ids.contains(source)){return Err(AppError::new("CATALOG_SOURCE_REMOVED","扫描来源已移除，未写入失效结果",false));}}
+    Ok(())
+}
 #[tauri::command]
 pub fn catalog_save(
     app: tauri::AppHandle,
@@ -1596,23 +1758,123 @@ pub fn catalog_save(
     expected_revision: u64,
     catalog: crate::catalog::Catalog,
 ) -> Result<crate::catalog::Catalog, AppError> {
-    let previous=crate::catalog::load(&state.library)?;
-    let previous_ids:std::collections::HashSet<&str>=previous.items.iter().filter_map(|item|item["id"].as_str()).collect();
-    let source_ids:std::collections::HashSet<String>=state.library.sources()?.into_iter().map(|source|source.id).chain(state.accounts.list()?.into_iter().map(|account|account.id)).collect();
-    for item in &catalog.items{if !previous_ids.contains(item["id"].as_str().unwrap_or(""))&&!item["sourceId"].as_str().is_some_and(|source|source_ids.contains(source)){return Err(AppError::new("CATALOG_SOURCE_REMOVED","扫描来源已移除，未写入失效结果",false));}}
+    validate_catalog_sources(&state,&catalog)?;
     let saved = crate::catalog::save(&state.library, expected_revision, catalog)?;
     let _ = app.emit("catalog:changed", saved.revision);
     Ok(saved)
 }
 
 #[tauri::command]
-pub async fn catalog_metadata(state:State<'_,Backend>,kind:String,query:String,year:Option<String>,tmdb_id:Option<String>,page:Option<u16>,season:Option<u16>)->Result<serde_json::Value,AppError>{
- let path=match kind.as_str(){"movie"=>"movie","tv" if season.is_some() && tmdb_id.is_some()=>"tv/id","tv"=>"tv","search"=>"search","daily-movies"=>"proxy/trending/movie/day","daily-tv"=>"proxy/trending/tv/day",_=>return Err(AppError::new("METADATA_QUERY","不支持的元数据查询",false))};
- if season.is_some_and(|v|v>500)||page.is_some_and(|v| !(1..=5).contains(&v))||query.len()>1024||year.as_ref().is_some_and(|v|v.len()>4)||tmdb_id.as_ref().is_some_and(|v|v.len()>20||!v.bytes().all(|c|c.is_ascii_digit())){return Err(AppError::new("METADATA_QUERY","元数据参数无效",false))}
- let mut url=url::Url::parse(&format!("https://api.boxplayer.cc/api/tmdb/{path}")).unwrap();
- {let mut params=url.query_pairs_mut();params.append_pair("language","zh-CN");if let Some(page)=page{params.append_pair("page",&page.to_string());}if let Some(id)=tmdb_id{params.append_pair(if season.is_some() && kind=="tv"{"id"}else{"tmdbId"},&id);if let Some(season)=season{params.append_pair("season",&season.to_string());}}else if !query.is_empty(){params.append_pair(if kind=="search"{"query"}else{"title"},&query);}if let Some(year)=year{params.append_pair("year",&year);}if kind=="movie"{params.append_pair("append_to_response","release_dates");}if kind=="tv"{params.append_pair("append_to_response","content_ratings");}}
- let response=state.gateway.request(HttpRequest{request_id:uuid::Uuid::new_v4().to_string(),provider_id:"catalog".into(),account_id:String::new(),method:"GET".into(),url:url.into(),headers:Default::default(),body:None,timeout_ms:Some(45000),proxy:None}).await?;
- if response.status!=200{return Err(AppError::new("METADATA_HTTP","元数据服务暂不可用，请稍后重试",true))}serde_json::from_slice(&response.body).map_err(|_|AppError::new("METADATA_RESPONSE","元数据响应无效",false))
+pub async fn catalog_metadata(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    kind: String,
+    query: String,
+    year: Option<String>,
+    tmdb_id: Option<String>,
+    page: Option<u16>,
+    season: Option<u16>,
+    language: Option<String>,
+    fingerprint_namespace: Option<String>,
+    fingerprint: Option<String>,
+    file_size: Option<u64>,
+    file_name: Option<String>,
+) -> Result<serde_json::Value, AppError> {
+    let path = match kind.as_str() {
+        "movie" => "movie",
+        "tv" if season.is_some() && tmdb_id.is_some() => "tv/id",
+        "tv" => "tv",
+        "search" => "search",
+        "daily-movies" => "proxy/trending/movie/day",
+        "daily-tv" => "proxy/trending/tv/day",
+        _ => return Err(AppError::new("METADATA_QUERY", "不支持的元数据查询", false)),
+    };
+    if season.is_some_and(|v| v > 500)
+        || page.is_some_and(|v| !(1..=5).contains(&v))
+        || query.len() > 1024
+        || year.as_ref().is_some_and(|v| v.len() > 4)
+        || tmdb_id.as_ref().is_some_and(|v| v.len() > 20 || !v.bytes().all(|c| c.is_ascii_digit()))
+        || fingerprint_namespace.as_ref().is_some_and(|v| v.len() > 64)
+        || fingerprint.as_ref().is_some_and(|v| v.len() > 512)
+        || file_name.as_ref().is_some_and(|v| v.len() > 1024)
+    {
+        return Err(AppError::new("METADATA_QUERY", "元数据参数无效", false));
+    }
+    let metadata_language = catalog_metadata_language::current(&app, language.as_deref())?;
+    let mut url = url::Url::parse(&format!("https://api.boxplayer.cc/api/tmdb/{path}")).unwrap();
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("language", &metadata_language);
+        if let Some(page) = page {
+            params.append_pair("page", &page.to_string());
+        }
+        if let Some(id) = tmdb_id {
+            params.append_pair(if season.is_some() && kind == "tv" { "id" } else { "tmdbId" }, &id);
+        } else if !query.is_empty() {
+            params.append_pair(if kind == "search" { "query" } else { "title" }, &query);
+        }
+        if let Some(season) = season.filter(|_| kind == "tv") {
+            params.append_pair("season", &season.to_string());
+        }
+        if let Some(year) = year {
+            params.append_pair("year", &year);
+        }
+        if let (Some(ns), Some(fp), Some(size)) = (
+            fingerprint_namespace.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            fingerprint.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+            file_size.filter(|s| *s > 0),
+        ) {
+            params.append_pair("fingerprintNamespace", ns);
+            params.append_pair("fingerprint", fp);
+            params.append_pair("fileSize", &size.to_string());
+        }
+        if let Some(name) = file_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            params.append_pair("fileName", name);
+        }
+        if kind == "movie" {
+            params.append_pair("append_to_response", "release_dates");
+        }
+        if kind == "tv" {
+            params.append_pair("append_to_response", "content_ratings");
+        }
+    }
+    let url_string: String = url.into();
+    for attempt in 0..2 {
+        let response = state
+            .gateway
+            .request(HttpRequest {
+                request_id: uuid::Uuid::new_v4().to_string(),
+                provider_id: "catalog".into(),
+                account_id: String::new(),
+                method: "GET".into(),
+                url: url_string.clone(),
+                headers: Default::default(),
+                body: None,
+                timeout_ms: Some(45000),
+                proxy: None,
+            })
+            .await?;
+        if response.status == 200 {
+            return serde_json::from_slice(&response.body)
+                .map_err(|_| AppError::new("METADATA_RESPONSE", "元数据响应无效", false));
+        }
+        if response.status == 404 {
+            return Ok(serde_json::json!({ "code": 404, "data": null }));
+        }
+        if attempt == 0 && matches!(response.status, 429 | 502 | 503 | 504) {
+            let delay_ms = response
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
+                .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+                .map(|secs| secs.clamp(1, 5) * 1000)
+                .unwrap_or(500);
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+            continue;
+        }
+        return Err(AppError::new("METADATA_HTTP", "元数据服务暂不可用，请稍后重试", true));
+    }
+    Err(AppError::new("METADATA_HTTP", "元数据服务暂不可用，请稍后重试", true))
 }
 
 #[tauri::command]
@@ -1624,22 +1886,16 @@ pub async fn source_download(app:tauri::AppHandle,account_id:String,file_id:Stri
  let backend=app.state::<Backend>();if !backend.accounts.list()?.iter().any(|account|account.id==account_id&&account.provider_id!="boxplayer"){return Err(AppError::new("ACCOUNT_MISSING","来源账号不存在",false))}
  let account=backend.accounts.list()?.into_iter().find(|a|a.id==account_id).ok_or_else(||AppError::new("ACCOUNT_MISSING","来源账号不存在",false))?;
  let media=if matches!(account.provider_id.as_str(),"plex"|"jellyfin"|"emby"){crate::server_playback::file_media_selected(&backend.accounts,&backend.gateway,&backend.prepared_media,&account_id,&file_id,preferred_source_id.as_deref()).await?}else{backend.gateway.resolve_queue_item(ResolvedMedia{schema_version:1,source_id:account_id.clone(),account_id,file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}).await?};
- download_media_to(&backend,media,&path).await?;Ok(true)
+ queue_media_download(&backend,media,&path,preferred_source_id).await?;Ok(true)
 }
-async fn download_media_to(backend:&Backend,media:ResolvedMedia,path:&Path)->Result<(),AppError>{
- let proxy=backend.gateway.register(media).await?;
- let result=async{
-  let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().map_err(|_|AppError::new("DOWNLOAD_CLIENT","无法创建下载连接",true))?;
-  let mut response=client.get(&proxy).send().await.map_err(|_|AppError::new("DOWNLOAD_HTTP","下载连接失败",true))?;
-  if !response.status().is_success(){return Err(AppError::new("DOWNLOAD_HTTP","下载请求失败",true))}
-  let content_type=response.headers().get("content-type").and_then(|value|value.to_str().ok()).unwrap_or("");
-  if content_type.contains("mpegurl"){return Err(AppError::new("DOWNLOAD_HLS","此来源只提供分段播放流，无法作为单文件下载",false))}
-  let mut temp=tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new("."))).map_err(AppError::io)?;
-  use std::io::Write;
-  while let Some(chunk)=response.chunk().await.map_err(|_|AppError::new("DOWNLOAD_HTTP","下载中断，未替换目标文件",true))?{temp.write_all(&chunk).map_err(AppError::io)?;}
-  temp.as_file().sync_all().map_err(AppError::io)?;temp.persist(&path).map_err(|error|AppError::io(error.error))?;Ok(())
- }.await;
- backend.gateway.revoke(&proxy).await;result
+async fn queue_media_download(backend:&Backend,media:ResolvedMedia,path:&Path,preferred_source_id:Option<String>)->Result<(),AppError>{
+ let proxy=backend.gateway.register(media.clone()).await?;
+ let probe=async{let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().map_err(|_|AppError::new("DOWNLOAD_CLIENT","无法创建下载连接",true))?;let response=client.get(&proxy).header("range","bytes=0-0").send().await.map_err(|_|AppError::new("DOWNLOAD_HTTP","下载连接失败",true))?;
+ if !response.status().is_success(){return Err(AppError::new("DOWNLOAD_HTTP","下载请求失败",true))}if response.headers().get("content-type").and_then(|value|value.to_str().ok()).is_some_and(|value|value.contains("mpegurl")){return Err(AppError::new("DOWNLOAD_HLS","此来源只提供分段播放流，无法作为单文件下载",false))}
+ let size=if response.status().as_u16()==206{response.headers().get("content-range").and_then(|value|value.to_str().ok()).and_then(|value|value.rsplit_once('/')).and_then(|(_,total)|total.parse::<u64>().ok())}else{response.content_length()};size.ok_or_else(||AppError::new("TRANSFER_LENGTH","来源未提供文件长度，未创建不完整任务",true))}.await;
+ backend.gateway.revoke(&proxy).await;let size=probe?;
+ let account=backend.accounts.list()?.into_iter().find(|account|account.id==media.account_id).ok_or_else(||AppError::new("ACCOUNT_MISSING","下载来源已移除",false))?;
+ let mut task=backend.transfers.downloads.enqueue(&media.account_id,&media.source_id,&media.file_id,path,size,None)?;task.preferred_source_id=preferred_source_id;task.account_identity=Some(crate::transfer::account_identity(&account)?);backend.transfers.downloads.save(&task)?;backend.transfers.kick().await
 }
 
 #[tauri::command]
@@ -1669,6 +1925,55 @@ pub async fn server_artwork(app:tauri::AppHandle,account_id:String,path:String)-
   cache.store_private(&identity,&response.body)?;if !backend.accounts.list()?.iter().any(|a|a.id==account_id){app.state::<crate::artwork_cache::ArtworkCache>().remove_account(&account_id);return Err(AppError::new("ACCOUNT_MISSING","服务器账号已退出",false))}response.body
  };
  use base64::Engine;Ok(format!("data:{};base64,{}",crate::artwork_cache::mime(&bytes).unwrap_or("image/jpeg"),base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+// Provider artwork stays native: CSP need not admit arbitrary remote images or tokens.
+fn artwork_url(provider:&str,value:&str)->Result<url::Url,AppError>{
+ let invalid=||AppError::new("ARTWORK_PATH","网盘缩略图地址无效",false);
+ let url=url::Url::parse(value).map_err(|_|invalid())?;
+ let host=url.host_str().unwrap_or("");
+ let domains:&[&str]=match provider{"google"=>&["googleusercontent.com"],"onedrive"=>&["1drv.com","livefilestore.com","sharepoint.com"],"box"=>&["box.com","boxcloud.com"],"aliyun"|"alipan-open"=>&["aliyuncs.com","alipan.com"],_=>&[]};
+ if value.len()>8192||url.scheme()!="https"||url.port().is_some_and(|p|p!=443)||!url.username().is_empty()||url.password().is_some()||url.fragment().is_some()||!domains.iter().any(|domain|host==*domain||host.ends_with(&format!(".{domain}"))){return Err(invalid())}Ok(url)
+}
+#[tauri::command]
+pub async fn source_artwork(state:State<'_,Backend>,source_id:String,file_id:String,thumbnail:Option<String>)->Result<String,AppError>{
+ let invalid=||AppError::new("ARTWORK_FORMAT","网盘缩略图不可用",true);
+ let account=state.accounts.list()?.into_iter().find(|a|a.id==source_id).ok_or_else(||AppError::new("ACCOUNT_MISSING","来源账号不存在",false))?;
+ if file_id.is_empty()||file_id.len()>4096{return Err(invalid())}
+ let bytes=if account.provider_id=="dropbox"{
+  let response=state.request(HttpRequest{request_id:uuid::Uuid::new_v4().to_string(),provider_id:account.provider_id.clone(),account_id:source_id.clone(),method:"POST".into(),url:"https://content.dropboxapi.com/2/files/get_thumbnail_v2".into(),headers:std::collections::BTreeMap::from([("Dropbox-API-Arg".into(),serde_json::json!({"resource":{".tag":"path","path":file_id},"format":"jpeg","size":"w256h256","mode":"strict"}).to_string())]),body:None,timeout_ms:Some(15000),proxy:None}).await?;
+  if response.status!=200{return Err(invalid())}response.body
+ }else{
+  let thumbnail=if account.provider_id=="google"{
+   let id:String=url::form_urlencoded::byte_serialize(file_id.as_bytes()).collect();
+   let response=state.request(HttpRequest{request_id:uuid::Uuid::new_v4().to_string(),provider_id:account.provider_id.clone(),account_id:source_id.clone(),method:"GET".into(),url:format!("https://www.googleapis.com/drive/v3/files/{id}?fields=thumbnailLink&supportsAllDrives=true"),headers:Default::default(),body:None,timeout_ms:Some(15000),proxy:None}).await?;
+   if response.status!=200{return Err(invalid())}let data:serde_json::Value=serde_json::from_slice(&response.body).map_err(|_|invalid())?;Some(data["thumbnailLink"].as_str().ok_or_else(invalid)?.to_owned())
+  }else{thumbnail};
+  let mut url=artwork_url(&account.provider_id,thumbnail.as_deref().ok_or_else(invalid)?)?;
+  let client=crate::network_proxy::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build().map_err(|_|invalid())?;
+  let mut result=None;
+  for _ in 0..4{
+   let mut request=client.get(url.clone());
+   // Google thumbnails of private files require the owner's bearer, restricted to Google CDN.
+   if account.provider_id=="google"{for (key,value) in state.accounts.credentials(&source_id)?.headers{if key.eq_ignore_ascii_case("authorization"){request=request.header(reqwest::header::AUTHORIZATION,value);}}}
+   let mut response=request.send().await.map_err(|_|invalid())?;
+   if response.status().is_redirection(){let target=response.headers().get(reqwest::header::LOCATION).and_then(|v|v.to_str().ok()).ok_or_else(invalid)?;url=artwork_url(&account.provider_id,url.join(target).map_err(|_|invalid())?.as_str())?;continue}
+   if !response.status().is_success()||response.content_length().is_some_and(|n|n>8*1024*1024){return Err(invalid())}
+   let mut bytes=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|invalid())?{if bytes.len()+chunk.len()>8*1024*1024{return Err(invalid())}bytes.extend_from_slice(&chunk)}result=Some(bytes);break
+  }
+  result.ok_or_else(invalid)?
+ };
+ if bytes.len()>8*1024*1024||!state.accounts.list()?.iter().any(|a|a.id==source_id){return Err(invalid())}
+ let mime=crate::artwork_cache::mime(&bytes).ok_or_else(invalid)?;use base64::Engine;
+ Ok(format!("data:{mime};base64,{}",base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+pub async fn local_video_preview(app:tauri::AppHandle,state:State<'_,Backend>,source_id:String,relative_path:String)->Result<player::thumbnail::Preview,AppError>{
+ let path=state.library.resolve(&source_id,&relative_path)?;
+ if !path.is_file()||!storage::is_video(&path){return Err(AppError::new("VIDEO_UNSUPPORTED","请选择支持的视频文件",false))}
+ let runtime=player::runtime_directory(&app);
+ tauri::async_runtime::spawn_blocking(move||player::thumbnail::preview(&runtime,&path)).await.map_err(|_|AppError::new("THUMBNAIL_THREAD","视频预览失败",true))?
 }
 
 #[tauri::command]
@@ -1763,11 +2068,22 @@ pub struct ServerDownloadFile{file_id:String,name:String}
 pub async fn server_download_collection(app:tauri::AppHandle,account_id:String,files:Vec<ServerDownloadFile>)->Result<usize,AppError>{
  if files.is_empty()||files.len()>10000{return Err(AppError::new("DOWNLOAD_INVALID","下载列表无效",false))}
  let cloned=app.clone();let folder=tauri::async_runtime::spawn_blocking(move||cloned.dialog().file().blocking_pick_folder()).await.map_err(|_|AppError::new("DIALOG","无法选择下载文件夹",false))?;let Some(folder)=folder else{return Ok(0)};let folder=folder.into_path().map_err(|_|AppError::new("LOCAL_PATH","下载路径无效",false))?;
- let state=app.state::<Backend>();let mut count=0;
- for file in files{let name=Path::new(&file.name).file_name().and_then(|n|n.to_str()).filter(|n|!n.is_empty()&&*n!="."&&*n!="..").unwrap_or("video.mp4");let mut path=folder.join(name);let mut suffix=1;while path.exists(){path=folder.join(format!("{} ({})",name,suffix));suffix+=1}
- let media=crate::server_playback::file_media(&state.accounts,&state.gateway,&state.prepared_media,&account_id,&file.file_id).await?;download_media_to(&state,media,&path).await?;count+=1;let _=app.emit("server:download-progress",serde_json::json!({"accountId":account_id,"completed":count}));
+ let state=app.state::<Backend>();let mut count=0;let mut reserved=std::collections::HashSet::new();
+ for file in files{let name=Path::new(&file.name).file_name().and_then(|n|n.to_str()).filter(|n|!n.is_empty()&&*n!="."&&*n!="..").unwrap_or("video.mp4");let mut path=folder.join(name);let mut suffix=1;while path.exists()||reserved.contains(&path){path=folder.join(format!("{} ({})",name,suffix));suffix+=1}reserved.insert(path.clone());
+ let media=crate::server_playback::file_media(&state.accounts,&state.gateway,&state.prepared_media,&account_id,&file.file_id).await?;queue_media_download(&state,media,&path,None).await?;count+=1;let _=app.emit("server:download-progress",serde_json::json!({"accountId":account_id,"queued":count}));
  }Ok(count)
 }
 
 #[tauri::command]
 pub fn open_media_link(app:tauri::AppHandle,url:String)->Result<(),AppError>{use tauri_plugin_opener::OpenerExt;let parsed=url::Url::parse(&url).map_err(|_|AppError::new("LINK_INVALID","链接无效",false))?;if !matches!(parsed.scheme(),"http"|"https")||!parsed.username().is_empty()||parsed.password().is_some(){return Err(AppError::new("LINK_INVALID","仅支持 HTTP 或 HTTPS 媒体链接",false))}app.opener().open_url(parsed.as_str(),None::<&str>).map_err(|_|AppError::new("LINK_OPEN","无法打开链接",true))}
+
+#[cfg(test)]
+mod preview_artwork_tests{
+ use super::*;
+ #[test] fn confines_artwork_to_provider_cdn(){
+  assert!(artwork_url("google","https://lh3.googleusercontent.com/thumbnail").is_ok());
+  assert!(artwork_url("onedrive","https://abc.files.1drv.com/image").is_ok());
+  for value in ["http://lh3.googleusercontent.com/image","https://googleusercontent.com.evil.test/image","https://127.0.0.1/image","https://user:secret@lh3.googleusercontent.com/image","https://lh3.googleusercontent.com:444/image"]{assert!(artwork_url("google",value).is_err())}
+  assert!(artwork_url("dropbox","https://lh3.googleusercontent.com/image").is_err());
+ }
+}

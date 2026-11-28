@@ -11,5 +11,5 @@ it.each([400,401,403,404,408,409,429,500])('preserves numeric HTTP %s independen
  vi.mocked(nativeCall).mockResolvedValue({...response,status})
  const failure=await request(account,'POST',response.finalUrl).catch(error=>error)
  expect(failure).toBeInstanceOf(SourceHttpError);expect(failure.status).toBe(status)
- expect(failure.message).toBe(status===401||status===403?'账号鉴权失败，请重新登录':`来源请求失败（${status}）`)
+ expect(failure.message).toBe(status===401?'账号鉴权失败，请重新登录':status===403?'无权访问此资源（HTTP 403）':`来源请求失败（${status}）`)
 })

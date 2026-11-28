@@ -47,6 +47,12 @@ it('retains rows and selection when execution is rejected or fails',async()=>{
  expect(await dal.aUploadingDelete(false)).toBe(false);expect(error).toHaveBeenCalledWith('offline')
  expect(pane.store.ListSelected).toEqual(new Set([8]));expect(pane.store.ListDataShow).toHaveLength(1)
 })
+it('shows the native reason when an unconfirmed upload cannot be restarted',async()=>{
+ const {pane,dal}=context();pane.store.aLoadListData(0,'',[row(8)],1);pane.store.mMouseSelect(8,false,false)
+ pane.controller={read:vi.fn(),command:vi.fn().mockRejectedValue({code:'UPLOAD_UNKNOWN',message:'上传完成结果未确认，请先检查网盘',retryable:false})}
+ const error=vi.spyOn(message,'error');expect(await dal.aUploadingStart(false,true)).toBe(false)
+ expect(error).toHaveBeenCalledWith('上传完成结果未确认，请先检查网盘')
+})
 it('rejects ambiguous task identities before replacing visible rows',async()=>{
  const {pane,dal}=context();pane.store.aLoadListData(0,'',[row(8)],1)
  pane.controller={read:vi.fn().mockResolvedValue({taskId:0,name:'',rows:[row(9),row(9)],count:2}),command:vi.fn()}

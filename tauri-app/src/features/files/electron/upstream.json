@@ -15,17 +15,37 @@
       "sha256": "0d50d33f56355a5a0099e350b067dae8be25eabc39dd1bcab6e9555896069af0",
       "changes": [],
       "snapshot": "src/vendor/electron-files/upstream/i18n__index.ts.source",
-      "targetSha256": "6a54d80507c4aa4070a58d660a0931b6f1ecff76e030844a7e60c49edad503aa"
+      "targetSha256": "eee2227be8ffd988ff69447dded2081f4e9f0cae8a1e1e6a2707e6b56d2a0c58",
+      "adaptation": " M8: PDF tool menu translations in Chinese and English."
     },
     {
       "source": "src/components/FileBrowserCard.vue",
       "target": "src/features/files/electron/FileBrowserCard.vue",
       "sha256": "f6dbfb1d866ceb7ad9036d84065f4a886c34d6e92bc67b53e824cc656ed11947",
-      "changes": [],
+      "changes": [
+        "2026-11-14: Replace hover brightness filter with light/dark host surface tokens, a visible border, and primary selection outlines; avoid whitening folder art against light backgrounds."
+      ],
       "snapshot": "src/vendor/electron-files/upstream/components__FileBrowserCard.vue.source",
-      "targetSha256": "f6dbfb1d866ceb7ad9036d84065f4a886c34d6e92bc67b53e824cc656ed11947",
-      "templatePolicy": "exact",
-      "templateSha256": "9cd2ad10845848043eed0339c427401a73b807a833dd12cceff59baef5e09aff"
+      "targetSha256": "2f4578c366509656ac1ec27770f896d99371e7c55774bb707f346e7a9d52ca07",
+      "templatePolicy": "extended",
+      "templateSha256": "9cd2ad10845848043eed0339c427401a73b807a833dd12cceff59baef5e09aff",
+      "nativeExtensions": [
+        "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
+      ],
+      "templateReplacements": [
+        {
+          "from": "  <div class=\"folder-browser-entry\" :class=\"{ 'folder-browser-entry-list': mode === 'list' }\">\n",
+          "to": "  <div ref=\"root\" class=\"folder-browser-entry\" :class=\"{ 'folder-browser-entry-list': mode === 'list' }\">\n"
+        },
+        {
+          "from": "      <img v-if=\"showThumbnail\" :src=\"thumbnail\" alt=\"\" @error=\"imageFailed = true\" />\n",
+          "to": "      <img v-if=\"showThumbnail\" :src=\"image\" alt=\"\" @error=\"imageFailed = true\" />\n"
+        },
+        {
+          "from": "      <FileVideo v-else :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n",
+          "to": "      <FileVideo v-else-if=\"video\" :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n      <File v-else :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n"
+        }
+      ]
     },
     {
       "source": "src/components/LocalMediaFileCard.vue",
@@ -50,9 +70,18 @@
         }
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__LocalMediaFileCard.vue.source",
-      "targetSha256": "60ec7e74cac16d668595e88683760f0cb8ec6958ca9a8cf8259bde8b51f11058",
-      "templatePolicy": "exact",
-      "templateSha256": "21d9acaad49a156778cdf0f58bd51200c4742fdc3d0274d99d51b592c8258b9e"
+      "targetSha256": "5022507ea54b50fa2485d06ebad482a767f21c215de269e4a6a5c280bae0230f",
+      "templatePolicy": "extended",
+      "templateSha256": "21d9acaad49a156778cdf0f58bd51200c4742fdc3d0274d99d51b592c8258b9e",
+      "nativeExtensions": [
+        "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
+      ],
+      "templateReplacements": [
+        {
+          "from": "      <template v-if=\"mode === 'list' && !directory && !portraitList\">\n        <small><span v-if=\"Number(duration) || preview.duration\">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if=\"height || preview.height\">{{ height || preview.height }}p</span></small>\n        <button v-if=\"!selection\" :class=\"['local-file-watched', { 'is-watched': watched }]\" :aria-pressed=\"!!watched\" :aria-label=\"t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')\" @click.stop=\"emit('watched')\" @keydown.stop><Check :size=\"14\" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>\n",
+          "to": "      <template v-if=\"mode === 'list' && !directory\">\n        <small><span v-if=\"Number(duration) || preview.duration\">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if=\"height || preview.height\">{{ Math.max(preview.width || 0, height || preview.height) >= 3840 || (height || preview.height) >= 2160 ? '4K' : (height || preview.height) + 'p' }}</span><span v-if=\"preview.dolbyVision\" class=\"video-range-badge\">DV</span><span v-else-if=\"preview.hdr\" class=\"video-range-badge\">HDR</span></small>\n        <button v-if=\"!selection && !portraitList\" :class=\"['local-file-watched', { 'is-watched': watched }]\" :aria-pressed=\"!!watched\" :aria-label=\"t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')\" @click.stop=\"emit('watched')\" @keydown.stop><Check :size=\"14\" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>\n"
+        }
+      ]
     },
     {
       "source": "src/components/SourceEmptyState.vue",
@@ -106,9 +135,10 @@
       "sha256": "d5b484d45b5ac356387e8b611d9b6ff6f775ebb11c68c604491edd97407a3d7b",
       "extraction": "Files state machine, contextOptions, source menu, grid/list, selection bar, toolbar dropdown, source CSS; native side effects injected via filesPorts",
       "snapshot": "src/vendor/electron-files/upstream/views__UnifiedMediaLibraryView.vue.source",
-      "targetSha256": "4a817203c41e26e0af1b8b1a4326f63225b63294daf8f6c0099a0f5ffa59cd4a",
+      "targetSha256": "6008cfb526afeaec40e3634be99f2dde2935d27b6762cb6b420cacc8dd2047f5",
       "nativeExtensions": [
-        "User-requested repeat-click sort direction, real time/name sorting, More submenu file filtering and responsive grid columns (2026-11-19)."
+        "Native source window host with original source view retained during inline task navigation and Back.",
+        "User-requested repeat-click sort direction, four real time/name fields with missing values last, More submenu file filtering and responsive grid columns (2026-11-19)."
       ]
     },
     {
@@ -120,17 +150,13 @@
         "User requested iOS network icons and SMB/NFS/FTP provider entries; native adapters own connections."
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__AddFileSourceModal.vue.source",
-      "targetSha256": "46a27daa2aa0483be44f3940c2e3f7d4ff68edd41503e10753d5c936bdadd7bb",
+      "targetSha256": "368e118cccd5168873f46e8e864bba700bee6333c65a0cc15e9f8cadd3fc38fd",
       "templatePolicy": "extended",
       "templateSha256": "4723a1dc6baa42a739fc315e8bec87b197e89ac4d004a0f0ccce6e99cb0b0e3e",
       "templateReplacements": [
         {
           "from": "          <p>{{ t('source.saved') }}</p>",
-          "to": "          <button :disabled=\"savingLocal\" @click=\"showTransfers=true\"><ArrowDownUp :size=\"20\"/><span>{{ t('transfer.title') }}</span></button>\n          <p>{{ t('source.saved') }}</p>"
-        },
-        {
-          "from": "  </a-modal>",
-          "to": "  </a-modal>\n  <TransferWorkspaceModal v-if=\"showTransfers\" :visible=\"showTransfers\" @close=\"showTransfers=false\"/>"
+          "to": "          <button :disabled=\"savingLocal\" @click=\"openTransfers\"><ArrowDownUp :size=\"20\"/><span>{{ t('transfer.title') }}</span></button>\n          <p>{{ t('source.saved') }}</p>"
         },
         {
           "from": "['webdav', 'alist']",
@@ -141,12 +167,36 @@
           "to": "<img :src=\"getDriveProviderMeta(provider).icon\" alt=\"\" />"
         },
         {
-          "from": "          <button v-for=\"source in sources\" :key=\"source.id\" :disabled=\"savingLocal\" :class=\"{ selected: selected === source.id }\" @click=\"selectSource(source.id)\"><img v-if=\"source.icon\" :src=\"source.icon\" alt=\"\" /><Folder v-else :size=\"20\" /><span>{{ source.name }}</span></button>\n",
-          "to": "          <div v-for=\"source in sources\" :key=\"source.id\" class=\"saved-source-row\" :class=\"{selected:selected===source.id}\"><button :aria-label=\"source.name\" :disabled=\"savingLocal\" @click=\"selectSource(source.id)\"><img v-if=\"source.icon\" :src=\"source.icon\" alt=\"\"/><Folder v-else :size=\"20\"/><span>{{source.name}}</span></button><button class=\"saved-source-edit\" :disabled=\"savingLocal\" :aria-label=\"t('mediaServer.editServer',{type:source.name})\" @click=\"selectSource(source.id);editingId=source.id\"><Pencil :size=\"15\"/></button></div>\n"
+          "from": "<a-modal modal-class=\"add-file-source-modal\"",
+          "to": "<component :is=\"embedded ? 'section' : 'a-modal'\" :class=\"{'add-file-source-modal native-source-content':embedded}\" modal-class=\"add-file-source-modal\""
         },
         {
-          "from": "        <ServerRegistry v-if=\"selected === 'add' && detail?.kind === 'server'\" :key=\"detail.type\" form-only embedded :default-type=\"detail.type\" @close=\"resetDetail\" @saved=\"connected\" />\n",
-          "to": "        <SavedSourceEditor v-if=\"editingAccount\" :key=\"editingAccount.id\" :account=\"editingAccount\" @saved=\"emit('connected')\" @removed=\"editingId='';selectSource('add');emit('connected')\"/>\n        <ServerRegistry v-else-if=\"selected === 'add' && detail?.kind === 'server'\" :key=\"detail.type\" form-only embedded :default-type=\"detail.type\" @close=\"resetDetail\" @saved=\"connected\" />\n"
+          "from": "  </a-modal>",
+          "to": "  </component>"
+        },
+        {
+          "from": "<button class=\"file-source-close\"",
+          "to": "<button v-if=\"!embedded\" class=\"file-source-close\""
+        },
+        {
+          "from": "<div class=\"file-source-layout\">",
+          "to": "<div class=\"file-source-layout\" :class=\"{'is-sidebar-collapsed':sidebarCollapsed}\">"
+        },
+        {
+          "from": ":disabled=\"savingLocal\" @click=\"openTransfers\"",
+          "to": ":disabled=\"savingLocal\" :aria-label=\"t('transfer.title')\" @click=\"openTransfers\""
+        },
+        {
+          "from": ":disabled=\"savingLocal\" :class=\"{ selected: selected === 'add' }\"",
+          "to": ":disabled=\"savingLocal\" :aria-label=\"t('source.addShare')\" :class=\"{ selected: selected === 'add' }\""
+        },
+        {
+          "from": ":disabled=\"savingLocal\" :class=\"{ selected: selected === 'device' }\"",
+          "to": ":disabled=\"savingLocal\" :aria-label=\"deviceName\" :class=\"{ selected: selected === 'device' }\""
+        },
+        {
+          "from": ":key=\"source.id\" :disabled=\"savingLocal\"",
+          "to": ":key=\"source.id\" :aria-label=\"source.name\" :disabled=\"savingLocal\""
         },
         {
           "from": "@submit.prevent=\"detail.kind === 'local' ? saveLocalFolder() : authorizing = true\"",
@@ -160,6 +210,8 @@
       "nativeExtensions": [
         "M5 row99: transfer-task entry opens original four-page shell; no production engine installed.",
         "Network share protocol surface: SMB, NFSv3, FTP; no Electron main changes.",
+        "Native source window host with original source view retained during inline task navigation and Back.",
+        "Shared collapsed sidebar state in source and transfer views; accessible names remain when labels hide.",
         "2026-11-19 user requested detail action alignment, download/watchlist dialogs and saved-source editing with validated connections.",
         "Record the already committed 139 direct-connect handler and pending guard when reviewing this edited source template; no change to that login behavior."
       ]
@@ -170,10 +222,11 @@
       "sha256": "7c0d6a8db4fdf63ab236bd5f88d11907543457a19072938da2a5c6d6b5bed1db",
       "changes": [
         "Provider/filesystem/download gateway imports adapted; load native listing replaces fs/provider branch. Original template/styles/history/favorite naming and confirmation logic retained.",
-        "Hide redundant outer browser title when native file manager already shows breadcrumbs; preserve multi-drive back navigation."
+        "Hide redundant outer browser title when native file manager already shows breadcrumbs; preserve multi-drive back navigation.",
+        "Local registered folder context menu removes app-only source metadata through native adapter; disk files remain untouched."
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__FileSourceBrowser.vue.source",
-      "targetSha256": "5bd012099ec796290539da74f3c76d6792f93f0c10e1c19b41fa17a40024368e",
+      "targetSha256": "a1330101fc57acebc95d403a97406603239996af7e91daf43d2b57af841f435a",
       "templatePolicy": "extended",
       "templateSha256": "76f21862662ea75bd28cd0d7abb579303c175f4e406d3c9e53ae579122c9137b",
       "templateReplacements": [
@@ -192,6 +245,14 @@
         {
           "from": "<strong>{{ history.at(-1)?.name",
           "to": "<strong v-if=\"!managerTarget\">{{ history.at(-1)?.name"
+        },
+        {
+          "from": "class=\"source-file-row\"><button class=\"source-file-name\"",
+          "to": "class=\"source-file-row\" @contextmenu=\"openLocalMenu($event,entry)\"><button class=\"source-file-name\""
+        },
+        {
+          "from": "    <a-modal modal-class=\"file-source-confirm-modal\" :visible=\"!!pendingRemoval\"",
+          "to": "    <Teleport to=\"body\"><div v-if=\"localMenu\" class=\"local-folder-menu-dismiss\" @pointerdown=\"localMenu=undefined\" @contextmenu.prevent=\"localMenu=undefined\" @keydown.esc=\"localMenu=undefined\"><div class=\"local-folder-context-menu\" role=\"menu\" :style=\"{left:localMenu.x+'px',top:localMenu.y+'px'}\" @pointerdown.stop><button type=\"button\" role=\"menuitem\" @click=\"pendingLocalRemoval=localMenu.entry;localMenu=undefined\">{{ t('source.removeFromApp') }}</button></div></div></Teleport>\n    <a-modal modal-class=\"file-source-confirm-modal\" :visible=\"!!pendingLocalRemoval\" :title=\"t('source.removeFromApp')\" :ok-text=\"t('source.removeFromApp')\" :ok-button-props=\"{status:'danger'}\" :confirm-loading=\"removingLocal\" :width=\"400\" @ok=\"removeLocal\" @cancel=\"pendingLocalRemoval=undefined\">{{ t('source.removeFromAppConfirmation') }}</a-modal>\n    <a-modal modal-class=\"file-source-confirm-modal\" :visible=\"!!pendingRemoval\""
         }
       ],
       "m5Adaptation": "Embed original PanRight for cloud and selected local sources; retain original server/device list and favorite confirmation/naming modals.",
@@ -334,11 +395,14 @@
       "sha256": "cf40512373f95128862048a3537270269e8f80e0ee427e6f5a98c13eae5ef768",
       "extraction": "unifiedFiles template, original fileMenuActions/runFileAction, select/open handlers, folder/menu CSS. Data store and metadata enter as typed native props.",
       "snapshot": "src/vendor/electron-files/upstream/components__MediaPanRight.vue.source",
-      "targetSha256": "e5c3df0dd7486a1ed53a021cf7fa2a39cd634171327326c6978616f9313bfa53",
+      "targetSha256": "450794ec4288cc2b8ad14cf395618d9cbac53d0ebd0dcb293be232c759079492",
       "m5Adaptation": "Use unchanged Electron selection helpers via pane adapter; preserve parent ordering instead of re-sorting every view by name. Capture original pointer modifiers at the pane boundary because the unchanged local card emits an argumentless open event.",
       "nativeExtensions": [
-        "User-requested repeat-click sort direction, real time/name sorting, More submenu file filtering and responsive grid columns (2026-11-19)."
-      ]
+        "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority.",
+        "M7 favorites include supported music/book/document/preview files as well as videos; preserve original file open handlers.",
+        "User-requested repeat-click sort direction, four real time/name fields with missing values last, More submenu file filtering and responsive grid columns (2026-11-19)."
+      ],
+      "adaptation": " M8: supported document cards expose the existing document-analysis surface through the native file-action port; no video catalog mutation. M8: PDF cards additionally open the original OpenDataLoader tools through the bounded native port."
     },
     {
       "source": "src/types/media.ts",
@@ -528,7 +592,7 @@
       "snapshot": "src/vendor/electron-files/upstream/views__UnifiedMediaLibraryView.vue.source",
       "targetSha256": "46139da90e00cd0790b276a9167658ec61abd816c753d0a42c18c41c21f503fa",
       "nativeExtensions": [
-        "User-requested repeat-click sort direction, real time/name sorting, More submenu file filtering and responsive grid columns (2026-11-19)."
+        "User-requested repeat-click sort direction, four real time/name fields with missing values last, More submenu file filtering and responsive grid columns (2026-11-19)."
       ]
     },
     {
@@ -781,7 +845,7 @@
         }
       ],
       "nativeExtensions": [
-        "User-requested repeat-click sort direction, real time/name sorting, More submenu file filtering and responsive grid columns (2026-11-19)."
+        "User-requested repeat-click sort direction, four real time/name fields with missing values last, More submenu file filtering and responsive grid columns (2026-11-19)."
       ]
     },
     {
@@ -857,16 +921,12 @@
       "target": "src/features/files/drive/electron/pan/menus/FileTopbtn.vue",
       "snapshot": "src/vendor/electron-files/upstream/pan__menus__FileTopbtn.vue.source",
       "sha256": "34b02a49b4e502947f3333e14b7902dc348356d62ac6dd3e8d18e6cfc0b5478e",
-      "targetSha256": "134a6f2792445477a34ed1c771ca96fdf4af652d69c3f36fa79fb758425468bc",
+      "targetSha256": "f5f1cfa047ddef57aeb04e5749855e60d174d1fbc27d97f722e763073c9263f1",
       "sourceCommit": "fd241a090ca3518764cb21fc910334596fe802fd",
       "changes": [],
-      "adaptation": "Imports redirected to Tauri native/state ports; business methods/template/styles retained. Integration in progress.",
+      "adaptation": "Imports redirected to Tauri native/state ports; business methods/template/styles retained. Integration in progress. M8 restores original document AI menu only, routes it to the native document panel without an AI workspace tab.",
       "templatePolicy": "pruned",
       "removedTemplateNodes": [
-        {
-          "source": "<a-dropdown v-if='isDocumentAIAvailable' trigger='hover' class='rightmenu' position='bl'>\n      <a-button type='text' size='small' tabindex='-1' title='BoxPlayer AI'><IconFont name=\"iconscan\" />{{ t('file.analyzeWithAi') }} <span class='ai-pro-badge'>Pro</span><IconFont name='icondown' /></a-button>\n      <template #content>\n        <a-doption @click=\"openDocumentAI()\">AI 问答</a-doption>\n        <a-doption @click=\"openDocumentAI('总结这些来源')\">AI 摘要</a-doption>\n      </template>\n    </a-dropdown>",
-          "reason": "Implementation plan D6/D14 exclusions or M7/M8 deferred entry; original retained template nodes unchanged."
-        },
         {
           "source": "<a-doption v-show='inputpicType !== \"mypic\" && dirtype === \"pic\"'\n                   title='Ctrl+X' @click=\"() => menuAddAlbumSelectFile()\">\n          <template #icon><IconFont name=\"iconscissor\" /></template>\n          <template #default>{{ t('file.moveToAlbum') }}</template>\n        </a-doption>",
           "reason": "Implementation plan D6/D14 exclusions or M7/M8 deferred entry; original retained template nodes unchanged."
@@ -904,16 +964,12 @@
       "target": "src/features/files/drive/electron/pan/menus/FileRightMenu.vue",
       "snapshot": "src/vendor/electron-files/upstream/pan__menus__FileRightMenu.vue.source",
       "sha256": "d54760d18d132b1f36ab9510b8b7e421c80355e9b33c6221e764dc1d332ec53e",
-      "targetSha256": "45b669bd45ba727a559ecea836cf0ffeca02e2621b6ace01eee9919caf564748",
+      "targetSha256": "68ed1d7328aa48c3520d906340984ec1ea2a18e5dc6e0e6fb41beea9dc6f043f",
       "sourceCommit": "fd241a090ca3518764cb21fc910334596fe802fd",
       "changes": [],
-      "adaptation": "Imports redirected to Tauri native/state ports; business methods/template/styles retained. Integration in progress. Video scan uses the unified source-favorite/catalog flow inside the modal; remove navigation to the discarded top-level media tab.",
+      "adaptation": "Imports redirected to Tauri native/state ports; business methods/template/styles retained. Integration in progress. Video scan uses the unified source-favorite/catalog flow inside the modal; remove navigation to the discarded top-level media tab. M8 restores original document AI menu only, routes it to the native document panel without an AI workspace tab.",
       "templatePolicy": "pruned",
       "removedTemplateNodes": [
-        {
-          "source": "<a-dsubmenu v-if='isDocumentAIAvailable' trigger='hover'>\n        <template #default><span class='arco-dropdown-option-icon'><IconFont name=\"iconscan\" /></span>{{ t('file.analyzeWithAi') }} <span class=\"ai-pro-badge\">Pro</span></template>\n        <template #content>\n          <a-doption @click='openDocumentAI()'>AI 问答</a-doption>\n          <a-doption @click=\"openDocumentAI('总结这些来源')\">AI 摘要</a-doption>\n        </template>\n      </a-dsubmenu>",
-          "reason": "Implementation plan D6/D14 exclusions or M7/M8 deferred entry; original retained template nodes unchanged."
-        },
         {
           "source": "<a-doption @click.stop=\"scanAudio = !scanAudio\">\n            <template #icon>\n              <IconFont :name=\"scanAudio ? 'iconcheckbox-full' : 'iconfangkuang'\" :style=\"scanAudio ? 'color: rgb(var(--primary-6))' : ''\" />\n            </template>\n            <template #default>{{ t('file.audio') }}</template>\n          </a-doption>",
           "reason": "Implementation plan D6/D14 exclusions or M7/M8 deferred entry; original retained template nodes unchanged."
@@ -5199,9 +5255,12 @@
       "target": "src-tauri/src/ali_text.rs",
       "snapshot": "src/vendor/electron-files/upstream/aliapi__uploadmem.ts__text_native.source",
       "sha256": "564f632169d24308d7be5189dc41de2fccbc8c9bf9116697f4896d0304eaf252",
-      "targetSha256": "74bffc5d7bbb397afd3428880e53feb7b8f2bf58def36c89fd4fdf7250a454d7",
+      "targetSha256": "6eb5bf8cd8b940c65c054a7ab0e3e8b6ffe5b53c61639eb3063922dc35ddeb39",
       "adaptation": "Protected account/vault/session/HTTP adapter for original UploadMem orchestration. Native command has fixed web endpoints, signed-body PUT, account credential binding and main-window cancellation. No Electron credential APIs, new UI or M6 task engine.",
-      "changes": []
+      "changes": [],
+      "nativeExtensions": [
+        "Allow the explicit sources native window as a file browser alongside main; other windows remain excluded."
+      ]
     },
     {
       "source": "src/pan/menus/FolderPreviewPopover.vue",

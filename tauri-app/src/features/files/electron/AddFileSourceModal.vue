@@ -4,7 +4,6 @@ import {useFileSourcesStore} from '@/stores/fileSources'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { Folder, Network, ChevronRight, ChevronLeft, Plus, Monitor, X, ArrowDownUp, Pencil } from 'lucide-vue-next'
 import FileSourceBrowser from './FileSourceBrowser.vue'
-import TransferWorkspaceModal from '../drive/TransferWorkspaceModal.vue'
 import UserLogin from './UserLogin.vue'
 import ServerRegistry from '../adapters/NativeServerRegistry.vue'
 import type { MediaServerConfig, MediaServerType } from '../adapters/serverTypes'
@@ -16,12 +15,12 @@ import {message,chooseLocal,cancelLocal,saveChosenLocalFolder,type LocalFolderSe
 import { t } from './i18n'
 import { nativeCall, asAppError } from '@/platform/native'
 
-const props = defineProps<{ visible: boolean; deviceName: string; sources: Array<{ id: string; name: string; icon?: string; favorite?: boolean; driveServerId?: string; server?: MediaServerConfig; folder: IAliGetFileModel; drives?: Array<{ label: string; folder: IAliGetFileModel }> }> }>()
-const emit = defineEmits<{ 'toggle-root': [id: string]; close: []; connected: [] }>()
+const props = defineProps<{ embedded?: boolean; sidebarCollapsed?: boolean; visible: boolean; deviceName: string; sources: Array<{ id: string; name: string; icon?: string; favorite?: boolean; driveServerId?: string; server?: MediaServerConfig; folder: IAliGetFileModel; drives?: Array<{ label: string; folder: IAliGetFileModel }> }> }>()
+const emit = defineEmits<{ 'toggle-root': [id: string]; close: []; connected: []; transfers: [] }>()
 const editingId=ref(''),sourceStore=useFileSourcesStore()
 const editingAccount=computed(()=>sourceStore.accounts.find(account=>account.id===editingId.value))
 const selected = ref('add')
-const showTransfers=ref(false)
+function openTransfers(){emit('transfers')}
 type Detail = { kind: 'cloud'; provider: string } | { kind: 'server'; type: MediaServerType } | { kind: 'local' }
 const detail = ref<Detail>()
 const authorizing = ref(false)
@@ -89,19 +88,19 @@ async function saveLocalFolder() {
   catch (error) { message.error(asAppError(error).message) }
   finally { savingLocal.value = false }
 }
-watch(() => props.visible, () => { if (!savingLocal.value) { showTransfers.value=false; selected.value = 'add'; resetDetail() } })
+watch(() => props.visible, () => { if (!savingLocal.value) { selected.value = 'add'; resetDetail() } })
 </script>
 
 <template>
-  <a-modal modal-class="add-file-source-modal" :visible="visible" :closable="false" :width="840" :footer="false" :mask-closable="!savingLocal" unmount-on-close @cancel="emit('close')">
-    <div class="file-source-layout">
+  <component :is="embedded ? 'section' : 'a-modal'" :class="{'add-file-source-modal native-source-content':embedded}" modal-class="add-file-source-modal" :visible="visible" :closable="false" :width="840" :footer="false" :mask-closable="!savingLocal" unmount-on-close @cancel="emit('close')">
+    <div class="file-source-layout" :class="{'is-sidebar-collapsed':sidebarCollapsed}">
       <aside class="file-source-sidebar">
-        <button class="file-source-close" :disabled="savingLocal" :aria-label="t('common.close')" @click="emit('close')"><X :size="20" /></button>
+        <button v-if="!embedded" class="file-source-close" :disabled="savingLocal" :aria-label="t('common.close')" @click="emit('close')"><X :size="20" /></button>
         <div class="file-source-navigation">
-          <button :disabled="savingLocal" @click="showTransfers=true"><ArrowDownUp :size="20"/><span>{{ t('transfer.title') }}</span></button>
+          <button :disabled="savingLocal" :aria-label="t('transfer.title')" @click="openTransfers"><ArrowDownUp :size="20"/><span>{{ t('transfer.title') }}</span></button>
           <p>{{ t('source.saved') }}</p>
-          <button :disabled="savingLocal" :class="{ selected: selected === 'add' }" @click="selectSource('add')"><Plus :size="20" /><span>{{ t('source.addShare') }}</span></button>
-          <button :disabled="savingLocal" :class="{ selected: selected === 'device' }" @click="selectSource('device')"><Monitor :size="20" /><span>{{ deviceName }}</span></button>
+          <button :disabled="savingLocal" :aria-label="t('source.addShare')" :class="{ selected: selected === 'add' }" @click="selectSource('add')"><Plus :size="20" /><span>{{ t('source.addShare') }}</span></button>
+          <button :disabled="savingLocal" :aria-label="deviceName" :class="{ selected: selected === 'device' }" @click="selectSource('device')"><Monitor :size="20" /><span>{{ deviceName }}</span></button>
           <div v-for="source in sources" :key="source.id" class="saved-source-row" :class="{selected:selected===source.id}"><button :aria-label="source.name" :disabled="savingLocal" @click="selectSource(source.id)"><img v-if="source.icon" :src="source.icon" alt=""/><Folder v-else :size="20"/><span>{{source.name}}</span></button><button class="saved-source-edit" :disabled="savingLocal" :aria-label="t('mediaServer.editServer',{type:source.name})" @click="selectSource(source.id);editingId=source.id"><Pencil :size="15"/></button></div>
         </div>
       </aside>
@@ -123,19 +122,18 @@ watch(() => props.visible, () => { if (!savingLocal.value) { showTransfers.value
           </form>
           <div v-else class="source-picker">
             <h3>{{ t('source.local') }}</h3>
-            <div class="source-group"><button @click="detail = { kind: 'local' }"><Folder class="local-source-icon" :size="28" /><span>{{ t('unified.addLocalFolder') }}</span><ChevronRight :size="16" /></button></div>
+            <div class="source-group"><button data-glass-control="off" @click="detail = { kind: 'local' }"><Folder class="local-source-icon" :size="28" /><span>{{ t('unified.addLocalFolder') }}</span><ChevronRight :size="16" /></button></div>
             <h3>{{ t('source.network') }}</h3>
-            <div class="source-group"><button v-for="provider in ['smb', 'ftp', 'nfs', 'webdav', 'alist']" :key="provider" @click="openCloud(provider)"><img :src="getDriveProviderMeta(provider).icon" alt="" /><span>{{ getDriveProviderMeta(provider).label }}</span><ChevronRight :size="16" /></button></div>
+            <div class="source-group"><button data-glass-control="off" v-for="provider in ['smb', 'ftp', 'nfs', 'webdav', 'alist']" :key="provider" @click="openCloud(provider)"><img :src="getDriveProviderMeta(provider).icon" alt="" /><span>{{ getDriveProviderMeta(provider).label }}</span><ChevronRight :size="16" /></button></div>
             <h3>{{ t('source.cloud') }}</h3>
-            <div class="source-group"><button v-for="provider in clouds" :key="provider.key" @click="openCloud(provider.key)"><img :src="provider.icon" alt="" /><span>{{ provider.label }}</span><ChevronRight :size="16" /></button></div>
+            <div class="source-group"><button data-glass-control="off" v-for="provider in clouds" :key="provider.key" @click="openCloud(provider.key)"><img :src="provider.icon" alt="" /><span>{{ provider.label }}</span><ChevronRight :size="16" /></button></div>
             <h3>{{ t('source.servers') }}</h3>
-            <div class="source-group"><button v-for="type in (['plex', 'emby', 'jellyfin'] as const)" :key="type" @click="detail = { kind: 'server', type }"><MediaServerIcon :server="{ type }" :size="28" /><span>{{ type === 'plex' ? 'Plex' : type === 'emby' ? 'Emby' : 'Jellyfin' }}</span><ChevronRight :size="16" /></button></div>
+            <div class="source-group"><button data-glass-control="off" v-for="type in (['plex', 'emby', 'jellyfin'] as const)" :key="type" @click="detail = { kind: 'server', type }"><MediaServerIcon :server="{ type }" :size="28" /><span>{{ type === 'plex' ? 'Plex' : type === 'emby' ? 'Emby' : 'Jellyfin' }}</span><ChevronRight :size="16" /></button></div>
           </div>
         </template>
       </main>
     </div>
-  </a-modal>
-  <TransferWorkspaceModal v-if="showTransfers" :visible="showTransfers" @close="showTransfers=false"/>
+  </component>
 </template>
 
 <style scoped>
@@ -162,6 +160,20 @@ watch(() => props.visible, () => { if (!savingLocal.value) { showTransfers.value
 .add-file-source-modal .file-source-navigation p{font-size:11px;color:var(--color-text-3);margin:16px 8px 8px}.add-file-source-modal .file-source-navigation button{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:7px 8px;border:0;border-radius:7px;background:transparent;color:var(--color-text-1);font:inherit;font-size:13px;text-align:left;cursor:pointer}.add-file-source-modal .file-source-navigation button.selected,.add-file-source-modal .file-source-navigation button:hover{background:var(--color-fill-3)}.add-file-source-modal .file-source-navigation button svg{color:#4ac75a;flex-shrink:0}.add-file-source-modal .file-source-navigation button img{width:20px;height:20px;object-fit:contain}.add-file-source-modal .file-source-navigation button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .add-file-source-modal .file-source-main{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--app-overlay-bg)}
 @media(max-width:600px){.add-file-source-modal .file-source-layout{grid-template-columns:130px minmax(0,1fr)}.add-file-source-modal .file-source-sidebar{padding-inline:8px}}
+</style>
+
+<style>
+.native-source-content{height:100%;min-height:0;overflow:hidden}
+.native-source-content .file-source-layout{height:100%;min-height:0}
+.native-source-content .file-source-sidebar{padding-top:64px;background:var(--sidebar-surface)}
+</style>
+
+<style>
+.native-source-content .file-source-layout.is-sidebar-collapsed{grid-template-columns:64px minmax(0,1fr)}
+.native-source-content .file-source-sidebar{padding-bottom:64px}
+.native-source-content .is-sidebar-collapsed .file-source-sidebar{padding-inline:8px}
+.native-source-content .is-sidebar-collapsed .file-source-navigation p,.native-source-content .is-sidebar-collapsed .file-source-navigation button span{display:none}
+.native-source-content .is-sidebar-collapsed .file-source-navigation button{justify-content:center;padding-inline:8px}
 </style>
 
 <style scoped>.saved-source-row{display:flex;align-items:center;border-radius:7px}.saved-source-row.selected{background:var(--secondary)}.saved-source-row>button{display:flex;align-items:center;gap:10px;min-height:36px;padding:7px 8px;border:0;background:transparent;color:inherit;cursor:pointer}.saved-source-row>button:first-child{flex:1;min-width:0;text-align:left}.saved-source-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.saved-source-row img{width:20px;height:20px;object-fit:contain}.saved-source-row .saved-source-edit{flex:none;width:32px;padding:8px;color:var(--muted-foreground)}</style>

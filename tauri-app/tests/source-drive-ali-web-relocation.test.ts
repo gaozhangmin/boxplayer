@@ -1,3 +1,4 @@
+import {toast} from 'vue-sonner'
 import {beforeEach,it,expect,vi} from 'vitest'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
 import {createPinia} from 'pinia'
@@ -9,6 +10,9 @@ import {useVideoCatalog} from '@/features/library/catalog'
 import {driver} from '@/features/sources/drivers'
 import {alipan} from '@/features/sources/alipan'
 import {request,json} from '@/features/sources/transport'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
+async function retryNotice(){const action=vi.mocked(toast.error).mock.calls.at(-1)?.[1]?.action;if(!action||!('onClick' in action)||typeof action.onClick!=='function')throw Error('missing notice retry');await action.onClick(new MouseEvent('click'))}
+function noticeText(){return vi.mocked(toast.error).mock.calls.map(call=>call[1]?.description||'').join('\n')}
 vi.mock('@/features/sources/drivers',()=>({driver:vi.fn(),playSource:vi.fn()}))
 vi.mock('@/features/sources/transport',async original=>({...await original<typeof import('@/features/sources/transport')>(),request:vi.fn(),json:vi.fn()}))
 vi.mock('@/platform/native',()=>({nativeCall:vi.fn(),isNative:()=>false,asAppError:(cause:unknown)=>({message:cause instanceof Error?cause.message:String(cause)})}))
@@ -58,8 +62,8 @@ it('existing error retry button completes retained move synchronization without 
  try{
   await getDrivePane().list(account.id,account.id,id('root'))
   await expect(getDrivePane().action('moveBatch',[account.id,account.id,[id('movie')],account.id,id('target')])).rejects.toThrow('同步失败')
-  await flushPromises();expect(wrapper.get('.drive-error').text()).toContain('同步失败')
-  await wrapper.get('.drive-error button').trigger('click');await flushPromises()
+  await flushPromises();expect(noticeText()).toContain('同步失败')
+  await retryNotice();await flushPromises()
   expect(update).toHaveBeenCalledTimes(2);expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/batch'))).toHaveLength(1);expect(wrapper.find('.drive-error').exists()).toBe(false)
  }finally{wrapper.unmount();update.mockRestore()}
 })
@@ -70,7 +74,7 @@ it('error retry refuses a same-ID account replacement before another provider re
   await getDrivePane().list(account.id,account.id,id('root'))
   await expect(getDrivePane().action('moveBatch',[account.id,account.id,[id('movie')],account.id,id('target')])).rejects.toThrow('同步失败')
   const count=vi.mocked(request).mock.calls.length;useFileSourcesStore(pinia).accounts=[{...account,name:'Replacement'}];await flushPromises()
-  await wrapper.get('.drive-error button').trigger('click');await flushPromises()
-  expect(request).toHaveBeenCalledTimes(count);expect(update).toHaveBeenCalledTimes(1);expect(wrapper.get('.drive-error').text()).toContain('来源已变化')
+  await retryNotice();await flushPromises()
+  expect(request).toHaveBeenCalledTimes(count);expect(update).toHaveBeenCalledTimes(1);expect(noticeText()).toContain('来源已变化')
  }finally{wrapper.unmount();update.mockRestore()}
 })

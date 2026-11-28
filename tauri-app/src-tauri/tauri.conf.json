@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mscache: http://mscache.localhost https://mscache.localhost https://api.boxplayer.cc https://api.xbyvideohub.com; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mscache: http://mscache.localhost https://mscache.localhost https://api.boxplayer.cc https://api.xbyvideohub.com mediafile: http://mediafile.localhost http://127.0.0.1:*; connect-src 'self' data: blob: ipc: http://ipc.localhost http://127.0.0.1:* mediafile: http://mediafile.localhost https://mediafile.localhost; object-src 'none'; base-uri 'self'; frame-src 'self' blob: mediafile: http://mediafile.localhost; media-src 'self' blob: mediafile: http://mediafile.localhost http://127.0.0.1:*; font-src 'self' data: blob:; worker-src 'self' blob:"
     }
   },
   "plugins": {
@@ -39,7 +39,10 @@
   },
   "bundle": {
     "active": false,
-    "externalBin": ["binaries/boxplayer-host"],
+    "externalBin": [
+      "binaries/boxplayer-host",
+      "binaries/boxplayer-transfer-host"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

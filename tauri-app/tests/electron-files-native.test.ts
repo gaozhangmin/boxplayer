@@ -11,7 +11,7 @@ import {readPreferences,writePreferences} from '@/features/servers/preferences'
 import {nativeCall} from '@/platform/native'
 const mocks=vi.hoisted(()=>({scanFolder:vi.fn(async()=>{}),removeFolder:vi.fn(async()=>{}),load:vi.fn(async()=>{}),playMany:vi.fn(async()=>{})}))
 vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({...mocks,items:[]})}))
-vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),nativeCall:vi.fn(),localSources:vi.fn(async()=>[])}))
+vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),nativeCall:vi.fn(),isNative:vi.fn(()=>false),localSources:vi.fn(async()=>[])}))
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks();setActivePinia(createPinia());vi.mocked(nativeCall).mockImplementation(async command=>command==='account_list'?[]:null as never)})
 const tick=async()=>{await flushPromises();await flushPromises()}
 it('keeps the original provider order and name step before starting OAuth',async()=>{
@@ -94,4 +94,37 @@ it('keeps Aliyun open between web login and the second authorization and renews 
   await wrapper.get('.qrcodeframe img').trigger('click');await tick()
   expect(nativeCall).toHaveBeenCalledWith('alipan_renew',{sessionId:'second'});expect(vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='aliyun_begin')).toHaveLength(1)
  }finally{wrapper.unmount();vi.useRealTimers()}
+})
+
+it('removes a registered local folder only from the app through its context menu',async()=>{
+ const {localSources,isNative}=await import('@/platform/native')
+ vi.mocked(isNative).mockReturnValueOnce(true)
+ vi.mocked(nativeCall).mockImplementation(async command=>['account_list','accounts_list'].includes(command)?[]:null as never)
+ vi.mocked(localSources).mockResolvedValue([])
+ const sources=useFileSourcesStore();sources.replaceSnapshot({localFolders:[{id:'local-remove',name:'Local fixture'}],drives:[],mediaServers:[],hasDirectURLs:false})
+ sources.preferences.favorites=[{id:'child',sourceId:'local-remove',path:'child',name:'Child',local:true},{id:'keep',sourceId:'remote',path:'other',name:'Keep',local:false}]
+ sources.preferences.order=['local-remove','child','keep']
+ const {default:Browser}=await import('@/features/files/electron/FileSourceBrowser.vue')
+ const wrapper=mount(Browser,{props:{device:true},attachTo:document.body});await tick()
+ const row=wrapper.findAll('.source-file-row').find(row=>row.text().includes('Local fixture'))!
+ await row.trigger('contextmenu',{clientX:100,clientY:100});await tick()
+ const body=new DOMWrapper(document.body)
+ await body.get('[role="menuitem"]').trigger('click');await tick()
+ expect(nativeCall).not.toHaveBeenCalledWith('local_remove_source',expect.anything())
+ const dialog=body.findAll('.arco-modal').find(dialog=>dialog.text().includes('不会删除磁盘上的文件'))!
+ expect(dialog).toBeTruthy();await dialog.get('.arco-modal-footer .arco-btn-primary').trigger('click');await tick()
+ expect(nativeCall).toHaveBeenCalledWith('local_remove_source',{sourceId:'local-remove'})
+ expect(sources.preferences.favorites.map(f=>f.id)).toEqual(['keep'])
+ expect(sources.preferences.order).toEqual(['keep'])
+ expect(wrapper.text()).not.toContain('Local fixture')
+ expect(mocks.load).toHaveBeenCalled()
+ expect(vi.mocked(nativeCall).mock.calls.every(([cmd])=>!['local_delete','source_delete','files_delete'].includes(cmd))).toBe(true)
+ wrapper.unmount()
+})
+it('retains local source and favorites when app removal fails',async()=>{
+ const sources=useFileSourcesStore();sources.replaceSnapshot({localFolders:[{id:'failed',name:'Keep local'}],drives:[],mediaServers:[],hasDirectURLs:false});sources.preferences.favorites=[{id:'keep-local',sourceId:'failed',path:'child',name:'Child',local:true}]
+ vi.mocked(nativeCall).mockRejectedValueOnce(Error('storage unavailable'))
+ const {removeLocalFolderFromApp,encodeLocal}=await import('@/features/files/adapters/sourceServices')
+ await expect(removeLocalFolderFromApp(encodeLocal('failed',''))).rejects.toThrow('storage unavailable')
+ expect(sources.snapshot.localFolders).toHaveLength(1);expect(sources.preferences.favorites).toHaveLength(1)
 })

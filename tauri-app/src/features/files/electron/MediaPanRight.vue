@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import {fileView} from '@/features/media/openMedia'
+import {isDocumentInsightFile} from '@/features/media/electron/services/documents/insight'
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
-import {Play,RefreshCw,Shuffle,Star,SquareCheck,Share2,Download,Pencil,Eye,Bookmark,ListPlus,Library,Trash2} from 'lucide-vue-next'
+import {Play,RefreshCw,Shuffle,Star,SquareCheck,Share2,Download,Pencil,Eye,Bookmark,ListPlus,Library,Trash2,Sparkles,FileText} from 'lucide-vue-next'
 import LocalMediaFileCard from './LocalMediaFileCard.vue'
 import FileBrowserCard from './FileBrowserCard.vue'
 import {t} from './i18n'
@@ -10,7 +12,7 @@ export interface BrowserFile{file_id:string;drive_id:string;name:string;isDir:bo
 const props=withDefaults(defineProps<{files:BrowserFile[];media:Map<string,VideoItem>;posters:Map<string,string>;selected:string[];favoriteIds:string[];unifiedFiles?:boolean;favoriteBrowse?:boolean;browseMode?:'grid'|'list';browseSelection?:boolean;descending?:boolean}>(),{unifiedFiles:true})
 const emit=defineEmits<{enterFolder:[file:BrowserFile];fileAction:[action:string,file:BrowserFile];openMedia:[item:VideoItem];openFile:[file:BrowserFile];select:[ids:string[]]}>()
 const browseMode=computed(()=>props.browseMode)
-const browserItems=computed(()=>[...props.files].filter(file=>!props.favoriteBrowse||file.isDir||file.category==='video'))
+const browserItems=computed(()=>[...props.files].filter(file=>!props.favoriteBrowse||file.isDir||file.category==='video'||fileView(file.name)))
 const browserMedia=computed(()=>props.media),browserPosters=computed(()=>props.posters),browserSeasonLabels=computed(()=>new Map<string,string>())
 const browserMetadata=computed(()=>new Map([...props.media].map(([id,item])=>[id,{title:item.name,rating:item.rating,year:item.year,certification:item.certification,overview:item.overview}])))
 const selectedFiles=computed({get:()=>props.selected,set:ids=>emit('select',ids)})
@@ -32,6 +34,8 @@ const openFileMenu = (event: MouseEvent, file: BrowserFile) => { menuFile.value 
 const fileMenuActions = computed<Array<{ id: string; icon: typeof Play; label: Parameters<typeof t>[0]; disabled?: boolean }>>(() => !menuFile.value ? [] : menuFile.value.isDir ? [
   { id: 'play', icon: Play, label: 'unified.play' }, { id: 'loop', icon: RefreshCw, label: 'unified.loopPlay' }, { id: 'shuffle', icon: Shuffle, label: 'unified.shufflePlay' }, { id: 'favorite', icon: Star, label: library.folders.some(folder => folder.userId === browserTree.user_id && folder.driveId === menuFile.value?.drive_id && folder.fileId === menuFile.value?.file_id && folder.isFavorite !== false && (!isFileSourceRoot(menuFile.value!) || folder.isDriveRootFavorite)) ? 'unified.removeFavoriteFolder' : 'unified.addToFavorites' }
 ] : [
+  ...(!menuFile.value.isDir&&/\.pdf$/i.test(menuFile.value.name)?[{id:'pdf-tools',icon:FileText,label:'file.pdfTools' as const}]:[]),
+  ...(isDocumentInsightFile(menuFile.value) ? [{id:'document-ai',icon:Sparkles,label:'file.analyzeWithAi' as const}] : []),
   { id: 'play', icon: Play, label: 'unified.play' }, { id: 'loop', icon: RefreshCw, label: 'unified.loopPlay' }, { id: 'select', icon: SquareCheck, label: 'unified.selectItems' }, { id: 'rating', icon: Star, label: 'media.rating' },
   { id: 'share', icon: Share2, label: 'fileContext.share' }, { id: 'download', icon: Download, label: 'fileContext.download', disabled: menuFile.value.drive_id === 'local' },
   { id: 'metadata', icon: Pencil, label: 'fileContext.editMetadata' }, { id: 'watched', icon: Eye, label: localFileWatched(menuFile.value!) ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched' },
@@ -75,7 +79,7 @@ const handleOpenFile = (event: Event, file: BrowserFile | undefined) => {
 <template><div class="media-pan-right" @click.capture="capturePointer">    <div v-if="props.unifiedFiles" class="folder-browser" :class="{ 'folder-browser-list': browseMode === 'list' }">
       <template v-for="item in browserItems" :key="item.file_id">
         <LocalMediaFileCard portrait-list v-if="item.drive_id === 'local'" :season-label="browserSeasonLabels.get(item.file_id)" :name="item.isDir ? item.name : browserMedia.get(item.file_id)?.name || item.name" :metadata="browserMetadata.get(item.file_id)" :path="item.file_id" :thumbnail="browserPosters.get(item.file_id) || item.thumbnail" :duration="item.media_duration" :height="item.media_height" :directory="item.isDir" :mode="browseMode" :selection="props.browseSelection" :selected="mediaPanFileStore.ListSelected.has(item.file_id)" :watched="localFileWatched(item)" @open="props.browseSelection ? handleSelect(item.file_id, {} as MouseEvent, true) : handleOpenFile({} as Event, item)" @watched="toggleLocalFileWatched(item)" @context="openFileMenu($event, item)" />
-      <FileBrowserCard v-else :filename="item.name" :icon="item.icon" :category="item.category" :file-size="item.size" :downloadable="!item.isDir && item.category === 'video'" :download-label="t('fileContext.download')" @download="emit('fileAction', 'download', item)" :key="item.file_id" :season-label="browserSeasonLabels.get(item.file_id)" :name="item.isDir ? item.name : browserMedia.get(item.file_id)?.name || item.name" :directory="item.isDir" :poster="browserPosters.get(item.file_id)" :thumbnail="item.thumbnail" :size-text="item.isDir ? '' : browserSubtitle(item)" :mode="browseMode" :selection="props.browseSelection" :selected="mediaPanFileStore.ListSelected.has(item.file_id)" @context="openFileMenu($event, item)" @open="props.browseSelection ? handleSelect(item.file_id, $event, true) : handleOpenFile($event, item)" />
+      <FileBrowserCard v-else :source-id="item.drive_id" :file-id="item.file_id" :filename="item.name" :icon="item.icon" :category="item.category" :file-size="item.size" :video="item.category === 'video'" :downloadable="!item.isDir && item.category === 'video'" :download-label="t('fileContext.download')" @download="emit('fileAction', 'download', item)" :key="item.file_id" :season-label="browserSeasonLabels.get(item.file_id)" :name="item.isDir ? item.name : browserMedia.get(item.file_id)?.name || item.name" :directory="item.isDir" :poster="browserPosters.get(item.file_id)" :thumbnail="item.thumbnail" :size-text="item.isDir ? '' : browserSubtitle(item)" :mode="browseMode" :selection="props.browseSelection" :selected="mediaPanFileStore.ListSelected.has(item.file_id)" @context="openFileMenu($event, item)" @open="props.browseSelection ? handleSelect(item.file_id, $event, true) : handleOpenFile($event, item)" />
       </template>
     </div>
     <div v-if="menuFile" class="file-browser-context-menu" :style="{ left: menuPosition.x + 'px', top: menuPosition.y + 'px' }" role="menu"><button v-for="action in fileMenuActions" :key="action.id" type="button" role="menuitem" :disabled="action.disabled" @click="runFileAction(action.id)"><component :is="action.icon" :size="16" /><span>{{ t(action.label) }}</span></button></div></div></template>

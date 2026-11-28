@@ -64,7 +64,7 @@ pub struct Begin{account:Account,parent:String,name:String,content:String}
 pub struct Begun{handle:String,md5:String}
 #[tauri::command]
 pub fn guangya_text_begin(window:tauri::Window,state:tauri::State<'_,Backend>,request:Begin)->Result<Begun,AppError>{
- if window.label()!="main"||request.account.provider_id!="guangya"||!id(&request.parent,true)||request.name.trim().is_empty()||request.name.len()>400||!id(&request.name,false)||matches!(request.name.as_str(),"."|".."){return Err(error("文本创建参数无效"))}
+ if !matches!(window.label(),"main"|"sources")||request.account.provider_id!="guangya"||!id(&request.parent,true)||request.name.trim().is_empty()||request.name.len()>400||!id(&request.name,false)||matches!(request.name.as_str(),"."|".."){return Err(error("文本创建参数无效"))}
  let upload=Upload{binding:binding(&state,&request.account.id)?,owner:request.account,name:request.name,parent:request.parent,bytes:request.content.into_bytes(),token:None,token_started:false,put_started:false};check(&state,&upload)?;
  let mut jobs=jobs().lock().map_err(|_|error("文本创建状态不可用"))?;jobs.retain(|_,job|{let valid=job.created.elapsed()<Duration::from_secs(180);if !valid{job.cancel.cancel()}valid});
  if jobs.len()>=64||jobs.values().any(|job|job.account==upload.owner.id){return Err(error("此账号已有文本创建正在进行"))}
@@ -72,7 +72,7 @@ pub fn guangya_text_begin(window:tauri::Window,state:tauri::State<'_,Backend>,re
 }
 #[tauri::command]
 pub async fn guangya_text_step(window:tauri::Window,state:tauri::State<'_,Backend>,handle:String,action:String)->Result<Value,AppError>{
- if window.label()!="main"{return Err(error("只能从主窗口创建文本"))}
+ if !matches!(window.label(),"main"|"sources"){return Err(error("只能从文件浏览窗口创建文本"))}
  let job=jobs().lock().map_err(|_|error("文本创建状态不可用"))?.get(&handle).cloned().ok_or_else(||error("文本创建已结束"))?;
  if job.created.elapsed()>Duration::from_secs(180){job.cancel.cancel()}
  let work=async{let mut upload=job.data.lock().await;check(&state,&upload)?;
@@ -86,7 +86,7 @@ pub async fn guangya_text_step(window:tauri::Window,state:tauri::State<'_,Backen
  tokio::select!{result=work=>result,_=job.cancel.cancelled()=>Err(error("文本创建已取消，已提交结果请刷新目标确认"))}
 }
 #[tauri::command]
-pub fn guangya_text_close(window:tauri::Window,handle:String)->Result<(),AppError>{if window.label()!="main"{return Err(error("只能从主窗口结束文本创建"))}if let Some(job)=jobs().lock().map_err(|_|error("文本创建状态不可用"))?.remove(&handle){job.cancel.cancel()}Ok(())}
+pub fn guangya_text_close(window:tauri::Window,handle:String)->Result<(),AppError>{if !matches!(window.label(),"main"|"sources"){return Err(error("只能从文件浏览窗口结束文本创建"))}if let Some(job)=jobs().lock().map_err(|_|error("文本创建状态不可用"))?.remove(&handle){job.cancel.cancel()}Ok(())}
 #[cfg(test)]mod tests{
  use super::*;
  fn token()->Value{json!({"fullEndPoint":"https://bucket.oss-cn-hangzhou.aliyuncs.com","bucketName":"bucket","objectPath":"text/a.txt","creds":{"accessKeyID":"fixture-key","accessKeySecret":"fixture-secret","securityToken":"fixture-session"}})}

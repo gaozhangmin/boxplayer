@@ -1,15 +1,20 @@
+import {withPatrolExecutionModes} from './executionMode'
 import type {LanguageModel} from 'ai'
 import {DEFAULT_ACCOUNT_ID} from './upstream/domain'
-import type {ResourceProvider,StorageExecutor} from './upstream/ports'
+import type {AcquisitionDriveContext,ResourceProvider,StorageExecutor} from './upstream/ports'
 import type {SqliteWorkflowRepository} from './upstream/sqlite'
+import {getStorageBrand,isRegisteredStorageProvider} from './upstream/storage-brands'
+import {enqueueUrgentReplaceRequests,runQueuedReplaceRequest} from './upstream/replace-request'
+import {runQueuedStagingRecovery} from './upstream/staging-recovery'
 import {runQueuedMovieAcquisition,runQueuedSeriesInitialization,runQueuedType2Workflow,runScheduledType3Monitoring,type AccountWorkerContext,type ResolveAccountWorkerContext,type SeasonMetadataSync} from './upstream/worker'
 import {prepareTrackingTarget} from './upstream/tmdb-provider'
 import type {BoxPlayerDriveTarget,BoxPlayerRuntimeConfig} from './boxplayer'
 import {normalizeBoxPlayerPlatform,providerFolderId} from './driveIdentity'
 import {createBoxPlayerMetadataProvider,createBoxPlayerModel,createBoxPlayerResourceProvider} from './resources'
-import {requestBoxPlayerRuntimeConfig,createStorageExecutor} from './runtimeBindings'
+import {requestBoxPlayerRuntimeConfig,createStorageExecutor,runInNativeDriveScope} from './runtimeBindings'
+import {GuangYaClient} from './upstream/guangya-client'
 import {storageBrandForPlatform} from './storagePolicy'
-import {getBoxPlayerRepository,getDriveTarget,LAST_SWEEP_SETTING,notifyBoxPlayerChanged,sweepTimes,beijingDateTime} from './host'
+import {getBoxPlayerRepository,getDriveTarget,getMultiDriveTargets,LAST_SWEEP_SETTING,notifyBoxPlayerChanged,sweepTimes,beijingDateTime} from './host'
 const POLL_MS=3000
 const MAX_DRAINS_PER_TICK=20
 const SWEEP_CLAIMS_SETTING='boxplayer_sweep_claims'
@@ -44,12 +49,14 @@ export async function tick(): Promise<void> {
   if (ticking) return
   ticking = true
   try {
-    // Without a window there is no model config to hand the agent; queued runs simply wait.
+    // Rust loads persisted model config independently of WebView visibility.
     const config = await requestBoxPlayerRuntimeConfig()
     if (!config) return
+    const times=(config as BoxPlayerRuntimeConfig & {patrolTimes?:string}).patrolTimes
+    if(typeof times==='string'){const slots=[...new Set(times.split(',').map(slot=>slot.trim()).filter(slot=>HHMM.test(slot)))].sort().slice(0,6);if(slots.length)await getBoxPlayerRepository().setSetting('daily_sweep_times',JSON.stringify(slots))}
     const deps = workerDeps(config)
     for (let index = 0; index < MAX_DRAINS_PER_TICK; index++) {
-      const result = await runNextQueued(deps)
+      const result = await runNextQueued(deps, config)
       if (result.status === 'idle') break
       notifyBoxPlayerChanged('workflowRunId' in result ? result.workflowRunId : undefined)
     }
@@ -80,7 +87,12 @@ function workerDeps(config: BoxPlayerRuntimeConfig): WorkerDeps {
   }
 }
 
-async function runNextQueued(deps: WorkerDeps): Promise<{ status: string; workflowRunId?: string }> {
+async function runNextQueued(deps: WorkerDeps, config: BoxPlayerRuntimeConfig): Promise<{ status: string; workflowRunId?: string }> {
+  await enqueueUrgentReplaceRequests({ repository: deps.repository })
+  const replace = await runQueuedReplaceRequest({ ...deps, storageParentDirectoryId: '', moviesParentDirectoryId: '', syncSeasonMetadata: seasonMetadataSync(config) })
+  if (replace.status !== 'idle') return replace
+  const recovery = await runQueuedStagingRecovery(deps)
+  if (recovery.status !== 'idle') return recovery
   const type2 = await runQueuedType2Workflow({ ...deps, storageParentDirectoryId: '' })
   if (type2.status !== 'idle') return type2
   const series = await runQueuedSeriesInitialization({ ...deps, storageParentDirectoryId: '' })
@@ -88,24 +100,92 @@ async function runNextQueued(deps: WorkerDeps): Promise<{ status: string; workfl
   return runQueuedMovieAcquisition({ ...deps, moviesParentDirectoryId: '' })
 }
 
+async function readDriveSpaceSafely(storage: StorageExecutor, repository: SqliteWorkflowRepository, storageId: string) {
+  try {
+    const live = await storage.getSpace?.()
+    if (live && Number.isFinite(live.totalBytes) && Number.isFinite(live.usedBytes)) {
+      await repository.upsertDriveSpaceCache({ storageId, totalBytes: live.totalBytes, usedBytes: live.usedBytes, probedAt: new Date().toISOString() }).catch(() => undefined)
+      return live
+    }
+  } catch {}
+  const cached = await repository.getDriveSpaceCache(storageId).catch(() => null)
+  return cached ? { totalBytes: cached.totalBytes, usedBytes: cached.usedBytes } : null
+}
+
+const GUANGYA_DEFAULT_ROOT_SUBFOLDER = 'BoxPlayer'
+
+/**
+ * GuangYa's upstream executor requires a non-empty folder `fileId` in `writeScopeDirectoryIds`
+ * and `parents` (account root `""` is rejected by `normalizeId`). When a user selects GuangYa
+ * root (e.g. as a multi-drive fallback target without specifying a subfolder), lazily resolve or
+ * create a top-level `BoxPlayer` folder under `""` so writes stay scoped and succeed.
+ */
+async function resolveEffectiveDriveTarget(item: BoxPlayerDriveTarget): Promise<{ target: BoxPlayerDriveTarget; folderId: string }> {
+  const folderId = providerFolderId(item.platform, item.folderId)
+  if (normalizeBoxPlayerPlatform(item.platform) !== 'guangya' || folderId !== '') {
+    return { target: item, folderId }
+  }
+  try {
+    const accountIdentity = (item as BoxPlayerDriveTarget & { accountIdentity?: string }).accountIdentity
+    const resolvedId = await runInNativeDriveScope(
+      { platform: 'guangya', userId: item.userId, driveId: item.driveId, folderId: '', accountIdentity },
+      async () => {
+        const client = new GuangYaClient({ accessToken: 'native-account', refreshToken: '' })
+        const entries = await client.listFiles('')
+        const existing = entries.find(entry => entry.resType === 2 && entry.fileName === GUANGYA_DEFAULT_ROOT_SUBFOLDER && entry.fileId)
+        if (existing) return existing.fileId
+        return await client.createDir('', GUANGYA_DEFAULT_ROOT_SUBFOLDER)
+      },
+    )
+    if (resolvedId) return { target: { ...item, folderId: resolvedId }, folderId: resolvedId }
+  } catch {}
+  return { target: item, folderId }
+}
+
 /** Each run's drive target supplies its executor, sources, landing folder and preferences. */
 export function createAccountContextResolver(config: BoxPlayerRuntimeConfig): ResolveAccountWorkerContext {
   return async (_accountId, connectedStorageId): Promise<AccountWorkerContext> => {
-    const target = await getDriveTarget(connectedStorageId)
-    if (!target) return { storage: unscopedStorage }
+    const rawTarget = await getDriveTarget(connectedStorageId)
+    if (!rawTarget) return { storage: unscopedStorage }
+    const { target, folderId } = await resolveEffectiveDriveTarget(rawTarget)
     const brand = storageBrandForPlatform(target.platform)
-    const folderId = providerFolderId(target.platform, target.folderId)
+    const primaryStorage = createStorageExecutor(target)
+    const secondaryIds = await getMultiDriveTargets(rawTarget.id)
+    let drives: AcquisitionDriveContext[] | undefined
+    if (secondaryIds.length) {
+      const repo = getBoxPlayerRepository()
+      const resolvedTargets = [target, ...(await Promise.all(secondaryIds.map(id => getDriveTarget(id))))].filter((item): item is BoxPlayerDriveTarget => !!item)
+      if (resolvedTargets.length > 1) {
+        drives = await Promise.all(resolvedTargets.map(async (rawItem, index) => {
+          const { target: item, folderId: itemFolderId } = index === 0 ? { target, folderId } : await resolveEffectiveDriveTarget(rawItem)
+          const itemBrand = storageBrandForPlatform(item.platform)
+          const itemStorage = index === 0 ? primaryStorage : createStorageExecutor(item)
+          const label = isRegisteredStorageProvider(itemBrand) ? getStorageBrand(itemBrand).label : itemBrand
+          return {
+            storageId: rawItem.id,
+            provider: itemBrand,
+            label,
+            storage: itemStorage,
+            parents: { tv: itemFolderId, anime: itemFolderId, movies: itemFolderId },
+            space: await readDriveSpaceSafely(itemStorage, repo, rawItem.id)
+          } satisfies AcquisitionDriveContext
+        }))
+      }
+    }
     const language = vendorLanguage(target.preferredLanguage)
     const quality = vendorQuality(target.preferredQuality)
+    const searchBrands = drives ? [...new Set(drives.map(drive => drive.provider))] : [brand]
     return {
-      storage: createStorageExecutor(target),
-      resourceProvider: createBoxPlayerResourceProvider(config, brand),
+      storage: primaryStorage,
+      resourceProvider: createBoxPlayerResourceProvider(config, searchBrands),
       storageProvider: brand,
       storageParentDirectoryId: folderId,
       animeStorageParentDirectoryId: folderId,
       moviesParentDirectoryId: folderId,
+      ...(drives ? { drives } : {}),
       ...(language ? { preferredLanguage: language } : {}),
-      ...(quality ? { qualityPreference: quality } : {})
+      ...(quality ? { qualityPreference: quality } : {}),
+      ...(target.fetchSubtitles !== false && config.assrtToken ? {assrtToken:config.assrtToken} : {})
     }
   }
 }
@@ -141,7 +221,7 @@ async function runDueSweep(deps: WorkerDeps, config: BoxPlayerRuntimeConfig, for
     await repo.setSetting(SWEEP_CLAIMS_SETTING, JSON.stringify({ date, slots: [...new Set([...priorClaims, ...claimed])].sort() }))
   }
   try {
-    await runScheduledType3Monitoring({ ...deps, storageParentDirectoryId: '', moviesParentDirectoryId: '', staleActiveRunTimeoutMs: 30 * 60 * 1000, syncSeasonMetadata: seasonMetadataSync(config) })
+    await runScheduledType3Monitoring({ ...deps, repository: withPatrolExecutionModes(repo), storageParentDirectoryId: '', moviesParentDirectoryId: '', staleActiveRunTimeoutMs: 30 * 60 * 1000, syncSeasonMetadata: seasonMetadataSync(config) })
     await repo.setSetting(LAST_SWEEP_SETTING, new Date().toISOString())
     notifyBoxPlayerChanged()
     return true
@@ -154,7 +234,7 @@ async function runDueSweep(deps: WorkerDeps, config: BoxPlayerRuntimeConfig, for
 /** Run a patrol right now (the 追更 "立即巡检" button); scheduled slots are left untouched. */
 export async function runBoxPlayerPatrolNow(): Promise<void> {
   const config = await requestBoxPlayerRuntimeConfig()
-  if (!config) throw new Error('请保持 BoxPlayer 窗口打开后再巡检')
+  if (!config) throw new Error('无法读取后台获取配置，请检查设置')
   await runDueSweep(workerDeps(config), config, true)
 }
 

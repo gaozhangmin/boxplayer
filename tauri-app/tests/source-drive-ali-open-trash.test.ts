@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {afterEach,beforeEach,it,expect,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises} from '@vue/test-utils'
@@ -25,7 +27,7 @@ it('connects the original Delete shortcut to Open trash and removes only its con
 })
 it('retains the original row on catalog failure and retries synchronization without a second remote mutation',async()=>{
  const {pinia,snapshot}=await browser(),update=vi.spyOn(useVideoCatalog(pinia),'update').mockRejectedValueOnce(Error('catalog disk unavailable')).mockImplementation(async action=>{action(snapshot)})
- await wrapper!.get('.fileitem').trigger('click');await wrapper!.trigger('keydown',{key:'Delete',metaKey:true});await flushPromises();expect(wrapper!.findAll('.fileitem')).toHaveLength(1);expect(wrapper!.text()).toContain('同步失败');expect(snapshot.items).toHaveLength(2)
+ await wrapper!.get('.fileitem').trigger('click');await wrapper!.trigger('keydown',{key:'Delete',metaKey:true});await flushPromises();expect(wrapper!.findAll('.fileitem')).toHaveLength(1);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('同步失败'),position:'bottom-right'}));expect(snapshot.items).toHaveLength(2)
  await wrapper!.trigger('keydown',{key:'Delete',metaKey:true});await flushPromises();expect(wrapper!.findAll('.fileitem')).toHaveLength(0);expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/recyclebin/trash'))).toHaveLength(1);expect(update).toHaveBeenCalledTimes(2)
 })
 it('keeps old account receipts out of a replacement account catalog',async()=>{

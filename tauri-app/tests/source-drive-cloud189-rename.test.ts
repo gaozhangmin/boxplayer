@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
@@ -37,7 +39,7 @@ it('repairs failed local catalog sync via the original rename entry without repo
  const {wrapper,pinia}=await browser(),id=getDrivePane().store.ListDataRaw[0]!.file_id,snapshot:any={items:[{id:'video',sourceId:account.id,fileId:id,fileName:'Old.mkv',name:'Manual',metadataSource:'manual'}]}
  const update=vi.spyOn(useVideoCatalog(pinia),'update').mockRejectedValueOnce(Error('fixture save denied')).mockImplementation(async mutate=>mutate(snapshot))
  try{
-  await rename(wrapper);expect(wrapper.text()).toContain('同步失败');expect(pendingCloud189RenameName(account.id,id)).toBe('New.mkv')
+  await rename(wrapper);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('同步失败'),position:'bottom-right'}));expect(pendingCloud189RenameName(account.id,id)).toBe('New.mkv')
   await getDrivePane().action('rename',[]);await flushPromises()
   expect(new DOMWrapper(document.body).get('#RenameInput').element).toHaveProperty('value','New.mkv');expect(snapshot.items[0]).toMatchObject({fileName:'New.mkv',name:'Manual'});expect(rawRequest).toHaveBeenCalledOnce();expect(update).toHaveBeenCalledTimes(2)
  }finally{wrapper.unmount();update.mockRestore()}
@@ -72,7 +74,7 @@ it('synchronizes only confirmed rows after a partial original batch rename',asyn
  const update=vi.spyOn(useVideoCatalog(pinia),'update').mockImplementation(async mutate=>mutate(snapshot))
  try{
   const result=await getDrivePane().action('renameBatch',[account.id,account.id,rows.map(row=>row.file_id),['New.mkv','Another.mkv']])
-  expect(result.map((row:any)=>row.file_id)).toEqual([rows[0]!.file_id]);expect(snapshot.items.map((item:any)=>item.fileName)).toEqual(['New.mkv','Other.mkv']);expect(snapshot.items.map((item:any)=>item.name)).toEqual(['Manual-0','Manual-1']);expect(wrapper.text()).toContain('拒绝重命名');expect(rawRequest).toHaveBeenCalledTimes(2)
+  expect(result.map((row:any)=>row.file_id)).toEqual([rows[0]!.file_id]);expect(snapshot.items.map((item:any)=>item.fileName)).toEqual(['New.mkv','Other.mkv']);expect(snapshot.items.map((item:any)=>item.name)).toEqual(['Manual-0','Manual-1']);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('拒绝重命名'),position:'bottom-right'}));expect(rawRequest).toHaveBeenCalledTimes(2)
  }finally{wrapper.unmount();update.mockRestore()}
 })
 

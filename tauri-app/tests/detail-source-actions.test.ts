@@ -1,3 +1,4 @@
+import {serverArtwork} from '@/features/sources/serverMetadata'
 import {beforeEach,expect,it,vi} from 'vitest'
 import {defineComponent} from 'vue'
 import {mount,flushPromises} from '@vue/test-utils'
@@ -9,6 +10,7 @@ import SavedSourceEditor from '@/features/sources/SavedSourceEditor.vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {nativeCall} from '@/platform/native'
 import {setLocale} from '@/features/files/electron/i18n'
+vi.mock('@/features/sources/serverMetadata',async original=>({...await original<object>(),serverArtwork:vi.fn()}))
 vi.mock('@/platform/native',()=>({nativeCall:vi.fn(),isNative:()=>false,asAppError:(cause:unknown)=>({message:String(cause)})}))
 const account={id:'server',providerId:'emby' as const,name:'Server',baseUrl:'https://fixture.invalid',userId:'viewer',authOrigins:['https://fixture.invalid']}
 beforeEach(()=>{vi.clearAllMocks();setLocale('zh-CN');const data=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>data.get(key)||null,setItem:(key:string,value:string)=>data.set(key,value)});setActivePinia(createPinia());vi.mocked(nativeCall).mockImplementation(async command=>command==='server_connection_info'?{username:'viewer'}:true as never)})
@@ -27,4 +29,20 @@ it('opens the selected saved source editor with the row pencil',async()=>{
 it('leaves stored passwords private while saving changes through the existing account identity',async()=>{
  const view=mount(SavedSourceEditor,{props:{account}});await flushPromises();expect((view.get('input[type=password]').element as HTMLInputElement).value).toBe('');expect(view.find('.remove-share').exists()).toBe(true)
  await view.get('form').trigger('submit');await flushPromises();expect(nativeCall).toHaveBeenCalledWith('server_update_connection',expect.objectContaining({accountId:'server',name:'Server',username:'viewer',password:null}));expect(view.emitted('saved')).toEqual([[]]);view.unmount()
+})
+
+it('shows centred person icons in real server cast artwork when loading fails or the image errors',async()=>{
+ vi.mocked(serverArtwork).mockRejectedValueOnce(new Error('Missing actor image')).mockResolvedValueOnce('data:image/png;base64,ZmFrZQ==')
+ const show=normalizeItem({Id:'show',Type:'Movie',Name:'Show',People:[{Id:'p1',Name:'Missing actor',Role:'Actor'},{Id:'p2',Name:'Failed actor',Role:'Actor',PrimaryImageTag:'fixture'}]},false)
+ const view=mount(ServerDetail,{props:{account,item:show,children:[],similar:[],menuEntries:[]},global:{stubs:{MediaSourceRatings:true}}})
+ await flushPromises()
+ const actors=view.findAll('.cast-card');expect(actors).toHaveLength(2)
+ expect(actors[0]!.get('.cast-avatar-placeholder').find('svg').exists()).toBe(true)
+ expect(actors[0]!.get('.cast-avatar-placeholder').text()).toBe('')
+ const image=actors[1]!.get('.cast-avatar img');expect(image.attributes('alt')).toBe('')
+ await image.trigger('error');await flushPromises()
+ expect(actors[1]!.find('img').exists()).toBe(false)
+ expect(actors[1]!.get('.cast-avatar-placeholder').find('svg').exists()).toBe(true)
+ expect(actors[1]!.get('.cast-avatar-placeholder').text()).toBe('')
+ expect(actors[1]!.get('.cast-name').text()).toBe('Failed actor');view.unmount()
 })

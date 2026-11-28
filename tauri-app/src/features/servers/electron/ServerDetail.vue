@@ -6,7 +6,7 @@ import {nativeCall} from '@/platform/native'
 import WatchedIndicator from '../../library/electron/WatchedIndicator.vue'
 import PosterRatingBadge from '../../library/electron/PosterRatingBadge.vue'
 import ElectronModal from '@/components/dialog/ElectronModal.vue'
-import {ListPlus,Ellipsis,ChevronDown,Eye,EyeOff,Star,Heart,Download,Play} from 'lucide-vue-next'
+import {ListPlus,Ellipsis,ChevronDown,Eye,EyeOff,Star,Heart,Download,Play,UserRound} from 'lucide-vue-next'
 import ServerArtwork from '../ServerArtwork.vue'
 import MediaPosterMenu from './MediaPosterMenu.vue'
 import MediaSourceRatings from '../../library/electron/MediaSourceRatings.vue'
@@ -186,7 +186,7 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
       <div class="cast-list">
         <button v-for="person in item.people" :key="person.id+person.role" class="cast-card" @click="emit('person',person)">
           <div class="cast-avatar">
-            <ServerArtwork :account="account" :path="person.imagePath||primaryArtwork(person.id)" :alt="person.name"/>
+            <ServerArtwork :account="account" :path="person.imagePath||primaryArtwork(person.id)" alt=""><template #fallback><div class="cast-avatar-placeholder" aria-hidden="true"><UserRound :size="32" /></div></template></ServerArtwork>
           </div>
           <div class="cast-name">{{person.name}}</div>
           <div class="cast-role">{{person.role}}</div>

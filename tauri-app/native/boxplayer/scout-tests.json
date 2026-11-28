@@ -1,0 +1,117 @@
+{
+  "source": "mediary-scout user-designated current workflow tests",
+  "files": [
+    {
+      "source": "packages/workflow/tests/v2-sync-need.test.ts",
+      "file": "v2-sync-need.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/v2-sync-need.test.ts.source",
+      "sha256": "878ab8bb5493e77ebdda3b06d6f2c2747f2c1ba290878f6211dc1cc2c41b742d",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/empty-run-outcome-source-fault.test.ts",
+      "file": "empty-run-outcome-source-fault.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/empty-run-outcome-source-fault.test.ts.source",
+      "sha256": "acf0c89ce1d12def8ea7de04d203d9d376b28ecfe62e1b7423641cfccb2f3ade",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/pansou-provider-health.test.ts",
+      "file": "pansou-provider-health.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/pansou-provider-health.test.ts.source",
+      "sha256": "ff9ffb48f81e771c356396573af82f334bfa19a98249ab9f5295d10941941674",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/resource-source-health.test.ts",
+      "file": "resource-source-health.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/resource-source-health.test.ts.source",
+      "sha256": "4dc384c9c8e332aae083f7ef79391f9e2970941db0965e10f96d1451e9580968",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/search-source-fault.test.ts",
+      "file": "search-source-fault.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/search-source-fault.test.ts.source",
+      "sha256": "fc2ab97def9f5ea87098cdcc4ae802ade8798e8b247f9b815d6139dc6c0ab7b4",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/v2-orchestrator-memory.test.ts",
+      "file": "v2-orchestrator-memory.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/v2-orchestrator-memory.test.ts.source",
+      "sha256": "fab0c2c8f0859857966336ca29ace44bf34d6d38b8c901d73562c4d9c354186e",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/multi-drive-storage.test.ts",
+      "file": "multi-drive-storage.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/multi-drive-storage.test.ts.source",
+      "sha256": "e8aa086559b4370d625962cc11b9dc1c6f3d0e7cdfbbeb87832bb12a298a0299",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/staging-cleanup.test.ts",
+      "file": "staging-cleanup.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/staging-cleanup.test.ts.source",
+      "sha256": "03fe5b81ae27ab13ac8d7d159d5c2514d48bedaa3ae3930ce18e3fd2365bc808",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/staging-cleanup-persist.test.ts",
+      "file": "staging-cleanup-persist.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/staging-cleanup-persist.test.ts.source",
+      "sha256": "7bf96cfd873a8c3f198b4660d0b45a523f41b428060cf1dc7fc61911722bc690",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/movie-command-worker.test.ts",
+      "file": "movie-command-worker.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/movie-command-worker.test.ts.source",
+      "sha256": "7f01b7e1ac6b1b03dfffaa3026a9121cc59aa015790073c8b30eea271c2a9635",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/type3-worker.test.ts",
+      "file": "type3-worker.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/type3-worker.test.ts.source",
+      "sha256": "b5fc2becb13823e9f2a4f86330f69a718e6ce8464f9a268955ffd40fc8ebd431",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/worker.test.ts",
+      "file": "worker.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/worker.test.ts.source",
+      "sha256": "4290f63e575e1877542e3dc7d6ca634e119591b46510a119aedc7a01c4729aac",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/agent-model.test.ts",
+      "file": "agent-model.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/agent-model.test.ts.source",
+      "sha256": "bc84e87cc347e607e447940b47a75f64decb88e8a37adc98dae58be1253009ad",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/storage-brands.test.ts",
+      "file": "storage-brands.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/storage-brands.test.ts.source",
+      "sha256": "be834da962d521b1c203106e5d257e876a781ca2ad91c759794a06702af0b795",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/pansou-provider.test.ts",
+      "file": "pansou-provider.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/pansou-provider.test.ts.source",
+      "sha256": "250ce9e0f7103e9d69f453bba4a8d2b1839efc7516f995f6d44bb87684ceef99",
+      "test": true
+    },
+    {
+      "source": "packages/workflow/tests/v2-skill.test.ts",
+      "file": "v2-skill.test.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-tests/v2-skill.test.ts.source",
+      "sha256": "2a25c049504569de44f9d123035b35cbc5d6bae7d702868706f6f8a12760f179",
+      "test": true
+    }
+  ]
+}

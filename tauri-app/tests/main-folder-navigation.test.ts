@@ -3,11 +3,23 @@ import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import Main from '@/entries/main/App.vue'
 import FileBrowser from '@/features/files/FileBrowser.vue'
+import BoxPlayerAccount from '@/features/sources/BoxPlayerAccount.vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>false,localList:vi.fn(async(sourceId,path)=>({sourceId,relativePath:path,parentPath:null,entries:[]}))}))
 vi.mock('vue-sonner',()=>({Toaster:{template:'<div/>'},toast:{info:vi.fn(),error:vi.fn()}}))
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)})})
 afterEach(()=>{document.body.innerHTML='';vi.clearAllMocks()})
+it('opens BoxPlayer sign-in from the account control without exposing or changing drive accounts',async()=>{
+ const pinia=createPinia(),sources=useFileSourcesStore(pinia)
+ const drive={id:'drive-account',name:'Private cloud drive',providerId:'dropbox' as const,baseUrl:'https://fixture.invalid',authOrigins:[]}
+ sources.accounts=[drive]
+ const wrapper=mount(Main,{attachTo:document.body,global:{plugins:[pinia],stubs:{LibraryWorkspace:{template:'<div/>'},BoxPlayerAccount:{template:'<div data-testid="boxplayer-account">BoxPlayer 登录</div>'}}}})
+ await wrapper.get('button[aria-label="账号管理"]').trigger('click');await flushPromises()
+ expect(wrapper.findComponent(BoxPlayerAccount).exists()).toBe(true)
+ expect(wrapper.text()).not.toContain('选择账号浏览文件')
+ expect(wrapper.text()).not.toContain('Private cloud drive')
+ expect(sources.accounts).toEqual([drive]);wrapper.unmount()
+})
 it('keeps a favorite folder route when its source-selection notification follows',async()=>{
  const pinia=createPinia(),sources=useFileSourcesStore(pinia)
  sources.replaceSnapshot({localFolders:[{id:'local',name:'Videos'}],drives:[],mediaServers:[],hasDirectURLs:false})
@@ -20,6 +32,19 @@ it('keeps a favorite folder route when its source-selection notification follows
  expect(wrapper.getComponent(FileBrowser).props('source')).toMatchObject({sourceId:'local',favoriteId:favorite.id,kind:'favorite'})
  expect(wrapper.get('.unified-toolbar h1').text()).toBe('Favorites')
  wrapper.unmount()
+})
+
+it('opens a right-side local root card and resets the heading when returning to Files',async()=>{
+ const pinia=createPinia(),sources=useFileSourcesStore(pinia)
+ sources.replaceSnapshot({localFolders:[{id:'local',name:'Videos'}],drives:[],mediaServers:[],hasDirectURLs:false})
+ const wrapper=mount(Main,{attachTo:document.body,global:{plugins:[pinia],stubs:{LibraryWorkspace:{template:'<div/>'}}}})
+ await wrapper.findAll('button').find(button=>button.text()==='文件')!.trigger('click');await flushPromises()
+ await wrapper.get('.file-source-card').trigger('click');await flushPromises()
+ expect(wrapper.getComponent(FileBrowser).props('source')).toMatchObject({sourceId:'local',kind:'localFolder',title:'Videos'})
+ expect(wrapper.get('.unified-toolbar h1').text()).toBe('Videos')
+ await wrapper.findAll('button').find(button=>button.text()==='文件')!.trigger('click');await flushPromises()
+ expect(wrapper.getComponent(FileBrowser).props('source')).toBeUndefined()
+ expect(wrapper.get('.unified-toolbar h1').text()).toBe('文件');wrapper.unmount()
 })
 
 it('returns a folder opened directly from the sidebar to Files before Home',async()=>{
@@ -67,7 +92,7 @@ it('returns to the already loaded parent directory without a native reload', asy
  } finally { wrapper.unmount() }
 })
 
-it('retains the home workspace when visiting files and library categories',async()=>{
+it('retains the home workspace when visiting files, library categories and music',async()=>{
  const {defineComponent,onMounted,onActivated}=await import('vue')
  const mounts:string[]=[]
  const CachedWorkspace=defineComponent({props:{route:String},emits:['title','detailActive'],setup(props,{emit}){onMounted(()=>mounts.push(props.route||''));onActivated(()=>{emit('title',props.route==='home'?'主屏幕':'其他页面');emit('detailActive',false)});return{}},template:'<div class="cached-workspace">{{route}}</div>'})
@@ -76,5 +101,6 @@ it('retains the home workspace when visiting files and library categories',async
  await flushPromises();expect(mounts).toEqual(['home'])
  await visit('文件');await visit('主屏幕');expect(mounts).toEqual(['home'])
  await visit('所有电影');await visit('主屏幕');expect(mounts.filter(route=>route==='home')).toHaveLength(1)
+ await visit('音乐');await visit('主屏幕');expect(mounts.filter(route=>route==='home')).toHaveLength(1)
  expect(wrapper.get('.unified-toolbar h1').text()).toBe('主屏幕');wrapper.unmount()
 })

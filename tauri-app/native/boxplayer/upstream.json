@@ -176,7 +176,7 @@
       "snapshot": "native/boxplayer/BoxPlayerHost.source",
       "target": "native/boxplayer/host.ts",
       "sha256": "e670553fc87f4685afe57da9a6f2c53fb7cb7731f83c9ad651a637c85a862c0d",
-      "policy": "extracted",
+      "policy": "host-adapter",
       "sections": [
         "driveTargetId/saveDriveTarget/getDriveTarget",
         "sweepTimes",
@@ -185,7 +185,9 @@
       "changes": [
         "Bun SQLite lifecycle and orphan recovery; no worker timer or execution claim until native execution adapters are wired"
       ],
-      "targetSha256": "902bb1dc9b646a913690475ab23f48fd402a7c13c83efcf2beaa004f1fa9951f"
+      "targetSha256": "b3d4125dd2789792b9f4520fe35cd299b9db78c235e0067f3d7c7e4458f9af16",
+      "adaptations": " M8 native runtime/identity/network binding; WebView-independent config. M8 immutable account-generation targets and validated landing DTO/native account port.",
+      "adaptation": "Designated current workflow uses separate BoxPlayer host brand registration/auth helpers; source snapshots retain original Electron host provenance."
     },
     {
       "source": "electron/main/mediary/driveClients.ts",
@@ -558,23 +560,26 @@
       "target": "native/boxplayer/BoxPlayerStorageExecutor.ts",
       "snapshot": "native/boxplayer/BoxPlayerStorageExecutor.source",
       "sha256": "6def5dc6b4a38ea3eb95405a3f6a1cbfb2e41fcf5a2f5611bf96c57e467adb16",
-      "targetSha256": "b76f00b6ae28132da6e30796de83cc76c83409f8d421c951d380dca73bc00ee0",
-      "policy": "import-adapted",
+      "targetSha256": "b8d98ba564e137a56f6b45b0d106b4639a785259696a13ab0fc64f2883c3202d",
+      "policy": "host-adapter",
       "changes": [
         "Relative native imports; transfer result types separated from credential/provider HTTP implementations"
-      ]
+      ],
+      "adaptation": "Designated current workflow uses separate BoxPlayer host brand registration/auth helpers; source snapshots retain original Electron host provenance."
     },
     {
       "source": "electron/main/mediary/resources.ts",
       "snapshot": "native/boxplayer/source-audit/electron__main__boxplayer__resources.ts.source",
       "target": "native/boxplayer/resources.ts",
       "sha256": "06b0221fc2f343fc8f575516bf3de35d4f86bdb9ac63dfbca92db8836caff800",
-      "targetSha256": "11175cf8a756bb88d66d4bfa35c469b10b7f82b5744f94c2fb2d75744cdaecdf",
+      "targetSha256": "a1d39a2b4130e7ac867bd3b1a40c9cfef1512c471049863259f73f2242d4bdf6",
       "policy": "native-adapted",
       "changes": [
         "Branding and local imports; native resource request port; optional private model object supplied by host, no renderer model secret RPC",
-        "Bun fetch type includes preconnect; preserve callable fetch behavior with attached preconnect"
-      ]
+        "Bun fetch type includes preconnect; preserve callable fetch behavior with attached preconnect",
+        "Original Vercel V3 Gateway SDK for legacy and managed models through native virtual transport; API keys remain native"
+      ],
+      "adaptations": " M8 native runtime/identity/network binding; WebView-independent config."
     },
     {
       "source": "electron/main/mediary/storageExecutors.ts",
@@ -592,22 +597,24 @@
       "snapshot": "native/boxplayer/source-audit/electron__main__boxplayer__BoxPlayerHost.ts.source",
       "target": "native/boxplayer/engine.ts",
       "sha256": "e670553fc87f4685afe57da9a6f2c53fb7cb7731f83c9ad651a637c85a862c0d",
-      "targetSha256": "20b1a50d09409da498dfc9fb5594b64c5d4bd8e89334f177332637b578d0c2ba",
+      "targetSha256": "772fad665b5a93fe6fa9137f7bbc67614d43977a615043a99df6f8fb8932679e",
       "policy": "native-adapted",
       "changes": [
         "Original queue drain, per-target context, patrol, sweep claim, quality/language and model logic; native lifecycle/database/events and dependency imports adapted; orphan recovery is done once by openHost"
-      ]
+      ],
+      "adaptations": " M8 native runtime/identity/network binding; WebView-independent config."
     },
     {
       "source": "electron/main/mediary/MediaryService.ts",
       "snapshot": "native/boxplayer/source-audit/electron__main__boxplayer__BoxPlayerService.ts.source",
       "target": "native/boxplayer/service.ts",
       "sha256": "1b1c85427082c257a9fd9f9a381d886f451d7cb590035c0d74abb6add73a4312",
-      "targetSha256": "32945fd2b578c81a94ef3a46bdf36fc359998a14250cc12ed5ec88377ddff903",
+      "targetSha256": "324ba76f9785015f4eae8a224c578ac69b231b7361207514ab19e7b8c988688c",
       "policy": "native-adapted",
       "changes": [
         "Full original task service with relative imports and private native runtime ports; naming only in function bodies"
-      ]
+      ],
+      "adaptations": " M8 native runtime/identity/network binding; WebView-independent config. M8 immutable account-generation targets and validated landing DTO/native account port."
     },
     {
       "source": "electron/main/core/__tests__/mediaryStorageExecutor.test.ts",

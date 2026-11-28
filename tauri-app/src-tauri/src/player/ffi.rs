@@ -42,6 +42,8 @@ struct NodeList {
     values: *mut Node,
     keys: *mut *mut c_char,
 }
+#[repr(C)]
+struct ByteArray { data: *mut c_void, size: usize }
 type Create = unsafe extern "C" fn() -> *mut c_void;
 type Init = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Set = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
@@ -63,6 +65,8 @@ pub struct Mpv {
     free: Free,
     free_node: FreeNode,
     _library: Library,
+    #[cfg(target_os = "linux")]
+    renderer: Option<super::soia_linux::Renderer>,
 }
 fn error() -> AppError {
     AppError::new(
@@ -111,7 +115,29 @@ fn load_library(runtime: &Path) -> Result<Library, AppError> {
 }
 
 impl Mpv {
-    pub fn new(runtime: &Path, host: Option<usize>) -> Result<Self, AppError> {
+    pub fn new(runtime: &Path, host: Option<usize>) -> Result<Self, AppError> { Self::initialize(runtime, host, false, false) }
+    pub(crate) fn audio(runtime:&Path)->Result<Self,AppError>{Self::initialize(runtime, None, true, false)}
+    #[cfg(target_os = "linux")]
+    pub(super) fn soia(runtime: &Path, target: super::soia_linux::Target) -> Result<Self, AppError> {
+        if !runtime.join("libmpv.so.2").is_file() || !runtime.join("libsoia_utils.so").is_file() {
+            return Err(AppError::new("MPV_RUNTIME", "Linux 安装包缺少配套播放器运行库", false));
+        }
+        let mut mpv = Self::initialize(runtime, None, false, true)?;
+        mpv.renderer = Some(unsafe { super::soia_linux::Renderer::attach(runtime, mpv.ctx, target)? });
+        Ok(mpv)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn update_renderer(&self) {
+        if let Some(renderer) = &self.renderer { renderer.update(); }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn resize_renderer(&self, width: u32, height: u32) {
+        if let Some(renderer) = &self.renderer { renderer.resize(width, height); }
+    }
+
+    fn initialize(runtime: &Path, host: Option<usize>, audio: bool, renderer_managed: bool) -> Result<Self, AppError> {
         unsafe {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
@@ -139,6 +165,8 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
+                #[cfg(target_os = "linux")]
+                renderer: None,
             };
             mpv.ctx = create();
             if mpv.ctx.is_null() {
@@ -169,8 +197,9 @@ impl Mpv {
                     ("vo", "gpu-next".into()),
                     ("force-window", "yes".into()),
                 ]);
-            } else {
-                options.extend([("vo", "null".into()), ("ao", "null".into())]);
+            } else if !renderer_managed {
+                options.push(("vo", "null".into()));
+                if !audio { options.push(("ao", "null".into())); }
             }
             for (key, value) in options {
                 if set_option(ctx, c(key)?.as_ptr(), c(&value)?.as_ptr()) < 0 {
@@ -218,6 +247,8 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
+                #[cfg(target_os = "linux")]
+                renderer: None,
             };
             mpv.ctx = create();
             if mpv.ctx.is_null() {
@@ -346,10 +377,95 @@ impl Mpv {
     pub fn wait(&mut self, timeout: f64) -> *mut Event {
         unsafe { (self.wait)(self.ctx, timeout) }
     }
+    #[cfg(test)]
+    pub(crate) fn audio_spectrum(&self)->Option<Vec<u8>>{self.audio_analysis().map(|frame|frame.0)}
+    /// Bounded in-memory FFT/RMS sample of the private 3x1024 live video branch.
+    pub(crate) fn audio_analysis(&self) -> Option<(Vec<u8>,Option<f64>)> {
+        type CommandRet = unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> c_int;
+        unsafe {
+            let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
+            let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), c"rgba".as_ptr(), std::ptr::null()];
+            let mut result = Node { value: Value { int64: 0 }, format: 0 };
+            let code = command(self.ctx, args.as_ptr(), &mut result);
+            if code < 0 { #[cfg(test)] eprintln!("spectrum capture error code {code}"); return None }
+            let pixels = spectrum_node(&result);
+            #[cfg(test)] if pixels.is_none() { eprintln!("spectrum frame shape {:?}", node_value(&result, 0)); }
+            (self.free_node)(&mut result);
+            pixels
+        }
+    }
+}
+
+unsafe fn map_field<'a>(node: &'a Node, key: &str) -> Option<&'a Node> {
+    if node.format != 8 || node.value.list.is_null() { return None }
+    let list = &*node.value.list;
+    if !(0..=32).contains(&list.num) || list.values.is_null() || list.keys.is_null() { return None }
+    for index in 0..list.num as usize {
+        let name = *list.keys.add(index);
+        if !name.is_null() && CStr::from_ptr(name).to_bytes() == key.as_bytes() { return Some(&*list.values.add(index)) }
+    }
+    None
+}
+unsafe fn spectrum_node(node: &Node) -> Option<(Vec<u8>,Option<f64>)> {
+    let int = |key| { let value = map_field(node, key)?; (value.format == 4).then(||value.value.int64) };
+    let height=usize::try_from(int("h")?).ok()?;
+    let width=usize::try_from(int("w")?).ok()?;
+    if ![2,3].contains(&width) || ![128,1024].contains(&height) || (width==3&&height!=1024) { return None }
+    let stride = usize::try_from(int("stride")?).ok()?;
+    if !(width*4..=4096).contains(&stride) { return None }
+    let format = map_field(node, "format")?;
+    if format.format != 1 || format.value.string.is_null() || CStr::from_ptr(format.value.string).to_bytes() != b"rgba" { return None }
+    let value = map_field(node, "data")?;
+    if value.format != 9 || value.value.list.is_null() { return None }
+    let bytes = &*(value.value.list as *const ByteArray);
+    if bytes.data.is_null() || bytes.size < stride.checked_mul(height)? || bytes.size > 524288 { return None }
+    let data = std::slice::from_raw_parts(bytes.data as *const u8, bytes.size);
+    // Linear frequency bins run bottom-to-top. Both columns are recent FFT frames.
+    let rms=if width==3{
+        (0..height).find_map(|row|{
+            let offset=row*stride+8;
+            let packed=u32::from(data[offset])|(u32::from(data[offset+1])<<8)|(u32::from(data[offset+2])<<16);
+            (packed>0).then(||f64::from(packed-1)/16777214.0)
+        })
+    }else{None};
+    Some(((0..height).map(|bin| {
+        let row = (height-1-bin)*stride;
+        data[row].max(data[row+4])
+    }).collect(),rms))
+}
+#[cfg(test)]
+mod audio_frame_tests{
+    use super::*;
+    fn parse(width:i64,height:i64,stride:i64,bytes:&mut[u8])->Option<(Vec<u8>,Option<f64>)>{
+        let mut array=ByteArray{data:bytes.as_mut_ptr().cast(),size:bytes.len()};
+        let mut values=[Node{format:4,value:Value{int64:width}},Node{format:4,value:Value{int64:height}},Node{format:4,value:Value{int64:stride}},Node{format:1,value:Value{string:c"rgba".as_ptr().cast_mut()}},Node{format:9,value:Value{list:(&mut array as *mut ByteArray).cast()}}];
+        let mut keys=[c"w".as_ptr().cast_mut(),c"h".as_ptr().cast_mut(),c"stride".as_ptr().cast_mut(),c"format".as_ptr().cast_mut(),c"data".as_ptr().cast_mut()];
+        let mut list=NodeList{num:5,values:values.as_mut_ptr(),keys:keys.as_mut_ptr()};
+        unsafe{spectrum_node(&Node{format:8,value:Value{list:&mut list}})}
+    }
+    #[test]
+    fn keeps_fft_order_and_decodes_bounded_same_frame_rms(){
+        let mut bytes=vec![0;12*1024];bytes[1023*12]=200;
+        let packed=(0.25*16777214.0)as u32+1;
+        let offset=500*12+8;
+        for channel in 0..3{bytes[offset+channel]=(packed>>(channel*8))as u8;}
+        let(bins,rms)=parse(3,1024,12,&mut bytes).unwrap();
+        assert_eq!(bins.len(),1024);assert_eq!(bins[0],200);assert!((rms.unwrap()-0.25).abs()<0.0000001);
+        bytes[offset..offset+3].copy_from_slice(&[1,0,0]);assert_eq!(parse(3,1024,12,&mut bytes).unwrap().1,Some(0.0));
+        assert!(parse(3,1024,12,&mut bytes[..12287]).is_none());
+        assert!(parse(3,1024,8,&mut bytes).is_none());assert!(parse(3,128,12,&mut bytes).is_none());assert!(parse(4,1024,16,&mut bytes).is_none());
+        assert_eq!(parse(2,128,8,&mut vec![0;1024]).unwrap().1,None);
+    }
 }
 impl Drop for Mpv {
     fn drop(&mut self) {
-        unsafe { (self.destroy)(self.ctx) }
+        #[cfg(target_os = "linux")]
+        if self.renderer.as_ref().is_some_and(|renderer| renderer.uses_context) {
+            drop(self.renderer.take());
+        }
+        if !self.ctx.is_null() { unsafe { (self.destroy)(self.ctx) } }
+        #[cfg(target_os = "linux")]
+        drop(self.renderer.take());
     }
 }
 unsafe fn node_value(node: &Node, depth: usize) -> serde_json::Value {

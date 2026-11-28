@@ -167,10 +167,10 @@ export async function browseServer(account: Account, route: BrowseRoute, options
     const type = options.type || (category === 'movies' ? 'Movie' : category === 'shows' ? 'Series' : category === 'collections' ? 'BoxSet' : '')
     const types: Record<string, string> = { Movie: '1', Series: '2', Season: '3', Episode: '4', BoxSet: '18', Video: '12' }
     if (types[type]) q.set('type', types[type])
+    if (category === 'music') q.set('type', '10')
     if (route.id?.startsWith('section:')) {
       for (const key of ['genre', 'studio'] as const) if (options[key] && !/^\d+$/.test(options[key]!)) {
         const data = await json<Record<string,any>>(account,'GET',endpoint(account,`library/sections/${enc(route.id.slice(8))}/${key}`), undefined, JSON.parse, {}, options.signal)
-    if (category === 'music') q.set('type', '10')
         const found = data.MediaContainer?.Directory?.find((entry: any) => (entry.title || entry.tag) === options[key])
         if (!found) return { items: [], total: 0 }
         options = { ...options, [key]: String(found.key) }
@@ -187,11 +187,11 @@ export async function browseServer(account: Account, route: BrowseRoute, options
     if (route.kind === 'category' || route.kind === 'search') {
       q.set('Recursive', 'true')
       q.set('IncludeItemTypes', options.type || (category === 'movies' ? 'Movie' : category === 'shows' ? 'Series' : category === 'collections' ? 'BoxSet' : category === 'playlists' ? 'Playlist' : category === 'favorites' ? route.favoriteType || 'Movie,Series,Episode,Video,BoxSet,Playlist' : route.kind === 'search' ? 'Movie,Series,Season,Episode,Video,BoxSet,Playlist,Person' : 'Movie,Series,Video'))
+      if (category === 'music') q.set('IncludeItemTypes', 'Audio')
     }
     if (category === 'resume') q.set('IncludeItemTypes', 'Movie,Episode')
     if (category === 'favorites') { q.set('IsFavorite', 'true'); if (route.favoriteType === 'Person') { path = 'Persons'; q.delete('IncludeItemTypes'); q.set('UserId', account.userId!) } }
     if (route.kind === 'search') q.set('SearchTerm', route.query || '')
-      if (category === 'music') q.set('IncludeItemTypes', 'Audio')
     if (route.personId) q.set('PersonIds', route.personId)
     for (const [key, value] of Object.entries({ Genres: options.genre, Studios: options.studio, Years: options.year, OfficialRatings: options.certification, MinCommunityRating: options.minRating, MaxCommunityRating: options.maxRating, IsPlayed: options.watched === 'yes' ? 'true' : options.watched === 'no' ? 'false' : undefined })) if (value) q.set(key, value)
   }

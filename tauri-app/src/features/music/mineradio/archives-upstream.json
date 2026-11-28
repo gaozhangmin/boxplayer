@@ -1,0 +1,51 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/07-fx/00-preset-archive-data.js",
+      "snapshot": "source-audit/public__js__modules__07-fx__00-preset-archive-data.js.txt",
+      "sha256": "70714c76a40e76e6c0b6d56a152faa3dcaa84d56f33481e9599c6ae02e1563c6"
+    },
+    {
+      "source": "public/js/modules/00-state/04-fx-defaults.js",
+      "snapshot": "source-audit/public__js__modules__00-state__04-fx-defaults.js.txt",
+      "sha256": "c842b07cc5fb10c77e86b3cb48d838beed8e1072fc08fefdd3ed688040735546"
+    },
+    {
+      "source": "public/js/modules/02-visual/04-visual-settings-persistence.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__04-visual-settings-persistence.js.txt",
+      "sha256": "c8453a164f96fef2582fca86ded0dcdc9fa1275ab5cd712d02a93e3b000fddb1"
+    },
+    {
+      "source": "public/js/modules/02-visual/05-lyrics-fonts-texture.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__05-lyrics-fonts-texture.js.txt",
+      "sha256": "3c06223f960ca72af40df304225e703454358157139449f3f039381b1e920e5b"
+    },
+    {
+      "source": "public/js/modules/02-visual/08-lyrics-display-modes.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__08-lyrics-display-modes.js.txt",
+      "sha256": "847ab0bc873cfc37c6b262b7a8871308635c08164a03d01022c9b2f4a66f3b81"
+    },
+    {
+      "source": "public/js/modules/00-state/00-core-stores.js",
+      "snapshot": "source-audit/public__js__modules__00-state__00-core-stores.js.txt",
+      "sha256": "7b66c5156d08cf0632d621f0fc0e05852f5d09a011336f10c598afba337c43b2"
+    },
+    {
+      "source": "public/js/modules/01-scene/01-orbit-free-camera.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__01-orbit-free-camera.js.txt",
+      "sha256": "83bb1ced884b068b3c2d92b3b86aab2800ca9830ff6c29bf128f1b1c59754714"
+    }
+  ],
+  "generated": {
+    "path": "archives-upstream.js",
+    "sha256": "9c7a31828d5e14869b56e4bc51508a7f3d36c1845f8225e1301a9d8ca5b7994b"
+  },
+  "scope": "Original MR2 codec, canonical key indices, normalized defaults and preset metadata/icons. Data only; no memory elevation, audio providers, wallpaper or camera permission runtime.",
+  "adaptations": [
+    "Factory isolates shared globals and uses the final duplicate function declarations.",
+    "Custom font keys are retained as inert references without registry lookup; no font bytes or loading is imported into the codec.",
+    "UI and host config mapping are separately implemented in Vue/TypeScript."
+  ]
+}

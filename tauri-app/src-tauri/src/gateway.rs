@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 pub type Headers = BTreeMap<String, String>;
-const EMBY_COMPAT_USER_AGENT: &str = "SenPlayer";
+const EMBY_COMPAT_USER_AGENT: &str = "senplayer";
 
 fn uses_emby_compat_user_agent(url: &Url) -> bool {
     url.host_str().is_some_and(|host| {
@@ -201,7 +201,6 @@ impl Gateway {
     ) -> Result<ResolvedMedia, AppError> {
         self.resolve_media(original, &self.refresh).await
     }
-
     async fn resolve_media(&self, original: ResolvedMedia, refresh: &RefreshHook) -> Result<ResolvedMedia, AppError> {
         let original=self.canonical_media(&original)?;
         let resolved =
@@ -257,7 +256,8 @@ impl Gateway {
                 let app = Router::new()
                     .route("/media/{token}", get(proxy))
                     .route("/media/{token}/hls/{sealed}", get(proxy_hls))
-                    .with_state(self.clone());
+                    .with_state(self.clone())
+                    .layer(axum::middleware::from_fn(webview_media_cors));
                 tokio::spawn(async move {
                     if axum::serve(listener, app).await.is_err() {
                         log::error!("Local media proxy stopped");
@@ -274,6 +274,8 @@ impl Gateway {
     pub(crate) async fn register_variant(self: &Arc<Self>, media: ResolvedMedia, refresh: RefreshHook) -> Result<String, AppError> {
         self.register_mode(media, true, Some(refresh)).await
     }
+    // Public streams have no account credentials or refresh hook.
+    pub(crate) async fn register_public(self:&Arc<Self>,media:ResolvedMedia)->Result<String,AppError>{if media.account_id!="public"||media.source_id!="public"||!media.headers.is_empty(){return Err(failure("PUBLIC_MEDIA","Invalid public media identity"))}self.register_mode(media,false,None).await}
     pub(crate) async fn register_test(
         self: &Arc<Self>,
         media: ResolvedMedia,
@@ -287,7 +289,9 @@ impl Gateway {
         variant_refresh: Option<RefreshHook>,
     ) -> Result<String, AppError> {
         let canonical=self.canonical_media(&media)?;
-        let media=if canonical.file_id!=media.file_id||canonical.url=="boxplayer-queue:" {self.resolve_media(canonical, variant_refresh.as_ref().unwrap_or(&self.refresh)).await?}else{media};
+        let media=if canonical.file_id!=media.file_id||canonical.url=="boxplayer-queue:" {
+            self.resolve_media(canonical, variant_refresh.as_ref().unwrap_or(&self.refresh)).await?
+        }else{media};
         parsed_url(&media.url)?;
         if media.schema_version != 1
             || media.source_id.is_empty()
@@ -325,6 +329,7 @@ impl Gateway {
     pub(crate) async fn test_resource_count(&self) -> usize {
         self.resources.read().await.len()
     }
+    pub(crate) async fn owns_url(&self,value:&str)->bool{let Some(base)=self.base.get()else{return false};let Some(token)=value.strip_prefix(&format!("{base}/media/"))else{return false};!token.contains('/')&&self.resources.read().await.contains_key(token)}
     pub async fn revoke(&self, url: &str) {
         if let Some(token) = url.rsplit('/').next() {
             if let Some(resource) = self.resources.write().await.remove(token) {
@@ -414,7 +419,8 @@ impl Gateway {
             false
         }
     }
-    pub async fn request(self: &Arc<Self>, request: HttpRequest) -> Result<HttpResponse, AppError> {
+    pub async fn request(self: &Arc<Self>,request:HttpRequest)->Result<HttpResponse,AppError>{self.request_controlled(request,None).await}
+    pub(crate) async fn request_controlled(self: &Arc<Self>, request: HttpRequest,flow:Option<crate::transfer::upload::UploadFlow>) -> Result<HttpResponse, AppError> {
         if request.request_id.is_empty() {
             return Err(failure("REQUEST_INVALID", "Request ID is required"));
         }
@@ -445,7 +451,7 @@ impl Gateway {
             owner: self.clone(),
             id: request.request_id.clone(),
         };
-        let timeout = Duration::from_millis(request.timeout_ms.unwrap_or(30000).clamp(1, 120000));
+        let timeout = if flow.is_some(){Duration::from_secs(86400)}else{Duration::from_millis(request.timeout_ms.unwrap_or(30000).clamp(1,120000))};
         let future = async {
             let method = Method::from_bytes(request.method.as_bytes())
                 .map_err(|_| failure("METHOD_INVALID", "Invalid HTTP method"))?;
@@ -474,7 +480,7 @@ impl Gateway {
                     .unwrap_or(crate::network_proxy::client()?)
             };
             let response = self
-                .send(&client, method, request.url, headers, request.body, request.provider_id == "emby")
+                .send_controlled(&client, method, request.url, headers, request.body,flow, request.provider_id == "emby")
                 .await?;
             let status = response.status().as_u16();
             let final_url = response.url().to_string();
@@ -506,13 +512,15 @@ impl Gateway {
         };
         tokio::select! {_=cancel.cancelled()=>Err(failure("CANCELLED","Request cancelled")), result=tokio::time::timeout(timeout,future)=>result.map_err(|_|failure("TIMEOUT","Request timed out"))?}
     }
-    async fn send(
+    pub(crate) async fn send(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool)->Result<reqwest::Response,AppError>{self.send_controlled(client,method,url,headers,body,None,emby_compat).await}
+    async fn send_controlled(
         &self,
         client: &Client,
         mut method: Method,
         url: String,
         mut headers: Headers,
         mut body: Option<Vec<u8>>,
+        flow:Option<crate::transfer::upload::UploadFlow>,
         emby_compat: bool,
     ) -> Result<reqwest::Response, AppError> {
         let mut url = parsed_url(&url)?;
@@ -538,13 +546,31 @@ impl Gateway {
                 }
             }
             if let Some(body) = &body {
-                builder = builder.body(body.clone());
+                if let Some(flow)=flow.clone(){
+                    let length=body.len();let bytes=std::sync::Arc::new(body.clone());
+                    let stream=futures_util::stream::try_unfold((bytes,0usize,flow),|(bytes,offset,flow)|async move{
+                        if offset>=bytes.len(){return Ok::<_,std::io::Error>(None)}let end=(offset+16384).min(bytes.len());
+                        if !flow.consume(end-offset).await{return Err(std::io::Error::new(std::io::ErrorKind::Interrupted,"upload cancelled"))}
+                        Ok(Some((bytes[offset..end].to_vec(),(bytes,end,flow))))
+                    });builder=builder.header(reqwest::header::CONTENT_LENGTH,length).body(reqwest::Body::wrap_stream(stream));
+                }else{builder = builder.body(body.clone());}
             }
             let response = builder
                 .send()
                 .await
                 .map_err(|error| failure("HTTP_NETWORK",if error.is_timeout(){"网络请求超时，请检查代理设置"}else if error.is_connect(){"无法连接服务器，请检查网络与代理设置"}else{"网络请求失败，请检查代理设置"}))?;
+            // Google resumable upload uses 308 as a range acknowledgement, without Location.
+            if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok(response)}
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                if emby_compat && matches!(response.status().as_u16(), 401 | 403) {
+                    let auth = headers.keys().any(|name| matches!(name.to_ascii_lowercase().as_str(), "authorization" | "x-emby-token" | "x-mediabrowser-token"));
+                    log::warn!("Media upstream rejected: status={} redirects={} auth_header={}", response.status().as_u16(), hop, auth);
+                }
+                if matches!(response.status().as_u16(), 401 | 403)
+                    && headers.iter().any(|(name, value)| name.eq_ignore_ascii_case("user-agent") && value == crate::drive115::DOWN_AGENT)
+                {
+                    log::warn!("115 media upstream rejected: status={} redirects={} emby_compat={}", response.status().as_u16(), hop, compat);
+                }
                 return Ok(response);
             }
             if hop == 5 {
@@ -728,6 +754,30 @@ impl Gateway {
             .map_err(|_| failure("PROXY_RESPONSE", "Unable to build media response"))
     }
 }
+async fn webview_media_cors(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let origin = request.headers().get("origin").filter(|value| {
+        value.to_str().is_ok_and(|origin| {
+            matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost")
+                || cfg!(debug_assertions) && origin == "http://127.0.0.1:1428"
+        })
+    }).cloned();
+    let preflight = request.method() == Method::OPTIONS;
+    let mut response = if origin.is_some() && preflight {
+        Response::builder().status(StatusCode::NO_CONTENT).body(Body::empty()).unwrap()
+    } else { next.run(request).await };
+    if let Some(origin) = origin {
+        let headers = response.headers_mut();
+        headers.insert("access-control-allow-origin", origin);
+        headers.append("vary", axum::http::HeaderValue::from_static("Origin"));
+        headers.insert("access-control-expose-headers", axum::http::HeaderValue::from_static("content-range, content-length, accept-ranges, content-type, etag, last-modified"));
+        if preflight {
+            headers.insert("access-control-allow-methods", axum::http::HeaderValue::from_static("GET, HEAD"));
+            headers.insert("access-control-allow-headers", axum::http::HeaderValue::from_static("range, if-range, content-type"));
+        }
+    }
+    response
+}
+
 async fn proxy(
     State(gateway): State<Arc<Gateway>>,
     Path(token): Path<String>,
@@ -753,12 +803,20 @@ async fn proxy(
     };
     resource.startup_retryable.store(retryable, Ordering::SeqCst);
     match result {
-        Ok(response) => response,
-        Err(error) => Response::builder()
+        Ok(response) => {
+            if !response.status().is_success() {
+                log::warn!("Media upstream returned HTTP {}", response.status().as_u16());
+            }
+            response
+        },
+        Err(error) => {
+            log::warn!("Media proxy failed: {}", error.code);
+            Response::builder()
             .status(if error.code == "CANCELLED" { 410 } else { 502 })
             .header("content-type", "text/plain")
             .body(Body::from(error.code))
-            .unwrap(),
+            .unwrap()
+        },
     }
 }
 async fn proxy_hls(

@@ -30,6 +30,12 @@ describe('123 original single-copy branch with target verification',()=>{
  it('does not resubmit an ambiguous launch',async()=>{
   vi.mocked(request).mockResolvedValue(response({code:0,data:{}}));await expect(copyCloud123Single(account,file,'0',()=>true)).rejects.toThrow('新文件');await expect(copyCloud123Single(account,file,'0',()=>true)).rejects.toThrow('未知');expect(request).toHaveBeenCalledTimes(1)
  })
+ it('reports only the numeric provider code and keeps the receipt from being resubmitted',async()=>{
+  vi.mocked(request).mockResolvedValueOnce(response({code:12345,message:'sensitive provider detail'}))
+  await expect(copyCloud123Single(account,file,'0',()=>true)).rejects.toThrow('服务码 12345')
+  await expect(copyCloud123Single(account,file,'0',()=>true)).rejects.toThrow('未知')
+  expect(request).toHaveBeenCalledTimes(1)
+ })
  it('rejects multi-selection when selected identities are not loaded',async()=>{
   await expect(relocateRemoteFiles(account,[file,{...file,file_id:'43'}],'0',true,()=>true)).rejects.toThrow('来源不匹配');expect(request).not.toHaveBeenCalled()
  })

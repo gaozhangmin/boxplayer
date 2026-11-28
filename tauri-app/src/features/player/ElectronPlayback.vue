@@ -1,0 +1,388 @@
+<script setup lang="ts">
+import { usePlaybackQuality } from './usePlaybackQuality'
+import { computed, ref, watch, type CSSProperties } from 'vue'
+import { Captions, Check, ChevronLeft, ChevronRight, Flag, Gauge, ListVideo, Maximize2, MessageSquare, Minimize2, Monitor, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
+import { toSimplified, toTraditional } from 'chinese-simple2traditional'
+import { asAppError, nativeCall, playerControl } from '@/platform/native'
+import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
+import { formatTime } from './formatTime'
+import PlaybackSettings from './ElectronPlaybackSettings.vue'
+import SkipDialog from './PlaybackSkipDialog.vue'
+import { aspectRatios, defaultSubtitleStyle, defaultTuning, playbackSpeeds, type DanmakuPresentation, type PlaybackPanelRequest, type PlaybackTab, type PlaybackTuning, type SubtitleStyle, type VideoFilter } from './electronPlaybackModel'
+import './electronPlayback.css'
+
+const props = defineProps<{
+  snapshot: PlayerSnapshot
+  visible: boolean
+  fullscreen: boolean
+  mini?: boolean
+  danmaku: DanmakuPresentation
+  danmakuEnabled: boolean
+  hardwareDecode?: boolean
+  defaultAudioDelay?: number
+  defaultSubtitleDelay?: number
+  defaultSubtitlePosition?: number
+  defaultSubtitleSize?: number
+  defaultSubtitleFont?: string
+  defaultSubtitleColor?: string
+  skipIntro?: number
+  skipOutro?: number
+  settingsRequest?: number
+  loopOne?: boolean
+}>()
+const emit = defineEmits<{
+  error: [message: string]
+  activity: []
+  pinned: [value: boolean]
+  fullscreen: []
+  mini: []
+  addSubtitle: []
+  searchSubtitle: []
+  matchDanmaku: []
+  danmakuSetting: [key: keyof DanmakuPresentation, value: number]
+  showDanmaku: [enabled: boolean]
+  toggleMute: []
+  toggleLoop: []
+  preferenceEdited: [key: 'audioDelay' | 'subtitleDelay' | 'subtitlePosition']
+  nativeSubtitleStyle: [key: 'font' | 'size' | 'color', value: string | number]
+  resetNativeSubtitleStyle: []
+}>()
+
+const tuning = ref(defaultTuning())
+const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | null>(null)
+const panel = ref<PlaybackTab | 'queue' | null>(null)
+const queueTab = ref<'playlist' | 'chapters'>('playlist')
+const skipOpen = ref(false)
+const introEnabled = ref(false)
+const outroEnabled = ref(false)
+const introSeconds = ref(0)
+const outroSeconds = ref(0)
+let introApplied = false
+let outroApplied = false
+const previewSeek = ref<number | null>(null)
+const position = computed(() => previewSeek.value ?? props.snapshot.position)
+const playing = computed(() => props.snapshot.state === 'playing')
+const loaded = computed(() => playing.value || props.snapshot.state === 'paused' || props.snapshot.state === 'ended')
+const progress = computed(() => props.snapshot.duration > 0 ? Math.max(0, Math.min(100, position.value / props.snapshot.duration * 100)) : 0)
+const buffered = computed(() => props.snapshot.duration > 0 ? Math.max(progress.value, Math.min(100, (props.snapshot.bufferedPosition ?? position.value) / props.snapshot.duration * 100)) : progress.value)
+const chapters = computed(() => props.snapshot.chapters ?? [])
+const selectedChapter = computed(() => chapters.value.reduce((selected, chapter, index) => chapter.start <= props.snapshot.position ? index : selected, -1))
+const videoTracks = computed(() => props.snapshot.tracks.filter(track => track.kind === 'video' && !track.albumart))
+const currentResolution = computed(() => {
+  const { videoWidth, videoHeight } = props.snapshot
+  return videoWidth > 0 && videoHeight > 0 ? `${videoWidth} × ${videoHeight}` : ''
+})
+const { qualities: cloudQualities, loading: qualityLoading, changing: qualityChanging, error: qualityError, selected: selectedQuality, select: switchCloudQuality } =
+  usePlaybackQuality(computed(() => menu.value === 'quality'), computed(() => props.snapshot))
+function videoTrackLabel(track: PlayerTrack) {
+  const resolution = track.width && track.height ? `${track.width} × ${track.height}` : ''
+  return [track.title || `视频轨道 ${track.id}`, resolution].filter(Boolean).join(' · ')
+}
+
+function switchPanel(next: typeof panel.value) {
+  menu.value = null
+  panel.value = panel.value === next ? null : next
+}
+function toggleMenu(next: 'more' | 'volume' | 'quality') {
+  panel.value = null
+  menu.value = menu.value === next ? null : next
+  emit('activity')
+}
+function openSkip() {
+  menu.value = null
+  skipOpen.value = true
+}
+watch(() => props.settingsRequest, () => {
+  menu.value = null
+  panel.value = 'video'
+})
+watch([menu, panel, skipOpen, previewSeek], ([activeMenu, activePanel, skipping, seeking]) => emit('pinned', Boolean(activeMenu || activePanel || skipping || seeking !== null)))
+
+async function act(action: string, value?: number, id?: number) {
+  const sessionId = props.snapshot.sessionId
+  try {
+    await playerControl(sessionId, action, value, id)
+    return sessionId === props.snapshot.sessionId
+  } catch (cause) {
+    if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message)
+    return false
+  }
+}
+async function setNative(setting: PlaybackPanelRequest) {
+  const sessionId = props.snapshot.sessionId
+  try {
+    await nativeCall('player_panel_set', { sessionId, setting })
+    return sessionId === props.snapshot.sessionId
+  } catch (cause) {
+    if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message)
+    return false
+  }
+}
+function seek(value: number) {
+  previewSeek.value = null
+  return act('seek', Math.max(0, Math.min(props.snapshot.duration, value)))
+}
+const numeric = (event: Event) => Number((event.target as HTMLInputElement).value)
+
+function trackId(kind: string) {
+  if (kind === 'subtitleSecondary') return props.snapshot.captions?.secondaryId ?? -1
+  return props.snapshot.tracks.find(track => track.selected && track.kind === (kind === 'subtitle' ? 'sub' : kind) &&
+    (kind !== 'subtitle' || track.id !== props.snapshot.captions?.secondaryId))?.id ?? -1
+}
+const bitmap = computed<[boolean, boolean]>(() => (['subtitle', 'subtitleSecondary'] as const).map(kind =>
+  /pgs|dvd|dvb|vobsub|xsub/i.test(props.snapshot.tracks.find(track => track.kind === 'sub' && track.id === trackId(kind))?.codec ?? ''),
+) as [boolean, boolean])
+const overlays = computed<[boolean, boolean]>(() => [0, 1].map(index => {
+  const style = tuning.value.subtitles[index as 0 | 1]
+  return !bitmap.value[index] && (tuning.value.customSubtitle || style.opacity !== 100 || style.conversion !== 0)
+}) as [boolean, boolean])
+
+const caption = (index: 0 | 1) => {
+  const text = (index ? props.snapshot.captions?.secondary : props.snapshot.captions?.primary) || ''
+  const conversion = tuning.value.subtitles[index].conversion
+  return conversion === 1 ? toSimplified(text) : conversion === 2 ? toTraditional(text) : text
+}
+function captionStyle(index: 0 | 1): CSSProperties {
+  const state = tuning.value
+  const style = state.subtitles[index]
+  const custom = state.customSubtitle
+  const fontSize = props.defaultSubtitleSize ?? 55
+  return {
+    ...(index ? { top: `${Math.min(96, 2 + state.secondarySubtitlePosition)}%` } : { bottom: `${Math.max(2, 100 - state.subtitlePosition)}%` }),
+    opacity: style.opacity / 100,
+    fontFamily: custom ? style.font : props.defaultSubtitleFont || 'sans-serif',
+    fontSize: `clamp(12px, ${fontSize * state.subtitleScale / 1080}vh, 160px)`,
+    fontWeight: custom && style.bold ? 'bold' : undefined,
+    fontStyle: custom && style.italic ? 'italic' : undefined,
+    color: custom ? style.color : props.defaultSubtitleColor || '#fff',
+    backgroundColor: custom ? style.background : 'transparent',
+    WebkitTextStroke: `${custom ? style.borderSize : 1}px ${custom ? style.border : '#000'}`,
+    textShadow: custom && style.shadowSize > 0 ? `${style.shadowSize}px ${style.shadowSize}px ${style.shadowSize}px ${style.shadow}` : undefined,
+  }
+}
+watch([() => props.snapshot.sessionId, loaded, () => overlays.value.join(',')], ([, ready]) => {
+  if (ready) void setNative({ kind: 'subtitleVisibility', value: [!overlays.value[0], !overlays.value[1]] })
+})
+watch(() => props.snapshot.sessionId, () => {
+  previewSeek.value = null
+  introApplied = false
+  outroApplied = false
+  tuning.value.audioDelay = props.defaultAudioDelay ?? 0
+  tuning.value.subtitleDelay = props.defaultSubtitleDelay ?? 0
+  tuning.value.subtitlePosition = props.defaultSubtitlePosition ?? 100
+  tuning.value.hardwareDecode = props.hardwareDecode ?? true
+  tuning.value.crop = 'no'
+  tuning.value.secondarySubtitleDelay = 0
+  tuning.value.secondarySubtitlePosition = 0
+}, { immediate: true })
+watch([() => props.defaultAudioDelay, () => props.defaultSubtitleDelay, () => props.defaultSubtitlePosition, () => props.hardwareDecode], ([audio, subtitle, vertical, hardware]) => {
+  tuning.value.audioDelay = audio ?? 0
+  tuning.value.subtitleDelay = subtitle ?? 0
+  tuning.value.subtitlePosition = vertical ?? 100
+  tuning.value.hardwareDecode = hardware ?? true
+})
+watch([() => props.skipIntro, () => props.skipOutro], ([intro, outro]) => {
+  introSeconds.value = intro ?? 0
+  outroSeconds.value = outro ?? 0
+  introEnabled.value = Boolean(intro)
+  outroEnabled.value = Boolean(outro)
+}, { immediate: true })
+watch([introEnabled, introSeconds], () => { introApplied = false })
+watch([outroEnabled, outroSeconds], () => { outroApplied = false })
+watch([() => props.snapshot.position, playing], ([current, running]) => {
+  const duration = props.snapshot.duration
+  if (!running || skipOpen.value || duration <= 0) return
+  if (introEnabled.value && !introApplied && introSeconds.value > 0 && introSeconds.value < duration && current < introSeconds.value) {
+    introApplied = true
+    void seek(introSeconds.value)
+  }
+  if (outroEnabled.value && !outroApplied && outroSeconds.value > 0 && outroSeconds.value < duration && current >= duration - outroSeconds.value) {
+    outroApplied = true
+    if (props.snapshot.queueIndex + 1 < props.snapshot.queueLength) void act('next')
+    else void seek(duration)
+  }
+})
+async function setTrack(kind: 'audio' | 'subtitle' | 'subtitleSecondary', id: number) {
+  if (kind === 'subtitleSecondary' && id >= 0 && id === trackId('subtitle')) {
+    await act('subtitle', undefined, -1)
+  }
+  if (kind === 'subtitle' && id >= 0 && id === trackId('subtitleSecondary')) {
+    await act('subtitleSecondary', undefined, -1)
+  }
+  await act(kind, undefined, id)
+}
+async function tune(key: keyof PlaybackTuning, value: string | number | boolean) {
+  let applied = true
+  switch (key) {
+    case 'aspect': applied = await act('aspect', aspectRatios.find(item => item.value === value)?.ratio ?? -1); break
+    case 'zoom': applied = await act('zoom', Math.log2(Number(value))); break
+    case 'audioDelay': applied = await act('audioDelay', Number(value)); break
+    case 'subtitleDelay': applied = await act('subDelay', Number(value)); break
+    case 'subtitleScale': applied = await setNative({ kind: key, value: Number(value) / 100 }); break
+    case 'secondarySubtitleDelay':
+    case 'secondarySubtitlePosition': {
+      const sessionId = props.snapshot.sessionId
+      try {
+        await nativeCall('player_subtitle_appearance', {
+          sessionId,
+          key: key === 'secondarySubtitleDelay' ? 'secondary-sub-delay' : 'secondary-sub-pos',
+          value: String(value),
+        })
+        applied = sessionId === props.snapshot.sessionId
+      } catch (cause) {
+        if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message)
+        applied = false
+      }
+      break
+    }
+    case 'subtitlePosition':
+    case 'crop':
+    case 'rotation':
+    case 'hardwareDecode':
+    case 'deinterlace':
+    case 'toneMapping':
+    case 'pgsAspect': applied = await setNative({ kind: key, value }); break
+    case 'customSubtitle': break
+    default: return
+  }
+  if (!applied) return
+  Object.assign(tuning.value, { [key]: value })
+  if (key === 'audioDelay' || key === 'subtitleDelay' || key === 'subtitlePosition') emit('preferenceEdited', key)
+}
+async function applyFilter(key: VideoFilter, value: number) {
+  if (await act(key, value)) tuning.value.filters[key] = value
+}
+let equalizerUpdates = Promise.resolve()
+function applyEqualizer(index: number, value: number) {
+  const sessionId = props.snapshot.sessionId
+  equalizerUpdates = equalizerUpdates.then(async () => {
+    if (sessionId !== props.snapshot.sessionId) return
+    const next = [...tuning.value.equalizer]
+    next[index] = value
+    if (await setNative({ kind: 'equalizer', value: next })) tuning.value.equalizer = next
+  })
+}
+function applyStyle(index: 0 | 1, key: keyof SubtitleStyle, value: string | number | boolean) {
+  Object.assign(tuning.value.subtitles[index], { [key]: value })
+}
+function resetStyle(index: 0 | 1) {
+  const { opacity, conversion } = tuning.value.subtitles[index]
+  tuning.value.subtitles[index] = { ...defaultSubtitleStyle(), opacity, conversion }
+}
+async function addAudio() {
+  const sessionId = props.snapshot.sessionId
+  try { await nativeCall('player_panel_add_track', { sessionId, audio: true }) }
+  catch (cause) { if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message) }
+}
+function openSearch(kind: 'subtitle' | 'danmaku') {
+  panel.value = null
+  if (kind === 'subtitle') emit('searchSubtitle')
+  else emit('matchDanmaku')
+}
+function closeLayer(event: KeyboardEvent) {
+  if (!menu.value && !panel.value) return
+  event.stopPropagation()
+  if (menu.value === 'aspect' || menu.value === 'speed') menu.value = 'more'
+  else if (menu.value) menu.value = null
+  else panel.value = null
+}
+</script>
+
+<template>
+  <div class="electron-playback" @keydown.esc="closeLayer">
+    <div v-for="index in ([0, 1] as const)" v-show="overlays[index] && caption(index)" :key="index" class="electron-caption" :style="captionStyle(index)" aria-hidden="true">{{ caption(index) }}</div>
+    <div v-if="menu" class="electron-playback-dismiss" @click="menu = null"></div>
+    <div v-show="visible || !playing || menu || panel" class="electron-playback-controls" :class="{ 'electron-panel-open': panel }" @mouseenter="emit('activity')">
+      <div class="electron-playback-controller">
+        <div class="electron-playback-buttons">
+          <div class="electron-volume-anchor">
+            <button class="electron-icon" title="音量" aria-label="音量" type="button" :aria-expanded="menu === 'volume'" @click="toggleMenu('volume')"><VolumeX v-if="snapshot.volume === 0" :size="21" /><Volume2 v-else :size="21" /></button>
+            <div v-if="menu === 'volume'" class="electron-volume-menu">
+              <button type="button" :aria-pressed="snapshot.volume === 0" @click="emit('toggleMute')">{{ snapshot.volume === 0 ? '取消静音' : '静音' }}</button>
+              <input aria-label="音量" type="range" min="0" max="100" :value="snapshot.volume" @input="act('volume', numeric($event))" />
+              <span>{{ Math.round(snapshot.volume) }}%</span>
+            </div>
+          </div>
+          <div class="electron-transport">
+            <button class="electron-icon" title="上一个" aria-label="上一个" type="button" :disabled="snapshot.queueIndex <= 0" @click="act('previous')"><SkipBack :size="21" fill="currentColor" /></button>
+            <button class="electron-icon" title="后退 10 秒" aria-label="后退 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="seek(position - 10)"><RotateCcw :size="23" /></button>
+            <button class="electron-icon" :title="playing ? '暂停' : '播放'" :aria-label="playing ? '暂停' : '播放'" type="button" @click="act('pause', playing ? 1 : 0)"><Pause v-if="playing" :size="22" fill="currentColor" /><Play v-else :size="22" fill="currentColor" /></button>
+            <button class="electron-icon" title="快进 10 秒" aria-label="快进 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="seek(position + 10)"><RotateCw :size="23" /></button>
+            <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="act('next')"><SkipForward :size="21" fill="currentColor" /></button>
+          </div>
+          <div class="electron-window-actions">
+            <button class="electron-icon" title="画质" aria-label="画质" type="button" :aria-expanded="menu === 'quality'" @click="toggleMenu('quality')"><Monitor :size="21" /></button>
+            <button class="electron-icon" title="播放选项" aria-label="播放选项" type="button" :aria-expanded="menu === 'more' || menu === 'speed' || menu === 'aspect'" @click="toggleMenu('more')"><Settings :size="21" /></button>
+            <button class="electron-icon" title="画中画" aria-label="画中画" type="button" :aria-pressed="Boolean(mini)" @click="emit('mini')"><PictureInPicture2 :size="23" /></button>
+            <button class="electron-icon" :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" type="button" @click="emit('fullscreen')"><Minimize2 v-if="fullscreen" :size="23" /><Maximize2 v-else :size="23" /></button>
+          </div>
+          <div v-if="menu && menu !== 'volume'" class="electron-options-menu" :aria-label="menu === 'quality' ? '画质选项' : '播放选项'">
+            <template v-if="menu === 'quality'">
+              <p class="electron-quality-resolution">{{ currentResolution ? `当前画质 · ${currentResolution}` : '等待视频信息' }}</p>
+              <p v-if="qualityLoading || qualityChanging" class="electron-quality-resolution" role="status">{{ qualityChanging ? '正在切换画质' : '正在获取画质' }}</p>
+              <p v-if="qualityError" class="electron-quality-resolution" role="alert">{{ qualityError }}</p>
+              <div v-if="cloudQualities.length" class="electron-quick-options">
+                <button v-for="quality in cloudQualities" :key="quality.id" type="button" :aria-pressed="quality.id === selectedQuality" :disabled="qualityChanging || !loaded" @click="switchCloudQuality(quality.id)"><span>{{ quality.label }}</span><Check v-if="quality.id === selectedQuality" :size="16" /></button>
+              </div>
+              <div v-if="videoTracks.length > 1 && !qualityLoading" class="electron-quick-options" aria-label="视频轨道">
+                <p v-if="cloudQualities.length" class="electron-quality-resolution">视频轨道</p>
+                <button v-for="track in videoTracks" :key="track.id" type="button" :aria-pressed="track.selected" :disabled="!loaded" @click="setNative({ kind: 'videoTrack', value: track.id })"><span>{{ videoTrackLabel(track) }}</span><Check v-if="track.selected" :size="16" /></button>
+              </div>
+              <p v-else-if="currentResolution && !qualityLoading && !qualityError && !cloudQualities.length" class="electron-playback-empty electron-quality-resolution">此来源仅提供当前画质</p>
+            </template>
+            <template v-else-if="menu === 'more'">
+              <button type="button" @click="switchPanel('video')"><Settings :size="17" /><span>播放设置</span></button>
+              <button type="button" @click="switchPanel('subtitle')"><Captions :size="17" /><span>字幕</span><ChevronRight :size="17" /></button>
+              <button type="button" @click="switchPanel('danmaku')"><MessageSquare :size="17" /><span>弹幕</span><ChevronRight :size="17" /></button>
+              <button type="button" @click="menu = 'speed'"><Gauge :size="17" /><span>播放速度</span><ChevronRight :size="17" /></button>
+              <button type="button" @click="menu = 'aspect'"><RectangleHorizontal :size="17" /><span>画面比例</span><ChevronRight :size="17" /></button>
+              <button type="button" @click="openSkip"><Flag :size="17" /><span>跳过片头片尾</span></button>
+              <button type="button" @click="switchPanel('queue')"><ListVideo :size="17" /><span>播放列表与章节</span><ChevronRight :size="17" /></button>
+            </template>
+            <template v-else>
+              <button type="button" @click="menu = 'more'"><ChevronLeft :size="17" /><span>{{ menu === 'speed' ? '播放速度' : '画面比例' }}</span></button>
+              <div class="electron-quick-options">
+                <template v-if="menu === 'speed'">
+                  <button v-for="speed in playbackSpeeds" :key="speed" type="button" @click="setNative({ kind: 'speed', value: speed }); menu = null"><span>{{ speed }}×</span><Check v-if="speed === snapshot.speed" :size="16" /></button>
+                </template>
+                <template v-else>
+                  <button v-for="ratio in aspectRatios" :key="ratio.value" type="button" @click="tune('aspect', ratio.value); menu = null"><span>{{ ratio.label }}</span><Check v-if="ratio.value === tuning.aspect" :size="16" /></button>
+                </template>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div class="electron-playback-progress">
+          <span>{{ formatTime(position) }}</span>
+          <input aria-label="播放进度" type="range" min="0" :max="Math.max(snapshot.duration, 1)" step=".1" :disabled="snapshot.duration <= 0"
+            :value="position" :style="{ '--played': progress + '%', '--buffered': buffered + '%' }"
+            @input="previewSeek = numeric($event)" @change="seek(numeric($event))" @pointercancel="previewSeek = null" />
+          <span>−{{ formatTime(Math.max(0, snapshot.duration - position)) }}</span>
+        </div>
+      </div>
+    </div>
+
+    <aside v-if="panel === 'queue'" class="electron-playback-panel" aria-label="播放列表与章节">
+      <header class="electron-playback-panel-header"><strong>播放列表与章节</strong><button type="button" aria-label="关闭播放列表" @click="panel = null"><X :size="18" /></button></header>
+      <nav class="electron-playback-tabs"><button type="button" :aria-pressed="queueTab === 'playlist'" @click="queueTab = 'playlist'">播放列表</button><button type="button" :aria-pressed="queueTab === 'chapters'" @click="queueTab = 'chapters'">章节</button></nav>
+      <div v-if="queueTab === 'playlist'" class="electron-playback-sections">
+        <button v-for="(item, index) in snapshot.queue" :key="item.itemId" type="button" class="electron-queue-item" :aria-current="index === snapshot.queueIndex" @click="act('queue', index)"><span>{{ index === snapshot.queueIndex ? '▶' : String(index + 1).padStart(2, '0') }}</span><strong>{{ item.title }}</strong></button>
+        <p v-if="!snapshot.queue?.length" class="electron-playback-empty">暂无播放列表</p>
+      </div>
+      <div v-else class="electron-playback-sections">
+        <button v-for="(chapter, index) in chapters" :key="chapter.start + ':' + index" type="button" class="electron-queue-item" :aria-current="index === selectedChapter" @click="seek(chapter.start)"><span>{{ formatTime(chapter.start) }}</span><strong>{{ chapter.title || '章节 ' + (index + 1) }}</strong></button>
+        <p v-if="!chapters.length" class="electron-playback-empty">此媒体没有章节信息</p>
+      </div>
+    </aside>
+    <PlaybackSettings v-else-if="panel" :tab="panel" :snapshot="snapshot" :tuning="tuning" :bitmap="bitmap" :danmaku="danmaku" :danmaku-enabled="danmakuEnabled" :loop-one="loopOne"
+      :native-font="defaultSubtitleFont" :native-size="defaultSubtitleSize" :native-color="defaultSubtitleColor"
+      @tab="panel = $event" @close="panel = null" @tune="tune" @filter="applyFilter" @equalizer="applyEqualizer"
+      @style="applyStyle" @reset-style="resetStyle" @track="setTrack" @speed="setNative({ kind: 'speed', value: $event })"
+      @add-audio="addAudio" @add-subtitle="emit('addSubtitle')" @search-subtitle="openSearch('subtitle')" @match-danmaku="openSearch('danmaku')"
+      @show-danmaku="emit('showDanmaku', $event)" @danmaku-setting="(key, value) => emit('danmakuSetting', key, value)"
+      @native-subtitle-style="(key, value) => emit('nativeSubtitleStyle', key, value)"
+      @reset-native-subtitle-style="emit('resetNativeSubtitleStyle')" @toggle-loop="emit('toggleLoop')" @skip="openSkip" />
+    <SkipDialog v-if="skipOpen" v-model:intro-enabled="introEnabled" v-model:outro-enabled="outroEnabled" v-model:intro-seconds="introSeconds"
+      v-model:outro-seconds="outroSeconds" :position="snapshot.position" :duration="snapshot.duration" @close="skipOpen = false" />
+  </div>
+</template>

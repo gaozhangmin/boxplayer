@@ -12,7 +12,7 @@ export async function rawRequest(account: Account, method: string, url: string, 
 export class SourceHttpError extends Error { constructor(readonly status:number,message:string){super(message)} }
 export async function request(account: Account, method: string, url: string, body?: string, headers: Record<string,string> = {}, signal?:AbortSignal): Promise<ResponseData> {
   const result = await rawRequest(account, method, url, body, headers,30000,signal)
-  if (result.status < 200 || result.status >= 300) throw new SourceHttpError(result.status,result.status === 401 || result.status === 403 ? '账号鉴权失败，请重新登录' : `来源请求失败（${result.status}）`)
+  if (result.status < 200 || result.status >= 300) throw new SourceHttpError(result.status,result.status === 403 ? '无权访问此资源（HTTP 403）' : result.status === 401 ? '账号鉴权失败，请重新登录' : `来源请求失败（${result.status}）`)
   return result
 }
 export const text = (response: ResponseData) => new TextDecoder().decode(new Uint8Array(response.body))

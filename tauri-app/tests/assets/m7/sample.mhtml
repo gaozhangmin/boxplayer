@@ -1,0 +1,10 @@
+MIME-Version: 1.0
+Content-Type: multipart/related; boundary="boxplayerM7Boundary"
+
+--boxplayerM7Boundary
+Content-Type: text/html
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://example.org/
+
+<html><body><h1>BoxPlayer M7 MHTML</h1><p>Safe local preview</p></body></html>
+--boxplayerM7Boundary--

@@ -18,7 +18,7 @@ it('bundles SQLite without a separately installed Bun or Electron native addon',
  const result=await execute('{"id":1,"method":"status","args":{}}\n{"id":2,"method":"listRuns","args":{}}\n')
  expect(result.exit).toBe(0)
  expect(result.output.trim().split('\n').map(row=>JSON.parse(row))).toEqual([
-  {id:1,result:{storageReady:true,engineReady:true,workerReady:false,reason:'原引擎已集成，原生账号与模型配置尚未接通，不能创建、重试或巡检获取任务'}},
+  {id:1,result:{storageReady:true,engineReady:true,workerReady:true,reason:''}},
   {id:2,result:[]}
  ])
 })

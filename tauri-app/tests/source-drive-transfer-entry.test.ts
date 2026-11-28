@@ -5,16 +5,18 @@ import {defineComponent,h} from 'vue'
 import SourceDriveManager from '@/features/files/drive/SourceDriveManager.vue'
 import {getDrivePane,message} from '@/features/files/drive/ports'
 import {useFileSourcesStore} from '@/stores/fileSources'
-import {nativeCall} from '@/platform/native'
+import {nativeCall,isNative} from '@/platform/native'
 import {driver} from '@/features/sources/drivers'
 import {registerTransferEntryExecutor} from '@/features/files/drive/transferEntry'
 vi.mock('@/features/sources/drivers',()=>({driver:vi.fn(),playSource:vi.fn()}))
-vi.mock('@/platform/native',()=>({nativeCall:vi.fn(),isNative:()=>false,asAppError:(cause:unknown)=>({message:cause instanceof Error?cause.message:String(cause)})}))
+vi.mock('@/platform/native',()=>({nativeCall:vi.fn(),isNative:vi.fn(()=>false),asAppError:(cause:unknown)=>({message:cause instanceof Error?cause.message:String(cause)})}))
+const nativeDrop=vi.hoisted(()=>({callback:undefined as undefined|((event:any)=>Promise<void>),unlisten:vi.fn(),scale:vi.fn(async()=>1)}))
+vi.mock('@tauri-apps/api/webviewWindow',()=>({getCurrentWebviewWindow:()=>({scaleFactor:nativeDrop.scale,onDragDropEvent:async(callback:any)=>{nativeDrop.callback=callback;return nativeDrop.unlisten}})}))
 const list=defineComponent({props:['data'],setup(props,{slots,expose}){expose({scrollIntoView:vi.fn()});return()=>h('div',(props.data||[]).map((item:unknown,index:number)=>slots.item?.({item,index})))}})
 const account={id:'transfer-entry',providerId:'onedrive' as const,name:'Fixture',baseUrl:'',authOrigins:[]}
 let wrapper:ReturnType<typeof mount>|undefined,unregister:(()=>void)|undefined
 beforeEach(()=>{
- vi.resetAllMocks();const saved=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key)??null,setItem:(key:string,value:string)=>saved.set(key,value)});vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}})
+ vi.resetAllMocks();vi.mocked(isNative).mockReturnValue(false);nativeDrop.scale.mockResolvedValue(1);nativeDrop.callback=undefined;const saved=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key)??null,setItem:(key:string,value:string)=>saved.set(key,value)});vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}})
  vi.mocked(driver).mockReturnValue({list:vi.fn().mockResolvedValue({entries:[{id:'movie',name:'Movie.mkv',isDirectory:false,size:42,playable:true},{id:'folder',name:'Folder',isDirectory:true,size:0,playable:false}]}),resolve:vi.fn()});vi.mocked(nativeCall).mockResolvedValue([])
 })
 afterEach(()=>{wrapper?.unmount();wrapper=undefined;unregister?.();unregister=undefined;vi.restoreAllMocks()})
@@ -71,3 +73,6 @@ it('retains the original Box ZIP-download capability and forwards the selected m
  const submit=vi.fn().mockResolvedValue(false);unregister=registerTransferEntryExecutor({submit});await modal().findAll('button').find(button=>button.text()==='开始下载')!.trigger('click');await flushPromises()
  expect(submit.mock.calls[0]![0]).toMatchObject({kind:'download',account:{id:account.id,providerId:'box'},zip:true,files:[{id:'folder',name:'Folder',isDirectory:true}]});expect(modal().text()).toContain('开始下载');expect(vi.mocked(nativeCall).mock.calls.map(call=>call[0])).toEqual(['choose_transfer_paths'])
 })
+
+it('routes native file drops through the source-bound original upload entry and releases the listener',async()=>{vi.mocked(isNative).mockReturnValue(true);await browser();const submit=vi.fn().mockResolvedValue(false);unregister=registerTransferEntryExecutor({submit});expect(nativeDrop.callback).toBeDefined();await nativeDrop.callback!({payload:{type:'drop',position:{x:0,y:0},paths:['/fixture/drop.mkv']}});expect(submit).toHaveBeenCalledOnce();expect(submit.mock.calls[0]![0]).toMatchObject({kind:'upload',account,paths:['/fixture/drop.mkv']});wrapper!.unmount();wrapper=undefined;expect(nativeDrop.unlisten).toHaveBeenCalledOnce()})
+it('does not route a native drop after the source changes during coordinate conversion',async()=>{vi.mocked(isNative).mockReturnValue(true);await browser();const submit=vi.fn();unregister=registerTransferEntryExecutor({submit});let finish!:(value:number)=>void;nativeDrop.scale.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));const drop=nativeDrop.callback!({payload:{type:'drop',position:{x:0,y:0},paths:['/fixture/drop.mkv']}});await wrapper!.setProps({sourceId:'other'});finish(1);await drop;expect(submit).not.toHaveBeenCalled()})

@@ -833,16 +833,16 @@ const onPanDragEnd = (ev: any) => {
           {{ t('pan.organize') }}
         </a-button>
         <template #content>
-          <a-doption @click="handleMoveOrganizeToParent">
+          <a-doption role="menuitem" tabindex="0" :aria-label="t('pan.moveUpOneLevel')" @click="handleMoveOrganizeToParent" @keydown.enter.prevent="handleMoveOrganizeToParent" @keydown.space.prevent="handleMoveOrganizeToParent">
             <span class="arco-dropdown-option-icon"><IconFont name="iconmoveto" /></span>{{ t('pan.moveUpOneLevel') }}
           </a-doption>
-          <a-doption @click="handleMoveOrganizeFlatten">
+          <a-doption role="menuitem" tabindex="0" :aria-label="t('pan.flattenToCurrent')" @click="handleMoveOrganizeFlatten" @keydown.enter.prevent="handleMoveOrganizeFlatten" @keydown.space.prevent="handleMoveOrganizeFlatten">
             <span class="arco-dropdown-option-icon"><IconFont name="iconfile-folder" /></span>{{ t('pan.flattenToCurrent') }}
           </a-doption>
-          <a-doption @click="handleMoveOrganizeToSelectedDir">
+          <a-doption role="menuitem" tabindex="0" :aria-label="t('pan.chooseDirAndMove')" @click="handleMoveOrganizeToSelectedDir" @keydown.enter.prevent="handleMoveOrganizeToSelectedDir" @keydown.space.prevent="handleMoveOrganizeToSelectedDir">
             <span class="arco-dropdown-option-icon"><IconFont name="iconmoveto" /></span>{{ t('pan.chooseDirAndMove') }}
           </a-doption>
-          <a-doption @click="handleMediaOrganize">
+          <a-doption role="menuitem" tabindex="0" :aria-label="t('pan.mediaOrganize')" @click="handleMediaOrganize" @keydown.enter.prevent="handleMediaOrganize" @keydown.space.prevent="handleMediaOrganize">
             <span class="arco-dropdown-option-icon"><IconFont name="iconscan" /></span>{{ t('pan.mediaOrganize') }}
           </a-doption>
         </template>
@@ -1026,7 +1026,8 @@ const onPanDragEnd = (ev: any) => {
     @drop='onPanDrop'
     @dragenter='onPanDragEnter'>
     <slot name='list-header' />
-    <a-skeleton v-if='panfileStore.ListLoading && panfileStore.ListDataCount == 0' :loading='true' :animation='true'>
+    <slot v-if="$slots['content-error']" name='content-error' />
+    <a-skeleton v-else-if='panfileStore.ListLoading && panfileStore.ListDataCount == 0' :loading='true' :animation='true'>
       <a-skeleton-line :rows='10' :line-height='50' :line-spacing='50' />
     </a-skeleton>
     <a-list

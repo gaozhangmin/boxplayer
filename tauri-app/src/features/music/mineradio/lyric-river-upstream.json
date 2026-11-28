@@ -1,0 +1,23 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/03-lyrics-star-river.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__03-lyrics-star-river.js.txt",
+      "sha256": "54bf0c0a97c96e149da51681144eac73b0da8334573a010e962bebe165200544"
+    }
+  ],
+  "generated": {
+    "path": "lyric-river-upstream.js",
+    "sha256": "56d1d8ecef68ae6ed8077f1fb2eb727d566c8840e4027e7c535b3693d95c33c4"
+  },
+  "scope": "Original 420-point lyric-local star river geometry attributes, shaders, motion, text sizing, light response and disposal. No background wallpaper or audio ownership.",
+  "adaptations": [
+    "Host supplies a sibling group with the same transform as its bounded multi-row lyric group, current text dimensions, canonical palette and shared numeric light/audio frame.",
+    "Explicit finite drawRange(0,420) permits attribute-only geometry on the current Three.js renderer; the original shaders and random attributes are unchanged.",
+    "Disabled lyric mode hides the river and clears opacity immediately; host owns dot texture lifetime.",
+    "The three random attribute draws use an optional host RNG, defaulting to Math.random; deterministic reference tests do not perturb Three.js UUID randomness.",
+    "Canonical hex colours use the shared host lyric colour helper with the original luminance floors."
+  ]
+}

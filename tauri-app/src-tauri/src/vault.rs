@@ -12,6 +12,7 @@ use std::{
 };
 const SERVICE: &str = "com.boxplayer.migration.dev.accounts";
 const PREFIX: &str = "boxplayer-vault-v1:";
+const DELETED: &str = "boxplayer-vault-deleted";
 fn unavailable() -> AppError {
     AppError::new(
         "CREDENTIAL_STORE",
@@ -105,6 +106,9 @@ mod noninteractive {
     }
     pub(super) fn run<T>(work:impl FnOnce()->Result<T,AppError>)->Result<T,AppError>{
         let _lock=ACCESS.lock().map_err(|_|unavailable())?;
+        guarded(work)
+    }
+    fn guarded<T>(work:impl FnOnce()->Result<T,AppError>)->Result<T,AppError>{
         let mut previous=0u8;
         if unsafe{SecKeychainGetUserInteractionAllowed(&mut previous)}!=0||unsafe{SecKeychainSetUserInteractionAllowed(0)}!=0{return Err(unavailable())}
         struct Restore(u8);
@@ -115,8 +119,9 @@ mod noninteractive {
     #[cfg(test)]mod tests{
         use super::*;
         #[test]fn suppresses_ui_during_vault_access_and_restores_previous_policy_on_error(){
+            let _lock=ACCESS.lock().unwrap();
             let mut before=0;assert_eq!(unsafe{SecKeychainGetUserInteractionAllowed(&mut before)},0);
-            let result:Result<(),AppError>=run(||{let mut during=1;assert_eq!(unsafe{SecKeychainGetUserInteractionAllowed(&mut during)},0);assert_eq!(during,0);Err(unavailable())});assert!(result.is_err());
+            let result:Result<(),AppError>=guarded(||{let mut during=1;assert_eq!(unsafe{SecKeychainGetUserInteractionAllowed(&mut during)},0);assert_eq!(during,0);Err(unavailable())});assert!(result.is_err());
             let mut after=0;assert_eq!(unsafe{SecKeychainGetUserInteractionAllowed(&mut after)},0);assert_eq!(before,after);
         }
     }
@@ -131,6 +136,7 @@ fn read_error(error:keyring::Error)->AppError{
     #[cfg(not(target_os="macos"))]
     {keyring_error(error)}
 }
+
 #[cfg(target_os = "linux")]
 fn linux_keyring_slot(id: &str) -> Result<(keyring::Entry, Option<String>), keyring::Error> {
     let dedicated = keyring::Entry::new_with_target("BoxPlayer", SERVICE, id)?;
@@ -158,8 +164,39 @@ fn linux_keyring_slot(id: &str) -> Result<(keyring::Entry, Option<String>), keyr
     }
 }
 
+trait CredentialSlots: Send + Sync {
+    fn get(&self, id: &str) -> Result<Option<String>, AppError>;
+    fn put(&self, id: &str, value: &str) -> Result<(), AppError>;
+}
+struct KeyringSlots;
+impl CredentialSlots for KeyringSlots {
+    fn get(&self, id: &str) -> Result<Option<String>, AppError> {
+        #[cfg(target_os = "linux")]
+        return linux_keyring_slot(id).map(|(_, password)| password).map_err(read_error);
+
+        #[cfg(not(target_os = "linux"))]
+        match keyring::Entry::new(SERVICE, id).map_err(keyring_error)?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(read_error(error)),
+        }
+    }
+    fn put(&self, id: &str, value: &str) -> Result<(), AppError> {
+        #[cfg(target_os = "linux")]
+        {
+            static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _guard = WRITE.lock().map_err(|_| unavailable())?;
+            let (entry, _) = linux_keyring_slot(id).map_err(keyring_error)?;
+            return entry.set_password(value).map_err(keyring_error);
+        }
+        #[cfg(not(target_os = "linux"))]
+        keyring::Entry::new(SERVICE, id).map_err(keyring_error)?.set_password(value).map_err(keyring_error)
+    }
+}
 pub struct SystemVault {
     directory: PathBuf,
+    namespace: String,
+    slots: Box<dyn CredentialSlots>,
 }
 impl SystemVault {
     pub fn new(directory: &Path) -> Result<Self, AppError> {
@@ -171,15 +208,12 @@ impl SystemVault {
             std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))
                 .map_err(AppError::io)?;
         }
-        Ok(Self { directory })
+        let canonical = std::fs::canonicalize(&directory).map_err(AppError::io)?;
+        let digest = ring::digest::digest(&ring::digest::SHA256, canonical.as_os_str().as_encoded_bytes());
+        let namespace = format!("profile:{}", URL_SAFE_NO_PAD.encode(digest.as_ref()));
+        Ok(Self { directory: canonical, namespace, slots: Box::new(KeyringSlots) })
     }
-    fn entry(id: &str) -> Result<keyring::Entry, AppError> {
-        #[cfg(target_os = "linux")]
-        return linux_keyring_slot(id).map(|(entry, _)| entry).map_err(keyring_error);
-
-        #[cfg(not(target_os = "linux"))]
-        keyring::Entry::new(SERVICE, id).map_err(keyring_error)
-    }
+    fn scoped_id(&self, id: &str) -> String { format!("{}:{}", self.namespace, id) }
     fn marker(&self, value: &str) -> Result<Option<(PathBuf, Vec<u8>)>, AppError> {
         let Some(value) = value.strip_prefix(PREFIX) else {
             return Ok(None);
@@ -195,24 +229,16 @@ impl SystemVault {
 }
 impl SystemVault {
     fn put_inner(&self, id: &str, value: &str) -> Result<(), AppError> {
-        #[cfg(target_os = "linux")]
-        static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        #[cfg(target_os = "linux")]
-        let _guard = WRITE.lock().map_err(|_| unavailable())?;
         if value.len() > 1024 * 1024 {
             return Err(unavailable());
         }
-        let entry = Self::entry(id)?;
-        let previous = match entry.get_password() {
-            Ok(value) => self.marker(&value)?,
-            Err(keyring::Error::NoEntry) => None,
-            Err(e) => return Err(keyring_error(e)),
-        };
+        let scoped = self.scoped_id(id);
+        let previous = self.slots.get(&scoped)?.map(|value| self.marker(&value)).transpose()?.flatten();
         let mut key = [0; 32];
         SystemRandom::new()
             .fill(&mut key)
             .map_err(|_| unavailable())?;
-        let encrypted = seal(&key, id, value)?;
+        let encrypted = seal(&key, &scoped, value)?;
         let file_id = uuid::Uuid::new_v4();
         let target = self.directory.join(format!("{}.bin", file_id));
         let mut file = tempfile::NamedTempFile::new_in(&self.directory).map_err(AppError::io)?;
@@ -220,9 +246,9 @@ impl SystemVault {
         file.as_file().sync_all().map_err(AppError::io)?;
         file.persist(&target).map_err(|_| unavailable())?;
         let marker = format!("{}{}:{}", PREFIX, file_id, URL_SAFE_NO_PAD.encode(key));
-        if let Err(e) = entry.set_password(&marker) {
+        if let Err(e) = self.slots.put(&scoped, &marker) {
             let _ = std::fs::remove_file(&target);
-            return Err(keyring_error(e));
+            return Err(e);
         }
         if let Some((path, _)) = previous {
             let _ = std::fs::remove_file(path);
@@ -230,27 +256,23 @@ impl SystemVault {
         Ok(())
     }
     fn get_inner(&self, id: &str) -> Result<String, AppError> {
-        let value = Self::entry(id)?.get_password().map_err(read_error)?;
-        match self.marker(&value)? {
-            Some((path, key)) => open(&key, id, std::fs::read(path).map_err(|_| unavailable())?),
-            None => Ok(value),
-        } // M3 early development vault entries remain readable.
+        let scoped = self.scoped_id(id);
+        if let Some(value) = self.slots.get(&scoped)? {
+            let (path, key) = self.marker(&value)?.ok_or_else(unavailable)?;
+            return open(&key, &scoped, std::fs::read(path).map_err(|_| unavailable())?);
+        }
+        // A legacy marker belongs here only when its local payload authenticates.
+        // Never return unscoped plaintext or mutate a shared legacy entry.
+        let value = self.slots.get(id)?.ok_or_else(unavailable)?;
+        let (path, key) = self.marker(&value)?.ok_or_else(unavailable)?;
+        open(&key, id, std::fs::read(path).map_err(|_| unavailable())?)
     }
     fn remove_inner(&self, id: &str) -> Result<(), AppError> {
-        let entry = Self::entry(id)?;
-        let value = match entry.get_password() {
-            Ok(value) => value,
-            Err(keyring::Error::NoEntry) => return Ok(()),
-            Err(e) => return Err(keyring_error(e)),
-        };
-        let payload = self.marker(&value).unwrap_or(None);
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(keyring_error(e)),
-        }
-        if let Some((path, _)) = payload {
-            let _ = std::fs::remove_file(path);
-        }
+        let scoped = self.scoped_id(id);
+        let payload = self.slots.get(&scoped)?.map(|value| self.marker(&value)).transpose()?.flatten();
+        // Tombstones also prevent legacy credentials from reappearing after logout.
+        self.slots.put(&scoped, DELETED)?;
+        if let Some((path, _)) = payload { let _ = std::fs::remove_file(path); }
         Ok(())
     }
 }
@@ -262,6 +284,44 @@ impl Vault for SystemVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[derive(Clone, Default)]
+    struct Slots(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>);
+    impl CredentialSlots for Slots {
+        fn get(&self, id: &str) -> Result<Option<String>, AppError> { Ok(self.0.lock().unwrap().get(id).cloned()) }
+        fn put(&self, id: &str, value: &str) -> Result<(), AppError> { self.0.lock().unwrap().insert(id.into(), value.into()); Ok(()) }
+    }
+    #[test]
+    fn profiles_isolate_fixed_slots_and_preserve_authenticated_legacy_payloads() {
+        let root = tempfile::tempdir().unwrap();
+        let slots = Slots::default();
+        let mut a = SystemVault::new(&root.path().join("a")).unwrap();
+        let mut b = SystemVault::new(&root.path().join("b")).unwrap();
+        a.slots = Box::new(slots.clone()); b.slots = Box::new(slots.clone());
+        let id = "intelligence.ai-config.v1";
+        let key = [9; 32]; let file = uuid::Uuid::new_v4();
+        let path = a.directory.join(format!("{}.bin", file));
+        std::fs::write(&path, seal(&key, id, "legacy-a").unwrap()).unwrap();
+        let marker = format!("{}{}:{}", PREFIX, file, URL_SAFE_NO_PAD.encode(key));
+        slots.put(id, &marker).unwrap();
+        assert_eq!(a.get_inner(id).unwrap(), "legacy-a");
+        assert!(b.get_inner(id).is_err());
+        b.put_inner(id, "profile-b").unwrap();
+        a.put_inner(id, "profile-a").unwrap();
+        assert_eq!(a.get_inner(id).unwrap(), "profile-a");
+        assert_eq!(b.get_inner(id).unwrap(), "profile-b");
+        a.remove_inner(id).unwrap(); a.remove_inner(id).unwrap();
+        assert!(a.get_inner(id).is_err());
+        assert_eq!(b.get_inner(id).unwrap(), "profile-b");
+        assert_eq!(slots.get(id).unwrap(), Some(marker));
+        assert!(path.exists());
+        a.put_inner(id, "signed-in-again").unwrap();
+        assert_eq!(a.get_inner(id).unwrap(), "signed-in-again");
+        slots.put("old-plaintext", "synthetic-secret").unwrap();
+        assert!(a.get_inner("old-plaintext").is_err());
+        assert!(b.get_inner("old-plaintext").is_err());
+        let reopened = SystemVault::new(&root.path().join("a/../a")).unwrap();
+        assert_eq!(a.namespace, reopened.namespace);
+    }
     #[test]
     fn large_payload_is_encrypted_and_bound_to_slot_and_detects_tampering() {
         let key = [7; 32];

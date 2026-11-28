@@ -16,7 +16,7 @@ async function load() {
   const current = ++version
   preview.value = { thumbnail: '', duration: 0, height: 0 }
   if (!props.path || props.directory || !/\.(mp4|m4v|mov|webm|mkv|avi|ts|m2ts)$/i.test(previewFileName(props.path))) return
-  const result = await getLocalVideoPreview(props.path)
+  const result = await getLocalVideoPreview(props.path,()=>current===version)
   if (current === version) preview.value = result
 }
 watch(() => props.path, () => { if (visible) void load() })
@@ -35,7 +35,7 @@ onUnmounted(() => { version++; observer?.disconnect() })
   <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
     <div class="local-file-art">
       <img v-if="artwork && !imageFailed" :src="artwork" alt="" @error="imageFailed = true" />
-      <Folder v-else-if="directory" :size="mode === 'list' ? 30 : 56" />
+      <Folder v-else-if="directory" :size="mode === 'list' ? 30 : 56" aria-hidden="true" />
       <FileTypeIcon v-else :filename="path ? previewFileName(path) : name" :size="mode === 'list' ? 30 : 56" />
       <WatchedIndicator v-if="!directory" corner :watched="!!watched" />
       <input v-if="selection" type="checkbox" tabindex="-1" :checked="selected" :aria-label="name" />
@@ -51,14 +51,16 @@ onUnmounted(() => { version++; observer?.disconnect() })
         </div>
         <p v-if="metadata.overview" class="local-file-overview">{{ metadata.overview }}</p>
       </template>
-      <template v-if="mode === 'list' && !directory && !portraitList">
-        <small><span v-if="Number(duration) || preview.duration">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if="height || preview.height">{{ height || preview.height }}p</span></small>
-        <button v-if="!selection" :class="['local-file-watched', { 'is-watched': watched }]" :aria-pressed="!!watched" :aria-label="t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')" @click.stop="emit('watched')" @keydown.stop><Check :size="14" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>
+      <template v-if="mode === 'list' && !directory">
+        <small><span v-if="Number(duration) || preview.duration">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if="height || preview.height">{{ Math.max(preview.width || 0, height || preview.height) >= 3840 || (height || preview.height) >= 2160 ? '4K' : (height || preview.height) + 'p' }}</span><span v-if="preview.dolbyVision" class="video-range-badge">DV</span><span v-else-if="preview.hdr" class="video-range-badge">HDR</span></small>
+        <button v-if="!selection && !portraitList" :class="['local-file-watched', { 'is-watched': watched }]" :aria-pressed="!!watched" :aria-label="t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')" @click.stop="emit('watched')" @keydown.stop><Check :size="14" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>
       </template>
     </div>
   </div>
 </template>
 <style scoped>
+.video-range-badge{padding:1px 5px;border-radius:3px;background:var(--color-fill-3);color:var(--color-text-2);font-weight:700;line-height:16px}
+
 .local-file-card{width:100%;max-width:100%;display:flex;flex-direction:column;gap:8px;min-width:0;cursor:pointer;color:var(--color-text-1);outline-offset:3px}
 .local-file-art{position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;border-radius:16px;background:var(--color-fill-2);color:#ff8b25;display:grid;place-items:center}
 .local-file-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}.local-file-art input{position:absolute;top:8px;right:8px;accent-color:#ff8b25}

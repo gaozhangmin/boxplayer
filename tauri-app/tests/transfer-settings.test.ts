@@ -1,0 +1,13 @@
+import {beforeEach,expect,it,vi} from 'vitest'
+import {mount,flushPromises} from '@vue/test-utils'
+import {createPinia} from 'pinia'
+import TransferSettings from '@/features/files/drive/TransferSettings.vue'
+import {nativeCall} from '@/platform/native'
+import type {TransferConfig} from '@/features/files/drive/nativeTransfers'
+vi.mock('@/platform/native',()=>({nativeCall:vi.fn(),isNative:()=>true,asAppError:(error:any)=>error}))
+vi.mock('vue-sonner',()=>({toast:{success:vi.fn()}}))
+const config:TransferConfig={schemaVersion:1,revision:4,downFileMax:3,downThreadMax:4,downGlobalSpeed:2048,downTaskSpeed:0,uploadFileMax:2,uploadGlobalSpeed:0,uploadTaskSpeed:0,notify:true,preventSleep:true,shutdownWhenFinished:false}
+beforeEach(()=>{vi.resetAllMocks();vi.mocked(nativeCall).mockResolvedValue({...config})})
+it('loads native queue settings and saves speeds in bytes with the current revision',async()=>{const wrapper=mount(TransferSettings,{global:{plugins:[createPinia()]}});await flushPromises();expect((wrapper.get('input[aria-label="下载总限速"]').element as HTMLInputElement).value).toBe('2');await wrapper.get('input[aria-label="下载总限速"]').setValue('8');await wrapper.get('input[aria-label="同时上传文件数"]').setValue('5');await wrapper.get('form').trigger('submit');await flushPromises();expect(nativeCall).toHaveBeenLastCalledWith('transfer_configure',{config:{...config,downGlobalSpeed:8192,uploadFileMax:5}});wrapper.unmount()})
+it('reloads a conflicting revision rather than overwriting another settings window',async()=>{let load=0;vi.mocked(nativeCall).mockImplementation(async command=>{if(command==='transfer_configure')throw{code:'REVISION_CONFLICT',message:'版本已变化'};return {...config,revision:4+load++} as never});const wrapper=mount(TransferSettings,{global:{plugins:[createPinia()]}});await flushPromises();await wrapper.get('form').trigger('submit');await flushPromises();expect(vi.mocked(nativeCall).mock.calls.filter(call=>call[0]==='transfer_config')).toHaveLength(2);await wrapper.get('form').trigger('submit');await flushPromises();expect(vi.mocked(nativeCall).mock.calls.filter(call=>call[0]==='transfer_configure')[1]![1]).toMatchObject({config:{revision:5}});wrapper.unmount()})
+it('keeps failed native settings loads visible and does not save fabricated defaults',async()=>{vi.mocked(nativeCall).mockRejectedValue({code:'TRANSFER_STORAGE',message:'无法读取传输设置'});const wrapper=mount(TransferSettings,{global:{plugins:[createPinia()]}});await flushPromises();expect(wrapper.get('[role="alert"]').text()).toContain('无法读取传输设置');expect(wrapper.find('form').exists()).toBe(false);expect(nativeCall).toHaveBeenCalledOnce();wrapper.unmount()})

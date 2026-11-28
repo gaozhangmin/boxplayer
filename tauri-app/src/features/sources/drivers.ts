@@ -1,3 +1,4 @@
+import {matchingSubtitles} from '@/features/player/subtitleCandidates'
 import type { SourceDriver, Account, SourceEntry } from './contracts'
 import { networkShare } from './networkShare'
 import { webdav } from './webdav'
@@ -18,5 +19,5 @@ export async function playSource(account:Account,entry:SourceEntry,siblings?:Sou
  const index=entries.findIndex(item=>item.id===entry.id)
  if(index<0)throw new Error('播放文件不在当前列表中')
  if(entries.length>1000)throw new Error('当前播放列表超过1000项，请缩小范围')
- await nativeCall('player_open_source_queue',{accountId:account.id,entries:entries.map(item=>({fileId:item.id,title:item.name})),index})
+ await nativeCall('player_open_source_queue',{accountId:account.id,entries:entries.map(item=>({fileId:item.id,title:item.name,...(matchingSubtitles(item.name,siblings||[]).length?{subtitles:matchingSubtitles(item.name,siblings||[])}:{})})),index})
 }

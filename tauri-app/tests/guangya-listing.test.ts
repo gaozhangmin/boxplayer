@@ -21,5 +21,17 @@ it('continues a full page and stops on a valid empty list',async()=>{reply(page)
 it('rejects cursors from another account or parent before making requests',async()=>{reply(page);const first=await listGuangya(account,'parent');vi.mocked(request).mockClear();await expect(listGuangya(account,'other',first.nextCursor)).rejects.toThrow('游标');const other={...account,id:'other'};useFileSourcesStore().accounts.push(other);await expect(listGuangya(other,'parent',first.nextCursor)).rejects.toThrow('游标');expect(request).not.toHaveBeenCalled()})
 it('rejects repeated pages and duplicate identifiers',async()=>{reply(page);reply(page);const first=await listGuangya(account,'parent');await expect(listGuangya(account,'parent',first.nextCursor)).rejects.toThrow('重复');reply([page[0],page[0]]);await expect(listGuangya(account,'parent')).rejects.toThrow('重复')})
 it.each([{parentId:'wrong'},{fileId:9007199254740992},{fileSize:-1},{updatedAt:'invalid'},{thumbnail:42},{name:42}])('rejects conflicting or malformed provider metadata %j',async patch=>{reply([{...page[0],...patch}]);await expect(listGuangya(account,'parent')).rejects.toThrow('光鸭')})
-it.each([{},{list:{}},{list:null}])('does not silently interpret malformed lists as empty %j',async data=>{vi.mocked(request).mockResolvedValueOnce(response({code:0,data}));await expect(listGuangya(account,'')).rejects.toThrow('列表响应无效')})
+it.each([{list:{}},{list:null},null,[]])('does not silently interpret malformed lists as empty %j',async data=>{vi.mocked(request).mockResolvedValueOnce(response({code:0,data}));await expect(listGuangya(account,'')).rejects.toThrow('列表响应无效')})
 it('rejects accounts removed while a request was in flight',async()=>{vi.mocked(request).mockImplementationOnce(async()=>{useFileSourcesStore().accounts=[];return response({code:0,data:{list:[]}})});await expect(listGuangya(account,'')).rejects.toThrow('来源不匹配')})
+
+it('recognizes explicit successful code:0 data:{} for an empty folder, not an absent envelope',async()=>{
+ vi.mocked(request).mockResolvedValueOnce(response({code:0,data:{}}));expect(await listGuangya(account,'parent')).toEqual({entries:[],nextCursor:undefined});
+ vi.mocked(request).mockResolvedValueOnce(response({code:0}));await expect(listGuangya(account,'parent')).rejects.toThrow('列表响应无效');
+ for(const envelope of [{code:'0',data:{}},{success:true,data:{}}]){vi.mocked(request).mockResolvedValueOnce(response(envelope));expect(await listGuangya(account,'parent')).toEqual({entries:[],nextCursor:undefined})}
+ vi.mocked(request).mockResolvedValueOnce(response({data:{}}));await expect(listGuangya(account,'parent')).rejects.toThrow('列表响应无效');
+})
+
+it('accepts the retained Guangya msg success contract for empty folders while rejecting opaque/error envelopes',async()=>{
+ for(const msg of ['', 'success', 'SUCCESS']){vi.mocked(request).mockResolvedValueOnce(response({msg,data:{}}));expect(await listGuangya(account,'parent')).toEqual({entries:[],nextCursor:undefined})}
+ for(const envelope of [{msg:'denied',code:0,data:{}},{msg:'denied',data:{}},{msg:42,data:{}},{msg:'success',code:403,data:{}},{msg:'success',success:false,data:{}},{msg:'success',data:{list:null}}]){vi.mocked(request).mockResolvedValueOnce(response(envelope));await expect(listGuangya(account,'parent')).rejects.toThrow('光鸭')}
+})

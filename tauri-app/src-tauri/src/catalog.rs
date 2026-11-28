@@ -72,7 +72,10 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
     }
     Ok(())
 }
-pub fn save(library: &Library, expected: u64, mut catalog: Catalog) -> Result<Catalog, AppError> {
+pub fn save(library: &Library, expected: u64, catalog: Catalog) -> Result<Catalog, AppError> {
+    save_inner(library, expected, catalog, None)
+}
+fn save_inner(library: &Library, expected: u64, mut catalog: Catalog, local: Option<&crate::storage::LocalSource>) -> Result<Catalog, AppError> {
     validate(&catalog)?;
     catalog.revision = expected
         .checked_add(1)
@@ -86,6 +89,13 @@ pub fn save(library: &Library, expected: u64, mut catalog: Catalog) -> Result<Ca
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|_| error("CATALOG_STORAGE", "无法保存媒体库"))?;
+    if let Some(source) = local {
+        let path: Option<String> = tx.query_row("SELECT path FROM sources WHERE id=?1", [&source.id], |row| row.get(0)).optional()
+            .map_err(|_| error("CATALOG_STORAGE", "无法校验本地扫描来源"))?;
+        if path.as_deref() != Some(source.path.as_str()) {
+            return Err(error("CATALOG_SOURCE_REMOVED", "本地扫描来源已移除或替换"));
+        }
+    }
     let revision: u64 = tx
         .query_row("SELECT revision FROM video_catalog WHERE id=1", [], |r| {
             r.get(0)
@@ -124,6 +134,75 @@ fn remove_source_transaction(library:&Library,source:&str,local:bool)->Result<Ca
  let body=serde_json::to_string(&catalog).map_err(|_|error("CATALOG_INVALID","媒体库格式无效"))?;
  tx.execute("INSERT INTO video_catalog(id,revision,body) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",params![catalog.revision,body]).map_err(|_|error("CATALOG_STORAGE","无法保存来源清理"))?;
  tx.commit().map_err(|_|error("CATALOG_STORAGE","无法提交来源清理"))?;Ok(catalog)
+}
+
+// Process-local scan leases. No credentials enter a lease or its receipts.
+// The per-lease gate is the linearization point: cancellation acquired first
+// rejects every later write; a final save acquired first finishes before the
+// cancel receipt can report `committed`. It cannot be rolled back by that receipt.
+#[derive(Default)]
+pub struct ScanRegistry {
+    sessions: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ScanLease>>>,
+}
+struct ScanLease {
+    source: ScanSource,
+    phase: std::sync::Mutex<ScanPhase>,
+}
+enum ScanSource { Remote(crate::accounts::Account), Local(crate::storage::LocalSource) }
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all="snake_case")]
+pub enum ScanPhase { Active, Cancelled, Committed }
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct ScanCancelReceipt { pub phase: ScanPhase }
+impl ScanRegistry {
+    pub fn begin(&self, library:&Library, accounts:&crate::accounts::Accounts, source_id:&str, expected:Option<crate::accounts::Account>) -> Result<String,AppError> {
+        let register = |source| {
+            let mut sessions=self.sessions.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
+            // Bound closed receipts while retaining recent idempotent cancel acknowledgements.
+            if sessions.len() >= 128 {
+                let closed=sessions.iter().find_map(|(key,lease)| lease.phase.try_lock().ok().filter(|phase| **phase!=ScanPhase::Active).map(|_|key.clone()));
+                if let Some(key)=closed { sessions.remove(&key); }
+                else { return Err(error("CATALOG_SCAN_LIMIT", "活跃扫描任务过多")); }
+            }
+            let token=uuid::Uuid::new_v4().to_string();
+            sessions.insert(token.clone(),std::sync::Arc::new(ScanLease{source,phase:std::sync::Mutex::new(ScanPhase::Active)}));
+            Ok(token)
+        };
+        if let Some(expected)=expected {
+            if expected.id!=source_id { return Err(error("CATALOG_SCAN_IDENTITY", "扫描账号与来源不一致")); }
+            accounts.with_current(&expected,||register(ScanSource::Remote(expected.clone())))
+        } else {
+            let source=library.sources()?.into_iter().find(|source|source.id==source_id)
+                .ok_or_else(||error("CATALOG_SOURCE_REMOVED", "本地扫描来源不存在"))?;
+            register(ScanSource::Local(source))
+        }
+    }
+    fn lease(&self,token:&str)->Result<std::sync::Arc<ScanLease>,AppError>{
+        self.sessions.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?.get(token).cloned()
+            .ok_or_else(||error("CATALOG_SCAN_EXPIRED", "扫描令牌已关闭，请重新扫描"))
+    }
+    pub fn cancel(&self,token:&str)->Result<ScanCancelReceipt,AppError>{
+        let lease=self.lease(token)?;
+        let mut phase=lease.phase.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
+        if *phase==ScanPhase::Active { *phase=ScanPhase::Cancelled; }
+        Ok(ScanCancelReceipt{phase:*phase})
+    }
+    pub fn save(&self,library:&Library,accounts:&crate::accounts::Accounts,token:&str,revision:u64,catalog:Catalog,complete:bool)->Result<Catalog,AppError>{
+        self.commit_with(library,accounts,token,revision,catalog,complete,||{})
+    }
+    fn commit_with(&self,library:&Library,accounts:&crate::accounts::Accounts,token:&str,revision:u64,catalog:Catalog,complete:bool,at_commit:impl FnOnce())->Result<Catalog,AppError>{
+        let lease=self.lease(token)?;
+        let mut phase=lease.phase.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
+        if *phase!=ScanPhase::Active { return Err(error("CATALOG_SCAN_CLOSED", "扫描已取消或完成，已拒绝迟到提交")); }
+        let saved=match &lease.source {
+            // No accounts.list/other account lock acquisition is allowed inside this closure.
+            ScanSource::Remote(expected)=>accounts.with_current(expected,||{at_commit();save_inner(library,revision,catalog,None)}),
+            ScanSource::Local(source)=>{at_commit();save_inner(library,revision,catalog,Some(source))},
+        }?;
+        if complete { *phase=ScanPhase::Committed; }
+        Ok(saved)
+    }
 }
 
 #[cfg(test)]
@@ -173,3 +252,97 @@ mod tests {
     }
 }
 #[cfg(test)]mod cleanup_tests{use super::*;#[test]fn empty_source_removal_invalidates_inflight_scans_and_local_deletion_is_atomic(){let dir=tempfile::tempdir().unwrap();let library=Library::open(dir.path()).unwrap();library.connect().unwrap().execute("INSERT INTO sources VALUES('s','Synthetic','/synthetic')",[]).unwrap();let old=load(&library).unwrap();remove_local_source(&library,"s").unwrap();assert!(library.sources().unwrap().is_empty());assert!(save(&library,old.revision,old).is_err());let db=library.connect().unwrap();db.execute("INSERT INTO sources VALUES('x','Synthetic','/synthetic')",[]).unwrap();db.execute_batch("CREATE TRIGGER fail_catalog BEFORE UPDATE ON video_catalog BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();assert!(remove_local_source(&library,"x").is_err());assert_eq!(library.sources().unwrap().len(),1);}}
+
+#[cfg(test)]
+mod scan_guard_tests {
+    use super::*;
+    use crate::accounts::{Account,Accounts,Credentials,Vault};
+    use std::sync::{Arc,mpsc};
+
+    struct FixtureVault;
+    impl Vault for FixtureVault {
+        fn put(&self,_:&str,_:&str)->Result<(),AppError>{Ok(())}
+        fn get(&self,_:&str)->Result<String,AppError>{Err(error("TEST_NO_SECRET","fixture does not read credentials"))}
+        fn remove(&self,_:&str)->Result<(),AppError>{Ok(())}
+    }
+    fn accounts(path:&std::path::Path)->Accounts { Accounts::with_vault(path,Box::new(FixtureVault)).unwrap() }
+    fn owner(accounts:&Accounts)->Account {
+        accounts.save(Account{id:String::new(),provider_id:"quark".into(),name:"fixture".into(),base_url:"https://fixture.example".into(),user_id:"owner-a".into(),device_id:String::new(),auth_origins:vec!["https://fixture.example".into()]},Credentials::default()).unwrap()
+    }
+    fn initial(library:&Library,source:&str)->Catalog {
+        let mut catalog=Catalog::default();catalog.items=vec![serde_json::json!({"id":"missing","sourceId":source})];
+        save(library,0,catalog).unwrap()
+    }
+    #[test]
+    fn scan_guard_cancel_before_final_commit_rejects_cleanup_and_keeps_committed_batches(){
+        let dir=tempfile::tempdir().unwrap();let library=Library::open(dir.path()).unwrap();let accounts=accounts(dir.path());let owner=owner(&accounts);
+        let scans=ScanRegistry::default();let token=scans.begin(&library,&accounts,&owner.id,Some(owner.clone())).unwrap();
+        let old=initial(&library,&owner.id);let mut partial=old.clone();partial.items.push(serde_json::json!({"id":"found","sourceId":owner.id}));
+        let partial=scans.save(&library,&accounts,&token,old.revision,partial,false).unwrap();
+        let mut cleanup=partial.clone();cleanup.items.retain(|item|item["id"]!="missing");
+        let (issued,ready)=mpsc::channel();let (release,resume)=mpsc::channel();
+        std::thread::scope(|scope|{
+            let scans=&scans;let library=&library;let accounts=&accounts;let token=&token;
+            let worker=scope.spawn(move ||{issued.send(()).unwrap();resume.recv().unwrap();scans.save(&library,&accounts,&token,partial.revision,cleanup,true)});
+            ready.recv().unwrap();assert!(matches!(scans.cancel(&token).unwrap().phase,ScanPhase::Cancelled));release.send(()).unwrap();
+            assert_eq!(worker.join().unwrap().unwrap_err().code,"CATALOG_SCAN_CLOSED");
+        });
+        assert_eq!(load(&library).unwrap().items.len(),2);
+        assert_eq!(load(&library).unwrap().revision,partial.revision);
+    }
+    #[test]
+    fn scan_guard_final_commit_wins_and_cancel_ack_reports_committed_not_rolled_back(){
+        let dir=tempfile::tempdir().unwrap();let library=Library::open(dir.path()).unwrap();let accounts=accounts(dir.path());let owner=owner(&accounts);
+        let scans=ScanRegistry::default();let token=scans.begin(&library,&accounts,&owner.id,Some(owner.clone())).unwrap();let old=initial(&library,&owner.id);
+        let mut cleanup=old.clone();cleanup.items.clear();let (entered,at_gate)=mpsc::channel();let (release,resume)=mpsc::channel();
+        let (attempt,attempted)=mpsc::channel();let (ack,acknowledged)=mpsc::channel();
+        std::thread::scope(|scope|{
+            let scans=&scans;let library=&library;let accounts=&accounts;let token=&token;
+            let writer=scope.spawn(move ||scans.commit_with(&library,&accounts,&token,old.revision,cleanup,true,||{entered.send(()).unwrap();resume.recv().unwrap()}));
+            at_gate.recv().unwrap();let canceller=scope.spawn(move ||{attempt.send(()).unwrap();ack.send(scans.cancel(&token).unwrap().phase).unwrap()});
+            attempted.recv().unwrap();assert!(matches!(acknowledged.try_recv(),Err(mpsc::TryRecvError::Empty)));
+            release.send(()).unwrap();writer.join().unwrap().unwrap();canceller.join().unwrap();
+            assert!(matches!(acknowledged.recv().unwrap(),ScanPhase::Committed));
+        });
+        assert!(load(&library).unwrap().items.is_empty());
+    }
+    #[test]
+    fn scan_guard_replacement_after_refresh_rejects_both_append_and_cleanup(){
+        for complete in [false,true] {
+            let dir=tempfile::tempdir().unwrap();let library=Library::open(dir.path()).unwrap();let accounts=accounts(dir.path());let old_owner=owner(&accounts);
+            let scans=ScanRegistry::default();let token=scans.begin(&library,&accounts,&old_owner.id,Some(old_owner.clone())).unwrap();
+            let fresh=initial(&library,&old_owner.id); // Equivalent to catalog_load after the last front-end identity refresh.
+            let mut replacement=old_owner.clone();replacement.user_id="owner-b".into();accounts.save(replacement,Credentials::default()).unwrap();
+            let mut stale=fresh.clone();if complete{stale.items.clear()}else{stale.items.push(serde_json::json!({"id":"old-owner-result","sourceId":old_owner.id}))}
+            assert!(scans.save(&library,&accounts,&token,fresh.revision,stale,complete).is_err());
+            assert_eq!(load(&library).unwrap().items,fresh.items);assert_eq!(load(&library).unwrap().revision,fresh.revision);
+            assert!(scans.begin(&library,&accounts,&old_owner.id,Some(old_owner.clone())).is_err());
+        }
+    }
+    #[test]
+    fn scan_guard_holds_account_lock_through_storage_commit_without_recursive_account_reads(){
+        let dir=tempfile::tempdir().unwrap();let library=Library::open(dir.path()).unwrap();let accounts=Arc::new(accounts(dir.path()));let old_owner=owner(&accounts);
+        let scans=ScanRegistry::default();let token=scans.begin(&library,&accounts,&old_owner.id,Some(old_owner.clone())).unwrap();let fresh=initial(&library,&old_owner.id);
+        let mut partial=fresh.clone();partial.items.push(serde_json::json!({"id":"found-a","sourceId":old_owner.id}));
+        let (entered,locked)=mpsc::channel();let (release,resume)=mpsc::channel();let (attempt,attempted)=mpsc::channel();let (done,changed)=mpsc::channel();
+        std::thread::scope(|scope|{
+            let scans=&scans;let library=&library;let accounts=&accounts;let token=&token;
+            let writer=scope.spawn(move ||scans.commit_with(&library,&accounts,&token,fresh.revision,partial,false,||{entered.send(()).unwrap();resume.recv().unwrap()}));
+            locked.recv().unwrap();let old_owner=&old_owner;let changer=scope.spawn(move ||{let mut replacement=old_owner.clone();replacement.user_id="owner-b".into();attempt.send(()).unwrap();accounts.save(replacement,Credentials::default()).unwrap();done.send(()).unwrap()});
+            attempted.recv().unwrap();assert!(matches!(changed.try_recv(),Err(mpsc::TryRecvError::Empty)));
+            release.send(()).unwrap();writer.join().unwrap().unwrap();changer.join().unwrap();changed.recv().unwrap();
+        });
+        let saved=load(&library).unwrap();assert_eq!(saved.items.len(),2);
+        let mut late=saved.clone();late.items.clear();assert!(scans.save(&library,&accounts,&token,saved.revision,late,true).is_err());
+        assert_eq!(load(&library).unwrap().items.len(),2);
+    }
+    #[test]
+    fn scan_guard_local_source_identity_is_checked_inside_the_catalog_transaction(){
+        let dir=tempfile::tempdir().unwrap();let root=dir.path().join("source");std::fs::create_dir(&root).unwrap();
+        let library=Library::open(dir.path()).unwrap();let accounts=accounts(dir.path());let source=library.add_source(&root).unwrap();
+        let scans=ScanRegistry::default();let token=scans.begin(&library,&accounts,&source.id,None).unwrap();let old=initial(&library,&source.id);
+        library.connect().unwrap().execute("UPDATE sources SET path=?1 WHERE id=?2",rusqlite::params![dir.path().join("replacement").to_string_lossy(),source.id]).unwrap();
+        let mut cleanup=old.clone();cleanup.items.clear();assert_eq!(scans.save(&library,&accounts,&token,old.revision,cleanup,true).unwrap_err().code,"CATALOG_SOURCE_REMOVED");
+        assert_eq!(load(&library).unwrap().items.len(),1);
+    }
+}

@@ -1,0 +1,287 @@
+{
+  "repository": "https://github.com/gaozhangmin/boxplayer",
+  "commit": "74c257584fad841e455f7ab2f16f177a96007ac7",
+  "scope": "M6: original TS provider protocols; native file/network/hash adapters only",
+  "files": [
+    {
+      "source": "src/aliapi/uploaddisk.ts",
+      "target": "upstream/aliapi/uploaddisk.ts",
+      "sourceSha256": "f114f4f8ae2366e6a1aabd9e234b4dc6dd16d56881d24c0017735972bb925878",
+      "targetSha256": "14ed5a6da03a97095937b1d1ace4517d21c0b98f766d9eca85e8e25e0a7d6b0e",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/aliapi/upload.ts",
+      "target": "upstream/aliapi/upload.ts",
+      "sourceSha256": "03bc3aabb1c4d070f533c14cd3c94bde090e43f29a88f207754cb9572b74873b",
+      "targetSha256": "a6140504dc9c168fbd9853099b73a91cd7f15ee072de4a62fa4119f3d6226efc",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloudbaidu/uploaddisk.ts",
+      "target": "upstream/cloudbaidu/uploaddisk.ts",
+      "sourceSha256": "aca05e5a4fc2929e9dff631f82d1efebb9ac604dda17dfe9306357f7132d880d",
+      "targetSha256": "988f49ed31a035909779af4003a7ac8069895088f3ea8e8338aee5b34fcb5d54",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloudbaidu/upload.ts",
+      "target": "upstream/cloudbaidu/upload.ts",
+      "sourceSha256": "868a6fe7bb0807f690da89dd2aa90b37d6ba76357937c5971cf646f7bf08dcba",
+      "targetSha256": "c360a76ef6ad42b5b3488a78e0d590478c065deec14972027faafa74f020ee5b",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud123/uploaddisk.ts",
+      "target": "upstream/cloud123/uploaddisk.ts",
+      "sourceSha256": "e2366ed5769ab2a7126544903a0e19f3464383ead889a150e408f10eca72065b",
+      "targetSha256": "043995e79924ccc986ae7c1e79fc6a40eae7fa3f5fbe0b038c13bdcd364024d9",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud123/upload.ts",
+      "target": "upstream/cloud123/upload.ts",
+      "sourceSha256": "738e1bb213879fc54dd4a07a8078e4657bde0099659891f10074214d3b147c1a",
+      "targetSha256": "8093f2643def8d5d74303b35b700d87d539af6620f5954546568335377efb0ae",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud115/uploaddisk.ts",
+      "target": "upstream/cloud115/uploaddisk.ts",
+      "sourceSha256": "18dd59543d3a5ffe6c1a66b3222cd023b5ed3c816a7d3cbca10de4dda77d434e",
+      "targetSha256": "e2e479f37b2166eba8d484b0f21e993ac6f412a394e4d6e299fbe0acaf32d86a",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud115/upload.ts",
+      "target": "upstream/cloud115/upload.ts",
+      "sourceSha256": "d95f2d6cfec5f521f8538289ca1a4b015d9d442f68c4afb42c5c44f6cf17c659",
+      "targetSha256": "4acf00a0b0857a4684866748a9f109aaae6ac672da9e3edb586557abc4be0b54",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud115/uploadtoken.ts",
+      "target": "upstream/cloud115/uploadtoken.ts",
+      "sourceSha256": "5510d9c462dc99605acc04ee9b6e231ed5c4507f3d1c50daec7ce22951e0a290",
+      "targetSha256": "5510d9c462dc99605acc04ee9b6e231ed5c4507f3d1c50daec7ce22951e0a290",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud115/oss.ts",
+      "target": "upstream/cloud115/oss.ts",
+      "sourceSha256": "73eb129b48114afe4aee63dc73c14ad03fc4c53ae898e1360aaf4fd2b509e5f0",
+      "targetSha256": "721a308d596521b27fa879e5876c045cd606db91eb2bca0c4ced6f421b876935",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/quark/uploaddisk.ts",
+      "target": "upstream/quark/uploaddisk.ts",
+      "sourceSha256": "86873cbe2b86ed415467ab71946da407d8582bfa200b7cc04d8f13a6531a99c6",
+      "targetSha256": "7ef6dbd4fe5ea98c9a1c5c1d21ed82b5d15a8bba5b19ff8fb61597357202e7ad",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud139/uploaddisk.ts",
+      "target": "upstream/cloud139/uploaddisk.ts",
+      "sourceSha256": "8aebe1071983baf0654d77ec56712b03452ba031da1d9609170112f39902af5e",
+      "targetSha256": "aa71c261d0712dcafb52d76b938415d35d3f91c49d7b92f770a1714725b2cfc6",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/cloud189/uploaddisk.ts",
+      "target": "upstream/cloud189/uploaddisk.ts",
+      "sourceSha256": "fc5b83c7be0452f2c94e71281065189f282f483f4a1e36429ab23ff12ad6c25e",
+      "targetSha256": "1549c5506d166f1d390eee337bc3af3d029f5d0cfdb2e9d5de382c323830a23d",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/guangya/uploaddisk.ts",
+      "target": "upstream/guangya/uploaddisk.ts",
+      "sourceSha256": "56b10dba34f1a823b0ae540b0be4cb19d1a36028abca5e1bd01bf022de46ffb7",
+      "targetSha256": "6995138511ed39b2cffdfd20b2a82c6ac460b23214d3acc3fc597f3e60dc0d24",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/guangya/upload.ts",
+      "target": "upstream/guangya/upload.ts",
+      "sourceSha256": "3db0fccd74d0af6a8393c7e2421cb771cdf0297a75562496df3b26935771e439",
+      "targetSha256": "4c238bc7f22fae53a1cabcbe85d5fc783d70f4bbb95a17653c8d5f39d8ddb987",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/onedrive/upload.ts",
+      "target": "upstream/onedrive/upload.ts",
+      "sourceSha256": "5353f9f6aac0dcc43eff513eafd6a45a3fcb57fa69ac4a5b3eceab827c5df018",
+      "targetSha256": "c8564c78c03a52cc561cb50d5c89efb20cc415e53362d94966d56229012c9e75",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/dropbox/upload.ts",
+      "target": "upstream/dropbox/upload.ts",
+      "sourceSha256": "3b0fbea068d0a0ef7ba423799e1245fa768bc1871e7785b474cba2a742230cfe",
+      "targetSha256": "e78f654422138381bcdf679c6c69980e3fb489d10248326b3c96f2aa8bef0e5a",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/box/upload.ts",
+      "target": "upstream/box/upload.ts",
+      "sourceSha256": "a4a6ac54d42a904e495aa3343b2483019785077e657c7ea9680c757dcfb43a15",
+      "targetSha256": "8ad1bfa8fe66606af1137df53be6267e44faff362fb8cbe9bb938ce33695e7ac",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/google/upload.ts",
+      "target": "upstream/google/upload.ts",
+      "sourceSha256": "5b587ac9832735cedf23f8eef0b648bad58eb74afad131fe87564f98a7a73c92",
+      "targetSha256": "c2e8bf91198faeb56068a7e0aaad24193a3b9e45335766c0ab355dd765bb334d",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/drive/providerUpload.ts",
+      "target": "upstream/drive/providerUpload.ts",
+      "sourceSha256": "69824635b17a19e33906e566b897529082413f92ac27ea66d687d01347703ee5",
+      "targetSha256": "6bd4f34617436796441fdb9cf707811ae54c93b2078196dba5c9a2e12ee176e6",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/drive/uploadSource.ts",
+      "target": "upstream/drive/uploadSource.ts",
+      "sourceSha256": "bc47333c1709e44484d62f15f5fe41569b4530697c43c454a928b3c9fcf2b11b",
+      "targetSha256": "5e23d3df43a77c0e24c9b6aff8f6a96be5c59442799cf4f7e362c9026e179e6c",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/utils/oss.ts",
+      "target": "upstream/utils/oss.ts",
+      "sourceSha256": "a9ba40f6cfe9eb3d68abf081d30f13f7848c505d0af033075d7f5e081fc55862",
+      "targetSha256": "a9ba40f6cfe9eb3d68abf081d30f13f7848c505d0af033075d7f5e081fc55862",
+      "adaptation": "Original protocol body retained; native-only dependencies injected at imports"
+    },
+    {
+      "source": "src/workerpage/uploader.ts",
+      "target": "upstream/workerpage/uploader.ts",
+      "sourceSha256": "fdda9142a9f7ba0edfe9a8f850003bb094841f0a15d0e4987afdc9dcb4d24536",
+      "targetSha256": "29190528fbe5d39cbb5e81ce26515c9a885f7ead6b1acac58618ef48a9783ed8",
+      "adaptation": "Original file-upload entry and file/hash/reload helpers extracted; folder enumeration uses native queue"
+    },
+    {
+      "source": "src/utils/dbupload.ts",
+      "target": "upstream/utils/dbupload.ts",
+      "sourceSha256": "4d19824cbbab082d5ac119617ea564339e4cfe4458d5bee7bd57bc11d1e37604",
+      "targetSha256": "9c98184ee4dc40d69afa6ee871e1958ae6b1acf1e65c1d91eb4b31bc1768ea21",
+      "adaptation": "Original interfaces/types only; IndexedDB removed"
+    },
+    {
+      "source": "src/aliapi/models.ts",
+      "target": "upstream/aliapi/models.ts",
+      "sourceSha256": "97bb1f8eee611a69e2625e9d633a53ba321878df7eee77a5f97292403363c247",
+      "targetSha256": "aed40f9ec87c1f5d4e61328fb09b4b501576c8586e6c496f2b3886a8f8cd7d70",
+      "adaptation": "Original interfaces/types only; IndexedDB removed"
+    },
+    {
+      "source": "src/cloud189/auth.ts",
+      "target": "helpers/cloud189Signing.ts",
+      "sourceSha256": "ade54419cbd1b32fb58ae33f5cf16246aabf733cbcab463af77a9da336c3e5b3",
+      "targetSha256": "ac88fb0325543674ce0fa0b1fb6d483a307732528d1bcad00ec6928f7b433fd9",
+      "adaptation": "Original named pure helpers extracted: CLOUD189_VERSION, CLOUD189_PC, CLOUD189_CHANNEL_ID, cloud189ClientSuffix, httpDate, requestPath, cloud189SignatureHeaders"
+    },
+    {
+      "source": "src/cloud189/dirfilelist.ts",
+      "target": "helpers/cloud189Scope.ts",
+      "sourceSha256": "5c68e2891e3ef854efa115f251f10470f1c60c536603a79549e99a895d379317",
+      "targetSha256": "23ccb6bfc2b90d026fe20d8abeaffb89f2d5a3cd6d68cd182953495a55fdbe18",
+      "adaptation": "Original named pure helpers extracted: cloud189FamilyId, cloud189Scope"
+    },
+    {
+      "source": "src/cloud139/dirfilelist.ts",
+      "target": "helpers/cloud139Parent.ts",
+      "sourceSha256": "077031fcff17cd8c1f593eb694edb95a72fba29ac482913e128826264e19806e",
+      "targetSha256": "5252ffb5a8d53d8c82ac9db458d326c5ab751a43c34d28e01fe0dff0e2717f3d",
+      "adaptation": "Original named pure helpers extracted: apiParentId, cloud139PersonalUrl, cloud139PersonalUrls, cloud139Request"
+    },
+    {
+      "source": "src/guangya/dirfilelist.ts",
+      "target": "helpers/guangyaModels.ts",
+      "sourceSha256": "1777edda5654723ff5d62561557784f66e5149f3c25fd4d9bf1e3ae646973428",
+      "targetSha256": "40db757492ace96c82e40870b29ac5ed3d6f933b207183462eff52a383a1a653",
+      "adaptation": "Original named pure helpers extracted: guangyaApiParentId, getGuangyaFileId, isGuangyaDir"
+    },
+    {
+      "source": "src/onedrive/filecmd.ts",
+      "target": "folders/onedrive.ts",
+      "sourceSha256": "875a6e5b388e2690c0f5775f7717235b574432a0a43d136f655beda17f5a68ed",
+      "targetSha256": "657cab1fcc59dc7cd9dc6b0e8170696b9ed4f24426f0caecc337881459f6f5eb",
+      "adaptation": "Original folder function and local dependency closure extracted: apiOneDriveMkdir"
+    },
+    {
+      "source": "src/dropbox/filecmd.ts",
+      "target": "folders/dropbox.ts",
+      "sourceSha256": "cc1788fa90becebb847e37d66f2ac982ee4d6e0e5bc09ceca64a3bbaeb17d4d0",
+      "targetSha256": "159a60fcb4e86832e2f313517c19203eda519b3f81d41aaf5f4572d7bcd582da",
+      "adaptation": "Original folder function and local dependency closure extracted: apiDropboxMkdir"
+    },
+    {
+      "source": "src/box/filecmd.ts",
+      "target": "folders/box.ts",
+      "sourceSha256": "84fddaf968bb483562e305a0d28f22bcbf590008ed28a408a150fe8ab61270d6",
+      "targetSha256": "c105561ce43661d9d66ae3cd66bf5f38c00bd7b5a35d5ffe8b002eff265a83ec",
+      "adaptation": "Original folder function and local dependency closure extracted: apiBoxMkdir"
+    },
+    {
+      "source": "src/google/filecmd.ts",
+      "target": "folders/google.ts",
+      "sourceSha256": "c94e2150d8cdf7e21c9c4e6afffa04a607b12a910ef483eab47e25acbe219ada",
+      "targetSha256": "a09f7dd48a51db9c6621fde85255ad491199fa908655e7e17e79889cceed7350",
+      "adaptation": "Original folder function and local dependency closure extracted: apiGoogleMkdir"
+    },
+    {
+      "source": "src/cloud123/filecmd.ts",
+      "target": "folders/cloud123.ts",
+      "sourceSha256": "6b735fbe8902471b43170fe58e108b8adc473da329372619c970412347ec0153",
+      "targetSha256": "79b7ed412f44f5e98466674a696f1e7a5909f87b9494eb94ae9101ad012ffbd1",
+      "adaptation": "Original folder function and local dependency closure extracted: apiCloud123Mkdir"
+    },
+    {
+      "source": "src/cloud115/filecmd.ts",
+      "target": "folders/cloud115.ts",
+      "sourceSha256": "d9415141e490e3f206fe4389bb06d86c7f74c4edcdfccb25d7d33ec570228f4e",
+      "targetSha256": "7596d8b5f136c57aef04d3f5af8b5ac902c965b00c87ca4fe9a00b9c9184b808",
+      "adaptation": "Original folder function and local dependency closure extracted: apiDrive115Mkdir"
+    },
+    {
+      "source": "src/quark/filecmd.ts",
+      "target": "folders/quark.ts",
+      "sourceSha256": "a20a59230fcb478075d3a9ccdb0bd37d6d8ceb305926e33adc90508e699cbcfe",
+      "targetSha256": "417664f9436942cc695184123678bf5623f09e18e4c0477e0dacdfa3ad2ef793",
+      "adaptation": "Original folder function and local dependency closure extracted: apiQuarkMkdir"
+    },
+    {
+      "source": "src/cloud139/filecmd.ts",
+      "target": "folders/cloud139.ts",
+      "sourceSha256": "64b7a2f2af10870f85ada0464423acd4880b110e2e193717b373ea556804b682",
+      "targetSha256": "5c2f81e4d4b94f6fd4fd24cd866d9f4ef5db4d9b7723a9c0ce83d3f49550a91d",
+      "adaptation": "Original folder function and local dependency closure extracted: apiCloud139Mkdir"
+    },
+    {
+      "source": "src/cloud189/filecmd.ts",
+      "target": "folders/cloud189.ts",
+      "sourceSha256": "d1a89795153276b4530f37b7aa6b204faedb5b6e5c1d0222fed1c4fda0f30643",
+      "targetSha256": "24f8bfa37868b76068abf909faaf294cac0bf3dd22384485cd0efa58d87a5b79",
+      "adaptation": "Original folder function and local dependency closure extracted: apiCloud189Mkdir"
+    },
+    {
+      "source": "src/guangya/filecmd.ts",
+      "target": "folders/guangya.ts",
+      "sourceSha256": "5029cf4f8aef14b422416f987e1533b2041fee245a43a808b5cd8db0ecbb9f74",
+      "targetSha256": "7e4b9cbae8d0e46c3cd9f495f956d9f17f4b39015dfdcf12a51f50d989cadfd6",
+      "adaptation": "Original folder function and local dependency closure extracted: apiGuangyaMkdir"
+    },
+    {
+      "source": "src/aliapi/filecmd.ts",
+      "target": "folders/aliyun.ts",
+      "sourceSha256": "72f7ce4536a7d25845c8fafc0c033091b35b408d65689149fd078a66c9feaa7d",
+      "targetSha256": "0ae29327ada1c6eafe1a5b332efa024108d389d9ec2073e71418a8364e24dda8",
+      "adaptation": "Original static ApiCreatNewForder body extracted, native dependencies injected"
+    }
+  ]
+}

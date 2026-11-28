@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {useErrorNotice} from '@/lib/useErrorNotice'
+import {openMediaFile} from '@/features/media/openMedia'
 import {startAliDirectorySizeRefresh} from './aliDirectorySizeRefresh'
 import FolderPreviewPopover from './FolderPreviewPopover.vue'
 import type {FolderPreviewParams} from './folderPreview'
@@ -13,14 +15,17 @@ import type {Recovery} from '../localRecovery'
 import './fileitem.css'
 import './global.css'
 import './theme.css'
-import { computed, reactive, ref, markRaw, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { computed, reactive, ref, markRaw, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { useAgentContextBridge } from '@/features/netdisk-agent/state/useAgentContextBridge'
+import { useAgentStore } from '@/features/netdisk-agent/state/useAgentStore'
 import DriveDialogs,{type DriveDialog} from './DriveDialogs.vue'
 import OriginalPanRight from './electron/pan/PanRight.vue'
 import {onHideRightMenu} from './electron/utils/keyboardhelper'
 import useOriginalFileStore from './electron/pan/panfilestore'
 import type { IAliGetFileModel } from './electron/aliapi/alimodels'
 import { bindDrivePane, createDriveSettings, createDriveTree, sendDriveKeyboard, sendDriveMouse, type DrivePanePort } from './ports'
-import { nativeCall, asAppError } from '@/platform/native'
+import { nativeCall, asAppError, isNative } from '@/platform/native'
 import type { LocalListing } from '@/platform/contracts'
 import type { SourceEntry } from '@/features/sources/contracts'
 import type { DriveOperation } from '../electron/drive/services/agent/providerCapabilityTypes'
@@ -75,7 +80,7 @@ import type {ShareImportUiPort} from './shareImportUiPorts'
 import { supportsSourceShare } from '@/features/sources/share'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import { useVideoCatalog } from '@/features/library/catalog'
-import { toggleFolderFavorite } from '../folderFavorites'
+import { scrapeFolder } from '../folderFavorites'
 const props=defineProps<{sourceId:string;local?:boolean;initialPath?:string;name:string}>()
 const emit=defineEmits<{favorite:[file:IAliGetFileModel]}>()
 const sources=useFileSourcesStore(),catalog=useVideoCatalog()
@@ -83,6 +88,7 @@ const account=computed(()=>sources.accounts.find(account=>account.id===props.sou
 const store=useOriginalFileStore();store.$reset()
 const tree=createDriveTree(),settings=createDriveSettings()
 const root=ref<HTMLElement>(),error=ref(''),operationError=ref(''),dialog=ref<DriveDialog>()
+useErrorNotice(()=>[store.ListDataCount?error.value:'',operationError.value].filter(Boolean).join('\n'),{title:'文件操作未完成',retry:retryError})
 let relocationRetry:(()=>Promise<unknown>)|undefined
 async function retryError(){
  try{if(relocationRetry)await relocationRetry();else await load(props.sourceId,'refresh',false)}
@@ -498,6 +504,7 @@ async function action(name:string,args:unknown[]):Promise<any>{
   if(name==='open'){
    const file=args[0] as IAliGetFileModel;if(!file)return
    if(file.isDir)return load(props.sourceId,props.local?localDirectoryKey(typeof file.path==='string'?file.path:file.file_id):file.file_id,true)
+   if(await openMediaFile({sourceId:props.sourceId,fileId:file.file_id,name:file.name,size:file.size,parentId:currentPath}))return
    if(props.local)return nativeCall('player_open_local',{sourceId:props.sourceId,relativePath:file.file_id})
    const source=account.value,row=rawEntries.get(file.file_id);if(!source||!row)throw Error('来源或文件已失效')
    return playSource(source,row,[...rawEntries.values()])
@@ -513,7 +520,7 @@ async function action(name:string,args:unknown[]):Promise<any>{
    const scope=transferEntryScope(),current=dialog.value
    if(current?.kind!=='download'||!current.files?.length||!settings.downSavePath)throw Error('下载窗口或保存目录已失效')
    const check=()=>{scope.check();if(disposed||sourceGeneration!==actionContext||dialog.value!==current)throw Error('下载窗口已关闭或切换')}
-   return await submitTransferEntry({kind:'download',account:{...scope.account,authOrigins:[...scope.account.authOrigins]},parent:currentPath,destination:settings.downSavePath,zip:current.downloadZip===true,files:current.files.map(file=>({id:file.file_id,name:file.name,isDirectory:file.isDir}))},check)
+   return await submitTransferEntry({kind:'download',account:{...scope.account,authOrigins:[...scope.account.authOrigins]},parent:currentPath,destination:settings.downSavePath,zip:current.downloadZip===true,files:current.files.map(file=>({id:file.file_id,name:file.name,isDirectory:file.isDir,size:file.size}))},check)
   }
   if(name==='uploadSelected'){
    const scope=transferEntryScope(),[parent,paths,picture,encrypted]=args
@@ -535,7 +542,7 @@ async function action(name:string,args:unknown[]):Promise<any>{
   if(name==='transcode'){if(args[0]!=='vip_push'&&args[0]!=='pay_push')throw Error('115 转码操作无效');return await menuDrive115VideoPush(args[0])}
   if(name==='advancedSearch'){if(account.value?.providerId!=='aliyun')throw Error('此来源不支持阿里高级搜索');dialog.value={kind:'search',searchRange:Array.isArray(args[0])?args[0] as string[]:[]};return}
   if(name==='search'){query=String(args[0]||'').trim();return load(props.sourceId,currentPath,false)}
-  if(name==='scan'){const file=args[0] as IAliGetFileModel;const path=folderFavoriteLocation(file);if(sources.preferences.favorites.some(folder=>folder.sourceId===props.sourceId&&folder.path===path))return catalog.scanFolder(props.sourceId,path);return toggleFolderFavorite(sources,catalog,props.sourceId,path,file.name,!!props.local)}
+  if(name==='scan'){const file=args[0] as IAliGetFileModel;return scrapeFolder(sources,catalog,props.sourceId,folderFavoriteLocation(file),file.name,!!props.local)}
   if(name==='openLocation'){
    const file=files[0];if(!file)return
    if(query){history.push({path:currentPath,query,title:crumbs.at(-1)?.title||props.name});query='';return load(props.sourceId,file.parent_file_id,false)}
@@ -556,8 +563,31 @@ const port=reactive({get context(){return sourceGeneration},get scanning(){retur
 const unbind=bindDrivePane(port)
 let observer:ResizeObserver|undefined
 let disposeImageErrors=()=>{}
-onMounted(()=>{window.addEventListener('click',onHideRightMenu,{passive:true});window.addEventListener('keydown',dismissMenuKey,true);if(root.value){disposeImageErrors=installDriveImageErrors(root.value,()=>!disposed);observer=new ResizeObserver(()=>{const list=root.value!.querySelector('#panfilelist');port.height=Math.max(120,list?root.value!.getBoundingClientRect().bottom-list.getBoundingClientRect().top-12-(root.value!.querySelector('.source-list-header')?.getBoundingClientRect().height||0):root.value!.clientHeight-128)});observer.observe(root.value);root.value.querySelectorAll('.toppanbtns,.toppanarea,.source-list-header').forEach(element=>observer!.observe(element))}})
-onUnmounted(()=>{sizeRefresh?.stop();folderPreview.value?.cancel();cancelTextCreationScope(props.sourceId);window.removeEventListener('click',onHideRightMenu);window.removeEventListener('keydown',dismissMenuKey,true);onHideRightMenu();disposed=true;generation++;importing?.dispose();disposeImageErrors();observer?.disconnect();unbind();store.$dispose()})
+let disposeNativeDrop:()=>void=()=>{}
+onMounted(()=>{
+ if(isNative())void import('@tauri-apps/api/webviewWindow').then(async({getCurrentWebviewWindow})=>{const window=getCurrentWebviewWindow();const unlisten=await window.onDragDropEvent(async event=>{if(disposed||event.payload.type!=='drop'||props.local||!operations.value.has('upload.local')||dialog.value)return;const bounds=root.value?.getBoundingClientRect(),epoch=sourceGeneration,parent=store.DirID;if(!bounds)return;const scale=await window.scaleFactor();if(disposed||epoch!==sourceGeneration||parent!==store.DirID)return;const {x,y}=event.payload.position;if(disposed||x/scale<bounds.left||x/scale>bounds.right||y/scale<bounds.top||y/scale>bounds.bottom)return;try{await action('uploadSelected',[store.DirID,event.payload.paths,false,''])}catch(error){if(!disposed)operationError.value=asAppError(error).message}});if(disposed)unlisten();else disposeNativeDrop=unlisten}).catch(error=>{if(!disposed)operationError.value=asAppError(error).message})
+ window.addEventListener('click',onHideRightMenu,{passive:true});window.addEventListener('keydown',dismissMenuKey,true);if(root.value){disposeImageErrors=installDriveImageErrors(root.value,()=>!disposed);observer=new ResizeObserver(()=>{const list=root.value!.querySelector('#panfilelist');port.height=Math.max(120,list?root.value!.getBoundingClientRect().bottom-list.getBoundingClientRect().top-12-(root.value!.querySelector('.source-list-header')?.getBoundingClientRect().height||0):root.value!.clientHeight-128)});observer.observe(root.value);root.value.querySelectorAll('.toppanbtns,.toppanarea,.source-list-header').forEach(element=>observer!.observe(element))}})
+const agentBridge=useAgentContextBridge()
+const agentStore=useAgentStore()
+watch(()=>agentStore.directoryDirtyRevision,()=>{const scope=agentStore.lastDirtyScope;if(!disposed&&scope?.sourceId===props.sourceId)void load(props.sourceId,'refresh',false)})
+const driveWindowLabel=(()=>{try{return isNative()?getCurrentWindow().label:'main'}catch{return 'main'}})()
+watch([()=>props.sourceId,()=>props.local,()=>account.value?.providerId,()=>props.name,()=>tree.selectDir.file_id,()=>tree.selectDir.name,()=>store.ListSelected.size,()=>crumbs.length],()=>{
+ if(disposed)return
+ const selectedRows=store.GetSelected()
+ agentBridge.publishContext({
+  kind:driveWindowLabel==='sources'?'source_manager':'files_dir',
+  sourceId:props.sourceId,
+  providerId:props.local?'local':(account.value?.providerId||null),
+  sourceName:props.name,
+  local:!!props.local,
+  folderId:(tree.selectDir.file_id==='backup_root'?currentPath:tree.selectDir.file_id)||null,
+  folderName:tree.selectDir.name||props.name||null,
+  breadcrumbs:tree.selectDirPath.map(row=>({fileId:row.file_id,name:row.name})),
+  selectedItems:selectedRows.map(item=>({fileId:item.file_id,name:item.name,isDir:item.isDir,sizeBytes:item.size,ext:item.ext})),
+  updatedAt:new Date().toISOString()
+ })
+},{immediate:true})
+onBeforeUnmount(()=>{disposeNativeDrop();sizeRefresh?.stop();folderPreview.value?.cancel();cancelTextCreationScope(props.sourceId);window.removeEventListener('click',onHideRightMenu);window.removeEventListener('keydown',dismissMenuKey,true);onHideRightMenu();disposed=true;generation++;importing?.dispose();disposeImageErrors();observer?.disconnect();unbind();store.$dispose()})
 watch(()=>[props.sourceId,props.initialPath],(_next,previous)=>{folderPreview.value?.cancel();if(previous?.[0])cancelTextCreationScope(previous[0]);generation++;sourceGeneration++;relocationRetry=undefined;operationError.value='';importing?.dispose();importing=undefined;dialog.value=undefined;localTransitions.length=0;commandRows.clear();history.length=0;crumbs.length=0;tree.user_id=props.sourceId;tree.drive_id=props.sourceId;rootPath=props.initialPath||'';currentPath=rootPath;query='';void load(props.sourceId,props.local?localDirectoryKey(currentPath):currentPath,false)},{immediate:true})
 watch(()=>[props.sourceId,props.initialPath,JSON.stringify(account.value),settings.uiFolderSize],()=>{
  sizeRefresh?.stop();sizeRefresh=undefined
@@ -625,9 +655,9 @@ function keyboard(event:KeyboardEvent){
  }
 }
 </script>
-<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><p v-if="error||operationError" class="drive-error" role="alert">{{[error,operationError].filter(Boolean).join('\n')}}<button @click="retryError">重试</button></p><OriginalPanRight><template #list-header><div v-if="$slots['list-header']" class="source-list-header"><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
+<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryError">重试</button></div></template><template #list-header><div v-if="$slots['list-header']" class="source-list-header"><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
 <style scoped>
-.source-drive-manager{--listhoverbg:var(--secondary);--listselectbg:color-mix(in srgb,var(--primary) 18%,var(--background));flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;outline:none;padding:0 12px 12px}.drive-error{white-space:pre-line;color:var(--color-danger-6);font-size:12px;overflow-wrap:anywhere}.drive-error button{margin-left:8px}.source-drive-manager :deep(.toppanbtns){min-width:0;flex-wrap:wrap;height:auto!important;min-height:26px;gap:4px}.source-drive-manager :deep(.toppanlist){flex:1;min-height:0}.source-drive-manager :deep(.arco-input-search){max-width:180px}.source-drive-manager :deep(.rightmenu){max-width:min(94vw,480px)}
+.source-drive-manager{--listhoverbg:var(--secondary);--listselectbg:color-mix(in srgb,var(--primary) 18%,var(--background));flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;outline:none;padding:0 12px 12px}.drive-error{white-space:pre-line;color:var(--color-danger-6);font-size:12px;overflow-wrap:anywhere}.drive-error button{margin-left:8px}.drive-error-state{flex:1;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}.drive-error-state strong{color:var(--text);font-size:15px}.drive-error-state button{margin:0;padding:7px 18px}.source-drive-manager :deep(.toppanbtns){min-width:0;flex-wrap:wrap;height:auto!important;min-height:26px;gap:4px}.source-drive-manager :deep(.toppanlist){flex:1;min-height:0}.source-drive-manager :deep(.arco-input-search){max-width:180px}.source-drive-manager :deep(.rightmenu){max-width:min(94vw,480px)}
 .source-drive-manager :deep(.source-star.is-favorite svg){fill:currentColor}.source-drive-manager :deep(.toppanbtn){flex-wrap:wrap;margin-right:6px}
 .source-drive-manager :deep(.filename){min-width:0}
 .source-drive-manager :deep(.toppanlist){display:flex;flex-direction:column}

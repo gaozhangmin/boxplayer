@@ -139,13 +139,8 @@ export const MediaScanner={getInstance:()=>({get isCurrentlyScanning(){return ge
 function excluded(..._args:unknown[]):never{throw Error('This feature is outside the file-manager milestone')}
 export const modalPassword=(_type:string,_callback:(success:boolean,password?:string)=>void)=>excluded()
 export const modalCreatNewAlbum=excluded,modalShowShareLink=excluded,menuAddAlbumSelectFile=excluded,menuDLNA=excluded,menuM3U8Download=excluded,menuFileEncTypeChange=excluded,menuVideoXBT=excluded
-export const MusicScanner={getInstance:()=>({isScanning:false,scanFolder:async(..._args:unknown[]):Promise<{found:number}>=>excluded()})}
-export const BookScanner=MusicScanner
 export const AliShare={ApiShareBottleFish:async(..._args:unknown[]):Promise<any>=>excluded(),ApiGetShareToken:async(..._args:unknown[]):Promise<string>=>excluded()}
-export const MAX_DOCUMENT_INSIGHT_SOURCES=0
-export const isDocumentInsightFile=(_file:IAliGetFileModel)=>false
-export const toDocumentInsightSource=(..._args:unknown[])=>excluded()
-export const openDocumentInsight=(..._args:unknown[])=>excluded()
+export {MAX_DOCUMENT_INSIGHT_SOURCES,isDocumentInsightFile,toDocumentInsightSource,openDocumentInsight} from '@/features/media/electron/services/documents/insight'
 export const useModalStore=()=>({showModal:(...args:unknown[])=>action('dialog',...args)})
 export const getDroppedPath=(_file:File):string=>'' // Native drag-drop paths will be supplied by the M6 transfer port, never inferred from WebView File.path.
 

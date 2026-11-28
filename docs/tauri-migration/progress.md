@@ -1,3 +1,71 @@
+## 2026-11-14：M8 已授权，正在实现
+
+## 2026-11-18 当前检查点：阶段89原版亮底避光链已接入
+
+原歌词readability颜色/alpha与glow压光、原封面uBackdropAdapt赋值已接，三个原强度/开关控件支持保存、MR2和撤销。颜色缓存跨配置工厂重建保持，关闭后恢复原描边且不重建字形。76文件387项音乐测试、类型、69份来源记录/480字体校验通过，336.37MiB开发包构建/严格签名校验通过。
+
+频谱标题独立静态纹理、真实字词输入仍待；最终页面/按钮/预设字形、360物理操作/口部GPU、后台热键、显存与性能、Windows/Linux及旧A样本失败保留。新包未实屏，离线分析继续跳过，goal active，M9未开始，不提交/推送/发布。详见[音乐迁移验收状态](mineradio-acceptance-status.md)及阶段89。
+
+以下保留历史检查点；旧“当前检查点”标题仅表示记录当时状态。
+
+
+2026-11-17 音乐阶段54：原版预设转场/低频涟漪提取接线，真实Float纹理替代占位；36来源、53文件218测试、类型及326.12MiB签名包通过。原生选择/撤销恢复通过，GPU转场画面未验收。原版相机/全部预设/物理交互/后台热键/性能仍待验；分析跳过，音乐goal active，M9未开始，无提交推送发布。
+
+## 2026-11-17 当前检查点：视觉主色模式已接原版着色链
+
+视觉主色此前保存但粒子强度固定0、骷髅模式固定auto，已补原版auto/custom和0.42混色接线，骷髅自动模式收到实际封面色板。选色自动进入自定义、默认回自动，撤销保留原配置；旧颜色/缺字段记录保持原值与自动模式，MR2格式保留。
+
+20项相关回归、52文件216项汇总、typecheck、34份来源校验及326.12MiB签名开发包核验通过。新包实屏随封面→自定义→撤销恢复原自动模式/#9db8cf通过，夜曲1:50暂停。原生选色面板未打开，不把模式AX或材质回归外推为所有预设GPU视觉验收。
+
+完整记录见[音乐迁移阶段53](mineradio-migration.md)。普通预设相机基线/切换脉冲仍需与原版同状态画面对齐，全部预设视觉/3D命中/后台热键派发未验；分析继续跳过，goal active，不进入M9，不提交/推送/发布。
+
+以下为历史检查点。
+
+## 2026-11-17 当前检查点：来源文案及视觉撤销修正已验
+
+继续音乐迁移，未进入M9。来源页已按实际身份区分本地音乐与远端账号，未知drive不再兜底Aliyun；音乐总数/收藏最近架及提示不再把本地音乐统称网盘。新包实屏8首音乐、本地目录标签和Emby3首保留。
+
+预设、清爽模式、应用存档和恢复默认接入完整配置撤销历史；实际原生月蚀→撤销恢复音域回响、清爽→撤销恢复均通过，原参数保留。最新51文件212项前端回归、typecheck、34份原版来源校验、326.12MiB原证书开发包及深度严格签名核验通过。最终夜曲1:47/3:46暂停，控制台关闭。
+
+全局热键只确认7项注册/0失败，工具在前后台发送组合未观察到切换，普通Space可控制；不判系统插件已失效或后台验收成功。已恢复关闭且未改绑定。舞台截图有时仅背景/旧帧，全部预设视觉及3D命中仍未验收，不能用AX预设状态代替画面。分析继续跳过，goal active；其他系统归后续既定计划。详细证据见[音乐迁移阶段51–52](mineradio-migration.md)和[验收状态](mineradio-acceptance-status.md)。
+
+以下保留此前历史检查点。
+
+## 2026-11-17 当前检查点：恢复音乐迁移，Emby真实音乐通过分项验收
+
+用户已恢复音乐迁移并提供本机Emby。已登录读取3首音乐，实际播放/暂停/恢复/跳转/切歌通过；修正远端时间轴恢复与迟到非owner加载覆盖后，最终签名包夜曲三次独立往返、恢复播放后暂停返回通过，最终2:21/3:46暂停。原8首曲库、歌单、当前视觉偏好保留；临时全局热键已恢复关闭，未改绑定。
+
+51文件210项前端、4项音乐原生边界、1项窗口路由、34份来源校验及326.12MiB开发包签名校验通过。详细过程与中间失败见[音乐迁移阶段50](mineradio-migration.md)及[音乐验收状态](mineradio-acceptance-status.md)。仅Emby指定样本解除延期；分析继续跳过，其他服务器/云、全预设、后台热键、性能与其他系统仍未全验。音乐goal保持active，不标完成；M9未启动，无提交/推送/发布。
+
+以下为历史检查点，不覆盖本节恢复状态。
+
+## 2026-11-16 当前检查点：播放器暂缓，下一阶段 M9
+
+用户明确要求“跳过播放器，先记录进度”，停止继续播放器验收。当前在M8开发交付后的Mineradio补充迁移检查点；M9尚未启动，不提交/推送/发布。
+
+- 音乐首页已改为“我的音乐”，无壁纸/时钟；播放门禁限定本地、用户网盘和媒体服务器文件，第三方元数据不进入可播放队列。
+- 已修正首页图标叠层、歌单重复列表、队列点选/歌名搜索、增强LRC原始标签泄漏、歌词矩形底色、清爽界面空白、本地音频双窗口授权覆盖。真实本地FLAC和指定阿里云盘WMA、双向提前交接/暂停、独立窗口往返已取得分项证据，不宣称播放器全验收完成。
+- 最近汇总回归50文件206项通过，34份Mineradio原版快照/声明资产/生成文件校验通过；最近签名开发包326.12MiB已实际加载。该数据只对应音乐及相关回归，不能替代M8全量或M9三平台验收。
+- 用户已暂缓节奏分析、媒体服务器真实播放；本次又暂缓播放器剩余验证。全部预设逐画面、3D物理点击、全局热键真实派发、窄窗/性能、其他云/系统仍未全部覆盖。热键本轮仅查到系统→其他设置→热键入口，未改变绑定或开关，不标真实派发通过。
+- 详细证据见[音乐迁移记录](mineradio-migration.md)及[音乐验收状态](mineradio-acceptance-status.md)。M8主线开发交付边界见[M8开发交付](m8-delivery.md)。
+
+下一里程碑按现有实施计划为 **M9：Windows/macOS/Linux三平台回归、各架构安装包、安装/迁移/更新/回退、签名及第三方声明与发布准备**。只记录计划，不在本次启动M9；公开发布仍需明确交付范围。
+
+
+用户要求继续用goal实现下一里程碑；已创建M8 goal，完成后停在M9前。范围与逐项状态见 [M8 当前状态](m8-current-status.md)。真实账号检查继续后置，Electron main只读，保留M7及并行改动，不新增AI工作台或CLI安装入口，不提交/推送/发布。当前为实现中，不将AI模块导入或基础测试通过记作完整验收。
+
+## 2026-11-14：M7 约定范围验收完成，停在 M8 前
+
+字幕/弹幕与Soia原版入口、音乐/粒子/均衡器、透明桌面歌词、播客RSS、媒体键/全局快捷键、统一书籍扫描、阅读器批注、Office/图片/代码/MHTML/网页预览及可选小窗均已按当前macOS与后置真实账号的约定完成开发和验收。最后补修WebAudio音效链路与EPUB旧记录元数据重扫；用户确认音效听感变化，工具恢复十段0dB平直设置。
+
+当前逐项证据及边界见 [M7 当前状态](m7-current-status.md) 和 [M7 验收审计](m7-acceptance-audit.md)。全前端285文件/2569项通过、7项明确跳过；真实书籍/阅读专项另11项通过；原生完整284通过/15既有ignored；源码保真与类型检查、313.77MiB签名构建及完整签名校验通过，最终开发包已重启。真实账号继续后置；Windows/Linux归M9回归；缺LibreOffice的实际转换及公网上游403没有伪记成功。本轮未改Electron main，保留并行改动、账号与数据；未提交/推送/发布，M8未开始。
+
+以下为历史检查点，不覆盖本节最新结论。
+
+## 2026-11-13：M6 约定开发与合成验收完成，停在 M7 前
+
+原版四任务页已接原生单例调度；多任务/Range 分片、即时限速、取消恢复、目录/ZIP/服务器下载，以及 12 家原 TS 上传协议与受保护会话已接通。上传公开任务编号持久递增，不复用删除过的行号。前端全套 250 文件/2447 通过；Bun 协议/编译宿主 32 通过；最终原生 273 通过/13 既有忽略；补修签名包 307.71 MiB、完整签名校验及包内宿主 IPC fixture 通过，已按完整路径重新启动。当前源码/未验证范围见 [M6 当前状态](m6-current-status.md) 和 [M6 验收记录](m6-validation.md)。真实账号继续后置；Electron main 只读；不进入 M7。
+
 ## 2026-11-09：浏览网盘不再触发系统密码弹窗
 
 SystemVault已切换为macOS无交互调用，不能静默读取时在应用内提示重新登录，不再要求用户允许一次。原生223通过/10忽略、构建通过；新包已重启，用现有Google账号读取共享视图22项且无系统授权窗口。详细证据见 [Google真实账号修正](google-drive-account-validation.md)。M6未启动。
@@ -1510,3 +1578,215 @@ Restarted the explicit new debug bundle after confirming old instances exited. L
 ## 2026-11-08: Original upload/download entries and execution boundary
 
 Original handleUpload and DownloadModal confirmation now connect to read-only native pickers and a deferred execution port; absent M6 executor explicitly creates no tasks. Preserves file/folder shortcuts, original selection/destination, ZIP mode and lifecycle checks. Task-list presentation remains pending. Added 11 tests; focused30/full215 files2105 passed; native168 passed/10 ignored; typecheck/source checks and macOS debug bundle210.71MiB passed. Restarted explicit latest package and verified local 21-entry browser startup; cloud transfer-entry runtime not accepted. See [validation](m5-validation.md) and [evidence](evidence/m5-transfer-entries-2026-11-08.json). M5 active, real accounts deferred; no M6 engine.
+
+2026-11-14 M8继续：profile vault隔离与实际Pi/Vercel工具循环补齐；文档原面板/本地解析/内容版本索引/原文引用/深读Rust存储已实现，源码和fixture回归见m8-current-status。最新全量前端2665通过/7跳过，后续M8/菜单25文件107通过，native深读2通过；仍有独立主机文档菜单与原生AI业务验收缺口，M8未完成。用户明确移除主侧栏媒体获取分组，待与网盘Agent统一入口；13导航/页面回归通过，业务后台和数据保留。不提交/推送/发布。
+
+2026-11-14 M8 PDF工具追加：原双栏/受限Rust执行/取消/原生grant和lease已实现，官方OpenDataLoader2.5.22隔离集成输出四格式通过；新增canvas加载回归11通过、类型及文档14来源校验通过。325.09MiB签名开发包实屏显示sample.pdf真实文字和正确系统缺依赖提示。不是系统已安装解析器的完整成功验收；Agent/书籍与获取最终审计继续，M8 active。
+
+2026-11-14 M8搜索Agent追加：现有搜索页接原聊天/卡片与Pi读工具，Rust原生历史/脱敏/版本冲突和compact审计已接线；真实Pi+Vercel fixture和边界17通过，Rust存储2通过，全前端2691通过/7跳过，24来源/19原卡片template校验通过。325.26MiB签名包已原生检查入口、无模型配置禁用和亮暗主题，最后恢复浅色。分享导入/下载及会话重启恢复仍待完整迁移，M8 active；媒体获取不恢复独立侧栏，未提交/推送/发布。
+
+2026-11-15 最新用户边界优先：上方旧搜索Agent迁移记录已撤销，不再迁移Electron旧网盘Agent；#68留待新版网盘重新设计。指定mediary-scout104份运行源已live校验；搜索来源适配/结果区失败提示与公开搜索取消回归继续，M8未完成，见当前状态。
+
+2026-11-15 M8开发收尾：按用户最终范围完成实现、自动回归及macOS签名开发包检查，停在M9前。全量前端2694通过/7跳过，原生相关模块50项通过；指定引擎104/CC Switch174/文档14/Reedy15来源校验通过。真实模型、转存、字幕落盘及系统睡眠/唤醒等延期验收不标通过。完整边界与产物见 [M8开发交付](m8-delivery.md)；旧网盘Agent不迁移，媒体获取不恢复独立侧栏。未提交/推送/发布。
+2026-11-17 音乐阶段55：原版相机基线/45°镜头、异步世界单位换算、歌单架投影补偿；20专项、54文件232音乐回归、37来源、类型和326.12MiB签名包通过。保留用户当前独立窗口，新包未原生验收。动态镜头/全部预设/标题细节/热键/性能继续，分析跳过，goal active，M9未启动，无提交推送发布。
+2026-11-17 音乐阶段56：重启阶段55包，原生播放暂停通过，GPU完整预设画面仍未验收；25帧Sonic动态加载/切回普通预设回归及55文件233项通过。只增测试无业务修改、无重复构建。原生连接再次中断，最后确认主窗口100%、夜曲2:13暂停；原独立窗口29%未恢复。完整动态镜头/画面/物理交互/热键/性能继续，分析跳过，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段57：原版预设镜头pulse/横滚/FOV easing接线，4项定向/55文件234项、38来源、类型及326.12MiB签名包通过。完整focus/beatCam.punch调度未迁完，原生窗口不可读但进程确认运行，未重启；新包尚未实屏。分析跳过，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段58：标题改用原版备用歌词网格及现有字体/颜色设置，普通2.05/Sonic1世界单位适配；专项5项、56文件235项、38来源、类型及326.12MiB签名包通过。新包未实屏，原生窗口仍不可读，不称完整标题对齐；原独立窗口29%未恢复。focus/节拍调度/全画面/物理交互/热键/性能继续，分析跳过，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段59：原版歌单架动态焦点接线，静态不触发，260ms进入/120ms退出、原目标和插值/速度/portrait/单位适配；相关3项、57文件237项、38来源、类型及326.12MiB签名包通过。新包未实屏，窗口仍不可读。队列焦点/完整节拍/全部画面/热键/性能继续，分析跳过，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段60：队列原版立即焦点/170ms退出接入共用PageMusic和Stage，static与队列规则区分；相关4项/57文件238项、39来源、类型和326.12MiB签名包通过。原生仍不可读，新包未实屏；完整节拍/预设画面/物理交互/热键/性能继续，分析跳过，goal active，M9未启动，无提交推送发布。
+2026-11-17 音乐阶段61：大小参数接原版世界组缩放，歌词/标题及普通2.05/Sonic1单位同步；真实投影验证可见尺寸变化，相关6项、57文件238项/39来源/类型/326.12MiB签名包通过。原生窗口仍不可读，新包未实屏。完整节拍/所有画面/物理交互/热键/性能继续，分析跳过，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段62：原版已有节拍表MR/DJ镜头事件/包络/姿态/FOV调度接线，暂停/跳转/切歌清理通过；58文件245项、42来源、类型/326.14MiB签名包通过。未执行分析，实时检测仍沿宿主适配；窗口仍不可读，新包未实屏，全画面/物理交互/热键/性能待验，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段63实屏恢复：已重启明确阶段62包，夜曲1:09暂停；Window菜单激活后月蚀环形频谱/标题/歌单架/底栏RGB光晕有效显示。坐标click/drag仍noWindowsAvailable，物理交互/hover未通过。保留用户最新全沉浸/窗口/缩放操作，不回滚偏好；245项/42来源/类型/签名沿用，无业务改动无重复构建。全部画面/风格/实时检测/热键/性能继续，分析跳过，goal active，M9未开始，无提交推送发布。
+2026-11-17 音乐阶段64：原生缩放控件59→74→59状态验证，普通窗口drag仍noWindowsAvailable；未把状态数值当成几何缩放通过。已恢复用户系统全屏/全沉浸/月蚀/59%/1:09暂停；无业务改动无重建，245项基线沿用。其余预设/物理交互/实时原版检测/热键/性能继续，分析跳过，goal active，M9未开始。
+
+2026-11-17 音乐阶段65：实时频段改按sampleRate/fftSize有界计算，消除短频谱越界导致内部NaN持续归零；原生同源频谱1024点、兼容128点。真实440Hz原生1项、59文件251音乐回归、42来源/类型/326.14MiB原证书签名通过。明确新包重启后8首曲库保留，夜曲播放/暂停1:25，月蚀/标题/歌单架/底栏RGB画面有效；drag仍noWindowsAvailable。全沉浸on/控制台关闭，临时缩放100%，原59%未恢复，系统全屏未重验。完整原版实时检测/其他预设/物理交互/热键/性能待续；分析跳过，goal active，M9未开始，无提交推送发布。
+
+2026-11-17 音乐阶段66：无有效频谱清空舞台旧节拍，暂停/零时长更新清justHit；既有map独立叠加保持。过期/恢复/暂停挂载回归及瞬时事件暂停回归复现2失败后修正；59文件252项、类型/42来源/326.14MiB签名包通过。新包未重启实屏，现运行阶段65；其他缺口保留，分析跳过，goal active，M9未开始，无提交推送发布。
+
+阶段67：阶段66新包已明确重启，8首库保留；夜曲实屏播放0:21、暂停0:41并稳定。雨幕/折光/深海/安魂/星河取得可识别有效帧，音域/唱片截图滞后仍未标通过；非严格原版同状态比对。7次选择后历史最早快照恢复原完整月蚀配置，撤销禁用；最后主窗口100%、歌词off、全沉浸on、控制台关闭、夜曲0:41暂停。无源码变更/无重建，沿用252项/42来源/类型/签名基线；物理交互未重试，其他缺口保留，分析跳过，goal active，M9未开始。
+
+阶段68：直接提取原版mask布局和字距measure/draw，修正按字宽裁纹理导致短标题比例不符；2048×384起始画布/128栅格字号/原基线/长文拟合/UV文字边界同步，用户样式与lyricSize保留。60文件257项、类型、44来源及326.14MiB原证书签名包通过。最终包明确重启，8首保留；夜曲有效实屏全标题可读、比例收敛，歌单架/底栏RGB保留，非原版像素对齐声明。工具多次提示用户操作，暂停未确证；最后2:53播放、音量0/面板展开、全沉浸off/歌词off，保留现场。其他缺口沿用，分析跳过，goal active，M9未开始。
+
+阶段69：原版12内置字体按钮/13存档键、字体栈/有效字重接线；规范lyricFont与旧四族兼容，MR2不再有损降级，按钮接完整撤销。修正前17失败；35专项、61文件277音乐回归、类型、45来源及326.14MiB原证书签名包通过。新包未重启，现用户实例仍阶段68；原字体网格样式/加载/自定义上传/石印仍待续，其他缺口保留。分析跳过，goal active，M9未开始。
+
+阶段70：原fx-font-grid expanded/data-font及原CSS四列/active/hover/字体预览接线，去泛用flex按钮样式。9专项、类型/45来源/326.14MiB原证书签名通过；277项全量沿阶段69基线。本轮只读用户当前长样本1:02/20:00、音量0/面板展开，不重启覆盖现场；字体新包仍未实屏。加载/上传/石印及其他缺口保留，分析跳过，goal active，M9未开始。
+
+阶段71：原石印宋destination-out字形纹理/稳定种子直接提取，scratch canvas注入，标题与行组沿fontKey应用；普通字体不生成噪声。回归先复现缺失，相关11项、全音乐61文件278项、类型/45来源/326.14MiB原证书签名通过。未重启用户现场，原生仍阶段68；石印/字体网格画面、实际字体/上传及其他缺口保留，分析跳过，goal active，M9未开始。
+
+阶段72：原五Google Fonts家族/相应weight改本地WOFF2，480字体/许可证文件及hash清单保留；共享依赖不变，音乐舞台无需外部字体请求。FontFaceSet.load按所选字体/文字范围加载，迟到/卸载隔离，fontRevision触发标题与行纹理重建。62文件281项、类型/45来源+480字体/336.32MiB原证书签名通过，最终dist480文件hash逐一核对。原生仍阶段68，字体离线实际加载未实屏；上传和其他缺口保留，分析跳过，goal active，M9未开始。
+
+阶段73：阶段72包已明确重启，8首保留，真实夜曲FLAC播放后暂停1:29；原四列12字体网格/blackletter按钮预览有效，石印选择→撤销恢复黑体通过。舞台仍仅背景，未标GPU/石印通过；A样本旧实例真实行内播放失败保留。补独立可复现的帧内异常/contextlost DOM回退与采样清理/contextrestored恢复，首帧成功才隐藏文字；62文件281项、类型/45来源+480字体/336.32MiB原证书签名通过。回退包未再重启，当前运行阶段72、歌词on/黑体/音量0/月蚀/全沉浸off。空白根因及其他缺口保留，分析跳过，goal active，M9未开始。
+
+阶段74：临时原生诊断先scene-ready、后frame-ok并取得星点/歌单架/底栏有效帧，未抓到实际GPU错误；夜曲3:20暂停，歌词请求无结果，已恢复歌词on/黑体/音量0/月蚀。补齐resize/首帧/恢复回调异常保护，中断前失败回归已修正，62文件281项、类型/45来源+480字体通过。普通包关闭诊断，最终构建结果另记；原生工具目前不可用，其他缺口保留，分析跳过，goal active，M9未开始。
+
+阶段74最终包：VITE_MINERADIO_VISUAL_AUDIT=0、个人视觉开关保留，336.32MiB普通开发包构建与原证书codesign deep strict通过；/tmp/mineradio-stage74-build.log。新包未原生运行，不把旧诊断包实屏当作此修正实屏通过。
+
+
+2026-11-17 阶段75：自定义字体上传/IndexedDB恢复/移除与最近一次删除恢复已接入歌词字体区；6款/3.6MiB限制，先解码保存再选用，不静默淘汰，MR2仅保留惰性引用。舞台与DOM同栈，加载版本更新纹理，多窗口事务合并+通知，迟到上传不覆盖新选择。64文件288项、类型、45来源+480字体通过；开发包结果另附。原生工具不可用，未操作当前实例、未实屏验收上传与字形。完整实时检测/物理交互/后台热键/性能/其他系统与A样本失败仍待，分析跳过，goal active，M9未开始。
+
+阶段75构建补记：普通包 VITE_MINERADIO_VISUAL_AUDIT=0 / PERSONAL_VISUALS=1 已构建完成，336.32MiB。沙盒首次签名无法读取identity，使用已有系统证书后重试退出0；codesign --verify --deep --strict 在系统证书访问环境退出0。最终dist中480字体/许可证逐项hash一致，源字体CSS由verify-mineradio校验。日志 /tmp/mineradio-stage75-build-signed.log（成功），build.log（首次沙盒失败）。没有重启用户正在运行的阶段74诊断实例，新普通包未实屏，不称整体迁移完成。
+
+
+2026-11-17 阶段76：原版实时检测process/reset/band/状态默认值直接提取，MR/DJ各200帧参考源码对照；真实RMS替代唯一波形RMS循环，不伪造PCM。原生同解码分支3×1024帧携带1024谱点+24位RMS，20fps/2400样本，取代会提前读取的af-metadata试验；WebAudio真时域RMS、旧桥接兼容、采样去重/失效清理和原live镜头包络接线。65文件292项/类型/45来源+480字体、Rust8单元+1帧边界+5真实音频回归通过。新包结果另记，未实屏/未动用户实例；Sonic详细kick辅助、全预设/字形、物理输入/热键/性能/其他系统/A样本仍待。离线分析跳过，goal active，M9未开始。
+
+阶段76构建补记：普通开发包（视觉诊断关闭、个人非商业视觉开启）构建退出0，336.34MiB；原证书 codesign --verify --deep --strict 退出0，最终dist中480字体/许可证hash一致。/tmp/mineradio-stage76-build.log。未重启用户实例，新包实屏待验；上述原生真实解码5项不代表所有界面、物理交互或全部迁移验收完成。
+
+
+2026-11-17 阶段77：原Hz频带/Kick自动手动/阈值包络/六窗口与camera辅助直接提取；原七配置字段接撤销/持久化/MR2，原频谱画图+CSS接Vue面板。真实监测帧进入原Sonic地形，替代近似频带/代用Kick；采样去重、会话/跳转/暂停/禁用及200ms过期隔离，面板手动打开才48ms读取复制快照，隐藏/折叠停止，错误局部重试/可关闭。自动手动参考源码各160帧对照、67文件301项整组+追加地形信号链专项、类型/48来源+480字体/336.34MiB原证书签名包通过。无原生控制工具，新包未实屏，当前用户实例版本未知；通用主循环能量/profile、最终画面/物理交互/热键/性能/其他系统与A样本仍待，离线分析跳过，goal active，M9未开始。
+
+
+2026-11-17 阶段78：原主循环峰值/频带归一化/快慢包络、live镜头二次接受和map就绪抑制直接提取；原曲目profile/name hint与动态系数按新音频样本更新，通用材质改接原普通/环形/唱片/粒子/DJ投影及连续唱片转速。修正raw hit直排镜头、暂停角度归零的适配错误。MR/DJ各240帧参考对照、Stage材质实接、68文件307项/类型/51来源+480字体通过；最终包另记。原生工具不可用，未实屏/未动用户窗口；歌词阳光、既有map pulse精确时序、最终画面/物理输入/热键/性能/其他系统/A样本仍待，分析跳过，goal active，M9未开始。
+
+阶段78最终包补记：build-final.log退出0，普通开发包336.34MiB，个人视觉开启、视觉诊断关闭；codesign --verify --deep --strict退出0，最终dist480字体/许可证逐项hash一致。没有启动新包或操作当前用户窗口，新包实屏仍未验收。初包build.log不是最终交付验证对象。
+
+
+2026-11-17 阶段79：原主循环持续能量阳光包络与原歌词beat/sun/breath/skull/camera-follow及材质渐变直接提取。持续高音溢光独立于“跟随鼓点”，同一舞台每帧只推进一次共享光照状态，标题和各歌词行复用；字形外透明蒙版保持，不新增背景色块。69文件313项音乐回归、类型检查、53份上游源码与480字体/许可证校验通过；普通个人非商业视觉开发包336.34MiB构建退出0，codesign --verify --deep --strict退出0，最终dist480文件hash逐一一致。证据 /tmp/mineradio-stage79-suite.log、types-final.log、upstream.log、build.log（后3项同mineradio-stage79前缀）。原生控制工具不可用，未重启或操作用户当前实例，新包实屏未验收。既有map pulse仍按宿主画面帧衰减、事件选择与合并时序有差异；最终页面/字形/预设、360物理交互、后台热键、性能、Windows/Linux及旧A样本失败仍保留。离线/整文件分析继续跳过；goal active，M9未开始，不提交/推送/发布。
+
+
+2026-11-17 阶段80：删除宿主readOfflineBeatPulse近似叠加与逐画面帧0.86衰减；直接提取原MR/DJ map tick、triggerScheduledBeat、游标同步与原时间衰减。cameraBeats与pulseBeats/kicks分别消费；原弱事件/曲目强度/实时锁定/music-tempo/DJ partialUntil门槛保持，音频采样回调在主循环monitor/profile/envelope之前合并脉冲。共享真实camera dynamics/profile与rtBeat锁定，live对象只入队一次；视觉重复帧不额外推进脉冲。暂停/恢复/换图/换曲/跳转隔离，小于550ms但超过50ms的向后跳转也同时清检测器锁定与map游标；kicks-only图可进入舞台。MR/DJ各160帧固定状态及各240帧动态profile原源码VM对照、20Hz/60Hz等时衰减、实际挂载材质到点收脉冲/暂停归零通过。70文件324项音乐回归与类型检查通过，最终补充kicks舞台专项1项通过；53份源码与480字体资产校验通过。证据：/tmp/mineradio-stage80-suite-final.log、/tmp/mineradio-stage80-types-final2.log、/tmp/mineradio-stage80-stage-kicks.log、/tmp/mineradio-stage80-upstream-final.log；短回退缺陷先复现short-seek-before.log，修正后short-seek-after.log（均mineradio-stage80前缀）。最终开发包构建和签名另记；build.log是短回退修正前的临时包，不能作为最终验收对象。原生控制工具仍不可用，未操作当前用户实例或实屏核对；原版星河/部分宿主布局与运动适配、最终页面/字形/预设、360物理操作、后台热键、性能、Windows/Linux与旧A样本失败仍待。只消费已有map与实时FFT，不启动离线/整文件分析。goal active，M9未开始，不提交/推送/发布。
+
+
+阶段80最终包补记：/tmp/mineradio-stage80-build-final.log构建退出0，普通开发包336.34MiB，视觉诊断关闭/个人非商业视觉开启；codesign --verify --deep --strict退出0，最终dist480份字体/许可证hash一致。build.log为修正前临时包，最终采用build-final.log。没有启动新包或操作用户当前实例，新包实屏仍未验收。
+
+
+2026-11-17 阶段81：原03-lyrics-star-river的420点seed/lane/depth属性、完整双shader、文字尺寸跟随、颜色/阳光/鼓点透明度及移动/释放直接提取。为当前Three.js的无position属性几何显式设drawRange(0,420)，不改shader。歌词主行暴露只读尺寸，舞台以同变换的兄弟group承载共享星河；只跟当前主行，不为全曲或每行新增星河。复用已有dot texture与实时帧/shared light，骷髅隐藏沿原版，退出歌词或reduced-motion立即隐藏并清透明度，回歌词复用原几何；粒子关闭按原公式渐隐。卸载只释放自有geometry/material，保留共享dot纹理至宿主释放。可选RNG默认Math.random，只用于隔离测试中的Three UUID随机消耗。180帧原源码VM逐项核对属性/shader/尺寸/颜色/运动/光照、固定预算/资源所有权及挂载舞台同变换/模式隐藏通过；71文件327项音乐回归、类型、54份来源记录和480字体校验通过。日志 /tmp/mineradio-stage81-suite.log、/tmp/mineradio-stage81-types-final.log、/tmp/mineradio-stage81-upstream.log、/tmp/mineradio-stage81-stage-final.log。开发包结果另记。原生工具不可用，未重启/操作当前用户实例，新包GPU/全预设实屏未验收。原版部分多行布局/运动/镜头联动、全部页面与按钮最终对照、360物理交互、后台热键、性能、Windows/Linux及旧A样本失败仍待。离线分析继续跳过，goal active，M9未开始，不提交/推送/发布。
+
+
+阶段81最终包补记：/tmp/mineradio-stage81-build.log构建退出0，普通开发包336.35MiB；视觉诊断关闭、个人非商业视觉开启。codesign --verify --deep --strict退出0，最终dist480份字体/许可证hash一致。没有启动新包或操作用户当前窗口，新包实屏仍未验收。
+
+
+2026-11-17 阶段82：原buildLyricMesh初始化及updateStageLyrics3D的单mesh glitch burst/hold/decay、进度追赶、分层jitter、上下浮动/入场缩放/旋转/退出和spark drift直接提取，替换宿主固定正弦故障和简化scale。每mesh原独立floatSeed/glitchSeed、切行方向与实际mask行步长接入；离场age归零，退役行调用原退出transform，宿主仍管理有界行窗口/透明度/释放。glow follow恢复原jitter输入及spark偏移，再执行粒子drift，避免顺序/重复变换。原lyricVerticalFloat默认true进入配置、原标签“歌词上下浮动”、撤销路径及MR2映射，false可JSON/MR2往返且213索引不变。六风格各180帧含初始化/冻结恢复/故障/退出/粒子参考VM、单行退出、零驱动故障抑制、关闭浮动及旧行离场回归通过；72文件340项音乐回归、类型、56份来源记录+480字体校验通过。证据 /tmp/mineradio-stage82-suite-final.log、/tmp/mineradio-stage82-types-corrected.log、/tmp/mineradio-stage82-upstream-final.log、/tmp/mineradio-stage82-entry-final.log。原逐字进度数值分支已参考验证，但当前LyricLine仅time/text/translation，真实字词时间戳输入未接，不能称逐字歌词已验收。最终开发包结果另记。插件目录查询computer-use/Mineradio未返回相关可用工具，原生控制工具仍不可用；没有重启或操作当前实例，新包实屏未验。原根组相机锁定/骷髅口部锚点、完整原resident多行布局/透明度、最终逐页逐按钮/全预设字形、360物理操作、后台热键、性能、Windows/Linux及旧A样本失败仍待。离线分析继续跳过，goal active，M9未开始，不提交/推送/发布。
+
+
+阶段82最终包补记：/tmp/mineradio-stage82-build.log构建退出0，普通开发包336.35MiB；视觉诊断关闭、个人非商业视觉开启。codesign --verify --deep --strict退出0，最终dist480份字体/许可证hash一致。没有启动新包或操作用户当前窗口，新包实屏仍未验收。
+
+
+2026-11-17 阶段83：原根组view basis/tilt、camera lock fit/缓动/8帧snap、歌单避让及骷髅口部锚点直接提取。普通/Sonic世界坐标在适配层按实际worldScale换算，相机及cover/skull pose复制后计算，不反向控制用户相机。每帧先推进实际相机和固定歌单布局，再做根组布局/行运动，避免用上一帧相机；移除“看向歌词”等价锁定的近似和逐帧root pose重置。频谱歌名有独立未锁定owner，不继承隐藏歌词锁定状态；歌单稳定布局相机保持。实际有界行当前/退役glyph的UV边界计算union，排除透明canvas余量后交原fit，正常/骷髅fit门槛保持；原口部local坐标经真实skull世界矩阵进入根与单mesh mouth分支。壁纸专用lock/shelf分支明确排除，preset5按普通布局。240帧原源码对照、1↔2.05单位往返/无累积漂移、只读输入、glyph union、挂载开关/相机转动/频谱标题独立通过；73文件344项音乐回归、类型、60份来源记录及480字体校验通过。证据 /tmp/mineradio-stage83-focused.log、/tmp/mineradio-stage83-stage.log、/tmp/mineradio-stage83-suite.log、/tmp/mineradio-stage83-types-final.log、/tmp/mineradio-stage83-upstream.log。开发包结果另记。原生工具仍不可用，未重启或操作用户实例，新包锁定/口部锚点GPU与物理操作未实屏验收。原resident多行布局/全局透明度、真实字词时间戳输入、最终全部页面/按钮/预设字形、360物理拖拽、后台热键、性能、Windows/Linux及旧A样本失败仍待。离线分析继续跳过，goal active，M9未开始，不提交/推送/发布。
+
+
+阶段83最终包补记：/tmp/mineradio-stage83-build.log构建退出0，普通开发包336.35MiB；视觉诊断关闭、个人非商业视觉开启。codesign --verify --deep --strict退出0，最终dist480份字体/许可证hash一致。没有启动新包或操作当前用户窗口，新包实屏仍未验收。
+
+
+2026-11-17 阶段84：提取原行轨道共享相位、两级缓动、每帧步长上限、主句/翻译步长与锚点、景深/scale、窗口/alpha/activeMix及实时viewport fit数值段，替换固定.34步长与独立追赶。原global opacity/shelf dim/contextIntro已接。CPU字形ready来自实际mask/material，不代表GPU上传预热完成；预览保留目标与显示相位窗口，owner有界/退役上限24，明确时间跳变清phase。隐藏祖先过滤进入bounds与hitTest，clear不保留活动材质。逻辑canvas宽度按原logicalWidth/2048转换平面宽度，翻译栅格scale显式补偿。原lyricLiveViewportFit默认true，以原“歌词实时边界”置于系统/性能；配置/MR2 false往返保持213索引，关闭停止逐行projection。
+
+五display mode各180帧完整源码数值对照、global alpha、CPU未ready隐藏、相邻切行、远距预览可见通道/有界数量及隐藏命中隔离通过。74文件357项音乐回归、类型、62份来源记录/480字体校验通过；/tmp/mineradio-stage84-suite-final.log、types-final2.log、upstream.log、corridor.log、opacity.log（后4个同mineradio-stage84前缀）。build.log构建退出0，普通个人视觉包336.35MiB，诊断关闭，原证书codesign --verify --deep --strict退出0，dist480字体/许可证hash一致。构建后仅追加dual/关闭投影测试，产品源码未变，整组与类型重跑通过。
+
+范围：现有StageLyrics仍拥有逐行局部motion及glow/readability，原共享段落motion和同父peer-effect层尚待统一；高清quality/上传预热预算/避光未完整迁入。真实字词时间戳、最终页面/按钮/全预设字形、物理360/口部GPU、后台热键、性能、Windows/Linux与旧A样本失败仍保留。未操作用户实例，新包未实屏；分析继续跳过，goal active，M9未开始，不提交/推送/发布。
+
+
+### 阶段85（2026-11-17）：共享歌词段落与同级光效层
+
+- StageLyricRows 采用一个 lyric-paragraph，下面分置字形组与 readability/glow 组。原 motion/glitch/progress 每帧只执行一次；相邻切行保留段落时钟、种子与预览锁，单行字形不再独立浮动。频谱标题仍走独立 StageLyrics owner。
+- 行 owner 仅分配字形、可读性与光晕；不再逐行创建 sun/sparks。共享粒子直接提取原 13-lyrics-mesh-build 的 132 点分布、shader、uPixel 和材质，借用共享 dot 纹理。clear/dispose 撤下重挂载的三个 mesh 并释放私有几何/材质/字形纹理，dot 在资源 owner 销毁时释放。
+- 原 row 数值工厂增加 readability/glow 的位置、scale、顺序、alpha、翻译聚焦与窗口重入揭示时序；原 currentLineGlow 公式直接提取。真实字形 mesh 同时用于轨道与视口投影，不再用包裹完整 StageLyrics 的 anchor。CPU material/texture ready 仍不声称 GPU 上传预算已迁移。
+- 新增完整原源码 160 帧 peer-layer 对照，涵盖主句/翻译切换、预览和光效退场；挂载回归验证共享段落不因切行重置、132 点单 owner、重挂载资源清理。原五模式轨道与标题回归保留。74 文件359项音乐测试、typecheck、62份来源记录/480字体许可证校验通过，日志 /tmp/mineradio-stage85-suite.log、types2.log、upstream.log；此前失败与修正见根 LESSONS。
+- 原 GPU 上传/预热预算、高清纹理选择、亮背景适应与原始光晕/可读性栅格精确还原、真实字词时间戳输入尚待。当前工厂明确固定无亮背景适应，不以无操作 GPU 调度器冒充实现。原生操控工具未提供，未启动新包或操作用户窗口，最终 GPU/物理手势/热键/其他系统仍未验。旧 A 样本失败继续保留。
+- 仅 Tauri 音乐渲染实现变化；Electron、Mineradio 参考及其他客户端未修改。自有来源门禁保持，无第三方音源或离线分析；goal active，M9 未开始，不提交/推送/发布。开发包构建结果另记。
+
+阶段85开发包补记（2026-11-18）：/tmp/mineradio-stage85-build.log退出0，个人非商业视觉开启、诊断关闭，BoxPlayer Dev.app 336.35MiB。沙盒内签名校验返回CSSMERR_TP_NOT_TRUSTED；系统证书环境codesign --verify --deep --strict退出0，见/tmp/mineradio-stage85-signature-system.log。最终dist480份字体/许可证hash一致。未启动新包或操作当前实例，新包实屏仍待；未公证或发布。
+
+
+### 阶段86（2026-11-18）：原版多行歌词光效纹理与背面材质
+
+- 新增 vendor-mineradio-lyric-textures.mjs 与 lyric-textures-upstream，直接提取原 10-lyrics-mask-textures 的4阶段readability描边、12阶段glow模糊/径向绘制、边缘alpha、采样及光晕栅格预算；原12的背面可读ShaderMaterial与row glow几何也直接复用。字体绘制/测量沿现有原版letter-spacing helper，新增stroke/measureText端口；主句与翻译保留不同描边/光晕权重。
+- 仅多行 row owner 改用这些材质/纹理。字形继续先可读，待CPU纹理构建完成才置入对应uMap；StageLyricRows按当前主行、距离优先，每个update最多推进一个原始绘制phase。原renderer的实际canvas像素宽、maxTextureSize、WebGL2和anisotropy用于预算/采样；硬件profile在未提供时采用原默认，不伪造硬件检测。
+- 这是原cooperative raster阶段的宿主接线，不是原GPU上传/质量调度器：没有把CPU完成当成GPU上传；原prewarm/upload/高清纹理池仍待。频谱歌名独立StageLyrics的旧静态glow/readability纹理路径仍保留，不能将本阶段扩大为全部文字纹理完成。亮背景适应与真实字词时间戳输入仍待。
+- clear/rebuild取消未完成canvas，完成后纹理由行owner释放；已完成但尚未提交的纹理在后续几何创建失败时也释放，不释放借用dot/sun。采样不重建进度字形，不增加网络、媒体来源、离线分析或音频会话。
+- 六种profile×主句/翻译组合逐阶段与原源码Canvas2D指令、metadata、采样及几何对照；另测未完成map不可见、4/16阶段提交、取消及完成后未提交故障清理。75文件368项音乐回归、typecheck、65份来源记录/480字体许可证校验通过。日志 /tmp/mineradio-stage86-suite-final.log、types-final3.log、upstream-final.log；失败与修正见根LESSONS。
+- 本阶段未操作当前用户窗口，原生操控工具未提供；新包实屏、物理360/缩放、口部GPU、背景热键、性能与Windows/Linux仍未验。旧A样本失败保留，M9未开始，goal active，不提交/推送/发布。开发包结果另记。
+
+阶段86开发包补记（2026-11-18）：/tmp/mineradio-stage86-build.log退出0，普通个人视觉包336.37MiB，诊断关闭、个人非商业视觉开启。系统证书环境codesign --verify --deep --strict退出0，/tmp/mineradio-stage86-signature.log；最终dist480份字体/许可证hash一致。构建后无产品源码变化。没有启动新包或操作用户窗口，新包实屏未验收；未公证或发布。
+
+
+### 阶段87（2026-11-18）：原版逐帧上传预约与 renderer 确认门禁
+
+- 原row工厂增加源12的上传预算reset/consume数值、候选优先级、窗口重入、透明预热、初始原文/翻译全部就绪后递归揭示。主行、当前翻译、可见上下文与readability/glow共用每帧一次预约；原quality候选/提交分支暂不进入该工厂，未使用无操作质量调度器冒充实现。全局window诊断写入改为owner局部uploadStats。
+- CPU glyph/readability/glow ready与render*Uploaded明确分离。StageLyrics资源owner使用实际renderer.initTexture，观察THREE.Texture.onUpdate后记录当前texture.version；已确认同版本可复用，未确认或context lost不提升标志。保留原回调及this绑定，异常也恢复回调。这里确认renderer上传调用链，不是GPU fence完成或原生像素验收。
+- MusicImmersiveStage context-lost同时撤销活动及退役行的上传/可见标志，恢复时按同一预算重新放行，保留glyph map和原轨道/播放状态。每个真实尝试都先消耗一次预算，即使未得到确认也不会同帧无界重试。
+- 原五显示模式数值对照保留；新增90帧原完整row函数+原预算对照、未确认持续隐藏、版本变更/回调绑定/异常、context loss活动与退役owner测试。挂载fixture明确提供模拟GPU确认，帧时间与performance.now同步，不能将其当实际GPU结果。75文件373项音乐回归、typecheck、65份来源记录/480字体校验通过：/tmp/mineradio-stage87-suite.log、types.log、upstream.log；相关order.log、gpu.log、corridor-clock.log。
+- 远距预览最初失败来自测试只推进dt而墙钟未推进，不能声称真实GPU发生同样空白；另外按行重建不应重置整段初始揭示的草稿已移除。错误与修正记根LESSONS。
+- 高清纹理池的预算/闲时构建/原子替换、歌词清晰度与上下句高清控件仍待接线；亮背景、频谱标题静态纹理、真实字词输入、最终实屏及物理交互/性能/Windows/Linux/旧A样本问题保留。未操作用户窗口，无额外音源或离线分析；goal active，M9未开始，不提交/推送/发布。构建结果另记。
+
+阶段87开发包补记（2026-11-18）：/tmp/mineradio-stage87-build.log退出0，普通个人视觉包336.37MiB，诊断关闭、个人非商业视觉开启。系统证书环境codesign --verify --deep --strict退出0，/tmp/mineradio-stage87-signature.log；最终dist480份字体/许可证hash一致。构建后仅文档更新，产品源码未变；没有启动新包或操作当前用户窗口，新包GPU与实屏未验收。未公证或发布。
+
+
+### 阶段88（2026-11-18）：原版高清歌词纹理池与1×–4×控件
+
+- 新增lyric-quality-upstream工厂，直接提取原12的字节/行数选择、闲时队列、代际隔离、过渡fallback、清理和原子替换。时钟、输入/预览、idle/timeout、真实renderer上传和逐行字体绘制为显式宿主端口；诊断留在owner局部对象。commit先得到上传确认再换map，与原文/翻译/光效共用阶段87的每帧一次预算，不另开无界上传路径。
+- 原10的基础行压缩、logical布局保留、1×–4×高清target/字节预算与高清重绘已提取；原石印seed/erosion由既有字体工厂共享。压缩只减少栅格，不二次缩小world geometry；高清map不覆盖基础map的布局元数据。逐行owner保留baseLineTexture，释放质量层时恢复基础map，撤销旧任务/释放pending后再销毁字形。退役行保留已提交fallback至原exit间隔，随后由owner回收。
+- 规范配置新增原lyricTextureClarity与lyricContextHighQuality，兼容旧1.25→2、1.5→4；原“歌词纹理清晰度”四按钮、标清/高清/超清/极致标签、title、fx-seg CSS直接取源。原“上下句高清纹理”在系统性能分组。控件沿同一commit/undo链，JSON/MR2往返，213原索引不变，不重置已有设置。
+- 100帧完整原池选择/队列/代际/tier过渡对照；普通/石印压缩与高清Canvas指令、target/预算/metadata对照；挂载验证真实逐行raster→模拟renderer确认→map提交，4×→2×旧图保留、几何/进度边界不变、上下句高清关闭只保留当前主句和译文；另测未确认不换图、预览延后、stale owner取消、共享预算的deferred commit及清理。译文基础与高清石印使用同一seed单独回归。
+- 最终76文件383项音乐回归、typecheck、68份来源记录及480字体/许可证校验通过。/tmp/mineradio-stage88-suite-final.log、types-final3.log、upstream.log、pool.log、owned-hd.log、stone-seed.log；此前失败与修正见根LESSONS。build.log退出0，普通个人视觉包336.37MiB，诊断关闭、个人非商业视觉开启；系统证书环境codesign --verify --deep --strict退出0，signature.log，最终dist480字体/许可证hash一致。构建后仅追加seed测试和文档，产品源码未变。
+- 尚未原生实屏/真实GPU显存与性能验收；source target bytes是原估算而非驱动实测。未提供硬件profile时沿原默认档，不把其称为自动硬件检测。亮背景适应、频谱歌名独立静态纹理、真实字词时间戳输入、最终全部页面/按钮/预设字形、360物理操作/后台热键/口部GPU、Windows/Linux及旧A样本失败仍待。未启动新包或操作用户现场；离线分析跳过，goal active，M9未开始，不提交/推送/发布。
+
+
+### 阶段89（2026-11-18）：原版歌词及封面亮底避光链
+
+- 原12的lyricBackgroundAdaptStrengthValue、lyricBackdropAdaptActive、lyricReadabilityColorForBrightBackdrop及readability颜色/alpha增强、glow压光直接进入row工厂。颜色缓存为舞台owner持有，保持原共享状态寿命；不可变配置替换重建工厂后，关闭避光仍会恢复原白色描边，而不保留旧暗色。
+- 原07-fx/04-preset-grid-uniforms的uBackdropAdapt赋值块按AST提取为共享强度函数，替换宿主固定.72。普通封面、溢光、背面和轮廓粒子沿既有syncCoverMaterial消费；Skull/Sonic/背景漂浮使用各自原shader且没有该uniform，不增加虚构避光分支。
+- lyricBackgroundAdapt默认.72、lyricBackdropAdapt/coverBackdropAdapt默认true，采用原“亮底避光”“全局歌词避光”“封面粒子避光”标签和范围；颜色与光效及系统性能分组按原console-workspace映射。三字段进入规范保存、JSON/MR2和既有undo，不改213原索引。歌词和封面开关独立，强度共用原配置；不是新增帧缓冲背景采样或背景色块。
+- 原完整row数值/peer对照扩展160帧强度0/.35/.72/1及关闭切换，逐帧RGB/alpha/位置与源相同；不可变设置重建后白色恢复且map不变。实际挂载Stage的封面uniform随独立开关0↔.34，控件/撤销和MR2回归通过。76文件387项音乐测试、typecheck、69份来源记录及480字体/许可证校验通过：/tmp/mineradio-stage89-suite.log、types.log、upstream.log；colors.log、bindings.log及focused.log保留相关专项证据。开发包结果另记。
+- 亮底适应这里只指已接入原数值和shader端口，不是原生GPU/可读性实屏验收。频谱歌名独立静态光效纹理、真实字词时间戳、最终全部页面/按钮/预设字形、360物理操作/后台热键/口部GPU、显存/性能、Windows/Linux及旧A样本问题继续待验。未操作用户窗口，离线分析跳过，goal active，M9未开始，不提交/推送/发布。
+
+阶段89开发包补记（2026-11-18）：/tmp/mineradio-stage89-build.log退出0，普通个人视觉包336.37MiB，诊断关闭、个人非商业视觉开启；系统证书环境codesign --verify --deep --strict退出0，/tmp/mineradio-stage89-signature.log。最终dist480字体/许可证hash一致。构建后仅文档更新，产品源码未变；没有启动新包或操作用户窗口，原生GPU/实屏仍未验收，未公证或发布。
+
+
+### 阶段90（2026-11-18）：频谱回退歌名使用原版单条row流程
+
+- 核对原09 normalizeStageLyricPayload、12 beginLyricRowLayerGroupBuild及13 buildLyricMesh：字符串歌名保留配置display mode，但没有trackEntries/trackIndex，因此是单条row且usesTrack=false；原rowLayersActive抑制独立静态sun/glow。此前待办“独立静态歌名纹理”应以此实际调用路径收敛，不能据旧宿主分支另造效果。
+- SceneTrackTitle改为StageLyricRows，显式关闭时间轴，复用原4/12阶段描边/辉光、132 sparks、高清池、避光与逐帧上传预约；同文字保留行身份，文字/字体改变按现有mask签名重建。保留原展示模式及动效配置，进度固定0；未新增歌词时间戳或第三方播放来源。StageLyrics旧独立fallback代码仍在，但舞台标题已不走该分支。
+- 标题接入实际renderer及context失效；隐藏时清理其GPU/CPU纹理和质量队列，重新显示按原行流程构建。标题继续使用独立且lock=false的layout，口部布局使用自己的结果；歌单架stabilizeSceneOverlay保持固定投影，未随标题合并旋转。
+- 76文件388项音乐回归、typecheck、69份来源记录及480字体/许可证校验通过。新增真实Canvas流程配模拟renderer确认的标题用例覆盖non-timeline、132点、高清提交、context失效及隐藏清理；挂载舞台全预设/尺寸回归改为按track-title-root语义定位，避免依赖祖先层数。证据：/tmp/mineradio-stage90-focused.log、title.log、suite.log、types.log、upstream.log。不是原生GPU或截图验收。
+- 仅本次Tauri迁移范围；Electron/参考项目只读，Apple/Android未改动或构建。真实字词时间戳输入、最终页面/按钮/预设字体实屏、物理360操作/缩放/后台热键、GPU/性能、Windows/Linux及旧A样本失败仍待。离线分析继续跳过，goal active、M9未开始。本轮未提交/推送/发布；开发包结果另记。
+
+阶段90开发包补记（2026-11-18）：/tmp/mineradio-stage90-build.log退出0，个人非商业视觉开启、诊断关闭，开发包336.37MiB；系统codesign --verify --deep --strict退出0，signature.log；最终dist480字体/许可证hash一致。未启动新包或操作当前窗口，未完成原生GPU/实屏验收，未公证或发布。
+
+
+### 阶段91（2026-11-18）：真实YRC字词时间戳输入与舞台高亮
+
+- 新增karaoke-upstream纯函数工厂，AST直接提取原06的parseYrcText/finalizeLyricLineDurations和原14的native判定、字体字宽区间与getLyricLineProgress。Canvas、字体身份/字重/字距/测量及可选时长为owner显式端口；没有引入歌词平台API调用、歌曲地址解析或第三方音频播放。来源快照/生成hash纳入verify-mineradio，当前71份来源记录。
+- LyricLine与PresentationLine保留words、charCount、duration。现有parseLrc仅对明确YRC行头采用原词时间解析，并对行/词同步应用已有offset；混合KRC/QRC仍走既有清理，不丢正文。PageMusic现有metadata/custom原文→parseLrc→双语分组→lyricClockSec→舞台链无需另建播放入口。
+- StageLyricRows以owner内时间行副本保存原字宽cache，测量复用实际字形排版工厂。当前行有native数据时，按原词时间/实际前缀字宽推进，高亮不再经整句追赶平滑；原生标记接入共享paragraph motion，普通行仍用既有时间比例，未给无词时间的普通LRC虚构逐字信息。字体family/revision加入身份，字重/字距沿原key变化；clear释放测量Canvas。
+- 逐点与原源码对照绝对/相对词时间、零时长、边界、词间停顿和倒退；偏移及双语分组保留word字段；实际StageLyricRows模拟renderer挂载覆盖不等宽W/iii/汉字、停顿、seek、字体revision及切普通行清native标志。77文件391项音乐回归、typecheck、71来源及480字体/许可证校验通过：/tmp/mineradio-stage91-karaoke-final.log、suite.log、types-final.log、upstream.log。初稿错误与修正见根LESSONS。
+- 这是原YRC输入/舞台链源码与自动验证，不代表当前用户真实歌曲含逐字数据，也不代表原生GPU/实屏逐字验收。增强LRC尖括号时间目前仍仅作正文清理，未在本阶段宣称全格式逐字支持；普通歌词/独立桌面歌词仍需最终实屏核对。离线分析继续跳过，旧A样本、原生全部页面按钮/360缩放/后台热键/GPU性能及Windows/Linux仍待。goal active、M9未开始，不提交/推送/发布；开发包结果另记。
+
+阶段91开发包补记（2026-11-18）：初次构建因测试fixture类型不完整退出1，修正后types-final.log退出0、fixture-final.log三项通过；build-final.log退出0，个人非商业视觉开启、诊断关闭，开发包336.38MiB。系统codesign --verify --deep --strict退出0，signature.log；最终dist480字体/许可证hash一致。本轮未启动新包或操作当前用户窗口，未公证/发布，原生GPU/实屏仍待。
+
+
+### 阶段92（2026-11-18）：YRC整段时长推断与验收索引校正
+
+- 核对当前接线发现阶段91对原parseYrcText逐行调用，缺失/零行时长无法沿原finalizeLyricLineDurations取下一行时间。改为先收集明确YRC行并整段交原函数；再合并普通LRC/KRC行。native行先入时间排序与去重，同句同时间的普通行不会使已有words丢失；原混合格式分支保持。
+- 新回归覆盖乱序YRC零行时长、下一行推断与原parseYrcText全量结果一致，以及LRC重复句位于YRC前/后两种顺序均保留words/duration。77文件392项完整音乐回归、typecheck、71来源记录及480字体/许可证校验均已确认终态通过：/tmp/mineradio-stage92-karaoke.log、suite.log、types.log、upstream.log。构建结果另记。
+- 当前验收清单顶部原停留阶段89，已更新到92，并将阶段90标题原row渲染、阶段91YRC真实字词输入从旧源码缺口中收敛；不覆盖历史阶段记录或抹除原生缺口。没有把增强LRC全格式支持作为原版迁移完成证据。
+- 本轮仍仅Tauri源码/自动验证。原生全页面/按钮/全预设字形、物理360/缩放/旋转后命中、后台热键、GPU性能、Windows/Linux和旧A样本播放失败未验收。离线分析按用户要求跳过；不操作当前用户窗口，goal active、M9未开始，不提交/推送/发布。
+
+阶段92开发包补记（2026-11-18）：/tmp/mineradio-stage92-build.log已确认退出0，诊断关闭、个人非商业视觉开启，336.38MiB；系统codesign --verify --deep --strict退出0，signature.log，最终dist480字体/许可证hash一致。未启动新包/操作用户窗口，未公证/发布。只读核对原/tmp/boxplayer-mineradio-native-check/BoxPlayer-Check-A.wav仍存在，WAV单声道22050Hz/1984500帧即90秒；不能把旧来源播放失败归因为文件丢失，也未据此宣称UI播放恢复。
+
+
+### 阶段93（2026-11-18）：旧A样本真实解码与持久授权证据收敛
+
+- 只读核对开发目录local-music-files.json及library.sqlite3不可变只读快照，未访问账号库/修改用户数据。快照仍8首，A有file_id、本地身份与mediafile locator，locator对应持久文件授权且实际WAV仍存在；未见第三方播放来源标记。不可变读可能不含未checkpoint WAL，不据此称当前运行窗口状态已验收。未在产物或文档写token/私密行数据。
+- 新增显式ignored的selected_local_sample_decodes_pauses_and_seeks_with_live_spectrum，路径由BOXPLAYER_MUSIC_LOCAL_FIXTURE提供。独立测试进程用同捆绑libmpv、volume=0和现有Spectrum graph加载原A：推进≥0.4秒，pause维持至少250ms不漂移，暂停中精确跳至10秒、恢复推进≥10.4秒，并读取同解码1024点谱及非零有限RMS。最终1项实际运行通过：/tmp/mineradio-stage93-local-decoder-pause-final.log。没有启动新应用窗口、复用用户播放会话或执行离线节奏分析。
+- 既有持久授权3项、双音乐窗口恢复授权1项、音乐来源/窗口owner/暂停/控制4项均真实执行通过，合计8项：local-grants.log、window-grants.log、source-owner.log（均/tmp/mineradio-stage93-前缀）。这些是独立进程测试，不代替用户当前窗口里的播放操作。
+- 日志只统计错误码，未输出私密URL/会话。近期记录仅有SESSION_STALE，不能与A失败关联，不认定根因为会话交接。已有证据将旧A缺口收敛为实际界面加载/会话复现；文件存在、持久授权快照和当前捆绑解码可用，UI修复仍未证明。
+- 重新发现工具并按插件目录检索computer-use/Mineradio，未得到相关可用连接；当前工具集中仍无原生操控接口。未用shell GUI/CDP绕过。原生逐页/按钮/预设、物理360/缩放/命中、后台热键、GPU性能及Windows/Linux仍待。新增仅测试及文档，生产开发包仍为阶段92已签名336.38MiB包，本轮未重建或启动；前端392项为阶段92已验结果，不声称本轮重跑。goal active、M9未开始，不提交/推送/发布。
+
+
+### 2026-11-18 收尾审计：goal blocked，未完成
+
+阶段91、92、93以及本次工具列表核对均确认当前会话缺少原生电脑操控接口；阶段93插件目录检索也未找到相关可用连接。源码/测试推进后的剩余关键验收依赖真实窗口：原版逐页逐按钮与字形/预设对照、360拖拽缩放与旋转后命中、后台热键派发、旧A界面加载失败复现、GPU性能及其他系统运行。不能用新增mock/重复构建代替这些证据。当前没有足以支持下一次故障修复的实屏证据，goal已按持续阻断规则设为blocked，完整objective保留、未标complete。恢复本会话的Mineradio/BoxPlayer原生电脑操控连接后继续；仅解锁Mac不能恢复缺失接口。现有已签名开发包仍为阶段92；阶段93真实解码及8项授权owner测试证据保留。未重启当前应用、未修改用户数据、未提交/推送/发布，M9未开始。
+
+
+2026-11-18 用户恢复goal为active后的首次核对：完整objective保持；当前工具列表仍无原生电脑操控接口，Mineradio插件精确检索返回空列表。已请求恢复本会话原生操控连接，未再次要求解锁/打开窗口。此次为恢复后的阻断审计第1轮，不能据此前blocked记录立即再次标blocked；没有重跑既有测试或构建，也没有新增产品修改。剩余实屏及其他平台验收仍未完成。
+
+
+2026-11-18 恢复后的阻断审计第3轮：连续三轮均未出现可用原生电脑操控接口，第1轮Mineradio插件精确检索为空，第2轮排除语音专用读取与Figma文件操作，第3轮直接操控工具列表仍为空。连接恢复请求尚无回复；剩余实屏对齐、物理输入、后台热键与旧A界面失败复现无法推进，需恢复本会话原生操控连接。目标重新标记blocked，完整objective与阶段92开发包/阶段93验证成果保留，未标complete，M9未开始。未新增产品改动或重复构建，未修改账号/曲库/现场状态，未提交/推送/发布。
+
+
+### 阶段94（2026-11-18）：恢复原生操控后的实屏回归与诊断输出收敛
+
+- 原生操控接口已恢复，直接对照 Mineradio 与 Tauri 阶段92开发包；旧 Mineradio 仍可见平台音源、自动换源、壁纸/时钟等被迁移范围明确排除的入口，Tauri 默认“我的音乐”首页仅显示本地、我的网盘与媒体服务器，未出现第三方平台搜索或可播放入口。
+- 实屏发现已签名开发包仍渲染“音乐舞台诊断”。将 `MusicImmersiveStage.vue` 的该测试/排错输出限定为 `import.meta.env.DEV && VITE_MINERADIO_VISUAL_AUDIT==='1'`：Vitest 继续可通过显式开关覆盖，任何 Vite production build 不渲染该元素。
+- `tests/mineradio/stage-frame.test.ts` 1项通过，`pnpm typecheck`通过；新 debug app 于09:55重建，严格 `codesign --verify --deep --strict` 通过。重启该包后首页实屏未再出现诊断元素。
+- 新包保留8首音乐与既有历史；从“我的音乐”点本地《夜曲》后，0:00加载至0:09并继续到1:05，点击暂停后时间保持1:05。歌词实屏无中间矩形底色；右键底栏“词”打开的菜单含“普通歌词 / 流光歌词”两个radio，左键仍仅显示/隐藏歌词。物理360°拖拽实测后歌词/歌名随频谱平面倾斜进入景深，右侧歌单架保持固定屏幕位置；“拉近”100%→125%，重置视角后回到100%。最终恢复普通歌词及暂停状态。
+- 本阶段不把单次本地播放扩大为网盘、Emby或旧A界面问题已通过；未执行离线节奏分析，未提交、推送或发布，M9未开始。剩余逐页面/预设/旋转命中、后台热键、GPU性能与Windows/Linux验收继续保留。

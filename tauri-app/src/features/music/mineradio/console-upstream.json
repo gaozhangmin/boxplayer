@@ -1,0 +1,16 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/css/index.css",
+      "snapshot": "source-audit/public__css__index.css.txt",
+      "sha256": "b0e6c57627573971f02de8039836827acc85da8557f3526ee01b7ecc0d154521"
+    }
+  ],
+  "generated": {
+    "path": "console-upstream.css",
+    "sha256": "9f5292ba1b4b0e2edb8408a19a47c2f30f8cb29a9961a239f54a9b3ae050dcf5"
+  },
+  "scope": "Original console styling; Vue events replace upstream global handlers. No platform audio, wallpaper or clock runtime."
+}

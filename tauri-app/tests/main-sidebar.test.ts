@@ -9,6 +9,10 @@ it('keeps Home, Library and Files as three selectable sibling roots, and sources
   const roots = wrapper.get('nav').element.children
   expect(Array.from(roots).map(root => root.getAttribute('data-sidebar-root'))).toEqual(['home', 'library', 'files'])
   expect(wrapper.findAll('.group-header > .group-heading').map(item => item.text())).toEqual(['主屏幕', '媒体库', '文件'])
+  expect(wrapper.find('[data-sidebar-root="acquisition"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('获取任务')
+  expect(wrapper.text()).not.toContain('追剧巡检')
+  expect(wrapper.text()).not.toContain('获取通知')
   expect(wrapper.find('h2').exists()).toBe(false)
   expect(wrapper.get('[data-sidebar-root="files"] .nav-children').text()).toContain('testVideo')
   await wrapper.get('[data-sidebar-root="files"] .group-heading').trigger('click')

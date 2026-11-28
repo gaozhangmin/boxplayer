@@ -1,0 +1,3 @@
+import useMusicLibrary from '../store/musiclibrary'
+import {scanMediaLibrary} from '../../scanMediaLibrary'
+export default class MusicScanner{private static instance=new MusicScanner();isScanning=false;static getInstance(){return this.instance}stopScan(){this.cancel()}cancel(){this.isScanning=false;useMusicLibrary().isScanning=false}async scanAllUsers(options:any=false){this.isScanning=true;try{await scanMediaLibrary('music',options?.userIdAllowList)}finally{this.isScanning=false}}async scanRegisteredFolders(options:any={}){await this.scanAllUsers(options)}async scanFolder(folder:any,user:string){return scanMediaLibrary('music',new Set([user]),folder.file_id)}}

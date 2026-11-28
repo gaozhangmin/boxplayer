@@ -170,8 +170,9 @@ export const apiCloud123CopySingle = async (user_id: string, file_id: string, ta
     fileId: Number(file_id),
     targetDirId: Number(targetDirId)
   }
+  let resp: Awaited<ReturnType<typeof cloud123FileRequest>>
   try {
-    const resp = await cloud123FileRequest(user_id, url, {
+    resp = await cloud123FileRequest(user_id, url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -179,15 +180,18 @@ export const apiCloud123CopySingle = async (user_id: string, file_id: string, ta
       },
       body: JSON.stringify(body)
     })
-    if (!resp.ok) return []
-    const data = await resp.json()
-    if (data?.code !== 0) return []
-    const targetFileId = data?.data?.targetFileId ?? data?.data?.targetFileID
-    return targetFileId ? [String(targetFileId)] : []
   } catch (err: any) {
     message.error('复制失败 ' + (err?.message || ''))
     return []
   }
+  if (!resp.ok) return []
+  const data = await resp.json()
+  if (data?.code !== 0) {
+    const code = Number.isSafeInteger(data?.code) && data.code > 0 ? `（服务码 ${data.code}）` : ''
+    throw Error(`123 复制请求未成功${code}，请核对目标，勿重复提交`)
+  }
+  const targetFileId = data?.data?.targetFileId ?? data?.data?.targetFileID
+  return targetFileId ? [String(targetFileId)] : []
 }
 
 

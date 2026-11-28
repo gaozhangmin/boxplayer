@@ -210,14 +210,18 @@ async fn token(
     let data: serde_json::Value =
         serde_json::from_slice(&response.body).map_err(|_| error("OAUTH_TOKEN", "令牌响应无效"))?;
     if provider_id == "115" {
-        if data["code"].as_i64().is_some_and(|v| v != 0)
-            || data["errno"].as_i64().is_some_and(|v| v != 0)
-        {
-            return Err(error("OAUTH_TOKEN", "115 刷新令牌失败"));
+        if let Some(code) = cloud115_failure_code(&data) {
+            return Err(error("OAUTH_TOKEN", &format!("115 刷新令牌失败（服务码 {code}）")));
         }
         return Ok(data.get("data").cloned().unwrap_or(data));
     }
     Ok(data)
+}
+// Expose only a numeric provider code; provider messages can contain private data.
+fn cloud115_failure_code(data: &serde_json::Value) -> Option<i64> {
+    ["code", "errno"].iter().filter_map(|key| {
+        data[*key].as_i64().or_else(|| data[*key].as_str().and_then(|value| value.parse::<i64>().ok()))
+    }).find(|code| *code != 0)
 }
 pub(crate) fn credentials(
     provider_id: &str,
@@ -396,12 +400,28 @@ pub async fn login(
         creds,
     )
 }
+fn refresh_form(provider_id: &str, refresh: &str, oauth: &OAuthSecret) -> String {
+    let mut form = url::form_urlencoded::Serializer::new(String::new());
+    form.append_pair("refresh_token", refresh);
+    // 115 Open refresh is bound to the refresh token itself; its SDK sends
+    // no client ID or client secret to this endpoint.
+    if provider_id != "115" {
+        form.append_pair("client_id", &oauth.client_id);
+        form.append_pair("grant_type", "refresh_token");
+    }
+    if !matches!(provider_id, "onedrive" | "115") {
+        if let Some(secret) = oauth.client_secret.as_deref() {
+            form.append_pair("client_secret", secret);
+        }
+    }
+    form.finish()
+}
 pub async fn refresh(
     accounts: &Accounts,
     gateway: &Arc<Gateway>,
     account_id: &str,
 ) -> Result<(), AppError> {
-    let account = accounts
+    let mut account = accounts
         .list()?
         .into_iter()
         .find(|a| a.id == account_id)
@@ -418,7 +438,24 @@ pub async fn refresh(
     if account.provider_id == "aliyun" {
         return crate::aliyun_web::refresh(accounts, gateway, account_id).await;
     }
-    let mut old = accounts.credentials(account_id)?;
+    // Upload workers can call refresh outside Backend's request lock. Serialize
+    // 115 rotations across both entry points before looking for staged tokens.
+    static CLOUD115_REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    let _rotation = if account.provider_id == "115" {
+        Some(CLOUD115_REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(())).lock().await)
+    } else { None };
+    if _rotation.is_some() {
+        account = accounts.list()?.into_iter().find(|a| a.id == account_id && a.provider_id == "115").ok_or_else(|| error("ACCOUNT_MISSING", "账号不存在"))?;
+    }
+    if account.provider_id == "115" {
+        if let Some(candidate) = accounts.pending_115_refresh(&account)? {
+            let (subject, _) = crate::drive115::verified_identity(gateway, &candidate).await?;
+            verify_refresh_identity(&account.user_id, &subject)?;
+            return accounts.promote_115_refresh(&account, &candidate);
+        }
+    }
+    let previous = accounts.credentials(account_id)?;
+    let mut old = previous.clone();
     let oauth = old
         .oauth
         .take()
@@ -431,31 +468,20 @@ pub async fn refresh(
         .refresh_token
         .clone()
         .ok_or_else(|| error("AUTH_EXPIRED", "此账号没有刷新令牌，请重新登录"))?;
-    let form = {
-        let mut form = url::form_urlencoded::Serializer::new(String::new());
-        form.extend_pairs([
-            ("refresh_token", refresh.as_str()),
-            ("client_id", oauth.client_id.as_str()),
-        ]);
-        if account.provider_id != "115" {
-            form.append_pair("grant_type", "refresh_token");
-        }
-        if account.provider_id != "onedrive" {
-            if let Some(secret) = oauth.client_secret.as_deref() {
-                form.append_pair("client_secret", secret);
-            }
-        }
-        form.finish()
-    };
+    let form = refresh_form(&account.provider_id, &refresh, &oauth);
     let data = token(gateway, &account.provider_id, p.token, form).await?;
     let creds = credentials(&account.provider_id, &data, oauth, old.refresh_token)?;
+    if account.provider_id == "115" {
+        accounts.stage_115_refresh(&account, &previous, &creds)?;
+    }
     let (subject, _) = if account.provider_id == "115" {
         crate::drive115::verified_identity(gateway, &creds).await?
     } else {
         profile(gateway, &account.provider_id, &creds).await?
     };
     verify_refresh_identity(&account.user_id, &subject)?;
-    accounts.save(account, creds)?;
+    if account.provider_id == "115" { accounts.promote_115_refresh(&account, &creds)?; }
+    else { accounts.save(account, creds)?; }
     Ok(())
 }
 fn verify_refresh_identity(expected: &str, actual: &str) -> Result<(), AppError> {
@@ -469,6 +495,23 @@ fn verify_refresh_identity(expected: &str, actual: &str) -> Result<(), AppError>
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cloud115_refresh_form_contains_only_refresh_token() {
+        let oauth = OAuthSecret { client_id: "client".into(), client_secret: Some("secret".into()), token_url: "https://passportapi.115.com/open/refreshToken".into() };
+        let form = refresh_form("115", "test+token", &oauth);
+        assert_eq!(form, "refresh_token=test%2Btoken");
+        let other = refresh_form("123", "test+token", &oauth);
+        assert!(other.contains("client_id=client"));
+        assert!(other.contains("client_secret=secret"));
+        assert!(other.contains("grant_type=refresh_token"));
+    }
+    #[test]
+    fn cloud115_refresh_error_exposes_only_numeric_code() {
+        assert_eq!(cloud115_failure_code(&serde_json::json!({"code": 42, "message": "private"})), Some(42));
+        assert_eq!(cloud115_failure_code(&serde_json::json!({"code": "0", "errno": "123"})), Some(123));
+        assert_eq!(cloud115_failure_code(&serde_json::json!({"code": 0, "message": "private"})), None);
+        assert_eq!(cloud115_failure_code(&serde_json::json!({"code": "private"})), None);
+    }
     #[test]
     fn registered_provider_redirects_match_electron() {
         assert_eq!(registered_redirect("123"), Some("xbyboxplayer-oauth://callback"));
@@ -565,6 +608,12 @@ mod tests {
             "guangya",
             &response(serde_json::json!({"message":"accessToken 已过期"}))
         ));
+        for code in [110, 117, 118, 401] {
+            assert!(needs_refresh(
+                "guangya",
+                &response(serde_json::json!({"code":code,"msg":"token expired"}))
+            ));
+        }
         assert!(!needs_refresh(
             "guangya",
             &response(serde_json::json!({"message":"permission denied"}))
@@ -752,14 +801,16 @@ pub fn needs_refresh(provider: &str, response: &crate::gateway::HttpResponse) ->
             .any(|key| data[*key].as_str() == Some("InvalidSessionKey")),
         "baidu" => matches!(data["errno"].as_i64(), Some(110 | 111)),
         "guangya" => {
+            let code = data["code"]
+                .as_i64()
+                .or_else(|| data["code"].as_str().and_then(|s| s.trim().parse::<i64>().ok()));
             let message = data["message"]
                 .as_str()
                 .or_else(|| data["msg"].as_str())
                 .or_else(|| data["error"].as_str())
                 .unwrap_or("")
                 .to_lowercase();
-            data["code"].as_i64() == Some(401)
-                || data["code"].as_str() == Some("401")
+            matches!(code, Some(401 | 110 | 117 | 118))
                 || ((message.contains("access token") || message.contains("accesstoken"))
                     && ["invalid", "expired", "无效", "过期"]
                         .iter()

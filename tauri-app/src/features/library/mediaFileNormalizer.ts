@@ -63,6 +63,7 @@ export class MediaFileNormalizer {
   private cleanTitle(value: string, releaseYear?: number): string {
     let title = value
     if (releaseYear) {
+      title = title.replace(new RegExp(`[\\(\\[（【]${releaseYear}[\\)\\]）】]`, 'g'), ' ')
       title = title.replace(new RegExp(`(?:^|[.\\s_-])${releaseYear}(?=$|[.\\s_-])`), ' ')
     }
     return title

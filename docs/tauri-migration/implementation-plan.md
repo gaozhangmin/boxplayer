@@ -83,6 +83,12 @@ M0 环境快照：Darwin arm64，Node v26.12.0、pnpm 10.32.1；当时 `cargo`/`
 
 2026-11-07 M5 新授权：用 goal 完成 M5，真实账号检查后置，完成后停在 M6 前。2026-11-09 当前约定的开发及非真实账号验收完成，见 [M5最终验收审计](m5-acceptance-audit.md)、[M5当前状态](m5-current-status.md) 与 [逐项验收矩阵](m5-validation.md)。真实账号和Windows/Linux目标运行仍明确未验证；M6未启动，不自动推进。
 
+2026-11-13 M6 授权及执行：原版四任务页、原生持久化/并发/限速/恢复、后台设置及 12 家原 TS 上传协议均已接线；约定开发与合成/本机验收完成，最终签名开发包已重启。见 [M6 当前状态](m6-current-status.md) 与 [M6 验收记录](m6-validation.md)。真实账号继续后置；Electron main 只读；停在 M7 前。
+
+2026-11-14 M7 授权及执行：约定开发、自动回归和当前macOS真实文件/窗口验收完成，音效听感由用户确认并恢复平直设置。逐项见 [M7当前状态](m7-current-status.md) 与 [M7验收审计](m7-acceptance-audit.md)。真实账号继续后置，Windows/Linux归M9目标平台回归；Electron main只读，停在M8前，不自动开始M8。
+
+2026-11-14 M8 最新授权：用户明确要求继续用goal实现下一个M，现进入M8，撤销M7“停在M8前”的旧暂停边界。范围以本表M8和功能清单为准，真实账号继续后置，Electron main只读；完成后停在M9前。当前实现/未验收项见 [M8当前状态](m8-current-status.md)。
+
 依赖主链：M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7 → M8 → M9。M4 与 M5 可在接口稳定后局部并行，最终仍逐阶段集成验收。每阶段完成后更新本节对应范围与 progress，不自动把整个功能行标完成。
 
 | 阶段 | 交付范围 | 验收条件 |
@@ -221,7 +227,7 @@ pnpm tauri dev
 | 65 | Office 预览（docx-preview、mammoth、xlsx）、代码、图片（viewerjs）、MHTML | ✔ | M7 |
 | 66 | Office 转 PDF | ✔ | M7 |
 | 67 | AI 服务商配置（OpenAI 兼容、Ollama、OpenRouter、AI Gateway、BoxPlayer Cloud） | ✔ | M8 |
-| 68 | AI 搜索 Agent | ✔ | M8 |
+| 68 | 新版网盘 Agent（不迁移 Electron 旧 Agent） | ⏸ 用户明确后续重设计 | 不属于本轮旧功能迁移 |
 | 69 | AI 工作台（计划、审批、执行、归档、恢复） | ⏸ D8 | V1 后重新设计 |
 | 70 | 文档 AI（PDF 问答、引用） | ✔ | M8 |
 | 71 | OpenDataLoader PDF 解析 | ✔ | M8 |
@@ -248,3 +254,7 @@ pnpm tauri dev
 | 92 | PostHog 统计 | ✔ | M9 |
 | 93 | 加载 Chrome 扩展（`static/crx`，manifest 名为 demo 的 devtools 页） | ✘ | 不迁移 |
 | 94 | E2E 测试（Playwright 驱动 Electron，含 mpv 和真实云盘用例） | ✔ | M9 |
+
+2026-11-14 M8 用户修正：媒体获取不单独放主侧栏，现先移除该分组/任务/巡检/通知入口；保留业务实现与数据，等后续与网盘Agent一起设计入口。该要求优先于本阶段之前新增侧栏的实现记录，不新增AI工作台。
+
+2026-11-15 用户再次明确：旧 Electron 网盘 Agent 不迁移。#68 后续按新版网盘能力重新设计；M8 保留普通全局搜索、AI底座、文档/书籍AI和指定mediary-scout获取引擎，不借此新增旧Agent入口。历史旧Agent实现/实屏验收记录均不代表新版设计获批。

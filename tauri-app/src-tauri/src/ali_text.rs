@@ -82,7 +82,7 @@ pub struct CreateTextRequest{request_id:String,account:Account,drive_id:String,p
 pub struct TextCreated{schema_version:u32,account_id:String,drive_id:String,parent_id:String,file_id:String,name:String,size:u64}
 #[tauri::command]
 pub async fn ali_text_create(window:tauri::Window,state:tauri::State<'_,Backend>,request:CreateTextRequest)->Result<TextCreated,AppError>{
- if window.label()!="main"{return Err(error("只能从主窗口创建文本"))}
+ if !matches!(window.label(),"main"|"sources"){return Err(error("只能从文件浏览窗口创建文本"))}
  let target=TextTarget{drive:&request.drive_id,parent:&request.parent_id,name:&request.name};target.validate()?;
  let owner=account(&state.accounts,&request.account.id)?;if !same_account(&owner,&request.account){return Err(error("文本创建账号已变化"))}
  let guard=start(&request.request_id,&owner.id)?;let cancel=guard.job.cancel.clone();
@@ -96,7 +96,7 @@ pub async fn ali_text_create(window:tauri::Window,state:tauri::State<'_,Backend>
  tokio::select!{result=work=>result,_=cancel.cancelled()=>Err(error("文本创建已取消，已发出的创建结果请刷新目标确认"))}
 }
 #[tauri::command]
-pub fn ali_text_cancel(window:tauri::Window,request_id:String,account_id:String)->Result<bool,AppError>{if window.label()!="main"{return Err(error("只能从主窗口取消文本创建"))}cancel(&request_id,&account_id)}
+pub fn ali_text_cancel(window:tauri::Window,request_id:String,account_id:String)->Result<bool,AppError>{if !matches!(window.label(),"main"|"sources"){return Err(error("只能从文件浏览窗口取消文本创建"))}cancel(&request_id,&account_id)}
 
 #[cfg(test)]
 mod tests{

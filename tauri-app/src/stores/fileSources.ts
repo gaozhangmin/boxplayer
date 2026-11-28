@@ -15,7 +15,11 @@ export interface FileSourceCard {id:string;name:string;subtitle?:string;local:bo
 
 export const useFileSourcesStore = defineStore('fileSources', () => {
   const preferences = ref(readFilePreferences())
-  watch(preferences, value => localStorage.setItem('tauri.filePreferences', JSON.stringify(value)), { deep:true, flush:'sync' })
+  let applyingRemotePreferences=false
+  watch(preferences, value => {if(!applyingRemotePreferences)localStorage.setItem('tauri.filePreferences', JSON.stringify(value))}, { deep:true, flush:'sync' })
+  function syncFilePreferences(event:StorageEvent){if(event.key!==null&&event.key!=='tauri.filePreferences')return;applyingRemotePreferences=true;try{preferences.value=readFilePreferences()}finally{applyingRemotePreferences=false}}
+  window.addEventListener('storage',syncFilePreferences)
+  onScopeDispose(()=>window.removeEventListener('storage',syncFilePreferences))
   function bookmark(sourceId:string,path:string,name:string,local:boolean){
     const id=JSON.stringify([sourceId,path]),exists=preferences.value.favorites.some(item=>item.id===id)
     preferences.value={...preferences.value,favorites:exists?preferences.value.favorites.filter(item=>item.id!==id):[...preferences.value.favorites,{id,sourceId,path,name,local}],times:exists?preferences.value.times:{...preferences.value.times,[id]:{added:Date.now()}}}

@@ -22,7 +22,7 @@ beforeEach(()=>{
   const url=new URL(raw)
   if(method==='POST')return response(business)
   if(url.pathname.endsWith('/recycle/list'))return response({code:0,data:{list:rows},...(total===undefined?{}:{metadata:{_total:total}})})
-  return response({code:0,data:{list:[url.searchParams.get('fids')==='target'?target:detail]}})
+  return response({code:0,data:url.searchParams.get('fid')==='target'?target:detail})
  })
 })
 describe('original Quark move and recycle protocols',()=>{

@@ -1,6 +1,8 @@
 import {
   createProtectedStorage115Executor,
   Storage115Executor,
+  PAN115_TRANSFER_RESERVE_CALLS,
+  PAN115_HARNESS_RESERVE_CALLS,
   type Pan115ApiGuard,
   type Pan115ApiGuardOptions,
 } from "./storage-115-executor.js";
@@ -48,7 +50,7 @@ export function createProtectedPan115CookieStorageExecutorFromEnv(
 /**
  * Bootstrap 115 executor with an EMPTY write scope = unrestricted writes. ONLY for
  * the connect-time `provisionCategoryDirs` bootstrap — find-or-create of the media
- * tree (`boxplayer/{Movies,TV,Anime}`) under the 115 account root.
+ * tree (`Mediary Scout/{Movies,TV,Anime}`) under the 115 account root.
  *
  * The protected factory REQUIRES a write scope, but a fresh drive's scope is meant
  * to come FROM the provisioned dirs → catch-22 (115 drives stuck "目录待建"). This
@@ -67,8 +69,8 @@ export function createBootstrapPan115CookieStorageExecutor(options: {
     clientOptions.fetchJson = options.fetchJson;
   }
   const api = new Pan115CookieClient(clientOptions);
-  const minDelayMs = Number(env["BOXPLAYER_115_MIN_DELAY_MS"]);
-  const maxCalls = Number(env["BOXPLAYER_115_MAX_API_CALLS"]);
+  const minDelayMs = Number(env["MEDIA_TRACK_115_MIN_DELAY_MS"]);
+  const maxCalls = Number(env["MEDIA_TRACK_115_MAX_API_CALLS"]);
   return new Storage115Executor({
     api,
     writeScopeDirectoryIds: [],
@@ -77,6 +79,9 @@ export function createBootstrapPan115CookieStorageExecutor(options: {
       // HARD limit (default 300, env-overridable) — kept in sync with
       // createProtectedStorage115Executor; the agent's SOFT warning is derived from it.
       maxCallsPerOperation: Number.isFinite(maxCalls) && maxCalls > 0 ? maxCalls : 300,
+      // Same wrap-up reserve and harness reserve as createProtectedStorage115Executor.
+      transferReserveCalls: PAN115_TRANSFER_RESERVE_CALLS,
+      harnessReserveCalls: PAN115_HARNESS_RESERVE_CALLS,
       maxListItemsPerResponse: 1_000,
     },
   });

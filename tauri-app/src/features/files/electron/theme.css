@@ -19,3 +19,67 @@
 .library-settings-option input{accent-color:var(--primary)}
 
 .media-detail .detail-more-action-item:disabled{opacity:.45;cursor:not-allowed}
+
+/* Host theme wins over original scoped orange declarations, including portals. */
+:root .file-source-add.file-source-add{background:var(--primary)!important;color:var(--primary-foreground)!important}
+:root .arco-dropdown-option.unified-action-option .arco-dropdown-option-icon,
+:root .arco-dropdown-option.browse-sort-option .arco-dropdown-option-icon,
+:root .arco-dropdown-option.server-root-option .arco-dropdown-option-icon{color:var(--primary)!important}
+:root .arco-dropdown-option-disabled.unified-action-option .arco-dropdown-option-icon{color:var(--muted-text)!important}
+:root .arco-dropdown-option.browse-sort-option{color:var(--foreground)!important}
+.sidebar .electron-library-sidebar .group-heading,
+.sidebar .electron-library-sidebar .nav-children button,
+.sidebar .electron-files-sidebar .nav-children button{min-height:34px;padding-top:6px;padding-bottom:6px;line-height:20px}
+.sidebar .electron-library-sidebar .group-heading{margin-top:8px;margin-bottom:2px}
+.sidebar .electron-library-sidebar .nav-children{padding-left:10px}
+
+.sidebar .electron-files-sidebar .group-heading{min-height:34px;padding-top:6px;padding-bottom:6px;line-height:20px;margin-top:8px;margin-bottom:2px}
+.sidebar .electron-files-sidebar .nav-children{padding-left:10px}
+
+/* One icon rail for all three navigation roots, including the child Files component. */
+.main-layout.collapsed .sidebar .electron-library-sidebar {
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  gap:8px;
+  padding-top:12px;
+}
+.main-layout.collapsed .sidebar .electron-library-sidebar .group-header {
+  justify-content:center;
+  min-height:40px;
+  margin:0;
+}
+.main-layout.collapsed .sidebar .electron-library-sidebar .group-heading {
+  display:grid;
+  place-items:center;
+  flex:0 0 40px;
+  width:40px;
+  height:40px;
+  min-height:40px;
+  margin:0;
+  padding:10px!important;
+  gap:0;
+}
+.main-layout.collapsed .sidebar .electron-library-sidebar .group-heading svg {
+  width:20px;
+  height:20px;
+  margin:0;
+}
+.main-layout.collapsed .sidebar .search-box {
+  display:grid;
+  place-items:center;
+  width:40px;
+  height:40px;
+  min-height:40px;
+  margin:0 auto 18px;
+  padding:0;
+}
+.main-layout.collapsed .sidebar .search-box button,
+.main-layout.collapsed .sidebar .sidebar-actions>button {
+  display:grid;
+  place-items:center;
+  flex-shrink:0;
+  width:40px;
+  height:40px;
+  padding:0;
+}

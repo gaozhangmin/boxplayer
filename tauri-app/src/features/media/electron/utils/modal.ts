@@ -1,0 +1,2 @@
+export function modalDaoRuShareLink(url:string,password=''){window.dispatchEvent(new CustomEvent('boxplayer:intelligence-dialog',{detail:{kind:'importShare',url,password}}))}
+export function modalSelectPanDir(type:string,id:string,callback:(user:string,drive:string,file:any)=>void,_a?:unknown,_b?:unknown,scope?:{user_id:string;drive_id:string}){window.dispatchEvent(new CustomEvent('boxplayer:intelligence-dialog',{detail:{kind:'selectDirectory',type,id,callback,scope}}))}

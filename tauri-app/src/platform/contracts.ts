@@ -4,11 +4,36 @@ export type Language = 'zh-CN' | 'en'
 export interface ServerPlaybackSettings { quality: MediaServerPlaybackQuality; compatibility: MediaServerPlaybackCompatibility; customProfile: MediaServerCustomDeviceProfile }
 export const defaultServerPlayback = (): ServerPlaybackSettings => ({ quality:'max', compatibility:'auto', customProfile:{Action:'add',DirectPlayProfiles:[],TranscodingProfiles:[]} })
 export interface ProxySettings { mode: 'system'|'direct'|'custom'; url: string }
+export interface PlaybackPreferences {
+  seekForwardSeconds: number
+  seekBackwardSeconds: number
+  resumeOffsetSeconds: number
+  skipIntroSeconds: number
+  skipOutroSeconds: number
+  hardwareDecode: boolean
+  subtitleFont: string
+  subtitleSize: number
+  subtitleColor: string
+  subtitlePosition: number
+  audioDelay: number
+  subtitleDelay: number
+  autoHideSeconds: number
+  playbackTitleMode: 'Show'|'Editable'|'Hidden'
+  compactModeEnabled: boolean
+  audioLanguage: string
+  subtitleLanguage: string
+}
+export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
+  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0,
+  hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
+  autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:''
+})
 export interface Settings {
   schemaVersion: 1
   revision: number
   theme: Theme
   language: Language
+  metadataLanguage?: string
   sidebarCollapsed: boolean
   closeToTray: boolean
   launchAtLogin: boolean
@@ -16,9 +41,12 @@ export interface Settings {
   autoSign?: boolean
   libraryScanMinutes?: number
   proxy?: ProxySettings
+  localMcpEnabled?: boolean
+  localMcpPort?: number
+  playbackPreferences?: PlaybackPreferences
   serverPlayback: ServerPlaybackSettings
 }
-export type SettingsPatch = Partial<Omit<Settings, 'schemaVersion' | 'revision'>>
+export type SettingsPatch = Partial<Omit<Settings, 'schemaVersion' | 'revision' | 'playbackPreferences'>> & { playbackPreferences?: Partial<PlaybackPreferences> }
 export interface AppError { code: string; message: string; retryable: boolean }
 export interface RuntimeInfo {
   schemaVersion: 1
@@ -29,19 +57,21 @@ export interface RuntimeInfo {
 }
 export interface OpenRequest { kind: 'file' | 'deepLink'; value: string }
 export interface PlayerProgress { schemaVersion: 1; sessionId: string; itemId: string; positionSeconds: number; durationSeconds: number; state: 'playing' | 'paused' | 'ended' }
-export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0, theme: 'system', language: 'zh-CN', sidebarCollapsed: false, closeToTray: true, launchAtLogin: false, startHidden: false, proxy: {mode:'system',url:''}, serverPlayback: defaultServerPlayback() })
+export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0, theme: 'system', language: 'zh-CN', metadataLanguage:'zh-CN', sidebarCollapsed: false, closeToTray: true, launchAtLogin: false, startHidden: false, proxy: {mode:'system',url:''}, serverPlayback: defaultServerPlayback(), playbackPreferences: defaultPlaybackPreferences() })
 
 export interface LocalSource { id: string; name: string; path: string }
 export interface LocalEntry { id: string; name: string; relativePath: string; isDirectory: boolean; size: number; modified: number; playable: boolean }
 export interface LocalListing { sourceId: string; relativePath: string; parentPath: string | null; entries: LocalEntry[] }
-export interface PlayerTrack { id: number; kind: string; title: string; language: string; selected: boolean }
+export interface PlayerTrack { id: number; kind: string; title: string; language: string; codec?: string; selected: boolean; width?: number; height?: number; albumart?: boolean }
 export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
   position: number; duration: number; bufferedPosition?: number; volume: number; speed: number; tracks: PlayerTrack[]
+  videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   cloudQuality?: string | null
   serverPlayback?: { mediaSourceId: string; playSessionId: string; playMethod: string } | null
-  videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
+  chapters?: { start: number; title: string }[]
+  captions?: { primary: string; secondary: string; secondaryId: number }
   error: string | null; runtime: string; engineVersion?: string; embedded: boolean; sequence: number
 }
 export interface MigrationReport { applied: boolean; sourceCount: number; positionCount: number; mediaCount?: number; backupId?: string|null; preferences?:Record<string,string> }

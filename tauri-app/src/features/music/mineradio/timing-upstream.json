@@ -1,0 +1,16 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/css/index.css",
+      "snapshot": "source-audit/public__css__index.css.txt",
+      "sha256": "b0e6c57627573971f02de8039836827acc85da8557f3526ee01b7ecc0d154521"
+    }
+  ],
+  "generated": {
+    "path": "timing-upstream.css",
+    "sha256": "0be93e63bbbcf7f46d77e11d54d7b4709a715437dedeb0de7334840daefe9e7d"
+  },
+  "scope": "Lyric timing popover base CSS only. No provider or account runtime."
+}

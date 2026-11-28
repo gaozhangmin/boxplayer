@@ -1,0 +1,94 @@
+/* Mineradio GPL-3.0-only. Original lyric calibration presentation. */
+
+
+.mineradio-lyric-timing .lyric-timing-popover {
+  position: absolute;
+  left: 50%;
+  bottom: 46px;
+  transform: translateX(-50%) translateY(8px);
+  width: 226px;
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  background: rgba(10, 10, 14, .82);
+  backdrop-filter: blur(24px) saturate(1.16);
+  -webkit-backdrop-filter: blur(24px) saturate(1.16);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .08);
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s, transform .2s;
+  z-index: 8
+}
+
+.mineradio-lyric-timing .lyric-timing-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0
+}
+
+.mineradio-lyric-timing .lyric-timing-head span {
+  font-size: 11px;
+  font-weight: 850;
+  color: rgba(255, 255, 255, .72);
+  white-space: nowrap
+}
+
+.mineradio-lyric-timing .lyric-timing-head strong {
+  min-width: 48px;
+  text-align: right;
+  font-size: 12px;
+  color: rgba(255, 246, 200, .94);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap
+}
+
+.mineradio-lyric-timing .lyric-timing-song {
+  min-height: 16px;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .44);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-lyric-timing .lyric-timing-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px
+}
+
+.mineradio-lyric-timing .lyric-timing-actions button {
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .09);
+  background: rgba(255, 255, 255, .045);
+  color: rgba(255, 255, 255, .72);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, color .18s, transform .18s
+}
+
+.mineradio-lyric-timing .lyric-timing-actions button:hover {
+  transform: translateY(-1px);
+  color: #fff;
+  border-color: rgba(255, 246, 200, .34);
+  background: rgba(255, 246, 200, .10)
+}
+
+.mineradio-lyric-timing .lyric-timing-actions button:active {
+  transform: translateY(0) scale(.98)
+}
+
+.mineradio-lyric-timing .lyric-timing-actions button:disabled {
+  opacity: .38;
+  cursor: not-allowed;
+  transform: none
+}

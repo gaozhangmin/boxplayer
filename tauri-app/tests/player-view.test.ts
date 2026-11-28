@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import Player from '@/entries/player/App.vue'
@@ -10,44 +10,139 @@ vi.mock('@/platform/native', async original => ({ ...await original<typeof impor
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ isFullscreen: async () => false, isMaximized: async () => false, onResized: async () => vi.fn() }) }))
 vi.mock('vue-sonner', () => ({ Toaster: { template: '<div />' } }))
 const initial: PlayerSnapshot = { schemaVersion: 1, sessionId: 'session-a', itemId: 'video-a', sourceId: 'source-a', title: 'video.mp4', displayPath: '/Users/tester/Videos/video.mp4', state: 'paused', position: 2, duration: 10, volume: 70, speed: 1, tracks: [], videoWidth: 640, videoHeight: 360, queueIndex: 0, queueLength: 1, error: null, runtime: '/runtime', embedded: true, sequence: 1 }
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(native.playerState).mockResolvedValue(initial) })
+afterEach(()=>vi.unstubAllGlobals())
+beforeEach(() => { vi.stubGlobal('localStorage',{getItem:()=>null,setItem:vi.fn()}); vi.clearAllMocks(); vi.mocked(native.playerState).mockResolvedValue(initial) })
 it('sends play controls with the current session and rejects an older event', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 3, sessionId: 'session-b' } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 2, sessionId: 'stale' } }); await flushPromises()
-  await wrapper.get('button[title="Play"]').trigger('click'); await flushPromises()
+  await wrapper.get('button[title="播放"]').trigger('click'); await flushPromises()
   expect(native.playerControl).toHaveBeenCalledWith('session-b', 'pause', 0, undefined)
-  expect(wrapper.find('.top-bar').exists()).toBe(true)
   expect((wrapper.get('input.top-bar__input').element as HTMLInputElement).value).toBe('~/Videos/video.mp4')
-  expect(wrapper.find('.controls-left').exists()).toBe(true)
-  expect(wrapper.find('.controls-right').exists()).toBe(true)
-  expect(wrapper.find('.frame-playback').exists()).toBe(true)
-  expect(wrapper.find('.playback-times').text()).toContain('00:10')
-  expect(wrapper.find('.playback-transport button[title="Play"]').exists()).toBe(true)
+  expect(wrapper.find('.electron-playing').exists()).toBe(true)
+  expect(wrapper.get('.electron-playback-progress').text()).toContain('−00:08')
   expect(wrapper.findAll('button[aria-label="Cast"]')).toHaveLength(1)
-  expect(wrapper.find('.player-controls button[aria-label="Cast"]').exists()).toBe(true)
-  const queue = wrapper.get('.player-controls button[aria-label="Playlist"]')
-  await queue.trigger('click')
-  expect(queue.attributes('aria-pressed')).toBe('true')
-  expect(wrapper.find('.side-actions').exists()).toBe(false)
-  expect(wrapper.find('.player-diagnostics').exists()).toBe(false)
-  expect(wrapper.find('select[aria-label="倍速"]').exists()).toBe(false)
+
+  const option = (name: string) => wrapper.findAll('.electron-options-menu button').find(button => button.text() === name)!
+  const gear = () => wrapper.get('button[aria-label="播放选项"]')
+  await gear().trigger('click')
+  await option('播放设置').trigger('click')
+  const panel = wrapper.get('[aria-label="播放设置"]')
+  for (const name of ['宽高比', '裁剪', '旋转', '画面缩放', '单片循环', '硬件解码', '反交错', 'HDR 色调映射', '亮度']) {
+    expect(panel.text()).toContain(name)
+  }
+  await panel.findAll('label').find(row => row.text() === '单片循环')!.get('input').setValue(true)
+  expect(native.playerControl).toHaveBeenCalledWith('session-b', 'loop', 1, undefined)
+  const tab = (name: string) => panel.findAll('nav button').find(button => button.text() === name)!
+  await tab('音频').trigger('click')
+  const equalizer = panel.get('input[aria-label="32 Hz 增益"]')
+  await equalizer.setValue('6'); await flushPromises()
+  expect(native.nativeCall).toHaveBeenCalledWith('player_panel_set', {
+    sessionId: 'session-b', setting: { kind: 'equalizer', value: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  })
+  await tab('字幕').trigger('click')
+  expect(panel.text()).toContain('简繁中文转换')
+  expect(panel.text()).toContain('副字幕')
+  expect(panel.text()).toContain('延迟显示[副]')
+  expect(panel.text()).toContain('垂直偏移[副]')
+  await tab('弹幕').trigger('click')
+  expect(panel.text()).toContain('显示区域')
+  await gear().trigger('click')
+  await option('播放列表与章节').trigger('click')
+  expect(wrapper.find('[aria-label="播放列表与章节"]').exists()).toBe(true)
+  await gear().trigger('click')
+  expect(option('更多 BoxPlayer 控制')).toBeUndefined()
   wrapper.unmount()
 })
 
-it('opens the playback quality menu from the player controls', async () => {
-  vi.mocked(native.nativeCall).mockResolvedValueOnce([{ id: 'original', label: '原画' }, { id: 'LD', label: '360p' }])
+it('keeps the same playback controls when opening a catalog item after a direct file', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
   await flushPromises()
+
+  const controls = wrapper.get('.electron-playback')
+  const catalogItem: PlayerSnapshot = {
+    ...initial,
+    sessionId: 'catalog-session',
+    itemId: 'catalog-video',
+    sourceId: 'cloud-source',
+    title: 'Catalog movie',
+    displayPath: '',
+    queue: [{ itemId: 'catalog-video', title: 'Catalog movie' }],
+    sequence: 2,
+    state: 'loading',
+  }
+  listener({ payload: catalogItem })
+  await flushPromises()
+  expect(wrapper.get('.electron-playback').element).toBe(controls.element)
+  expect(wrapper.get('.soia-container').classes()).toContain('video-background')
+  expect(wrapper.get('.soia-container').classes()).not.toContain('video-mode')
+  listener({ payload: { ...catalogItem, state: 'paused', videoWidth: 0, videoHeight: 0, sequence: 3 } })
+  await flushPromises()
+  expect(wrapper.get('.soia-container').classes()).toContain('video-background')
+  listener({ payload: { ...catalogItem, state: 'paused', sequence: 4 } })
+  await flushPromises()
+  expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
+  expect(wrapper.get('.soia-container').classes()).not.toContain('video-background')
+  await wrapper.get('button[aria-label="播放选项"]').trigger('click')
+  expect(wrapper.get('.electron-options-menu').text()).toContain('播放设置')
+  expect(wrapper.get('.electron-options-menu').text()).not.toContain('更多 BoxPlayer 控制')
+  await wrapper.get('button[aria-label="播放"]').trigger('click')
+  expect(native.playerControl).toHaveBeenCalledWith('catalog-session', 'pause', 0, undefined)
+  wrapper.unmount()
+})
+
+it('shows actual video quality options without treating cover art as a track', async () => {
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  const qualityButton = wrapper.get('button[aria-label="画质"]')
+  await qualityButton.trigger('click')
+  const quality = wrapper.get('[aria-label="画质选项"]')
+  expect(quality.text()).toContain('640 × 360')
+  expect(quality.findAll('button')).toHaveLength(0)
+
+  listener({ payload: { ...initial, sequence: 2, tracks: [
+    { id: 1, kind: 'video', title: 'Stream A', language: '', selected: true, width: 640, height: 360 },
+    { id: 2, kind: 'video', title: 'Stream B', language: '', selected: false, width: 1920, height: 1080 },
+    { id: 3, kind: 'video', title: 'Cover', language: '', selected: false, albumart: true },
+  ] } })
+  await flushPromises()
+  const choices = quality.findAll('button')
+  expect(choices.map(button => button.text())).toEqual(['Stream A · 640 × 360', 'Stream B · 1920 × 1080'])
+  expect(choices[0]?.attributes('aria-pressed')).toBe('true')
+  await choices[1]?.trigger('click')
+  expect(native.nativeCall).toHaveBeenCalledWith('player_panel_set', { sessionId: 'session-a', setting: { kind: 'videoTrack', value: 2 } })
+  wrapper.unmount()
+})
+
+it('opens the redesigned skip dialog with its existing time adjustment', async () => {
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.get('button[aria-label="播放选项"]').trigger('click')
+  await wrapper.findAll('.electron-options-menu button').find(button => button.text() === '跳过片头片尾')!.trigger('click')
+  const dialog = wrapper.get('dialog[open]')
+  expect(dialog.get('h2').text()).toBe('跳过片头片尾')
+  await dialog.get('button[aria-label="自定义跳过片头增加一秒"]').trigger('click')
+  expect(dialog.get('output[aria-label="自定义跳过片头时长"]').text()).toBe('00:01')
+  await dialog.get('button[aria-label="关闭"]').trigger('click')
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('shows Aliyun provider variants and tracks the engine selection', async () => {
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  vi.mocked(native.nativeCall).mockResolvedValueOnce([{ id: 'original', label: '原画' }, { id: 'LD', label: '360p' }])
   await wrapper.get('button[aria-label="画质"]').trigger('click')
   await flushPromises()
   const menu = wrapper.get('[aria-label="画质选项"]')
   const [original, low] = menu.findAll('button')
-  expect(original.attributes('aria-pressed')).toBe('true')
-  await low.trigger('click')
+  expect(original?.attributes('aria-pressed')).toBe('true')
+  await low?.trigger('click')
   expect(native.nativeCall).toHaveBeenCalledWith('player_set_cloud_quality', { sessionId: 'session-a', itemId: 'video-a', qualityId: 'LD' })
-  listener({ payload: { ...initial, sequence: 2, cloudQuality: 'LD' } })
+  listener({ payload: { ...initial, sequence: 2, cloudQuality: 'LD', videoWidth: 640, videoHeight: 360 } })
   await flushPromises()
-  expect(low.attributes('aria-pressed')).toBe('true')
+  expect(low?.attributes('aria-pressed')).toBe('true')
+  await original?.trigger('click')
+  expect(native.nativeCall).toHaveBeenCalledWith('player_set_cloud_quality', { sessionId: 'session-a', itemId: 'video-a', qualityId: 'original' })
   wrapper.unmount()
 })

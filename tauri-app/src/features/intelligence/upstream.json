@@ -1,0 +1,472 @@
+{
+  "source": "Electron sibling read-only checkout",
+  "files": [
+    {
+      "source": "src/setting/SettingAPI.vue",
+      "target": "src/features/media/electron/setting/SettingAPI.vue",
+      "sourceSha256": "251ca98744a8031951227a63e0fc664c873906802a517c009076e6199925f6fe",
+      "targetSha256": "8ca15892802fb838bd342a2acdb5d29bc74dde71f3cccfd1014b7cc4a0ba0d83",
+      "adaptations": "Original reader/acquisition preferences retained; supplier UI moved to dedicated pure Vue settings routes at user request. Original provider controls are no longer rendered."
+    },
+    {
+      "source": "src/utils/aiProviderConfig.ts",
+      "target": "src/features/media/electron/utils/aiProviderConfig.ts",
+      "sourceSha256": "19ebef0b94afc5225a5de9d83f31cb96cb7ac3437ccb250a066fff645f140461",
+      "targetSha256": "658b446f976808b595f82ea9de1751fbcddaeffb0af97ebbafe2706d6e3080c3",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/utils/boxplayerAuth.ts",
+      "target": "src/features/media/electron/utils/boxplayerAuth.ts",
+      "sourceSha256": "f9d40dd757e73431a661b2188fa9a3a6d957143c0444f26b8c197c4a09fc88d6",
+      "targetSha256": "1fb3b6db5a9afdd38aca7975cd51bfdc7eafbeeb83b452e321d6c24fd0545b39",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/constants.ts",
+      "target": "src/features/media/electron/services/ai/constants.ts",
+      "sourceSha256": "1cd486ac9243f2566603db183aeafb0c3f3b9ae59b6f93629694ecd977a6b282",
+      "targetSha256": "1cd486ac9243f2566603db183aeafb0c3f3b9ae59b6f93629694ecd977a6b282",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/types.ts",
+      "target": "src/features/media/electron/services/ai/types.ts",
+      "sourceSha256": "a4c2d9c340d724029a32cbe07c47540224253011c2fac24905ed3c46cffd5b82",
+      "targetSha256": "5de6d38191e7045d90f7192c725b404eb1a3f4377a4f51c6ed53b5a979af41a1",
+      "adaptations": "Optional persisted reader citation and read-bound metadata."
+    },
+    {
+      "source": "src/services/ai/providers/OpenRouterProvider.ts",
+      "target": "src/features/media/electron/services/ai/providers/OpenRouterProvider.ts",
+      "sourceSha256": "337ff380ea70c2c296acfaa791484b00e34d93f0e325cf495804fcd4bcb7c61c",
+      "targetSha256": "e6b2a2069afa692e5b5ef42fec32963d71690b09b4a9256729e23a20e07d7783",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/logger.ts",
+      "target": "src/features/media/electron/services/ai/logger.ts",
+      "sourceSha256": "786d2c8181a899baec56c5c7f50be826e2d49810e219138bedc5315d442d3b4d",
+      "targetSha256": "1db291fa53f1fed4d583174d908a40168721c50164851afbc7875c349aa50669",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/utils/retry.ts",
+      "target": "src/features/media/electron/services/ai/utils/retry.ts",
+      "sourceSha256": "cf3dd5dd5db06d4f40718e970f40e182cc891476baa02bbc82028c432cff2c23",
+      "targetSha256": "cf3dd5dd5db06d4f40718e970f40e182cc891476baa02bbc82028c432cff2c23",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/utils/bookAI.ts",
+      "target": "src/features/media/electron/utils/bookAI.ts",
+      "sourceSha256": "1ca0d783ead4fbaa8e0b7aed1f8d967bcbeaf6261cd321b7fb0237c67fc5e305",
+      "targetSha256": "0aa0b0e73cba6f7c96d3042628a802dc4b678f68148ef3a1b6dbf681d3c86246",
+      "adaptations": "Native secure/Vercel model factory; cancellable summary generation; persist citation/read-bound metadata with history. 2026-11-14: Document handoff with normalized source metadata/cross-window native event; share original HTML-disabled markdown renderer for model output."
+    },
+    {
+      "source": "src/services/ai/providers/index.ts",
+      "target": "src/features/media/electron/services/ai/providers/index.ts",
+      "sourceSha256": "93614e4166709f80ba24550ba3063fa5dbd965e659897ede766cdd0aa2a39c5d",
+      "targetSha256": "93614e4166709f80ba24550ba3063fa5dbd965e659897ede766cdd0aa2a39c5d",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/providers/BoxPlayerCloudProvider.ts",
+      "target": "src/features/media/electron/services/ai/providers/BoxPlayerCloudProvider.ts",
+      "sourceSha256": "a18d86cfe5a7cd3907d32b15a67e5bfda6f0908e12af761c33fae3aa0e26b4ec",
+      "targetSha256": "d28894558782f0f358d302721fc69f8a9108f743d46652b36fbfa8f98642ab9f",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/providers/OllamaProvider.ts",
+      "target": "src/features/media/electron/services/ai/providers/OllamaProvider.ts",
+      "sourceSha256": "a254a13c74b6249f1db61cfadbf972aa38620b291fef22ad7ae4895672db8ce7",
+      "targetSha256": "b331731fff264ac839b07026291976586f26f27b23a28263e009d6bfccbbadb5",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/providers/AIGatewayProvider.ts",
+      "target": "src/features/media/electron/services/ai/providers/AIGatewayProvider.ts",
+      "sourceSha256": "f5b8a81b7cd1f546b649046151482074b94be7d2fd0aaecbf02fc1bdb1300eeb",
+      "targetSha256": "f4e189fa45f277cd9eba89f3cc25dbac67026cdaf6c4783cdff49acfbb831659",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/adapters/index.ts",
+      "target": "src/features/media/electron/services/ai/adapters/index.ts",
+      "sourceSha256": "fcaa9d502eb3b15e67d4cb3be1ce943456333838cee6f21857d0ba2bd320000e",
+      "targetSha256": "fcaa9d502eb3b15e67d4cb3be1ce943456333838cee6f21857d0ba2bd320000e",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/adapters/retrievalBackend.ts",
+      "target": "src/features/media/electron/services/ai/adapters/retrievalBackend.ts",
+      "sourceSha256": "1e44f907fe2657a015271d5847406bc29d63331377ae3a2c564e79e064fe3582",
+      "targetSha256": "1e44f907fe2657a015271d5847406bc29d63331377ae3a2c564e79e064fe3582",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/embeddingPolicy.ts",
+      "target": "src/features/media/electron/services/ai/embeddingPolicy.ts",
+      "sourceSha256": "fc4f231e5f97c1df19ffffe96d714b80084bca6c16529f3c1c0149a892d9105d",
+      "targetSha256": "fc4f231e5f97c1df19ffffe96d714b80084bca6c16529f3c1c0149a892d9105d",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/adapters/ReedyBackend.ts",
+      "target": "src/features/media/electron/services/ai/adapters/ReedyBackend.ts",
+      "sourceSha256": "be96eb5397c992f6417214ac6a8b4821a30f27600404febe3e03e3a441af5d36",
+      "targetSha256": "eb608d9b85f0461406ee6e801ab60d0a9e7279d717b9045cd127c904b3bfa511",
+      "adaptations": "Original chunker and provider calls retained; private index assembly, cancellation propagation, discard partial failed vectors, atomic native replace with version conflict guard."
+    },
+    {
+      "source": "src/services/reedy/CfiChunker.ts",
+      "target": "src/features/media/electron/services/reedy/CfiChunker.ts",
+      "sourceSha256": "b5c4b94664ccd5c5c7b7d089fc7a86f27c016e2b017c6312e9fb31cec2a9a47d",
+      "targetSha256": "52b4f56c580330c1a661d4b5e745b3d93f002f230aa23b2f13a4a8cbe1ee184c",
+      "adaptations": "Original chunk windows retained; use extracted ReaderKit CFI generator for real DOM anchors, skip script/style text and keep end anchor on preceding text node."
+    },
+    {
+      "source": "src/services/reedy/types.ts",
+      "target": "src/features/media/electron/services/reedy/types.ts",
+      "sourceSha256": "0ce20ae4dd7ebcf751e2c3103a4c3ce1270130bf1e0edc19f546b46031175bf5",
+      "targetSha256": "0ce20ae4dd7ebcf751e2c3103a4c3ce1270130bf1e0edc19f546b46031175bf5",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/reedy/ReedyClient.ts",
+      "target": "src/features/media/electron/services/reedy/ReedyClient.ts",
+      "sourceSha256": "343228014abcb9bfa5dcee425923cfeba4497d47aeed99f413781a2b41edb203",
+      "targetSha256": "dac1f5ac2266fab38d2b812cc1cf436f78aa764a9c545f1a647d7476885dfbec",
+      "adaptations": "Native typed IPC DTOs; add index snapshot and atomic replacement APIs, serialize vectors at boundary."
+    },
+    {
+      "source": "src/services/ai/utils/chunker.ts",
+      "target": "src/features/media/electron/services/ai/utils/chunker.ts",
+      "sourceSha256": "39ed7ffbd9ebefa32281aa18d6104652054e968178b5f5deabd0e614ad572bb6",
+      "targetSha256": "39ed7ffbd9ebefa32281aa18d6104652054e968178b5f5deabd0e614ad572bb6",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/ai/storage/aiStore.ts",
+      "target": "src/features/media/electron/services/ai/storage/aiStore.ts",
+      "sourceSha256": "1a216406f878606de2a03cb82631881b8b7f6a3355091e1b869641ec585d1559",
+      "targetSha256": "1a216406f878606de2a03cb82631881b8b7f6a3355091e1b869641ec585d1559",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/components/reedy/ReedyChatPanel.vue",
+      "target": "src/features/media/electron/components/reedy/ReedyChatPanel.vue",
+      "sourceSha256": "42b98b522eaef7a296c0653cdd0c1691e0cb15eb7716bf041841ab0e31aefb82",
+      "targetSha256": "42b98b522eaef7a296c0653cdd0c1691e0cb15eb7716bf041841ab0e31aefb82",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/components/reedy/SkillChips.vue",
+      "target": "src/features/media/electron/components/reedy/SkillChips.vue",
+      "sourceSha256": "01fcad0930361934bc15cbf47111bc39f75e41e9648d1ee0ad68ff2c19ed4eb1",
+      "targetSha256": "381ffe1e0674f58f2daa457b25777dc5c77af918b36119dc71104d6bcfe2bd9f",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/components/reedy/IndexingStatus.vue",
+      "target": "src/features/media/electron/components/reedy/IndexingStatus.vue",
+      "sourceSha256": "f1adc4cff2ee44de58f4ea12ecbf21e8fcfa2ddc79beba6a60485b2df004aa02",
+      "targetSha256": "f1adc4cff2ee44de58f4ea12ecbf21e8fcfa2ddc79beba6a60485b2df004aa02",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/components/reedy/CitationCard.vue",
+      "target": "src/features/media/electron/components/reedy/CitationCard.vue",
+      "sourceSha256": "2d0f7f4921ee64ed11866e7968eebb34684919e30a906d18692d5e25f7b4f8c6",
+      "targetSha256": "2d0f7f4921ee64ed11866e7968eebb34684919e30a906d18692d5e25f7b4f8c6",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/components/reedy/ReedyComposer.vue",
+      "target": "src/features/media/electron/components/reedy/ReedyComposer.vue",
+      "sourceSha256": "5264a18b108fe33ea0d1c4b4b86e3106e95de2cbf68e012ef40f5b9ce20d61fe",
+      "targetSha256": "5c7f1a6f82acaacede5ada880b4915df7d97bd0b0c39b665cf6fe26c23815d9b",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/components/reedy/ReedyMessageCard.vue",
+      "target": "src/features/media/electron/components/reedy/ReedyMessageCard.vue",
+      "sourceSha256": "4492b715d401b2f8a2924669c9cbc3adebbc264a246a6cfa9cf47bedd45708bf",
+      "targetSha256": "4492b715d401b2f8a2924669c9cbc3adebbc264a246a6cfa9cf47bedd45708bf",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/reedy/ReedyAgent.ts",
+      "target": "src/features/media/electron/services/reedy/ReedyAgent.ts",
+      "sourceSha256": "672cb65b6aafe558f0e9b35a3d810b5fd4ce2fe0db0fb49d1def9f0deac28250",
+      "targetSha256": "20fc938df261f9ad9522c7e8c51fe00b28f44b9528a8860d8b1281c1190841e0",
+      "adaptations": "Native skill instructions and tool allowlists; selection/verified citations; spoiler-filtered book/user memory in untrusted context; awaited consolidation and content-free turn metrics; never stream ungrounded content answers."
+    },
+    {
+      "source": "src/services/agent/index.ts",
+      "target": "src/features/media/electron/services/agent/index.ts",
+      "sourceSha256": "fab10b3a2794d947d418b3a999fd0dbfd76190e5659756700b7a9db959e46492",
+      "targetSha256": "fab10b3a2794d947d418b3a999fd0dbfd76190e5659756700b7a9db959e46492",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/agent/types.ts",
+      "target": "src/features/media/electron/services/agent/types.ts",
+      "sourceSha256": "f994efdd92af113093cd50679acdfe5e9808a596e65dbcb87721851cefee9119",
+      "targetSha256": "f994efdd92af113093cd50679acdfe5e9808a596e65dbcb87721851cefee9119",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required."
+    },
+    {
+      "source": "src/services/agent/session.ts",
+      "target": "src/features/media/electron/services/agent/session.ts",
+      "sourceSha256": "8ef4f2b5a0decd5365cb94d7dcf4dc279f4d5365edd6498ae8ed7c405fe9ffff",
+      "targetSha256": "ebb2d4ac3ab2288aa47262ce9a4acccf7223dfa7ba1c5eee7e81762268c39fe4",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required. 2026-11-14: Actual Pi Agent dispatches Vercel providers through the one-generation V3 SDK bridge; preserves Pi tools, approval, terminal tool exposure, cancellation and usage. Legacy gateway accepts its protocol default without requiring an OpenAI endpoint."
+    },
+    {
+      "source": "src/services/agent/model.ts",
+      "target": "src/features/media/electron/services/agent/model.ts",
+      "sourceSha256": "a9f800fade5b11810e0409b6f123febc60420458c7864fc8b1e74ad761d083c8",
+      "targetSha256": "2cfa0e26fad1f5999cb97f294e7b4a528ed66d8aea44913e04d4093061f05934",
+      "adaptations": "Rust streamed fetch; native config/storage; browser package exports and Arco button type compatibility where required. 2026-11-14: Actual Pi Agent dispatches Vercel providers through the one-generation V3 SDK bridge; preserves Pi tools, approval, terminal tool exposure, cancellation and usage. Legacy gateway accepts its protocol default without requiring an OpenAI endpoint."
+    },
+    {
+      "source": "src/layout/PageGlobalSearch.vue",
+      "target": "src/features/media/electron/layout/PageGlobalSearch.vue",
+      "sourceSha256": "c62a73984ee1ca56f0e4dfcdb61b6d4af531f417b676da813531c0e8cc93a20d",
+      "targetSha256": "89f0e1cd721d10a63bbf4059fddea0b800e4386782563f50da071c43d6e0af5a",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained. M8 document action opens the document panel directly and does not navigate to the excluded AI workspace. 2026-11-15: Search failures use inline, theme-aware structured source status and retry; retain successful results and suppress false no-results; no raw backend error toast. Public-search keyword/mode cancellation rejects late stream and TMDB responses; network details stay out of user-facing messages. User-requested repeat-click sort fields replace duplicated direction choices; provider-default relevance remains non-directional."
+    },
+    {
+      "source": "src/layout/PanHubResultGroup.vue",
+      "target": "src/features/media/electron/layout/PanHubResultGroup.vue",
+      "sourceSha256": "406f71622a9c77823b8b199042585e9cc0ae0614d96a88c949b00dee49d2fa77",
+      "targetSha256": "406f71622a9c77823b8b199042585e9cc0ae0614d96a88c949b00dee49d2fa77",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/layout/PanHubHotSearches.vue",
+      "target": "src/features/media/electron/layout/PanHubHotSearches.vue",
+      "sourceSha256": "44eadc0e9a8eb1b7c3fb364039c76b4feaec1bdf0865fcb5258113985b7153b1",
+      "targetSha256": "52f79dc4a87541aef3d5f23e4f09f847bde0e5599512abf7d1b7124aa404eda5",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/layout/PanHubTrending.vue",
+      "target": "src/features/media/electron/layout/PanHubTrending.vue",
+      "sourceSha256": "2b9db75b2e677271c716c3ac49f5cdcfe577d19b20d51199833cf46a2af022dc",
+      "targetSha256": "d7c65571ca5ed9b90914034d5b1c3cde38479570fd0d0f1e8527dd609005592b",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/layout/PanHubMediaResults.vue",
+      "target": "src/features/media/electron/layout/PanHubMediaResults.vue",
+      "sourceSha256": "a12dbaff6a66a3fe9ecbecff19add664adbe614b244fd85de929a977b429c117",
+      "targetSha256": "a12dbaff6a66a3fe9ecbecff19add664adbe614b244fd85de929a977b429c117",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/layout/PanHubSearchBox.vue",
+      "target": "src/features/media/electron/layout/PanHubSearchBox.vue",
+      "sourceSha256": "d2580d82a08070da254649bbc500051ea44d777e466ca809742aba829560b93e",
+      "targetSha256": "d2580d82a08070da254649bbc500051ea44d777e466ca809742aba829560b93e",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/utils/panHubSearch.ts",
+      "target": "src/features/media/electron/utils/panHubSearch.ts",
+      "sourceSha256": "71347aa5d83dfc326a78d6ecf07d9d7ab7fbdd34797aeae8f91776b206c8c4c4",
+      "targetSha256": "71347aa5d83dfc326a78d6ecf07d9d7ab7fbdd34797aeae8f91776b206c8c4c4",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/utils/panHubMediaTitle.ts",
+      "target": "src/features/media/electron/utils/panHubMediaTitle.ts",
+      "sourceSha256": "cccb418e2ff230903bc82180a52ef09dc80c5ba4cdf5cbd87e5d7c916ad36759",
+      "targetSha256": "cccb418e2ff230903bc82180a52ef09dc80c5ba4cdf5cbd87e5d7c916ad36759",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/utils/shareLinkDetection.ts",
+      "target": "src/features/media/electron/utils/shareLinkDetection.ts",
+      "sourceSha256": "8604b0322779cfd7ffdd69bed4d4ea4ecfc031183726917ca62b0aa69a8e1f11",
+      "targetSha256": "8604b0322779cfd7ffdd69bed4d4ea4ecfc031183726917ca62b0aa69a8e1f11",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/utils/incrementalSearch.ts",
+      "target": "src/features/media/electron/utils/incrementalSearch.ts",
+      "sourceSha256": "94e6bfd65c167c6c25afacca1e84ae50e1561f1dfb921b81956ef683a1c9626c",
+      "targetSha256": "94e6bfd65c167c6c25afacca1e84ae50e1561f1dfb921b81956ef683a1c9626c",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/utils/quarkSearchNavigation.ts",
+      "target": "src/features/media/electron/utils/quarkSearchNavigation.ts",
+      "sourceSha256": "855feecb5438f680e4f6374200114560258eab2ac18d24e860e67ae1a4a238cf",
+      "targetSha256": "855feecb5438f680e4f6374200114560258eab2ac18d24e860e67ae1a4a238cf",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/services/documents/insight.ts",
+      "target": "src/features/media/electron/services/documents/insight.ts",
+      "sourceSha256": "d98117edc27a08f26c191a5b6d49f335b7f01ebcc0c672319228dcc769033b23",
+      "targetSha256": "79619bdd655e77eed7e8db6f3c42cc749cef5b3c724511864c64d9d3ae17606c",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained. 2026-11-14: Document handoff with normalized source metadata/cross-window native event; share original HTML-disabled markdown renderer for model output."
+    },
+    {
+      "source": "src/components/MediaAcquisitionTargetModal.vue",
+      "target": "src/features/media/electron/components/MediaAcquisitionTargetModal.vue",
+      "sourceSha256": "eab3e883a4e553212b2e3adc8860dbc0957be35f637982444f3ef226815bf558",
+      "targetSha256": "eab3e883a4e553212b2e3adc8860dbc0957be35f637982444f3ef226815bf558",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "src/services/mediaAcquisition/capabilities.ts",
+      "target": "src/features/media/electron/services/mediaAcquisition/capabilities.ts",
+      "sourceSha256": "a83538004fc68563e59a19ac60f5a586c07567cddc235c6616f22274e55f9fe8",
+      "targetSha256": "a83538004fc68563e59a19ac60f5a586c07567cddc235c6616f22274e55f9fe8",
+      "adaptations": "M8 native search/HTTP/account route ports; legacy standalone aria2/magnet download UI is excluded by #26, cloud acquisition retained."
+    },
+    {
+      "source": "electron/main/reedy/db/migrations.ts",
+      "target": "src-tauri/assets/reedy-schema.sql",
+      "sourceSha256": "7e15bfcb72c3e2277416c93c3cd635f4b7d4deb3fefc8c9427ea96d306c49b6a",
+      "targetSha256": "a20a81cd6b2f916a64084765ee8fe02b7ead48b2d900722efe3fc2cd1c838d67",
+      "adaptations": "Original REEDY_DB_SCHEMA SQL literal extracted verbatim.",
+      "extraction": "REEDY_DB_SCHEMA"
+    },
+    {
+      "source": "electron/main/reedy/db/ReedyDb.ts",
+      "target": "src-tauri/src/reedy_db.rs",
+      "sourceSha256": "af706a4f79357f072131a321969ef04eef75bff233c1e2efe07e84bd47ad432c",
+      "targetSha256": "2994a9606eea3a3176c6df7a947caa151bec06541e6f3aea851a943f46b6a72b",
+      "adaptations": "Rust port of normalized schema operations, FTS5 BM25/cosine RRF K=60 fetch multiplier=3, memory recency and metric DTOs. Atomic transactions, legacy JSON migration and index version guards added."
+    },
+    {
+      "source": "src/vendor/reader/readerkit.min.js",
+      "target": "src/features/intelligence/reader/readerCfi.js",
+      "sourceSha256": "d059a8f8dbff2df17377b8ca27b920d6e620d712b19589270307599a9e29e704",
+      "targetSha256": "2122b4676f860ce97971c87381b0874a10d2b51d2bcb79601d9f8d0cf535f724",
+      "readerCfiDeclarations": [
+        "bt",
+        "vt",
+        "Et",
+        "It",
+        "xt",
+        "Dt",
+        "Qt"
+      ],
+      "adaptations": "Original ReaderKit CFI class, sibling node index helpers and DOM constants extracted verbatim, export alias only."
+    },
+    {
+      "source": "electron/main/reedy/memory/MemoryConsolidator.ts",
+      "target": "src/features/intelligence/reader/readerMemory.ts",
+      "sourceSha256": "3c635b7bbf0ed1487c800aa5075f5abd963ee51485c385ee2167188be005faf0",
+      "targetSha256": "42922aa33b646977853c18c4dd0d142c23101ef2ed18ddcf8acfa24435b02f80",
+      "adaptations": "Original consolidation threshold 6, JSON schema, key/blocklist filtering and max 3 memories; native async persistence with cancellation, scoped read-bound filtering and skill validation. Run only each 6-message checkpoint; both scopes remain book-bound."
+    },
+    {
+      "source": "src/services/documents/parser.ts",
+      "target": "src/features/media/electron/services/documents/parser.ts",
+      "sourceSha256": "2d9ff592675b9c9d970ba8ec947178527ca0a74946eeb3aba257730d6aa5feea",
+      "targetSha256": "75b839cf6b7df06546a1673ac242bafc6759cecdfb62fb141186cc43cfb82fa7",
+      "adaptations": "Original local parser, PDF worker/page and EPUB spine semantics; add cancellation, cleanup, incremental text ceiling and non-content script/style exclusion."
+    },
+    {
+      "source": "src/services/documents/index.ts",
+      "target": "src/features/media/electron/services/documents/index.ts",
+      "sourceSha256": "537c127f448222ed019a96c86174f8e2f5cea378b005a2bd1d393a037c7f8c0e",
+      "targetSha256": "5fec97cf2e8f31ce50cf942390fadde2e84cd0f70c5021f3c47264a98c5cc761",
+      "adaptations": "Original document chunking, retrieval, multi-source and PDF reading units; atomic revisioned index replacement, embedding validation/fallback, abort propagation and evidence-gated escaped excerpts."
+    },
+    {
+      "source": "src/components/DocumentAIModal.vue",
+      "target": "src/features/media/electron/components/DocumentAIModal.vue",
+      "sourceSha256": "87445b05d12c308a70ae88574f6ea124e6d9231e461ec6ea551a8d5cfdcfa4b3",
+      "targetSha256": "d7e1fd5dd05f48618eab42d2e61b7f8a7fd619e830060e3284cdf53fe0c9a7d5",
+      "adaptations": "Original Vue template/styles; native authorized file reads/listing, SHA256 content-version indexes, original-text citation host, cancellation epochs and persisted deep-reading client.",
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/setting/LimitReachedModal.vue",
+      "target": "src/features/media/electron/setting/LimitReachedModal.vue",
+      "sourceSha256": "4be0da7e058ccb50f6ea59c571057cf45a52ff7d82e4b0453fe103cd995f6caa",
+      "targetSha256": "4be0da7e058ccb50f6ea59c571057cf45a52ff7d82e4b0453fe103cd995f6caa",
+      "adaptations": "Original Pro gate modal without template changes.",
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/aisearch/markdown.ts",
+      "target": "src/features/media/electron/layout/aisearch/markdown.ts",
+      "sourceSha256": "92b0540e6203e93c0f647ed1bcd9cc36aef7fbb98e2b4f2d3d588edbdcf363c5",
+      "targetSha256": "b0b354f220f45b030a3f03b1e40abe5ae943430e04b2a0933ad12b04a5031e6f",
+      "adaptations": "Original HTML-disabled MarkdownIt renderer, also used by reading chat."
+    },
+    {
+      "source": "src/services/documents/reading.ts",
+      "target": "src/features/media/electron/services/documents/reading.ts",
+      "sourceSha256": "ce89d80872f31b4445702698043d37f5ce2f07f87ab11114f937b2f1c7a02f0f",
+      "targetSha256": "4a33151c526051d27147a502d13fed0572a829505ab8a0da438b08d9929d9ade",
+      "adaptations": "Native persisted reading-job IPC; PDF uses local parser and authorized media capability instead of Electron extraction port."
+    },
+    {
+      "source": "shared/types/documentReading.ts",
+      "target": "src/features/intelligence/shared/types/documentReading.ts",
+      "sourceSha256": "c274217f01b4e8965046cb68227db8f32fa0947ae36a063d5218f43bb9282099",
+      "targetSha256": "c274217f01b4e8965046cb68227db8f32fa0947ae36a063d5218f43bb9282099",
+      "adaptations": "Original DTOs."
+    },
+    {
+      "source": "electron/main/documentInsight/DocumentReadingDb.ts",
+      "target": "src-tauri/src/document_reading.rs",
+      "sourceSha256": "7bacf6180bfa70b4af4b304b8cf02f488bf5e323d0ac386b8beb5c2c8fbb51be",
+      "targetSha256": "6636be7b04ad9f706ff750478c6684670c5a141ec37e11014294fba40a8f30a9",
+      "adaptations": "Rust SQLite port: original job/unit DTOs and schema, transaction rollback, restart pause, unit completion/citation validation and stale-result refusal."
+    },
+    {
+      "source": "electron/main/documentInsight/DocumentReadingDb.ts",
+      "target": "src-tauri/assets/document-reading-schema.sql",
+      "sourceSha256": "7bacf6180bfa70b4af4b304b8cf02f488bf5e323d0ac386b8beb5c2c8fbb51be",
+      "targetSha256": "014163ef5cf8777f3e3c4ac912e51ea57fbdb53ce4cbe3a702fbcfd144736bcc",
+      "adaptations": "Original schema literal extracted unchanged."
+    },
+    {
+      "source": "src/services/agent/agentV1AuditClient.ts",
+      "target": "src/features/media/electron/services/agent/agentV1AuditClient.ts",
+      "sourceSha256": "0fcd35e865ee300ea7e7dfb363301f74e7df2ab361c1961a18a8a477a48150b9",
+      "targetSha256": "7327cb9cc022e70eddcbb4e55aaf2a147b2400ff85a71ed29be8ab4d6bbb05bc",
+      "adaptations": "Read-only document audit events in native metric store; no workflow write APIs, user prompt, answer or signed URL in audit payloads."
+    },
+    {
+      "source": "src/rss/pdf/RssPdfTools.vue",
+      "target": "src/features/media/electron/rss/pdf/RssPdfTools.vue",
+      "sourceSha256": "3b596fbf52eedaada1a87be67e6e18e8b7bb2a5c9506c2a617a0f361eb07e51d",
+      "targetSha256": "8924cd2e8f8a508453ae39c4d528c2eb33bf7665278a8904515446d7c408eb7a",
+      "adaptations": "Original dual-panel PDF tool template/styles; native opaque file grants, fixed external program, cancellation/retry, output leases and save dialog.",
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/rss/pdf/PdfViewPanel.vue",
+      "target": "src/features/media/electron/rss/pdf/PdfViewPanel.vue",
+      "sourceSha256": "fa317d6d7a0bce061a6d78bdfdceb69e5ebefefc19efc140b7b0d5bccefd4ab2",
+      "targetSha256": "4582f65622dd6df7d34b02210a95cd844558188958657eaa4d0db45de3caab67",
+      "adaptations": "Original PDF/Annot/HTML/MD/JSON view; generation checks cancel stale renders; HTML is rendered in a scriptless, network-restricted iframe.",
+      "templateReplacements": [
+        {
+          "from": "<div v-else-if=\"activeTab === 'html'\" class=\"pdf-html-render\" v-html=\"resultHtml || '<div class=\\'pdf-empty-text\\'>暂无 HTML 内容</div>'\"></div>",
+          "to": "<iframe v-else-if=\"activeTab === 'html'\" class=\"pdf-html-render\" sandbox=\"\" title=\"PDF HTML 解析预览\" :srcdoc=\"previewHtml\"></iframe>"
+        }
+      ]
+    },
+    {
+      "source": "electron/main/core/ipcEvent.ts",
+      "target": "src-tauri/src/pdf_tools.rs",
+      "sourceSha256": "91030997c8f69d49f9de719146db46f90b980ba22437898c1be035ed2b7f9a8a",
+      "targetSha256": "e75e7b3d99669135e1033f648a56ed811a58a08da2582dfdae696d7d1d19b6f6",
+      "adaptations": "Reimplements original restricted OpenDataLoader operation directly with the installed official executable; preserves default four output formats and uses bounded owner-scoped inputs/results, cancellation, timeout and process-tree cleanup. Does not use the absent legacy docs convert command or generic CLI execution."
+    }
+  ]
+}

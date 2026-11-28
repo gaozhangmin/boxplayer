@@ -15,9 +15,10 @@ describe('Electron video category semantics',()=>{
   expect(categoryItems(rows,'movies/ratings/rating%3A8-10').map(item=>item.id)).toEqual(['new'])
  })
  it('separates movie and TV facets and unwatched state',()=>{
-  const rows=[item('movie',{genres:['Drama'],watched:true}),item('tv',{type:'tv',genres:['Drama']})]
+  const rows=[item('movie',{genres:['Drama'],watched:true}),item('tv',{type:'tv',genres:['Drama']}),item('unmatched',{type:'unmatched'})]
   expect(categoryItems(rows,'movies/genres/Drama').map(item=>item.id)).toEqual(['movie'])
   expect(categoryItems(rows,'unwatched').map(item=>item.id)).toEqual(['tv'])
+  expect(categoryItems(rows,'recent').map(item=>item.id)).not.toContain('unmatched')
  })
 })
 

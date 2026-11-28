@@ -1,3 +1,5 @@
+await import('./verify-agent-share-import.mjs')
+await import('./verify-scout-workflow.mjs')
 import {spawnSync} from 'node:child_process'
 import {mkdirSync,readFileSync,writeFileSync,statSync} from 'node:fs'
 import {createHash} from 'node:crypto'
@@ -25,3 +27,8 @@ if(result.error)throw new Error('Bun is required to build the bundled boxplayer 
 if(result.status!==0)process.exit(result.status||1)
 const binary=new URL('../'+output,import.meta.url)
 writeFileSync(new URL('../src-tauri/binaries/boxplayer-host-build.json',import.meta.url),JSON.stringify({runtime:'bun',version:runtimeVersion,target:triple,bytes:statSync(binary).size,sha256:createHash('sha256').update(readFileSync(binary)).digest('hex')},null,2)+'\n')
+
+const transferOutput=`src-tauri/binaries/boxplayer-transfer-host-${triple}${process.platform==='win32'?'.exe':''}`
+const transferBuild=spawnSync('bun',['build','--compile','--minify','native/transfers/main.ts','--outfile',transferOutput],{cwd:root,stdio:'inherit'})
+if(transferBuild.error)throw new Error('Unable to build the native transfer protocol host',{cause:transferBuild.error})
+if(transferBuild.status!==0)process.exit(transferBuild.status||1)

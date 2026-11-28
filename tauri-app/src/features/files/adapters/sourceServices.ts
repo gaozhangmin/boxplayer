@@ -33,3 +33,15 @@ export async function saveChosenLocalFolder(selection: LocalFolderSelection, nam
 }
 export const MediaScanner={getInstance:()=>({async scanLocalFolder(path:string,name?:string){const catalog=useVideoCatalog(),sources=useFileSourcesStore();const [sourceId,relativePath]=decodeLocal(path);await toggleFolderFavorite(sources,catalog,sourceId,relativePath,name||'文件夹',true)},async favoriteFolder(folder:ElectronFolder,_provider:string,name:string,_root?:boolean,_covered?:boolean){await toggleFolderFavorite(useFileSourcesStore(),useVideoCatalog(),folder.user_id,folder.file_id,name,false)}})}
 export async function downloadFolder(folder:ElectronFolder,name:string){await nativeCall('source_download',{accountId:folder.user_id,fileId:folder.file_id,name})}
+
+// App metadata only: this command never removes files from the selected directory.
+export async function removeLocalFolderFromApp(path:string){
+ const [sourceId,relativePath]=decodeLocal(path),sources=useFileSourcesStore(),catalog=useVideoCatalog()
+ if(relativePath){const favorite=sources.preferences.favorites.find(f=>f.local&&f.sourceId===sourceId&&f.path===relativePath);if(favorite)await toggleFolderFavorite(sources,catalog,sourceId,relativePath,favorite.name,true);return}
+ await nativeCall('local_remove_source',{sourceId})
+ const removed=new Set([sourceId,...sources.preferences.favorites.filter(f=>f.sourceId===sourceId).map(f=>f.id)])
+ sources.preferences.favorites=sources.preferences.favorites.filter(f=>f.sourceId!==sourceId)
+ sources.preferences.order=sources.preferences.order.filter(id=>!removed.has(id))
+ for(const id of removed){delete sources.preferences.names[id];delete sources.preferences.covers[id];delete sources.preferences.hiddenOnHome[id];delete sources.preferences.hiddenLocalRoots[id]}
+ await sources.refresh();await catalog.load()
+}

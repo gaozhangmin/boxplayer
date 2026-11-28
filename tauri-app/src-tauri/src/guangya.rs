@@ -105,27 +105,26 @@ fn parse(response: HttpResponse) -> Result<Value, AppError> {
     }
     Ok(value)
 }
+fn account_request(method: &str, path: &str, headers: Headers, body: Option<Value>) -> HttpRequest {
+    HttpRequest {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        provider_id: "guangya".into(), account_id: String::new(),
+        method: method.into(), url: format!("{ACCOUNT}{path}"), headers,
+        body: body.map(|v| serde_json::to_vec(&v).unwrap()),
+        timeout_ms: Some(30000), proxy: None,
+    }
+}
+fn profile_request(headers: Headers) -> HttpRequest {
+    // Same account endpoint/verb as the retained GuangYaClient.validateToken.
+    account_request("GET", "/v1/user/me", headers, None)
+}
 async fn post(
     gateway: &Arc<Gateway>,
     path: &str,
     headers: Headers,
     body: Option<Value>,
 ) -> Result<Value, AppError> {
-    parse(
-        gateway
-            .request(HttpRequest {
-                request_id: uuid::Uuid::new_v4().to_string(),
-                provider_id: "guangya".into(),
-                account_id: String::new(),
-                method: "POST".into(),
-                url: format!("{ACCOUNT}{path}"),
-                headers,
-                body: body.map(|v| serde_json::to_vec(&v).unwrap()),
-                timeout_ms: Some(30000),
-                proxy: None,
-            })
-            .await?,
-    )
+    parse(gateway.request(account_request("POST", path, headers, body)).await?)
 }
 fn raw(value: &Value) -> &Value {
     value.get("data").filter(|v| v.is_object()).unwrap_or(value)
@@ -140,7 +139,7 @@ fn string(value: &Value, keys: &[&str]) -> Option<String> {
     })
 }
 fn subject(value: &Value) -> Option<String> {
-    string(raw(value), &["user_id", "uid", "id"])
+    string(raw(value), &["sub", "user_id", "uid", "id"])
 }
 fn credentials(
     value: &Value,
@@ -271,7 +270,10 @@ impl Sessions {
             "Authorization".into(),
             credentials.headers["Authorization"].clone(),
         );
-        let profile = post(gateway, "/v1/user/me", headers, None).await;
+        let profile = match gateway.request(profile_request(headers)).await {
+            Ok(response) => parse(response),
+            Err(cause) => Err(cause),
+        };
         let user_id = login_subject(&token, profile)?;
         let name = if session.name.trim().is_empty() {
             "光鸭云盘".into()
@@ -340,6 +342,19 @@ pub async fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn account_profile_uses_get_and_accepts_authoritative_sub() {
+        let request = profile_request(Headers::from([("Authorization".into(), "Bearer synthetic".into())]));
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.url, "https://account.guangyapan.com/v1/user/me");
+        assert!(request.body.is_none());
+        assert_eq!(request.headers["Authorization"], "Bearer synthetic");
+        for profile in [json!({"sub":"stable-sub"}), json!({"data":{"sub":"stable-sub"}})] {
+            assert_eq!(login_subject(&json!({}), Ok(profile)).unwrap(), "stable-sub");
+        }
+        assert!(login_subject(&json!({}), Ok(json!({"name":"not-an-identity"}))).is_err());
+    }
+
     #[test]
     fn signed_in_account_can_use_token_identity_when_profile_request_fails() {
         let token = json!({"data":{"user_id":"stable-account"}});

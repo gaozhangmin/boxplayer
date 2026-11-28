@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
+import { asAppError } from '@/platform/native'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import SourceDriveManager from '../drive/SourceDriveManager.vue'
 import IconFont from './IconFont.vue'
@@ -7,7 +8,7 @@ import {encodeLocal,decodeLocal} from '../adapters/sourceServices'
 import type {IAliGetFileModel as DriveFile} from '../drive/electron/aliapi/alimodels'
 import { Folder, File, ArrowLeft, Star, Download } from 'lucide-vue-next'
 import type {IAliGetFileModel} from '../adapters/sourceServices'
-import {listProviderFolderItems,useMediaLibraryStore,MediaScanner,isFileSourceRoot,message,listLocal,downloadFolder} from '../adapters/sourceServices'
+import {listProviderFolderItems,useMediaLibraryStore,MediaScanner,isFileSourceRoot,message,listLocal,downloadFolder,removeLocalFolderFromApp} from '../adapters/sourceServices'
 import {t,useLocale} from './i18n'
 import type {MediaServerConfig} from '../adapters/types'
 import type {MediaServerCardItem} from '../adapters/serverBrowse'
@@ -27,6 +28,16 @@ const managerTarget=computed(()=>{
 function favoriteManagedFolder(file:DriveFile){const target=managerTarget.value;if(!target)return;toggleFavorite(target.local?{name:file.name,directory:true,path:encodeLocal(target.sourceId,file.file_id)}:{name:file.name,directory:true,folder:{...file,path:file.file_id,user_id:target.sourceId}})}
 const media = useMediaLibraryStore()
 
+const localMenu = ref<{entry:Entry;x:number;y:number}>(), pendingLocalRemoval=ref<Entry>(), removingLocal=ref(false)
+function openLocalMenu(event:MouseEvent,entry:Entry){
+ if(!props.device||history.value.length||!entry.path)return
+ event.preventDefault();localMenu.value={entry,x:Math.max(8,Math.min(event.clientX,window.innerWidth-200)),y:Math.max(8,Math.min(event.clientY,window.innerHeight-60))}
+}
+async function removeLocal(){
+ const entry=pendingLocalRemoval.value;if(!entry?.path||removingLocal.value)return
+ removingLocal.value=true
+ try{await removeLocalFolderFromApp(entry.path);pendingLocalRemoval.value=undefined;await load(undefined,false)}catch(e){message.error(String(e))}finally{removingLocal.value=false}
+}
 const pendingRemoval = ref<Entry>()
 const renameEntry = ref<Entry>(), favoriteName = ref(''), saving = ref(false)
 function folderMatch(entry: Entry) {
@@ -87,9 +98,9 @@ async function saveFavorite() {
       && isFavorite({ name: step.name, directory: true, folder: step.folder }))
     const isRoot = (!!folder && isFileSourceRoot(folder)) || entry === allFolders.value || !!props.source?.drives?.some(d => d.folder.drive_id === folder?.drive_id && d.folder.file_id === folder?.file_id)
     renameEntry.value = undefined
-    if (entry.path) void MediaScanner.getInstance().scanLocalFolder(entry.path, name).catch(e => message.error(String(e)))
-    else if (folder) void MediaScanner.getInstance().favoriteFolder(folder, props.source?.driveServerId || folder.drive_id, name, isRoot, coveredByAncestor).catch(e => message.error(String(e)))
-  } catch (e) { message.error(String(e)) } finally { saving.value = false }
+    if (entry.path) void MediaScanner.getInstance().scanLocalFolder(entry.path, name).catch(e => message.error(asAppError(e).message))
+    else if (folder) void MediaScanner.getInstance().favoriteFolder(folder, props.source?.driveServerId || folder.drive_id, name, isRoot, coveredByAncestor).catch(e => message.error(asAppError(e).message))
+  } catch (e) { message.error(asAppError(e).message) } finally { saving.value = false }
 }
 const allFolders = computed<Entry | undefined>(() => {
   if (props.device || props.source?.server) return undefined
@@ -155,7 +166,9 @@ watch(() => [props.source?.server?.id, (props.source?.folder as any)?.user_id, p
     <SourceDriveManager v-if="managerTarget" :key="managerTarget.sourceId" :source-id="managerTarget.sourceId" :initial-path="managerTarget.path" :local="managerTarget.local" :name="managerTarget.name" @favorite="favoriteManagedFolder"><template v-if="allFolders" #list-header><div class="source-file-row source-all-files"><span class="fileicon"><IconFont name="iconfile-folder" aria-hidden="true" /></span><span>{{ t('unified.allFiles') }}</span><button class="source-star" :aria-label="isFavorite(allFolders) ? t('unified.removeFavoriteFolder') : t('unified.addToFavorites')" @click="toggleFavorite(allFolders)"><Star :size="20" :fill="isFavorite(allFolders) ? 'currentColor' : 'none'" /></button></div></template></SourceDriveManager><ContentLoading v-else-if="loading" class="share-browser-status" />
     <div v-else-if="error" class="share-browser-status" role="alert">{{ error }}<a-button @click="load(history.at(-1), false)">重试</a-button></div>
     <div v-else-if="!entries.length" class="share-browser-status">暂无文件</div>
-    <div v-else class="share-browser-files"><div v-for="(entry, index) in entries" :key="index" class="source-file-row"><button class="source-file-name" :disabled="!entry.directory" @click="load(entry)"><Folder v-if="entry.directory" :size="22" /><File v-else :size="22" /><span>{{ entry.name }}</span></button><button v-if="entry.directory" class="source-star" :aria-label="isFavorite(entry) ? t('unified.removeFavoriteFolder') : t('unified.addToFavorites')" @click="toggleFavorite(entry)"><Star :size="20" :fill="isFavorite(entry) ? 'currentColor' : 'none'" /></button><button v-else-if="isVideo(entry)" class="source-download" aria-label="下载" @click="download(entry)"><Download :size="20" /></button></div></div>
+    <div v-else class="share-browser-files"><div v-for="(entry, index) in entries" :key="index" class="source-file-row" @contextmenu="openLocalMenu($event,entry)"><button class="source-file-name" :disabled="!entry.directory" @click="load(entry)"><Folder v-if="entry.directory" :size="22" /><File v-else :size="22" /><span>{{ entry.name }}</span></button><button v-if="entry.directory" class="source-star" :aria-label="isFavorite(entry) ? t('unified.removeFavoriteFolder') : t('unified.addToFavorites')" @click="toggleFavorite(entry)"><Star :size="20" :fill="isFavorite(entry) ? 'currentColor' : 'none'" /></button><button v-else-if="isVideo(entry)" class="source-download" aria-label="下载" @click="download(entry)"><Download :size="20" /></button></div></div>
+    <Teleport to="body"><div v-if="localMenu" class="local-folder-menu-dismiss" @pointerdown="localMenu=undefined" @contextmenu.prevent="localMenu=undefined" @keydown.esc="localMenu=undefined"><div class="local-folder-context-menu" role="menu" :style="{left:localMenu.x+'px',top:localMenu.y+'px'}" @pointerdown.stop><button type="button" role="menuitem" @click="pendingLocalRemoval=localMenu.entry;localMenu=undefined">{{ t('source.removeFromApp') }}</button></div></div></Teleport>
+    <a-modal modal-class="file-source-confirm-modal" :visible="!!pendingLocalRemoval" :title="t('source.removeFromApp')" :ok-text="t('source.removeFromApp')" :ok-button-props="{status:'danger'}" :confirm-loading="removingLocal" :width="400" @ok="removeLocal" @cancel="pendingLocalRemoval=undefined">{{ t('source.removeFromAppConfirmation') }}</a-modal>
     <a-modal modal-class="file-source-confirm-modal" :visible="!!pendingRemoval" :title="t('unified.removeFavoriteFolder')" :ok-text="t('unified.removeFavoriteFolder')" :ok-button-props="{ status: 'danger' }" :width="400" @ok="removeFavorite" @cancel="pendingRemoval = undefined">{{ pendingRemoval?.path ? t('source.removeLocalFavoriteConfirmation') : t('unified.removeFavoriteConfirmation') }}</a-modal>
     <a-modal modal-class="file-source-confirm-modal" :visible="!!renameEntry" :title="t('unified.addToFavorites')" :ok-text="t('common.save')" :width="400" :confirm-loading="saving" @ok="saveFavorite" @cancel="renameEntry = undefined"><a-input v-model="favoriteName" :placeholder="t('mediaServer.name')" @press-enter="saveFavorite" /></a-modal>
   </div>
@@ -178,4 +191,8 @@ watch(() => [props.source?.server?.id, (props.source?.folder as any)?.user_id, p
 
 <style scoped>
 .share-browser{display:flex;flex-direction:column;overflow:hidden}.share-browser-files{overflow:auto;min-height:0}.share-browser-toolbar,.source-file-row{flex-shrink:0}.share-browser :deep(.source-drive-manager){padding-inline:0}
+</style>
+
+<style>
+.local-folder-menu-dismiss{position:fixed;inset:0;z-index:2200}.local-folder-context-menu{position:absolute;min-width:180px;padding:5px;border:1px solid var(--color-border-2);border-radius:10px;background:var(--app-overlay-bg,var(--color-bg-popup));box-shadow:0 8px 24px #0003}.local-folder-context-menu button{width:100%;padding:7px 10px;border:0;border-radius:6px;text-align:left;font:inherit;color:var(--color-text-1);background:transparent;cursor:pointer}.local-folder-context-menu button:hover,.local-folder-context-menu button:focus-visible{background:var(--color-fill-2)}
 </style>

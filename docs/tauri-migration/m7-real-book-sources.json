@@ -1,0 +1,39 @@
+[
+  {
+    "name": "Alice-in-Wonderland.epub",
+    "url": "https://www.gutenberg.org/cache/epub/11/pg11-images-3.epub",
+    "bytes": 189249,
+    "sha256": "4f81245d31380ac1d6eafb9a321e3691369bc70985736ae4bccf849a4f784036"
+  },
+  {
+    "name": "Alice-in-Wonderland.azw3",
+    "url": "https://www.gutenberg.org/cache/epub/11/pg11-images-kf8.mobi",
+    "bytes": 255506,
+    "sha256": "d8211269aed55ded8302f289950936db8368b4d4d384c463b722034152f8f1d2"
+  },
+  {
+    "name": "Alice-Planetebook.mobi",
+    "url": "https://www.planetebook.com/free-ebooks/alices-adventures-in-wonderland.mobi",
+    "bytes": 273377,
+    "sha256": "09ddd967e46ec8f1fc4632695952d89ad7280810541aae180acccb07fd49b922"
+  },
+  {
+    "name": "Alice-in-Wonderland.pdf",
+    "url": "https://www.planetebook.com/free-ebooks/alices-adventures-in-wonderland.pdf",
+    "bytes": 1789837,
+    "sha256": "c0d87d2223caaf30f56097ac701e4f9c74fb501a646e16bce1369a383f2bbd26"
+  },
+  {
+    "name": "Dao-De-Jing.txt",
+    "url": "https://www.gutenberg.org/cache/epub/7337/pg7337.txt",
+    "bytes": 41533,
+    "sha256": "e162e8f8e3a6cee107748b2cb363e8b35c16d58ea9465ce06dd708ada9765033"
+  },
+  {
+    "name": "Alice-Linguabooster.fb2",
+    "url": "https://linguabooster.com/en/en/books/alices-adventures-in-wonderland-13",
+    "download": "POST https://linguabooster.com/en/en/book/download/alices-adventures-in-wonderland type=fb2",
+    "bytes": 182133,
+    "sha256": "e1526d9cf75fc2b724649e2cb470e46ace049e60de16a78d4bf83712104ef937"
+  }
+]

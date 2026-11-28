@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useVideoCatalog} from '@/features/library/catalog'
 import { computed, ref } from 'vue'
 import { X, CircleUserRound, ChevronRight } from 'lucide-vue-next'
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription } from 'reka-ui'
@@ -19,7 +20,7 @@ async function remove(id:string){
  try{await nativeCall('account_remove',{accountId:id});confirmId.value=''}catch(e){error.value=asAppError(e).message}
  finally{await sources.refresh().catch(e=>{error.value=asAppError(e).message});busy.value=false}
 }
-async function local(){busy.value=true;try{const source=await addLocalSource();await sources.refresh();adding.value=false;if(source){emit('select',source.id);emit('close')}}catch(e){error.value=asAppError(e).message;adding.value=false}finally{busy.value=false}}
+async function local(){busy.value=true;try{const source=await addLocalSource();await sources.refresh();adding.value=false;if(source){emit('select',source.id);emit('close');await useVideoCatalog().scan(source.id)}}catch(e){error.value=asAppError(e).message;adding.value=false}finally{busy.value=false}}
 async function saved(){await sources.refresh();adding.value=false}
 </script>
 <template>

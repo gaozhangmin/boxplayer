@@ -1,5 +1,7 @@
 # BoxPlayer Tauri development shell
 
+> This document retains historical M2/M3 setup notes; milestone status and provider-acceptance statements below may be outdated. For the current project overview and Agent capabilities, start with the [repository README](../README.md), and consult the linked migration progress and validation records for dated evidence.
+
 BoxPlayer desktop uses Tauri 2, Vue 3.5, Pinia, Reka UI, and Tailwind CSS 4. Install Node.js 22.12 or later, pnpm 10.32.1, the Bun version pinned by `@types/bun` in `package.json`, Rust, and the platform's Tauri prerequisites.
 
 ### App registration

@@ -13,4 +13,7 @@ src-tauri/binaries/
 !src/features/trakt/INTEGRATION.md
 !THIRD_PARTY_NOTICES.md
 !/*.html
+
+# Downloaded public-domain books for local M7 acceptance; source/hash record is documented.
+/tests/assets/m7/real-books/
 !/tests/fixtures/mpv-sample.mp4

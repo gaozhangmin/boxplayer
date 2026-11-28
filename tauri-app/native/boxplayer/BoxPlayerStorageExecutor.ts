@@ -1,7 +1,7 @@
 import type { PackageTreeFile, ResourceCandidate, TransferAttempt, TransferStatus, VerifiedFile } from './upstream/domain'
 import { episodeCodeFromFileName } from './upstream/episode-code'
 import type { StorageExecutor, UnparsedVideoFile } from './upstream/ports'
-import { isBoxPlayerDriveAuthError } from './upstream/storage-brands'
+import { isBoxPlayerDriveAuthError } from './hostBrands'
 import type { OfflineTask, OfflineTaskStatus } from './transferTypes'
 
 export interface DriveItem {

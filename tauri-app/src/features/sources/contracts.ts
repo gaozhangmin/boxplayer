@@ -4,11 +4,11 @@ export const providers = [
 export type ProviderId = typeof providers[number][0]
 export interface Account { id: string; providerId: ProviderId; name: string; baseUrl: string; userId?: string; deviceId?: string; authOrigins: string[] }
 export interface Credentials { headers: Record<string, string>; refreshToken?: string; expiresAt?: number }
-export interface SourceEntry { id: string; name: string; isDirectory: boolean; size: number; playable: boolean; favorite?: boolean; serverType?: string }
+export interface SourceEntry { id: string; name: string; isDirectory: boolean; size: number; playable: boolean; thumbnail?: string; electronModel?: {thumbnail?:string}; favorite?: boolean; serverType?: string }
 export interface SourcePage { entries: SourceEntry[]; nextCursor?: string }
 export interface ResolvedMedia { schemaVersion: 1; sourceId: string; accountId: string; fileId: string; url: string; headers: Record<string,string>; expiresAt?: number }
 export interface SourceDriver {
-  search?(account: Account, query: string, cursor?: string): Promise<SourcePage>
-  list(account: Account, parent: string, cursor?: string): Promise<SourcePage>
+  search?(account: Account, query: string, cursor?: string, signal?:AbortSignal): Promise<SourcePage>
+  list(account: Account, parent: string, cursor?: string, signal?:AbortSignal): Promise<SourcePage>
   resolve(account: Account, entry: SourceEntry): Promise<ResolvedMedia>
 }

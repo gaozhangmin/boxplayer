@@ -1,16 +1,13 @@
 //! Account-independent local file port for the migrated Electron file commands.
 //! Every path is relative to a registered source. Trash is reversible and source-scoped.
 use crate::settings::AppError;
-#[cfg(test)]
 use crate::storage::Library;
-#[cfg(test)]
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use std::io::Write;
 use std::{fs, path::{Component, Path, PathBuf}, sync::Mutex};
 pub(crate) static MUTATION: Mutex<()> = Mutex::new(());
 fn invalid(message: &str) -> AppError { AppError::new("FILE_OPERATION", message, false) }
-#[cfg(test)]
 fn db_error(_: rusqlite::Error) -> AppError { invalid("Unable to read file operation journal") }
 // Local write prototypes are retained but not registered in the M5 application.
 // Plan 3.5 limits local sources to browse/preview/library; download belongs to M6.
@@ -33,18 +30,17 @@ pub fn create(library:&Library,source:&str,operation:CreateOperation)->Result<Cr
  })?;
  Ok(CreateReceipt{schema_version:1,source_id:source.into(),path:receipt.path})
 }
-#[cfg(test)]
 #[derive(Deserialize)]
 #[serde(tag="kind",rename_all="camelCase",deny_unknown_fields)]
 pub enum Operation {
     CreateFolder { parent: String, name: String },
+    #[cfg(test)]
     CreateText { parent: String, name: String, content: String },
     Rename { path: String, name: String },
     Move { path: String, parent: String },
     Trash { path: String },
     Restore { id: String },
 }
-#[cfg(test)]
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct Receipt { pub path: String, pub trash_id: Option<String> }
@@ -52,7 +48,6 @@ pub struct Receipt { pub path: String, pub trash_id: Option<String> }
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct TrashEntry { pub id: String, pub path: String, pub name: String, pub deleted_at: i64 }
-#[cfg(test)]
 fn init(library: &Library) -> Result<rusqlite::Connection,AppError> {
  let db=library.connect()?;
  db.execute_batch("CREATE TABLE IF NOT EXISTS file_trash(id TEXT PRIMARY KEY,source_id TEXT NOT NULL,path TEXT NOT NULL,deleted_at INTEGER NOT NULL)").map_err(db_error)?;
@@ -65,7 +60,6 @@ fn relative(value: &str, allow_root: bool) -> Result<&Path,AppError> {
  }
  Ok(path)
 }
-#[cfg(test)]
 pub(crate) fn name(value: &str) -> Result<&str,AppError> {
  if value.trim().is_empty() || value=="." || value==".." || value.contains(['/', '\\', '\0']) || value.chars().any(char::is_control) {
   return Err(invalid("Invalid file name"))
@@ -83,7 +77,6 @@ pub(crate) fn scoped(root: &Path, value: &str, allow_root: bool) -> Result<PathB
  if !path.canonicalize().map_err(AppError::io)?.starts_with(root) { return Err(invalid("Path is outside this source")) }
  Ok(path)
 }
-#[cfg(test)]
 fn destination(root:&Path,parent:&str,new_name:&str)->Result<PathBuf,AppError>{
  let parent=scoped(root,parent,true)?;
  if !parent.is_dir(){return Err(invalid("Destination is not a directory"))}
@@ -91,19 +84,16 @@ fn destination(root:&Path,parent:&str,new_name:&str)->Result<PathBuf,AppError>{
  if fs::symlink_metadata(&dest).is_ok(){return Err(invalid("A file with this name already exists"))}
  Ok(dest)
 }
-#[cfg(test)]
 pub(crate) fn protect_registered_sources(library:&Library,path:&Path)->Result<(),AppError>{
  if library.sources()?.iter().any(|source|Path::new(&source.path).starts_with(path)){
   return Err(invalid("Remove registered sources through source management"))
  }
  Ok(())
 }
-#[cfg(test)]
 pub(crate) fn as_relative(root:&Path,path:&Path)->Result<String,AppError>{
  path.strip_prefix(root).map(|p|p.to_string_lossy().replace('\\',"/")).map_err(|_|invalid("Path is outside this source"))
 }
 // An existence check alone can race another process creating the target.
-#[cfg(test)]
 pub(crate) fn rename_no_replace(from:&Path,to:&Path)->std::io::Result<()> {
  #[cfg(any(target_os="macos",target_os="linux"))] {
   use std::{ffi::CString,os::unix::ffi::OsStrExt};
@@ -125,7 +115,6 @@ pub(crate) fn rename_no_replace(from:&Path,to:&Path)->std::io::Result<()> {
  #[cfg(not(any(target_os="macos",target_os="linux",target_os="windows")))]
  { let _=(from,to);Err(std::io::Error::from(std::io::ErrorKind::Unsupported)) }
 }
-#[cfg(test)]
 fn trash_directory(library:&Library)->Result<PathBuf,AppError>{
  let path=library.path.parent().ok_or_else(||invalid("Missing application directory"))?.join("file-trash");
  if let Ok(meta)=fs::symlink_metadata(&path){if meta.file_type().is_symlink()||!meta.is_dir(){return Err(invalid("Invalid trash directory"))}}
@@ -141,13 +130,13 @@ pub fn trash_list(library:&Library,source:&str)->Result<Vec<TrashEntry>,AppError
  let values=statement.query_map([source],|row|{let path:String=row.get(1)?;Ok(TrashEntry{id:row.get(0)?,name:Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into(),path,deleted_at:row.get(2)?})}).map_err(db_error)?;
  values.collect::<Result<Vec<_>,_>>().map_err(db_error)
 }
-#[cfg(test)]
 pub fn execute(library:&Library,source:&str,operation:Operation)->Result<Receipt,AppError>{
  let _lock=MUTATION.lock().map_err(|_|invalid("File manager is busy"))?;
  let root=library.resolve(source,"")?;
  let done=|path:PathBuf,trash_id|Ok(Receipt{path:as_relative(&root,&path)?,trash_id});
  match operation {
   Operation::CreateFolder{parent,name}=>{let target=destination(&root,&parent,&name)?;fs::create_dir(&target).map_err(AppError::io)?;done(target,None)}
+  #[cfg(test)]
   Operation::CreateText{parent,name,content}=>{
    let target=destination(&root,&parent,&name)?;
    let mut file=fs::OpenOptions::new().write(true).create_new(true).open(&target).map_err(AppError::io)?;

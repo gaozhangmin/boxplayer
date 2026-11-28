@@ -1,3 +1,4 @@
+import {toast} from 'vue-sonner'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
@@ -10,6 +11,8 @@ import { driver,playSource } from '@/features/sources/drivers'
 import { getDrivePane,useKeyboardStore } from '@/features/files/drive/ports'
 import {useVideoCatalog} from '@/features/library/catalog'
 import {json} from '@/features/sources/transport'
+import {useAgentContextBridge} from '@/features/netdisk-agent/state/useAgentContextBridge'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
 vi.mock('@/features/sources/transport',()=>({json:vi.fn()}))
 vi.mock('@/features/sources/drivers',()=>({driver:vi.fn(),playSource:vi.fn()}))
 vi.mock('@/platform/native',()=>({nativeCall:vi.fn(),asAppError:(e:unknown)=>({message:e instanceof Error?e.message:String(e)}),isNative:()=>false}))
@@ -25,6 +28,14 @@ beforeEach(()=>{
  ]})
 })
 describe('direct Electron PanRight in the Tauri source browser',()=>{
+ it('publishes the actual root location to the agent instead of the UI sentinel',async()=>{
+  const source={id:'agent-root-123',providerId:'123' as const,name:'Fixture',baseUrl:'',authOrigins:[]}
+  useFileSourcesStore(global.plugins[0]).accounts=[source]
+  vi.mocked(driver).mockReturnValue({list:vi.fn().mockResolvedValue({entries:[]}),resolve:vi.fn()})
+  const wrapper=mount(SourceDriveManager,{props:{sourceId:source.id,name:source.name},global});await flushPromises()
+  expect(useAgentContextBridge(global.plugins[0]).liveContext?.folderId).toBeNull()
+  wrapper.unmount()
+ })
  it('uses the original batch replacement UI and keeps only failed rows selected for retry',async()=>{
   const source={id:'batch-dialog',providerId:'onedrive' as const,name:'Fixture',baseUrl:'',authOrigins:[]}
   useFileSourcesStore(global.plugins[0]).accounts=[source]
@@ -41,7 +52,7 @@ describe('direct Electron PanRight in the Tauri source browser',()=>{
   await dialog().get('input[placeholder="输入要查找的字符"]').setValue('Old');await dialog().get('input[placeholder="输入新的字符"]').setValue('New')
   const submit=()=>dialog().findAll('button').find(button=>button.text()==='应用替换')!
   await submit().trigger('click');await flushPromises()
-  expect(body.find('.renamemulti').exists()).toBe(true);expect(wrapper.get('[role=alert]').text()).toContain('fixture denied')
+  expect(body.find('.renamemulti').exists()).toBe(true);expect(toast.error).toHaveBeenCalledWith('文件操作未完成',expect.objectContaining({description:expect.stringContaining('fixture denied'),position:'bottom-right'}));expect(wrapper.find('[role=alert]').exists()).toBe(false)
   expect(getDrivePane().store.ListDataRaw.map(row=>row.name)).toEqual(['New-a.mkv','Old-b.mkv'])
   await submit().trigger('click');await flushPromises()
   expect(body.find('.renamemulti').exists()).toBe(false);expect(getDrivePane().store.ListDataRaw.map(row=>row.name)).toEqual(['New-a.mkv','New-b.mkv'])
@@ -72,7 +83,7 @@ describe('direct Electron PanRight in the Tauri source browser',()=>{
   const body=new DOMWrapper(document.body);await body.get('#RenameInput').setValue('New.mkv')
   const submit=()=>body.get('.source-drive-dialog').findAll('button').find(button=>button.text()==='重命名')!
   await submit().trigger('click');await flushPromises()
-  expect(body.find('#RenameInput').exists()).toBe(true);expect(wrapper.get('[role=alert]').text()).toContain('fixture denied');expect(update).not.toHaveBeenCalled()
+  expect(body.find('#RenameInput').exists()).toBe(true);expect(toast.error).toHaveBeenCalledWith('文件操作未完成',expect.objectContaining({description:expect.stringContaining('fixture denied'),position:'bottom-right'}));expect(wrapper.find('[role=alert]').exists()).toBe(false);expect(update).not.toHaveBeenCalled()
   await submit().trigger('click');await flushPromises()
   expect(body.find('#RenameInput').exists()).toBe(false);expect(getDrivePane().store.ListDataRaw[0]).toMatchObject({file_id:'movie',name:'New.mkv'})
   expect(wrapper.find('[role=alert]').exists()).toBe(false)
@@ -88,7 +99,7 @@ describe('direct Electron PanRight in the Tauri source browser',()=>{
   const wrapper=mount(SourceDriveManager,{props:{sourceId:source.id,name:source.name},global});await flushPromises()
   expect(await getDrivePane().action('renameBatch',[source.id,source.id,['a','b'],['new-a.mkv','new-b.mkv']])).toEqual([{file_id:'a',parent_file_id:'',name:'new-a.mkv',isDir:false}])
   expect(items[0]).toMatchObject({fileName:'new-a.mkv',name:'new-a.mkv'});expect(items[1]).toMatchObject({fileName:'b.mkv',name:'Manual title'})
-  expect(wrapper.get('[role=alert]').text()).toContain('fixture denied');expect(update).toHaveBeenCalledTimes(1)
+  expect(toast.error).toHaveBeenCalledWith('文件操作未完成',expect.objectContaining({description:expect.stringContaining('fixture denied'),position:'bottom-right'}));expect(wrapper.find('[role=alert]').exists()).toBe(false);expect(update).toHaveBeenCalledTimes(1)
   wrapper.unmount();update.mockRestore()
  })
  it('rejects the entire malformed rename request before the first network write',async()=>{
@@ -337,5 +348,23 @@ it('pins a source root favorite inside the list region without sorting or select
   await wrapper.trigger('keydown',{key:'a',metaKey:true});await flushPromises();expect(getDrivePane().store.ListSelected.size).toBe(3)
   await getDrivePane().load('local-fixture','local-dir:Folder:',true);await flushPromises();expect(wrapper.find('[data-pinned-root]').exists()).toBe(false)
   await getDrivePane().load('local-fixture','back',false);await flushPromises();expect(wrapper.find('#panfilelist [data-pinned-root]').exists()).toBe(true)
+ }finally{wrapper.unmount()}
+})
+
+it('renders failed directory loading inside the file area, replaces empty state, and retries',async()=>{
+ const source={id:'error-fixture',providerId:'onedrive' as const,name:'Fixture',baseUrl:'',authOrigins:[]}
+ const pinia=createPinia();useFileSourcesStore(pinia).accounts=[source]
+ const listing=vi.fn().mockRejectedValueOnce(Error('列表响应无效')).mockResolvedValue({entries:[]})
+ vi.mocked(driver).mockReturnValue({list:listing,resolve:vi.fn()})
+ const wrapper=mount(SourceDriveManager,{props:{sourceId:source.id,name:source.name},global:{plugins:[pinia],stubs:{AList:list}}})
+ try{
+  await flushPromises()
+  const content=wrapper.get('#panfilelist')
+  expect(content.get('[role="alert"]').text()).toContain('列表响应无效')
+  expect(content.find('.fixture-list').exists()).toBe(false)
+  expect(content.text()).not.toContain('空文件夹')
+  await content.get('[role="alert"] button').trigger('click');await flushPromises()
+  expect(listing).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
  }finally{wrapper.unmount()}
 })

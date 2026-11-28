@@ -37,7 +37,7 @@ export const BUDGET_SOFT_REMIND_AT = 240;
 export const BUDGET_SOFT_HEADROOM = 60;
 
 /** Derive the SOFT-warning threshold from the configured HARD budget so they stay
- *  consistent even when BOXPLAYER_115_MAX_API_CALLS overrides the limit. */
+ *  consistent even when MEDIA_TRACK_115_MAX_API_CALLS overrides the limit. */
 export function budgetSoftThreshold(hardBudget: number): number {
   return Math.max(1, hardBudget - BUDGET_SOFT_HEADROOM);
 }
@@ -50,7 +50,8 @@ export const BUDGET_REMINDER =
   "② 对确实落盘的 markObtained、把已转存好的归位(TV/动漫用 moveToSeason 入季;电影用 flattenMovie 收进影片目录);" +
   "③ 打扫战场:TV/动漫用 discardStaging 清空 staging;电影已落影片目录、flattenMovie 已就地清理,不要再 discardStaging;④ finish。" +
   "这次没来得及拿的集不要紧——只要没被 markObtained,下次每日巡检会自动补齐。" +
-  "请立刻稳妥收尾:调用一旦到硬上限会被强制中断,别把预算耗在还没收尾上。";
+  "请立刻稳妥收尾:调用一旦到硬上限会被强制中断,别把预算耗在还没收尾上。" +
+  "系统会在硬上限之前的保留额处直接拒绝转存类调用(transferCandidate / transferUntilLanded / transferSubtitle),剩余额度只留给收尾——转存被拒不是让你换一个再试,是必须立刻收尾的信号。";
 
 /** The step-cap reminder as a pure nudge (text or null) — within the last
  *  `within` steps before the cap. Composable with other nudges in prepareStep. */
@@ -226,6 +227,10 @@ export function reflectionSystemOverride(input: {
  * nudge applies. Both can fire at once (near the step cap AND over budget) — then
  * both are appended. Pure → unit-testable; prepareStep just calls this.
  */
+/** A recovery does not search, and an episode the DB already has is not re-fetched. */
+export const RECOVERY_WRAP_UP_REMINDER =
+  "【进度提醒】这次整理快到上限了。请:① 已确认是季目录缺的视频,moveToSeason 入季并 markObtained;② 还没判断清楚的文件不要删,也不要 discardStaging——留着,下次会再整理;③ finish。";
+
 export function prepareStepSystemOverride(input: {
   stepNumber: number;
   maxSteps: number;
@@ -233,10 +238,16 @@ export function prepareStepSystemOverride(input: {
   apiCallsSpent?: number;
   remindWithinSteps?: number;
   budgetSoftAt?: number;
+  /** Leftover recovery: one reminder, never the acquisition wrap-up. */
+  stagingRecovery?: boolean;
 }): string | undefined {
-  const nudges = [
-    stepReflectionNudge(input.stepNumber, input.maxSteps, input.remindWithinSteps),
-    budgetReflectionNudge(input.apiCallsSpent, input.budgetSoftAt),
-  ].filter((nudge): nudge is string => nudge !== null);
+  const stepNudge = stepReflectionNudge(input.stepNumber, input.maxSteps, input.remindWithinSteps);
+  const budgetNudge = budgetReflectionNudge(input.apiCallsSpent, input.budgetSoftAt);
+  if (input.stagingRecovery) {
+    return stepNudge !== null || budgetNudge !== null
+      ? `${input.baseSystem}\n\n${RECOVERY_WRAP_UP_REMINDER}`
+      : undefined;
+  }
+  const nudges = [stepNudge, budgetNudge].filter((nudge): nudge is string => nudge !== null);
   return nudges.length > 0 ? [input.baseSystem, ...nudges].join("\n\n") : undefined;
 }

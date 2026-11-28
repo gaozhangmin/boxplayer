@@ -106,11 +106,11 @@ fn parse(response: HttpResponse) -> Result<Value, AppError> {
             false,
         ));
     }
+    if response.status != 200 {
+        return Err(error(&format!("天翼服务请求失败（HTTP {}）", response.status)));
+    }
     let data: Value =
         serde_json::from_slice(&response.body).map_err(|_| error("天翼响应格式无效"))?;
-    if response.status != 200 {
-        return Err(error("天翼服务请求失败"));
-    }
     Ok(data)
 }
 fn string(data: &Value, keys: &[&str]) -> Option<String> {
@@ -230,6 +230,15 @@ pub fn sign_request(accounts: &Accounts, request: &mut HttpRequest) -> Result<()
         ),
     ]);
     request.url = url.into();
+    for (name, value) in [
+        ("Accept", "application/json;charset=UTF-8"),
+        ("Referer", WEB),
+        ("User-Agent", UA),
+    ] {
+        if !request.headers.keys().any(|key| key.eq_ignore_ascii_case(name)) {
+            request.headers.insert(name.into(), value.into());
+        }
+    }
     for (name, value) in headers {
         request
             .headers
@@ -621,6 +630,22 @@ impl Sessions {
 mod tests {
     use super::*;
     #[test]
+    fn response_errors_preserve_status_without_exposing_provider_body() {
+        let response = |status, body: &[u8]| HttpResponse {
+            status,
+            headers: Headers::new(),
+            body: body.to_vec(),
+            final_url: String::new(),
+        };
+        for status in [403, 429, 503] {
+            let failure = parse(response(status, b"<html>private-response</html>")).unwrap_err();
+            assert_eq!(failure.message, format!("天翼服务请求失败（HTTP {status}）"));
+        }
+        assert_eq!(parse(response(401, b"private-response")).unwrap_err().code, "AUTH_EXPIRED");
+        assert_eq!(parse(response(200, b"invalid")).unwrap_err().message, "天翼响应格式无效");
+        assert_eq!(parse(response(200, b"{\"res_code\":0}")).unwrap()["res_code"], 0);
+    }
+    #[test]
     fn signature_matches_retained_hmac_sha1_vector() {
         assert_eq!(
             signature(
@@ -760,6 +785,8 @@ mod account_tests {
             accounts.authorize(&mut request).unwrap();
             sign_request(&accounts,&mut request).unwrap();
             assert_eq!(request.headers["SessionKey"],expected);
+            assert_eq!(request.headers["Accept"],"application/json;charset=UTF-8");
+            assert_eq!(request.headers["Referer"],WEB);
             assert!(same_session(&accounts,&request).unwrap());
             let mut changed=request.clone();
             changed.body=Some(b"type=MOVE&familyId=123".to_vec());

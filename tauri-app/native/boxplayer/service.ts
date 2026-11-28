@@ -1,14 +1,23 @@
+import {assertReplacementIntent} from './replacementIntent'
+import {publicWorkResults} from './workMessageResults'
+import {AlreadyTrackedError} from './publicErrors'
+import {validateExecutionMode, withCreationMode, readExecutionPolicy} from './executionMode'
 import { queueMovieAcquisition, queueSeriesInitialization, queueTrackingInitialization, reserveMovie } from './upstream/commands'
 import { DEFAULT_ACCOUNT_ID, episodePartsFromCode, isMovieUnreleased, type AgentStep, type NotificationEvent } from './upstream/domain'
+import { queueReplaceRequest } from './upstream/replace-request'
 import type { PersistedWorkflowRunSnapshot, TrackedSeasonState } from './upstream/repository'
+import { sweepOrphanStagingDirs, type StagingJanitorDrive } from './upstream/staging-janitor'
 import { prepareMovieTarget, prepareSeriesTarget, prepareTrackingTarget } from './upstream/tmdb-provider'
-import type { CreateMediaAcquisitionRunInput, MediaAcquisitionCandidate, MediaAcquisitionEvent, MediaAcquisitionNotification, MediaAcquisitionPhase, MediaAcquisitionRunKind, MediaAcquisitionRunStatus, MediaAcquisitionRunView, MediaAcquisitionState, MediaAcquisitionTrackingItem } from './mediaAcquisition'
+import { userMessageDrive } from './upstream/user-requests'
+import type { AgentMemoryItemView, CreateMediaAcquisitionRunInput, MediaAcquisitionCandidate, MediaAcquisitionEvent, MediaAcquisitionNotification, MediaAcquisitionPhase, MediaAcquisitionRunKind, MediaAcquisitionRunStatus, MediaAcquisitionRunView, MediaAcquisitionState, MediaAcquisitionTrackingItem, PlatformCapabilityItem, RejectedResourceView, StagingCleanupReport, WorkMessageView } from './mediaAcquisition'
 import type { BoxPlayerDriveTarget } from './boxplayer'
-import {getDriveTarget,getBoxPlayerRepository,LAST_SWEEP_SETTING,nextSweepAt,notifyBoxPlayerChanged,saveDriveTarget,sweepTimes} from './host'
+import {getDriveTarget,getBoxPlayerRepository,LAST_SWEEP_SETTING,nextSweepAt,notifyBoxPlayerChanged,saveDriveTarget,saveMultiDriveTargets,sweepTimes} from './host'
 import {runBoxPlayerPatrolNow,wakeBoxPlayerHost} from './engine'
 import { createBoxPlayerMetadataProvider } from './resources'
-import { requestBoxPlayerRuntimeConfig } from './runtimeBindings'
-import { isBoxPlayerPlatformSupported } from './storagePolicy'
+import { createStorageExecutor, requestBoxPlayerRuntimeConfig, runtimeBound, validateNativeTarget } from './runtimeBindings'
+import {providerFolderId} from './driveIdentity'
+import {listReservedWorkflowSnapshots} from './sqlite'
+import { BOXPLAYER_PLATFORM_MATRIX, isBoxPlayerPlatformSupported, storageBrandForPlatform } from './storagePolicy'
 
 const NOTIFICATIONS_SEEN_SETTING = 'boxplayer_notifications_seen_at'
 const NOTIFICATIONS_CLEARED_SETTING = 'boxplayer_notifications_cleared_at'
@@ -23,37 +32,59 @@ const RECENT_RUN_LIMIT = 50
  * Start an acquisition from BoxPlayer's "获取" dialog. The chosen folder becomes the run's
  * connected storage; boxplayer creates `作品 (年份)/Season NN` beneath it.
  */
-export async function createBoxPlayerRun(input: CreateMediaAcquisitionRunInput): Promise<MediaAcquisitionRunView> {
+type SecondaryTargetWithIdentity = NonNullable<CreateMediaAcquisitionRunInput['secondaryTargets']>[number] & { accountIdentity?: string }
+
+export async function createBoxPlayerRun(input: CreateMediaAcquisitionRunInput & { accountIdentity?: string; secondaryTargets?: SecondaryTargetWithIdentity[] }): Promise<MediaAcquisitionRunView> {
+  validateExecutionMode(input.mode, input.mediaType)
   if (!input.tmdbId) throw new Error('需要先识别出 TMDB 作品，才能自动获取')
   if (!isBoxPlayerPlatformSupported(input.targetPlatform)) throw new Error(`${input.targetPlatform} 暂不支持 AI 媒体获取`)
   const config = await requestBoxPlayerRuntimeConfig()
   if (!config) throw new Error('无法读取 AI 模型和 BoxPlayer 服务配置，请稍后重试')
-  const target = await saveDriveTarget({ platform: input.targetPlatform, userId: input.targetUserId, driveId: input.targetDriveId, folderId: input.targetParentFileId, preferredLanguage: input.preferredLanguage, preferredQuality: input.preferredQuality })
+  const target = await saveDriveTarget({ platform: input.targetPlatform, userId: input.targetUserId, driveId: input.targetDriveId, folderId: input.targetParentFileId, preferredLanguage: input.preferredLanguage, preferredQuality: input.preferredQuality, fetchSubtitles: input.fetchSubtitles ?? Boolean(config.assrtToken), accountIdentity:input.accountIdentity })
+  if (Array.isArray(input.secondaryTargets)) {
+    const secondaryIds: string[] = []
+    for (const extra of input.secondaryTargets) {
+      if (!isBoxPlayerPlatformSupported(extra.targetPlatform)) throw new Error(`${extra.targetPlatform} 暂不支持 AI 媒体获取`)
+      const saved = await saveDriveTarget({
+        platform: extra.targetPlatform,
+        userId: extra.targetUserId,
+        driveId: extra.targetDriveId,
+        folderId: extra.targetParentFileId,
+        preferredLanguage: input.preferredLanguage,
+        preferredQuality: input.preferredQuality,
+        fetchSubtitles: input.fetchSubtitles ?? Boolean(config.assrtToken),
+        accountIdentity: extra.accountIdentity
+      })
+      if (saved.id !== target.id && !secondaryIds.includes(saved.id)) secondaryIds.push(saved.id)
+    }
+    await saveMultiDriveTargets(target.id, secondaryIds)
+  }
   const repository = getBoxPlayerRepository()
   const metadataProvider = createBoxPlayerMetadataProvider(config)
   const scope = { accountId: DEFAULT_ACCOUNT_ID, connectedStorageId: target.id }
   const seasonNumbers = [...new Set([...(input.seasonTargets || []).map(item => item.seasonNumber), ...(input.seasonNumber ? [input.seasonNumber] : [])])].filter(value => value > 0).sort((a, b) => a - b)
 
+  const creationRepository = withCreationMode(repository, input.mode, seasonNumbers)
   const queue = async (): Promise<{ status: string; workflowRunId: string | null }> => {
     if (input.mediaType === 'movie') {
       const prepared = await prepareMovieTarget({ tmdbId: input.tmdbId!, qualityPreference: '4K', metadataProvider })
       return isMovieUnreleased(prepared.title.releaseDate, new Date().toISOString())
-        ? reserveMovie({ title: prepared.title, repository, ...scope })
-        : queueMovieAcquisition({ ...prepared, repository, ...scope })
+        ? reserveMovie({ title: prepared.title, repository: creationRepository, ...scope })
+        : queueMovieAcquisition({ ...prepared, repository: creationRepository, ...scope })
     }
     if (seasonNumbers.length === 1) {
       const prepared = await prepareTrackingTarget({ tmdbId: input.tmdbId!, mediaType: 'tv', seasonNumber: seasonNumbers[0], qualityPreference: '4K', metadataProvider })
-      return queueTrackingInitialization({ ...prepared, repository, ...scope })
+      return queueTrackingInitialization({ ...prepared, repository: creationRepository, ...scope })
     }
     const prepared = await prepareSeriesTarget({ tmdbId: input.tmdbId!, qualityPreference: '4K', metadataProvider })
     const seasons = seasonNumbers.length ? prepared.seasons.filter(season => seasonNumbers.includes(season.seasonNumber)) : prepared.seasons
     if (!seasons.length) throw new Error('TMDB 中没有所选的季')
-    return queueSeriesInitialization({ title: prepared.title, seasons, keyword: prepared.keyword, repository, ...scope })
+    return queueSeriesInitialization({ title: prepared.title, seasons, keyword: prepared.keyword, repository: withCreationMode(repository, input.mode, seasons.map(season => season.seasonNumber)), ...scope })
   }
 
   let result = await queue()
   if (result.status === 'already_tracked') {
-    if (!input.force) throw new Error(`《${input.title}》该媒体已加入媒体库，不能重复获取；缺集会在每日巡检时自动补齐`)
+    if (!input.force) throw new AlreadyTrackedError()
     // A forced re-acquisition drops this drive's tracking record, then queues afresh; the agent re-reads the folder.
     const kind = input.mediaType === 'movie' ? 'movie' : 'tv'
     for (const seasonNumber of kind === 'movie' ? [undefined] : seasonNumbers.length ? seasonNumbers : [undefined]) {
@@ -71,7 +102,15 @@ export async function createBoxPlayerRun(input: CreateMediaAcquisitionRunInput):
 }
 
 export async function cancelBoxPlayerRun(workflowRunId: string): Promise<MediaAcquisitionRunView | null> {
-  const outcome = await getBoxPlayerRepository().cancelQueuedWorkflowRun(workflowRunId)
+  const repository=getBoxPlayerRepository()
+  const snapshot=await repository.getWorkflowRunSnapshot(workflowRunId)
+  if(snapshot?.workflowRun.status==='reserved'&&snapshot.title.type==='movie') {
+    const outcome=await repository.untrackTitle(snapshot.title.tmdbId,{accountId:snapshot.accountId,connectedStorageId:snapshot.connectedStorageId},'movie')
+    if(outcome.status==='in_flight')throw new Error('任务已开始执行，无法取消；可以等它结束后删除不需要的文件')
+    notifyBoxPlayerChanged(workflowRunId)
+    return null
+  }
+  const outcome = await repository.cancelQueuedWorkflowRun(workflowRunId)
   if (outcome.status !== 'cancelled') throw new Error('任务已开始执行，无法取消；可以等它结束后删除不需要的文件')
   notifyBoxPlayerChanged(workflowRunId)
   return null
@@ -115,6 +154,7 @@ export async function listBoxPlayerRunViews(limit = RECENT_RUN_LIMIT): Promise<M
   const repository = getBoxPlayerRepository()
   const clearedAt = await repository.getSetting(RUNS_CLEARED_SETTING)
   const active = await repository.listActiveWorkflowRuns()
+  active.push(...await listReservedWorkflowSnapshots(repository,limit))
   const ids = new Set(active.map(run => run.workflowRun.id))
   const snapshots = [...active]
   // boxplayer keeps no run history list; recent notifications point at the finished runs.
@@ -134,6 +174,18 @@ export async function listBoxPlayerRunViews(limit = RECENT_RUN_LIMIT): Promise<M
 export async function getBoxPlayerRunView(workflowRunId: string): Promise<MediaAcquisitionRunView | null> {
   const snapshot = await getBoxPlayerRepository().getWorkflowRunSnapshot(workflowRunId)
   return snapshot ? toRunView(snapshot) : null
+}
+/** Re-read the immutable task target and native account identity on every scan
+ * attempt. Never use whichever source the foreground browser currently shows. */
+export async function resolveBoxPlayerLanding(workflowRunId:string){
+ const snapshot=await getBoxPlayerRepository().getWorkflowRunSnapshot(workflowRunId)
+ if(!snapshot)throw Error('获取任务已移除')
+ const run=await toRunView(snapshot)
+ if(!['completed','partial'].includes(run.status))throw Error('获取任务尚未完成')
+ const target=await getDriveTarget(snapshot.connectedStorageId);if(!target)throw Error('获取目标已移除')
+ await validateNativeTarget(target)
+ const folderId=providerFolderId(target.platform,run.landingFolderId||target.folderId)
+ return {runId:run.id,sourceId:target.userId,platform:target.platform,driveId:target.driveId,folderId,finishedAt:run.finishedAt||0,metadata:{tmdbId:snapshot.title.tmdbId,mediaType:snapshot.title.type==='movie'?'movie':'tv',...(snapshot.title.type==='movie'?{}:{seasonNumber:snapshot.season.seasonNumber})}}
 }
 
 /** Lightweight per-title states for search-result badges. */
@@ -166,9 +218,11 @@ export async function listBoxPlayerTracking(): Promise<MediaAcquisitionTrackingI
   const repository = getBoxPlayerRepository()
   const lastSweep = await repository.getSetting(LAST_SWEEP_SETTING)
   const nextCheckAt = nextSweepAt(await sweepTimes())
-  return (await repository.listAllTrackedSeasonStates())
+  return Promise.all((await repository.listAllTrackedSeasonStates())
     .filter(state => state.title.type !== 'movie')
-    .map(state => {
+    .map(async state => {
+      const policy = await readExecutionPolicy(repository, state)
+      const ongoing = !policy || policy.mode === 'legacy' || policy.mode === 'track'
       const obtained = obtainedEpisodes(state)
       return {
         id: `${state.season.id}@${state.connectedStorageId || ''}`,
@@ -183,11 +237,11 @@ export async function listBoxPlayerTracking(): Promise<MediaAcquisitionTrackingI
         obtainedEpisodeNumbers: obtained,
         providerAheadEpisodes: state.episodes.filter(episode => episode.obtained && episode.metadataStatus === 'provider_ahead').map(episode => episodePartsFromCode(episode.episodeCode).episodeNumber),
         missingEpisodes: missingEpisodes(state),
-        status: state.season.status === 'completed' && !missingEpisodes(state).length ? 'complete' : 'tracking',
-        nextCheckAt,
+        status: !ongoing ? 'ended' : state.season.status === 'completed' && !missingEpisodes(state).length ? 'complete' : 'tracking',
+        ...(ongoing ? { nextCheckAt } : {}),
         ...(lastSweep ? { lastCheckedAt: Date.parse(lastSweep) } : {})
       } satisfies MediaAcquisitionTrackingItem
-    })
+    }))
 }
 
 export async function listBoxPlayerNotifications(limit = 100): Promise<MediaAcquisitionNotification[]> {
@@ -222,12 +276,13 @@ async function toRunView(snapshot: PersistedWorkflowRunSnapshot): Promise<MediaA
   const target = await getDriveTarget(snapshot.connectedStorageId)
   const steps = await getBoxPlayerRepository().listAgentSteps(snapshot.workflowRun.id).catch(() => [] as AgentStep[])
   const run = snapshot.workflowRun
+  const policy = await readExecutionPolicy(getBoxPlayerRepository(), snapshot)
   const status = runStatus(snapshot)
   const notification = snapshot.notifications.at(-1)
   return {
     id: run.id,
     targetId: targetIdFor(snapshot.title.id, snapshot.connectedStorageId),
-    kind: runKind(run.kind),
+    kind: snapshot.title.type === 'movie' ? 'movie' : runKind(run.kind),
     status,
     phase: runPhase(snapshot),
     progress: status === 'queued' ? 0 : run.finishedAt ? 100 : Math.round(run.progress?.percent || 0),
@@ -253,8 +308,10 @@ async function toRunView(snapshot: PersistedWorkflowRunSnapshot): Promise<MediaA
       targetParentFileId: target?.folderId || '',
       ...(target?.preferredQuality ? { preferredQuality: target.preferredQuality } : {}),
       ...(target?.preferredLanguage ? { preferredLanguage: target.preferredLanguage } : {}),
-      fetchSubtitles: false,
-      trackingEnabled: snapshot.title.type !== 'movie',
+      // Old targets may lack the preference; actual subtitle steps are positive
+      // evidence that the workflow enabled it, never evidence that files landed.
+      fetchSubtitles: target?.fetchSubtitles === true || steps.some(step => step.toolName === 'viewSubtitleSnapshot' || step.toolName === 'transferSubtitle'),
+      trackingEnabled: policy && policy.mode !== 'legacy' ? policy.mode === 'track' : snapshot.title.type !== 'movie',
       createdAt: target?.createdAt || Date.parse(run.startedAt)
     },
     ...(snapshot.season.storageDirectoryId ? { landingFolderId: snapshot.season.storageDirectoryId } : {}),
@@ -385,4 +442,244 @@ function mediaKey(title: { type: string; tmdbId: number }): string {
 
 function targetIdFor(titleId: string, connectedStorageId: string | null): string {
   return `${titleId}@${connectedStorageId || ''}`
+}
+
+export function listBoxPlayerPlatformCapabilities(): PlatformCapabilityItem[] {
+  return BOXPLAYER_PLATFORM_MATRIX.map(item => ({ ...item }))
+}
+
+function resolveTrackedScopeForTitle(
+  states: TrackedSeasonState[],
+  input: { titleKey?: string; tmdbId?: number; mediaType?: 'movie' | 'tv' | 'anime'; drive?: string }
+): { titleKey: string; drive: string } {
+  const candidates: string[] = []
+  if (input.titleKey) candidates.push(input.titleKey)
+  if (input.tmdbId) {
+    const kind = input.mediaType === 'movie' ? 'movie' : 'tv'
+    candidates.push(`tmdb_${kind}_${input.tmdbId}`)
+  }
+  const matched = states.filter(state =>
+    (!candidates.length || candidates.includes(state.title.id))
+    && (input.drive === undefined || input.drive === '' || userMessageDrive(state.connectedStorageId) === input.drive)
+  )
+  const first = matched[0]
+  if (!first) throw new Error('找不到该作品的追踪记录，请先发起获取或追更')
+  return {
+    titleKey: first.title.id,
+    drive: input.drive && input.drive !== 'auto' ? input.drive : userMessageDrive(first.connectedStorageId)
+  }
+}
+
+export async function submitBoxPlayerReplaceRequest(input: {
+  titleKey?: string
+  tmdbId?: number
+  mediaType?: 'movie' | 'tv' | 'anime'
+  drive?: string
+  body: string
+  episodeTags?: string[]
+}): Promise<{ status: 'queued' | 'already_running' | 'not_tracked'; workflowRunId: string | null; titleKey: string; drive: string; messageId: string }> {
+  const body = String(input.body || '').trim()
+  if (!body) throw new Error('请填写换源原因或筛选要求')
+  assertReplacementIntent(body)
+  const repository = getBoxPlayerRepository()
+  const states = await repository.listAllTrackedSeasonStates()
+  const workScope = resolveTrackedScopeForTitle(states, input)
+  const work = { accountId: DEFAULT_ACCOUNT_ID, drive: workScope.drive, titleKey: workScope.titleKey }
+  const now = new Date().toISOString()
+  const episodeTags = (input.episodeTags || []).map(tag => String(tag).trim()).filter(Boolean).slice(0, 50)
+  const message = await repository.createUserMessage({
+    ...work,
+    body,
+    episodeTags,
+    now
+  })
+  await repository.markUserMessagesUrgent({ ...work, now })
+  const queued = await queueReplaceRequest({ repository, work, origin: 'user' })
+  wakeBoxPlayerHost()
+  notifyBoxPlayerChanged(queued.workflowRunId ?? undefined)
+  return {
+    status: queued.status,
+    workflowRunId: queued.workflowRunId,
+    titleKey: work.titleKey,
+    drive: work.drive,
+    messageId: message.id
+  }
+}
+
+export async function listBoxPlayerWorkMessages(input: { titleKey?: string; drive?: string } = {}): Promise<WorkMessageView[]> {
+  const repository = getBoxPlayerRepository()
+  const states = await repository.listAllTrackedSeasonStates()
+  const seen = new Set<string>()
+  const scopes: Array<{ accountId: string; drive: string; titleKey: string }> = []
+  for (const state of states) {
+    if (input.titleKey && state.title.id !== input.titleKey) continue
+    const drive = input.drive ?? userMessageDrive(state.connectedStorageId)
+    if (input.drive !== undefined && userMessageDrive(state.connectedStorageId) !== input.drive) continue
+    const key = `${state.title.id}@@${drive}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    scopes.push({ accountId: DEFAULT_ACCOUNT_ID, drive, titleKey: state.title.id })
+  }
+  const rows: WorkMessageView[] = []
+  for (const scope of scopes) {
+    const messages = await repository.listUserMessages(scope)
+    for (const msg of messages) {
+      rows.push({
+        id: msg.id,
+        titleKey: msg.titleKey,
+        drive: msg.drive,
+        body: msg.body,
+        episodeTags: msg.episodeTags,
+        status: msg.status,
+        urgent: msg.urgent,
+        runId: msg.runId,
+        createdAt: msg.createdAt,
+        processedAt: msg.processedAt,
+        results: publicWorkResults(msg.reply)
+      })
+    }
+  }
+  return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export async function listBoxPlayerRejectedResources(input: { titleKey?: string } = {}): Promise<RejectedResourceView[]> {
+  const repository = getBoxPlayerRepository()
+  const states = await repository.listAllTrackedSeasonStates()
+  const titleMap = new Map<string, string>()
+  for (const state of states) titleMap.set(state.title.id, state.title.title)
+  const keys = input.titleKey ? [input.titleKey] : [...new Set(states.map(s => s.title.id))]
+  const rows: RejectedResourceView[] = []
+  for (const titleKey of keys) {
+    const items = await repository.listRejectedResources({ accountId: DEFAULT_ACCOUNT_ID, titleKey })
+    const titleName = titleMap.get(titleKey) ?? await repository.getMediaTitleName(titleKey)
+    for (const item of items) {
+      rows.push({
+        id: item.id,
+        titleKey: item.titleKey,
+        titleName,
+        episode: item.episode,
+        label: item.label,
+        sizeBytes: item.sizeBytes,
+        reason: item.reason,
+        createdAt: item.createdAt
+      })
+    }
+  }
+  return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+export async function listBoxPlayerAgentMemories(input: { scope?: 'title' | 'global'; titleKey?: string } = {}): Promise<AgentMemoryItemView[]> {
+  const repository = getBoxPlayerRepository()
+  const items: AgentMemoryItemView[] = []
+  if (!input.scope || input.scope === 'global') {
+    const globals = await repository.listAgentMemories({ accountId: DEFAULT_ACCOUNT_ID, scope: 'global', titleKey: null })
+    for (const entry of globals) {
+      items.push({
+        id: entry.id,
+        scope: entry.scope,
+        titleKey: entry.titleKey,
+        titleName: null,
+        name: entry.name,
+        description: entry.description,
+        kind: entry.kind,
+        body: entry.body,
+        provider: entry.provider,
+        updatedAt: entry.updatedAt
+      })
+    }
+  }
+  if (!input.scope || input.scope === 'title') {
+    const states = await repository.listAllTrackedSeasonStates()
+    const keys = input.titleKey ? [input.titleKey] : [...new Set(states.map(s => s.title.id))]
+    for (const key of keys) {
+      const memories = await repository.listAgentMemories({ accountId: DEFAULT_ACCOUNT_ID, scope: 'title', titleKey: key })
+      if (!memories.length) continue
+      const titleName = await repository.getMediaTitleName(key)
+      for (const entry of memories) {
+        items.push({
+          id: entry.id,
+          scope: entry.scope,
+          titleKey: entry.titleKey,
+          titleName,
+          name: entry.name,
+          description: entry.description,
+          kind: entry.kind,
+          body: entry.body,
+          provider: entry.provider,
+          updatedAt: entry.updatedAt
+        })
+      }
+    }
+  }
+  return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+export async function deleteBoxPlayerAgentMemory(input: { scope: 'title' | 'global'; titleKey?: string | null; name: string }): Promise<boolean> {
+  const removed = await getBoxPlayerRepository().deleteAgentMemory({
+    accountId: DEFAULT_ACCOUNT_ID,
+    scope: input.scope,
+    titleKey: input.scope === 'global' ? null : (input.titleKey ?? null),
+    name: input.name
+  })
+  if (removed) notifyBoxPlayerChanged()
+  return removed
+}
+
+export async function cleanBoxPlayerStaging(input: { targetId?: string } = {}): Promise<StagingCleanupReport> {
+  if (!runtimeBound()) throw new Error('原生执行端口尚未绑定，请在完整桌面端清理暂存')
+  const repository = getBoxPlayerRepository()
+  const states = await repository.listAllTrackedSeasonStates()
+  const storageIds = [...new Set(states.map(s => s.connectedStorageId).filter((id): id is string => typeof id === 'string' && id.length > 0))]
+    .filter(id => !input.targetId || id === input.targetId)
+
+  const drives: StagingJanitorDrive[] = []
+  for (const storageId of storageIds) {
+    const target = await getDriveTarget(storageId)
+    if (!target || !isBoxPlayerPlatformSupported(target.platform)) continue
+    const folderId = providerFolderId(target.platform, target.folderId)
+    const scopedStates=states.filter(state=>state.connectedStorageId===storageId)
+    drives.push({
+      accountId: DEFAULT_ACCOUNT_ID,
+      storageId: target.id,
+      status: 'active',
+      provider: storageBrandForPlatform(target.platform),
+      tvCid: scopedStates.some(state=>state.title.type==='tv')?folderId:null,
+      animeCid: scopedStates.some(state=>state.title.type==='anime')?folderId:null,
+      executor: createStorageExecutor(target)
+    })
+  }
+  if (!drives.length) {
+    return { scannedDrives: 0, removed: 0, removedUntracked: 0, queued: 0, skippedDeep: 0, skippedUnmatched: 0, notRemoved: 0 }
+  }
+  const summary = {
+    scannedDrives: drives.length,
+    removed: 0,
+    removedUntracked: 0,
+    queued: 0,
+    skippedDeep: 0,
+    skippedUnmatched: 0,
+    notRemoved: 0
+  }
+  await sweepOrphanStagingDirs({
+    repository,
+    drives,
+    now: new Date().toISOString(),
+    mayStartRun: () => true,
+    log(line) {
+      const m = /removed (\d+) empty(?:\s*\((\d+) could not be removed\))?,\s*queued (\d+) recovery/.exec(line)
+      if (!m) return
+      summary.removed += Number(m[1] || 0)
+      summary.notRemoved += Number(m[2] || 0)
+      summary.queued += Number(m[3] || 0)
+      const untracked = /removed (\d+) untracked/.exec(line)
+      if (untracked) summary.removedUntracked += Number(untracked[1] || 0)
+      const unmatched = /skipped (\d+) unmatched/.exec(line)
+      if (unmatched) summary.skippedUnmatched += Number(unmatched[1] || 0)
+      const deep = /skipped (\d+) deep/.exec(line)
+      if (deep) summary.skippedDeep += Number(deep[1] || 0)
+    }
+  })
+  if (summary.queued > 0) wakeBoxPlayerHost()
+  notifyBoxPlayerChanged()
+  return summary
 }

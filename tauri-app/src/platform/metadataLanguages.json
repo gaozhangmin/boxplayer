@@ -1,0 +1,166 @@
+[
+  {
+    "value": "da-DK",
+    "label": "Dansk"
+  },
+  {
+    "value": "uk-UA",
+    "label": "Українська"
+  },
+  {
+    "value": "nb-NO",
+    "label": "Norsk Bokmål"
+  },
+  {
+    "value": "ru-RU",
+    "label": "Русский"
+  },
+  {
+    "value": "hr-HR",
+    "label": "Hrvatski"
+  },
+  {
+    "value": "ca-ES",
+    "label": "Català"
+  },
+  {
+    "value": "hu-HU",
+    "label": "Magyar"
+  },
+  {
+    "value": "id-ID",
+    "label": "Indonesia"
+  },
+  {
+    "value": "tr-TR",
+    "label": "Türkçe"
+  },
+  {
+    "value": "he-IL",
+    "label": "עברית"
+  },
+  {
+    "value": "el-GR",
+    "label": "Ελληνικά"
+  },
+  {
+    "value": "de-DE",
+    "label": "Deutsch"
+  },
+  {
+    "value": "it-IT",
+    "label": "Italiano"
+  },
+  {
+    "value": "cs-CZ",
+    "label": "Čeština"
+  },
+  {
+    "value": "sl-SI",
+    "label": "Slovenčina"
+  },
+  {
+    "value": "fr-FR",
+    "label": "Français"
+  },
+  {
+    "value": "pl-PL",
+    "label": "Polski"
+  },
+  {
+    "value": "th-TH",
+    "label": "ไทย"
+  },
+  {
+    "value": "sv-SE",
+    "label": "Svenska"
+  },
+  {
+    "value": "ro-RO",
+    "label": "Română"
+  },
+  {
+    "value": "fi-FI",
+    "label": "Suomi"
+  },
+  {
+    "value": "en-US",
+    "label": "English"
+  },
+  {
+    "value": "en-AU",
+    "label": "English (Australia)"
+  },
+  {
+    "value": "en-GB",
+    "label": "English (United Kingdom)"
+  },
+  {
+    "value": "nl-NL",
+    "label": "Nederlands"
+  },
+  {
+    "value": "pt-BR",
+    "label": "Português (Brasil)"
+  },
+  {
+    "value": "pt-PT",
+    "label": "Português (Portugal)"
+  },
+  {
+    "value": "es-ES",
+    "label": "Español"
+  },
+  {
+    "value": "es-MX",
+    "label": "Español (México)"
+  },
+  {
+    "value": "bg-BG",
+    "label": "Български"
+  },
+  {
+    "value": "et-EE",
+    "label": "Eesti"
+  },
+  {
+    "value": "lt-LT",
+    "label": "Lietuvių"
+  },
+  {
+    "value": "lv-LV",
+    "label": "Latviešu"
+  },
+  {
+    "value": "ja-JP",
+    "label": "日本語"
+  },
+  {
+    "value": "zh-CN",
+    "label": "简体中文"
+  },
+  {
+    "value": "zh-TW",
+    "label": "繁體中文"
+  },
+  {
+    "value": "vi-VN",
+    "label": "Tiếng Việt"
+  },
+  {
+    "value": "ar-SA",
+    "label": "العربية"
+  },
+  {
+    "value": "ko-KR",
+    "label": "한국어"
+  },
+  {
+    "value": "ms-MY",
+    "label": "Bahasa Melayu"
+  },
+  {
+    "value": "hi-IN",
+    "label": "हिन्दी"
+  }
+]

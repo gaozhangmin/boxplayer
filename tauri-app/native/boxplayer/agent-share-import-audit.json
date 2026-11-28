@@ -1,0 +1,63 @@
+{
+  "status": "integrated-source-frozen-awaiting-directed-rust-and-real-cloud-acceptance",
+  "scope": "Quark single existing non-root target directory; explicitly selected files; main-window L2 approval",
+  "source": "Extracted from original BoxPlayer Tauri Quark writer; designated upstream files unchanged",
+  "derivation": {
+    "snapshot": {
+      "path": "native/boxplayer/source-audit/agent-share-import/quarkImportWriter.ts.source",
+      "sha256": "37fb1db6d0d3e922c731029bdaa6264037faee51af6f90c0c15312cb2afeadee"
+    },
+    "core": {
+      "path": "src/features/files/drive/quarkImportWriterCore.ts",
+      "sha256": "2be039ad0bee9a5cdb6ff5b3377c67e6620a6730caf5325642816e434aeab567"
+    },
+    "wrapper": {
+      "path": "src/features/files/drive/quarkImportWriter.ts",
+      "sha256": "a04090082fc24f0db0582079f8d0028e2590c01bc11601da0f1ead0fb73ef75d"
+    },
+    "policy": "save-state-machine-extraction-with-injected-ports; old writer signature retained"
+  },
+  "protocolReferences": [
+    {
+      "path": "src/features/files/drive/electron/providers/quarkImport.ts",
+      "sha256": "fac5cb890b194c8d0f9ddda9c08a0bd93a8edcd5ffc5ec17bda3c2ca0802ca87"
+    },
+    {
+      "path": "native/boxplayer/upstream/quark-cookie-client.ts",
+      "sha256": "9250fdfbb231dfa142ab6a816b8c7976b3279ed4f3f1d680da81e24108190f58"
+    }
+  ],
+  "originalAdapters": [
+    {
+      "path": "native/boxplayer/agentShareImportHost.ts",
+      "sha256": "35d640303144196976050639f36841b965fcdca21c72b28eb3cb5330b841aa30"
+    },
+    {
+      "path": "src-tauri/src/agent/share_import.rs",
+      "sha256": "fe97298d0463e1b7df9108343c3c261611f63c960540d12637cca8033cee9029"
+    },
+    {
+      "path": "src/features/netdisk-agent/tools/shareImport.ts",
+      "sha256": "2c83274a4c456cb5b0816be5a386d32d778afd9c88f95c75b455c1dcb445daac"
+    },
+    {
+      "path": "src/features/netdisk-agent/components/ShareImportSelection.vue",
+      "sha256": "9a53e9a9b3f003ccbb77c22c37f0190b912af1e257e887ac41ddb067d6709f0a"
+    },
+    {
+      "path": "scripts/verify-agent-share-import.mjs",
+      "sha256": "1a85c72de1ecd9770ace8e6ff714e1b216aa76cd3349c488b642245df0c6780a"
+    }
+  ],
+  "taskEvidence": {
+    "supportedOfflineShape": [
+      "data.save_as.save_as_top_fids",
+      "data.task_resp.save_as.save_as_top_fids"
+    ],
+    "liveProtocolVerified": false,
+    "missingOrPartialAssociation": "reconciling; never infer ownership from matching name/size or retry save"
+  },
+  "claim": "persistent per-source/share/target/source-file UNIQUE, acquired with submitting CAS in one transaction; unresolved/completed claims survive restart",
+  "credentials": "No token/password/authorization fields in public DTO, plan or ledger; existing native account credentials only",
+  "diagnosticsReview": "2026-11-22: safe typed stages; live Quark root physical-parent mapped to virtual 0 and frozen per private session; mixed/changed root parents and target PID mismatch rejected; 16 host tests passed; native rejection diagnostics reviewed: numeric HTTP/code only, no response text; persisted across reopen; unknown submissions still reconcile without resend; 12 Rust share-import tests passed"
+}

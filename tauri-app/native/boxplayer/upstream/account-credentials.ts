@@ -128,7 +128,7 @@ export async function provisionCategoryDirs(input: {
   animeName?: string;
 }): Promise<ProvisionedCids> {
   const named = (value: string | undefined, fallback: string) => value?.trim() || fallback;
-  const rootName = named(input.rootName, "boxplayer");
+  const rootName = named(input.rootName, "Mediary Scout");
   const moviesName = named(input.moviesName, "Movies");
   const tvName = named(input.tvName, "TV");
   const animeName = named(input.animeName, "Anime");
@@ -202,10 +202,10 @@ export async function migrateLegacyCookieToDefaultAccount(input: {
     providerUid,
     label: meta.userName ?? null,
     payload: { cookie, meta },
-    rootCid: env.BOXPLAYER_115_TEST_ROOT_CID ?? null,
-    moviesCid: env.BOXPLAYER_MOVIES_PARENT_CID ?? null,
-    tvCid: env.BOXPLAYER_TV_PARENT_CID ?? null,
-    animeCid: env.BOXPLAYER_ANIME_PARENT_CID ?? null,
+    rootCid: env.MEDIA_TRACK_115_TEST_ROOT_CID ?? null,
+    moviesCid: env.MEDIA_TRACK_MOVIES_PARENT_CID ?? null,
+    tvCid: env.MEDIA_TRACK_TV_PARENT_CID ?? null,
+    animeCid: env.MEDIA_TRACK_ANIME_PARENT_CID ?? null,
     createdAt: input.now,
   });
   return { migrated: true, providerUid };

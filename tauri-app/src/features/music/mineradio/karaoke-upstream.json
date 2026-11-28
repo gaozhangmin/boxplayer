@@ -1,0 +1,26 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/06-lyrics/00-lyrics-fetch-parse.js",
+      "snapshot": "source-audit/public__js__modules__06-lyrics__00-lyrics-fetch-parse.js.txt",
+      "sha256": "75ac9b3010d1ad48e5df4d5e6ee2d648dc62a6f79f5c3ae2238fd7db2f569d69"
+    },
+    {
+      "source": "public/js/modules/02-visual/14-stage-lyrics-rendering.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__14-stage-lyrics-rendering.js.txt",
+      "sha256": "eb1f2ea10fda8e557aad9aad53173685522eadc4b90028ec51116e4812f28a61"
+    }
+  ],
+  "generated": {
+    "path": "karaoke-upstream.js",
+    "sha256": "46581fc998eff3eef6c87575743c14eec18d769be3329639cc0df8a44dc2c972"
+  },
+  "scope": "Pure YRC parser, duration finalization and measured native karaoke progress. No platform API, audio URL or playback runtime.",
+  "adaptations": [
+    "Font identity, weight, spacing, measurement and canvas creation are explicit owner-local host ports.",
+    "Font identity includes custom family and font revision to invalidate original per-line width caches.",
+    "Duration is an input; measurement canvas can be cleared by owner."
+  ]
+}

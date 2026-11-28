@@ -26,3 +26,17 @@ it('uses the same native slot for local and remote extraction',async()=>{
  vi.mocked(nativeCall).mockImplementationOnce(()=>new Promise<string>(done=>{release=done}) as never).mockResolvedValue('data:image/png;base64,cmVtb3Rl')
  const local=localThumbnail('local','movie',()=>true),remote=remoteThumbnail('account','file',()=>true);await Promise.resolve();expect(nativeCall).toHaveBeenCalledTimes(1);release('data:image/png;base64,bG9jYWw=');await local;await remote;expect(nativeCall).toHaveBeenLastCalledWith('source_thumbnail',{sourceId:'account',fileId:'file',local:false})
 })
+it('serializes real local metadata previews with remote extraction and drops obsolete queued rows',async()=>{
+ const {getLocalVideoPreview}=await import('@/features/files/adapters/localVideoPreview')
+ const {remoteThumbnail}=await import('@/features/files/thumbnails')
+ let release!:(value:unknown)=>void,active=true
+ vi.mocked(nativeCall).mockImplementationOnce(()=>new Promise(done=>{release=done}) as never).mockResolvedValue('data:image/png;base64,cmVtb3Rl')
+ const preview=getLocalVideoPreview(JSON.stringify(['local','metadata.mp4']))
+ const obsolete=getLocalVideoPreview(JSON.stringify(['local','obsolete.mp4']),()=>active)
+ const remote=remoteThumbnail('account','remote.mp4',()=>true)
+ await Promise.resolve();expect(nativeCall).toHaveBeenCalledTimes(1);active=false
+ release({thumbnail:'data:image/png;base64,cHJldmlldw==',duration:60,width:3840,height:2160,hdr:true,dolbyVision:false})
+ expect((await preview).width).toBe(3840);expect((await obsolete).thumbnail).toBe('');await remote
+ expect(nativeCall).toHaveBeenCalledTimes(2)
+ expect(nativeCall).toHaveBeenLastCalledWith('source_thumbnail',{sourceId:'account',fileId:'remote.mp4',local:false})
+})

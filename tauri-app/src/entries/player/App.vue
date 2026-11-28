@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
-import { computed, watch, onMounted, onUnmounted, onErrorCaptured, ref } from 'vue'
+import {danmakuPreferences,danmakuPreferencesError,initializeDanmakuPreferences,setDanmakuPreference} from '@/features/player/danmakuPreferences'
+import SubtitleTools from '@/features/player/SubtitleTools.vue'
+import DanmakuOverlay from '@/features/player/DanmakuOverlay.vue'
+import {nativeCall} from '@/platform/native'
+import { computed,watch, onMounted, onUnmounted, onErrorCaptured, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Monitor } from 'lucide-vue-next'
 import AppFrame from '@/components/AppFrame.vue'
 import PlayerHeader from '@/vendor/soia/components/PlayerHeader.vue'
-import PlayerControls from '@/vendor/soia/components/PlayerControls.vue'
-import CastDevicePopover from '@/vendor/soia/components/CastDevicePopover.vue'
+import ElectronPlayback from '@/features/player/ElectronPlayback.vue'
+import { defaultDanmakuPresentation, type DanmakuPresentation } from '@/features/player/electronPlaybackModel'
 import PlaylistDrawer from '@/vendor/soia/components/PlaylistDrawer.vue'
 import { formatTime } from '@/features/player/formatTime'
-import { usePlaybackQuality } from '@/features/player/usePlaybackQuality'
 import { usePlayer } from '@/features/player/usePlayer'
+import { usePlaybackPreferences } from '@/features/player/usePlaybackPreferences'
+import { resolvePlayerShortcut } from '@/features/player/shortcutPreferences'
 import { useI18n } from '@/lib/i18n'
 import { asAppError, isNative, openFile, playFile } from '@/platform/native'
 import type { BoxPlayer } from '@/vendor/soia/types/media'
@@ -18,7 +22,6 @@ import type { MediaInfo } from '@/vendor/soia/mock/mediaInfo'
 import '@/vendor/soia/styles/app-theme.css'
 import '@/vendor/soia/styles/app-shell.css'
 import '@/vendor/soia/styles/player.css'
-import '@/features/player/framePlayback.css'
 const { t } = useI18n()
 const { snapshot, error, control } = usePlayer()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
@@ -36,94 +39,262 @@ const info = computed<MediaInfo | null>(() => snapshot.value ? { title: snapshot
 const isMac = /mac|darwin/i.test(navigator.userAgent)
 const hasLinuxSystemControls = /Linux/i.test(navigator.platform)
 const fullscreen = ref(false)
+const miniMode = ref(false)
+const alwaysOnTop = ref(false)
+const lastSubTrackId = ref<number | null>(null)
+const osdMessage = ref('')
+let osdTimer: ReturnType<typeof setTimeout> | undefined
+function showOsd(message: string) {
+  osdMessage.value = message
+  if (osdTimer) clearTimeout(osdTimer)
+  osdTimer = setTimeout(() => { osdMessage.value = '' }, 1400)
+}
 const infoOpen = ref(false)
 const playlistOpen = ref(false)
-const menu = ref('')
-const { qualities, loading: qualityLoading, changing: qualityChanging, error: qualityError, selected: selectedQuality, select: selectQuality } =
-  usePlaybackQuality(computed(() => menu.value === 'quality'), snapshot)
-watch(() => snapshot.value?.sessionId, () => { if (menu.value === 'quality') menu.value = '' })
 const castOpen = ref(false)
+const playbackPinned = ref(false)
+const settingsRequest = ref(0)
+const danmakuPresentation = ref(defaultDanmakuPresentation())
+function setDanmakuPresentation(key: keyof DanmakuPresentation, value: number) {
+  danmakuPresentation.value = { ...danmakuPresentation.value, [key]: value }
+}
 function togglePlaylist() {
-  menu.value = ''
   playlistOpen.value = !playlistOpen.value
   wake()
 }
 function toggleCast(open: boolean) {
   castOpen.value = open
-  if (open) menu.value = ''
   wake()
 }
-watch(active, value => { if (!value) castOpen.value = false })
+watch(active, value => {
+  if (!value) {
+    castOpen.value = false
+    playbackPinned.value = false
+  }
+})
 
-const advanced = ref(false)
+async function setDanmakuFilter(value:string){try{await setDanmakuPreference('filter',value)}catch(cause){error.value=asAppError(cause).message}}
+async function setDanmakuEnabled(value:boolean){try{await setDanmakuPreference('enabled',value)}catch(cause){error.value=asAppError(cause).message}}
+const danmakuFilter=computed(()=>danmakuPreferences.filter),danmakuEnabled=computed(()=>danmakuPreferences.enabled)
+const subtitleTools = ref(false), danmaku = ref<any[]>([])
+const subAppearance=ref({font:'',size:55,color:'#FFFFFF',position:100})
+watch([()=>snapshot.value?.sessionId,()=>snapshot.value?.itemId],()=>{danmaku.value=[];subtitleTools.value=false})
+async function chooseSubtitle(){if(!snapshot.value?.sessionId)return;try{await nativeCall('player_choose_subtitle',{sessionId:snapshot.value.sessionId})}catch(e){error.value=asAppError(e).message}}
+function isCurrentFile(sessionId: string, itemId: string) { return snapshot.value?.sessionId === sessionId && snapshot.value?.itemId === itemId }
+async function appearance(key: 'font'|'size'|'color'|'position', value: string|number) {
+  const current = snapshot.value
+  if (!current?.sessionId) return
+  const { sessionId, itemId } = current
+  const names = { font: 'sub-font', size: 'sub-font-size', color: 'sub-color', position: 'sub-pos' }
+  try {
+    await nativeCall('player_subtitle_appearance', { sessionId, key: names[key], value: String(value) })
+    if (!isCurrentFile(sessionId, itemId)) return
+    (subAppearance.value as Record<string, string|number>)[key] = value
+    markPlaybackEdited(({font:'subtitleFont',size:'subtitleSize',color:'subtitleColor',position:'subtitlePosition'} as const)[key])
+  } catch (cause) { if (isCurrentFile(sessionId, itemId)) error.value = asAppError(cause).message }
+}
+async function resetAppearance() {
+  const current = snapshot.value
+  if (!current) return
+  for (const [key, value] of [['font', ''], ['size', 55], ['color', '#FFFFFF'], ['position', 100]] as const) {
+    if (!isCurrentFile(current.sessionId, current.itemId)) return
+    await appearance(key, value)
+  }
+}
+
 const controlsVisible = ref(true)
 const url = ref('')
 const lastVolume = ref(70)
-const adjustments = ref({ zoom: 1, audioDelay: 0, subDelay: 0, brightness: 0, contrast: 0, saturation: 0, gamma: 0, hue: 0, globalColor: true, globalCrop: true, loop: false })
+const adjustments = ref({ audioDelay: 0, subDelay: 0 })
+const loopOne = ref(false)
+const { preferences: playbackPreferences, markEdited: markPlaybackEdited } = usePlaybackPreferences({
+  sessionId: computed(() => snapshot.value?.sessionId),
+  itemId: computed(() => snapshot.value?.itemId),
+  loaded: computed(() => snapshot.value?.state === 'playing' || snapshot.value?.state === 'paused'),
+  hydrate(preferences, preserve) {
+    if (!preserve.has('subtitleFont')) subAppearance.value.font = preferences.subtitleFont
+    if (!preserve.has('subtitleSize')) subAppearance.value.size = preferences.subtitleSize
+    if (!preserve.has('subtitleColor')) subAppearance.value.color = preferences.subtitleColor
+    if (!preserve.has('subtitlePosition')) subAppearance.value.position = preferences.subtitlePosition
+    if (!preserve.has('audioDelay')) adjustments.value.audioDelay = preferences.audioDelay
+    if (!preserve.has('subtitleDelay')) adjustments.value.subDelay = preferences.subtitleDelay
+  },
+  applied(key, value) {
+    const fields = { subtitleFont: 'font', subtitleSize: 'size', subtitleColor: 'color', subtitlePosition: 'position' } as const
+    if (key === 'audioDelay') adjustments.value.audioDelay = Number(value)
+    else if (key === 'subtitleDelay') adjustments.value.subDelay = Number(value)
+    else (subAppearance.value as Record<string, string | number>)[fields[key]] = value
+  },
+  failed(message) { error.value = message },
+})
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let unresize: (() => void) | undefined
-function wake() { controlsVisible.value = true; if (hideTimer) clearTimeout(hideTimer); hideTimer = setTimeout(() => { if (!paused.value && !menu.value && !infoOpen.value && !playlistOpen.value && !castOpen.value) controlsVisible.value = false }, 2500) }
+function wake() { controlsVisible.value = true; if (hideTimer) clearTimeout(hideTimer); if (playbackPreferences.value.autoHideSeconds === 0) return; hideTimer = setTimeout(() => { if (!paused.value && !infoOpen.value && !playlistOpen.value && !castOpen.value && !subtitleTools.value && !playbackPinned.value) controlsVisible.value = false }, playbackPreferences.value.autoHideSeconds * 1000) }
+watch(() => playbackPreferences.value.autoHideSeconds, wake)
 function unsupported(feature: string) { error.value = `${feature} 尚未接入；当前操作未执行。` }
 async function choose() { try { const path = await openFile(); if (path) await playFile(path) } catch (e) { error.value = asAppError(e).message } }
 async function toggleFullscreen() { try { const win = getCurrentWindow(); await win.setFullscreen(!await win.isFullscreen()); fullscreen.value = await win.isFullscreen() } catch (e) { error.value = asAppError(e).message } }
-async function toggleMute() { const v = snapshot.value?.volume ?? 70; if (v) lastVolume.value = v; await control('volume', v ? 0 : lastVolume.value) }
-function toggleMenu(next: string) { menu.value = menu.value === next ? '' : next; wake() }
-async function setting(key: keyof typeof adjustments.value, value: number | boolean) { const action = key === 'zoom' ? 'zoom' : key; await control(action, key === 'zoom' ? Math.log2(Number(value)) : typeof value === 'boolean' ? Number(value) : value); if (!error.value) (adjustments.value as Record<string, number | boolean>)[key] = value }
+async function toggleMiniMode() {
+  try {
+    const next = !miniMode.value
+    await nativeCall('player_mini', { enabled: next })
+    miniMode.value = next
+    alwaysOnTop.value = next
+    showOsd(next ? '画中画：开' : '画中画：关')
+  } catch (e) { error.value = asAppError(e).message }
+}
+async function toggleAlwaysOnTop() {
+  try {
+    const next = !alwaysOnTop.value
+    await nativeCall('player_always_on_top', { enabled: next })
+    alwaysOnTop.value = next
+    showOsd(next ? '窗口置顶：开' : '窗口置顶：关')
+  } catch (e) { error.value = asAppError(e).message }
+}
+async function toggleMute() {
+  const v = snapshot.value?.volume ?? 70
+  if (v) lastVolume.value = v
+  const next = v ? 0 : lastVolume.value
+  await control('volume', next)
+  showOsd(next === 0 ? '静音' : `音量 ${next}%`)
+}
+function adjustVolume(delta: number) {
+  const current = snapshot.value?.volume ?? 70
+  const next = Math.max(0, Math.min(100, Math.round(current + delta)))
+  if (next > 0) lastVolume.value = next
+  void control('volume', next)
+  showOsd(`音量 ${next}%`)
+}
+function adjustSpeed(delta: number) {
+  const current = snapshot.value?.speed ?? 1
+  const next = Math.max(0.25, Math.min(4, Math.round((current + delta) * 100) / 100))
+  void control('speed', next)
+  showOsd(`倍速 ${next.toFixed(2).replace(/\.?0+$/, '')}x`)
+}
+function cycleAudioTrack() {
+  const list = audio.value
+  if (!list.length) return
+  const index = list.findIndex(track => track.selected)
+  const next = list[(index + 1) % list.length]
+  if (next) {
+    void control('audio', undefined, Number(next.id))
+    showOsd(`音轨：${next.title || next.lang || `#${next.id}`}`)
+  }
+}
+function cycleSubtitleTrack() {
+  const list = subtitles.value
+  if (list.length <= 1) return
+  const index = list.findIndex(track => track.selected)
+  const next = list[(index + 1) % list.length]
+  if (!next) return
+  const id = Number(next.id) || -1
+  if (id > 0) lastSubTrackId.value = id
+  void control('subtitle', undefined, id)
+  showOsd(id === -1 ? '字幕：关闭' : `字幕：${next.title || next.lang || `#${next.id}`}`)
+}
+function toggleSubtitleTrack() {
+  const realSubs = subtitles.value.filter(track => Number(track.id) > 0)
+  if (!realSubs.length) return
+  const activeSub = realSubs.find(track => track.selected)
+  if (activeSub) {
+    lastSubTrackId.value = Number(activeSub.id)
+    void control('subtitle', undefined, -1)
+    showOsd('字幕：关闭')
+  } else {
+    const target = realSubs.find(track => Number(track.id) === lastSubTrackId.value) ?? realSubs[0]
+    if (target) {
+      void control('subtitle', undefined, Number(target.id))
+      showOsd(`字幕：${target.title || target.lang || `#${target.id}`}`)
+    }
+  }
+}
+async function toggleLoop() {
+  const current = snapshot.value
+  if (!current?.sessionId) return
+  const enabled = !loopOne.value
+  await control('loop', Number(enabled))
+  if (!isCurrentFile(current.sessionId, current.itemId) || error.value) return
+  loopOne.value = enabled
+}
+const searchTab = ref<'subtitle' | 'danmaku'>('subtitle')
+function openSubtitleTools(tab: 'subtitle' | 'danmaku' = 'subtitle') {
+  searchTab.value = tab
+  subtitleTools.value = true
+  wake()
+}
 function key(event: KeyboardEvent) {
-  if ((event.target as HTMLElement).closest('input,select,textarea,[contenteditable="true"]')) return
-  if (event.code === 'Space') { event.preventDefault(); void control('pause', paused.value ? 0 : 1) }
-  if (event.code === 'ArrowRight') { event.preventDefault(); void control('seek', (snapshot.value?.position ?? 0) + 5) }
-  if (event.code === 'ArrowLeft') { event.preventDefault(); void control('seek', Math.max(0, (snapshot.value?.position ?? 0) - 5)) }
-  if (event.code === 'Escape') { menu.value = ''; playlistOpen.value = false; infoOpen.value = false; error.value = '' }
-  if (event.code === 'KeyI') infoOpen.value = !infoOpen.value
-  if (event.code === 'KeyF') void toggleFullscreen()
+  if (subtitleTools.value) {
+    if (event.code === 'Escape') {
+      event.preventDefault()
+      subtitleTools.value = false
+    }
+    return
+  }
+  if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable="true"]')) return
+  if (event.code === 'Escape') { playlistOpen.value = false; infoOpen.value = false; error.value = '' }
+  if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button,[role="button"]')) return
+  const action = resolvePlayerShortcut(event)
+  if (action) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  switch (action) {
+    case 'pause': void control('pause', paused.value ? 0 : 1); break
+    case 'stop': void control('pause', 1).then(() => control('seek', 0)); showOsd('已停止'); break
+    case 'nextVideo': void control('next'); break
+    case 'previousVideo': void control('previous'); break
+    case 'seekForward':
+    case 'seekBackward':
+      void control(action); break
+    case 'nextChapter':
+      void control('nextChapter'); showOsd('后一章'); break
+    case 'previousChapter':
+      void control('previousChapter'); showOsd('前一章'); break
+    case 'info': infoOpen.value = !infoOpen.value; break
+    case 'advancedOptions': settingsRequest.value++; break
+    case 'fullscreen': void toggleFullscreen(); break
+    case 'pictureInPicture': void toggleMiniMode(); break
+    case 'alwaysOnTop': void toggleAlwaysOnTop(); break
+    case 'speedUp': adjustSpeed(0.1); break
+    case 'speedDown': adjustSpeed(-0.1); break
+    case 'normalSpeed': void control('speed', 1); showOsd('倍速 1x'); break
+    case 'volumeUp': adjustVolume(5); break
+    case 'volumeDown': adjustVolume(-5); break
+    case 'mute': void toggleMute(); break
+    case 'cycleAudioTrack': cycleAudioTrack(); break
+    case 'cycleSubtitle': cycleSubtitleTrack(); break
+    case 'toggleSubtitle': toggleSubtitleTrack(); break
+  }
   wake()
 }
 onErrorCaptured(e => { error.value = asAppError(e).message; return false })
-onMounted(async () => { window.addEventListener('keydown', key); wake(); if (isNative()) { fullscreen.value = await getCurrentWindow().isFullscreen(); unresize = await getCurrentWindow().onResized(async () => { fullscreen.value = await getCurrentWindow().isFullscreen() }) } })
-onUnmounted(() => { window.removeEventListener('keydown', key); if (hideTimer) clearTimeout(hideTimer); unresize?.() })
+onMounted(async () => { window.addEventListener('keydown', key, true); wake(); void initializeDanmakuPreferences().catch(cause=>{error.value=asAppError(cause).message}); if (isNative()) { fullscreen.value = await getCurrentWindow().isFullscreen(); unresize = await getCurrentWindow().onResized(async () => { fullscreen.value = await getCurrentWindow().isFullscreen() }) } })
+onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTimer) clearTimeout(hideTimer); if (osdTimer) clearTimeout(osdTimer); unresize?.() })
 </script>
 <template>
   <AppFrame>
-    <div class="soia-container" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'frame-playback': active, 'frame-playback-macos': isMac && !fullscreen, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @click.self="menu = ''; wake()">
-      <PlayerHeader v-show="controlsVisible" :playback-actions-in-footer="!!active" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" :is-playlist-open="playlistOpen" :is-loading="snapshot?.state === 'loading'" playback-title-mode="Show" :compact-mode-enabled="true" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="0" hwdec-current="" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @toggle-playlist="togglePlaylist">
-        <template #playback-brand>
-          <span v-if="active" class="playback-brand">BoxPlayer <img src="/app-icon.png" alt="" /></span>
-        </template>
-      </PlayerHeader>
+    <div class="soia-container" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'electron-playing': active, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @click.self="wake">
+      <DanmakuOverlay :comments="danmaku" :position="snapshot?.position||0" :playing="!paused" :speed="snapshot?.speed||1" :enabled="danmakuEnabled" :filter="danmakuFilter" :presentation="danmakuPresentation"/>
+      <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
+      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" :is-playlist-open="playlistOpen" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="0" hwdec-current="" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @toggle-playlist="togglePlaylist" @cast-popover-toggle="toggleCast" />
       <ContentLoading v-if="snapshot?.state === 'loading'" class="soia-loading" :label="t('loadingVideo')" />
       <p v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
-      <p v-if="error" class="soia-notice" role="alert" @click="error = ''">{{ error }}</p>
-      <PlaylistDrawer :open="playlistOpen" :playlists="[]" active-playlist-id="current" active-playlist-name="当前播放队列" :width-ratio="null" :scroll-state="{ list: 0, playlists: {} }" :entries="queueEntries" :current-url="snapshot?.title || ''" :is-ready="!!snapshot" loop-mode="list" sort-mode="name" :is-loop-one="adjustments.loop" @close="playlistOpen = false" @play="control('queue', queueEntries.findIndex(entry => entry.coreEntryId === $event.coreEntryId))" @add="choose" @toggle-loop="unsupported('队列循环方式')" @back="unsupported('播放列表管理')" @toggle-sort="unsupported('队列排序')" @clear="unsupported('清空队列')" @remove="unsupported('移除队列项目')" @rename-playlist="unsupported('重命名播放列表')" @delete-playlist="unsupported('删除播放列表')" @move-playlist="unsupported('移动播放列表')" />
-      <PlayerControls v-if="snapshot?.sessionId" :frame-layout="!!active" :is-playing="!paused" :current-time="snapshot.position" :duration="snapshot.duration" :is-live-playback="false" :progress-percent="snapshot.duration ? snapshot.position / snapshot.duration * 100 : 0" :buffered-percent="snapshot.duration ? (snapshot.bufferedPosition ?? snapshot.position) / snapshot.duration * 100 : 0" :volume="snapshot.volume" :format-time="formatTime" :controls-visible="controlsVisible" :is-hidden="!controlsVisible" :status-badges="[]" :audio-passthrough-active="false" :current-speed="snapshot.speed" :current-zoom="adjustments.zoom" :playback-rates="[0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]" :show-speed-menu="menu === 'speed'" :show-settings-menu="menu === 'settings'" :audio-delay="adjustments.audioDelay" :sub-delay="adjustments.subDelay" :secondary-sub-delay="0" :brightness="adjustments.brightness" :contrast="adjustments.contrast" :saturation="adjustments.saturation" :gamma="adjustments.gamma" :hue="adjustments.hue" :global-color-adjustments-enabled="adjustments.globalColor" :global-crop-zoom-enabled="adjustments.globalCrop" :is-loop-one="adjustments.loop" :audio-tracks="audio" :video-tracks="video" :show-audio-menu="menu === 'audio'" :sub-tracks="subtitles" :dual-sub-enabled="false" :secondary-sub-id="0" active-sub-target="primary" primary-sub-font-family="" secondary-sub-font-family="" :primary-sub-font-size="55" :secondary-sub-font-size="55" primary-sub-font-color="#FFFFFF" secondary-sub-font-color="#FFFFFF" :primary-sub-pos="100" :secondary-sub-pos="100" :show-sub-menu="menu === 'sub'" :show-subtitle-advanced-settings="advanced" :has-audio-tracks="!!audio.length" :has-sub-tracks="subtitles.length > 1" :is-fullscreen="fullscreen"
-      @seek="control('seek', $event)" @prev-track="control('previous')" @next-track="control('next')" @toggle-play-pause="control('pause', paused ? 0 : 1)" @stop-playback="control('pause', 1)" @set-volume="control('volume', $event)" @toggle-muted="toggleMute" @toggle-menu="toggleMenu" @set-speed="control('speed', $event)" @set-speed-continuously="control('speed', $event)" @select-audio="control('audio', undefined, Number($event.id))" @select-sub-track="control('subtitle', undefined, Number($event.track.id) === 0 ? -1 : Number($event.track.id))" @toggle-fullscreen="toggleFullscreen" @set-zoom="setting('zoom', $event)" @set-audio-delay="setting('audioDelay', $event)" @set-sub-delay-for-target="setting('subDelay', $event.value)" @set-brightness="setting('brightness', $event)" @set-contrast="setting('contrast', $event)" @set-saturation="setting('saturation', $event)" @set-gamma="setting('gamma', $event)" @set-hue="setting('hue', $event)" @toggle-loop-one="setting('loop', !adjustments.loop)" @set-global-color-adjustments-enabled="unsupported('全局画面设置')" @set-global-crop-zoom-enabled="unsupported('全局裁剪设置')" @toggle-dual-sub="unsupported('双字幕')" @add-external-audio="unsupported('外挂音轨')" @add-external-sub="unsupported('外挂字幕选择')" @find-online-sub="unsupported('在线字幕')" @set-sub-font-family="unsupported('字幕字体')" @set-sub-font-size="unsupported('字幕字号')" @set-sub-font-color="unsupported('字幕颜色')" @set-sub-position="unsupported('字幕位置')" @reset-sub-appearance="unsupported('字幕外观重置')" @update:show-subtitle-advanced-settings="advanced = $event">
-        <template #after-repeat>
-          <button v-if="active" class="icon-button icon-button--player playback-queue"
-            type="button" title="Playlist" aria-label="Playlist" :aria-pressed="playlistOpen"
-            @click.stop="togglePlaylist">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M2.4 3.6h19.2v2.4H2.4zM2.4 10.8h19.2v2.4H2.4zM2.4 18h13.2v2.4H2.4zM16.8 16.4v5.6l4.8-2.8z" />
-            </svg>
-          </button>
-        </template>
-        <template #before-fullscreen>
-          <div v-if="active && snapshot.videoHeight > 0" class="playback-quality">
-            <button class="icon-button icon-button--player" type="button" title="画质" aria-label="画质"
-              :aria-expanded="menu === 'quality'" @click.stop="toggleMenu('quality')">
-              <Monitor :size="21" />
-            </button>
-            <div v-if="menu === 'quality'" class="playback-quality__options" aria-label="画质选项" @click.stop>
-              <p>当前画质 · {{ snapshot.videoWidth }} × {{ snapshot.videoHeight }}</p>
-              <p v-if="qualityLoading || qualityChanging" role="status">{{ qualityChanging ? '正在切换画质' : '正在获取画质' }}</p>
-              <p v-if="qualityError" role="alert">{{ qualityError }}</p>
-              <button v-for="quality in qualities" :key="quality.id" type="button" :aria-pressed="quality.id === selectedQuality"
-                :disabled="qualityChanging || snapshot.state === 'loading'" @click="selectQuality(quality.id)">{{ quality.label }}</button>
-              <p v-if="!qualities.length && !qualityLoading && !qualityError">此来源仅提供当前画质</p>
-            </div>
-          </div>
-          <CastDevicePopover v-if="active" :is-file-loaded="true" @update:open="toggleCast" />
-        </template>
-      </PlayerControls>
+      <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
+      <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
+      <PlaylistDrawer :open="playlistOpen" :playlists="[]" active-playlist-id="current" active-playlist-name="当前播放队列" :width-ratio="null" :scroll-state="{ list: 0, playlists: {} }" :entries="queueEntries" :current-url="snapshot?.title || ''" :is-ready="!!snapshot" loop-mode="list" sort-mode="name" :is-loop-one="loopOne" @close="playlistOpen = false" @play="control('queue', queueEntries.findIndex(entry => entry.coreEntryId === $event.coreEntryId))" @add="choose" @toggle-loop="unsupported('队列循环方式')" @back="unsupported('播放列表管理')" @toggle-sort="unsupported('队列排序')" @clear="unsupported('清空队列')" @remove="unsupported('移除队列项目')" @rename-playlist="unsupported('重命名播放列表')" @delete-playlist="unsupported('删除播放列表')" @move-playlist="unsupported('移动播放列表')" />
+      <ElectronPlayback v-if="active && snapshot?.sessionId" :snapshot="snapshot" :visible="controlsVisible"
+        :fullscreen="fullscreen" :mini="miniMode" :danmaku="danmakuPresentation" :danmaku-enabled="danmakuEnabled"
+        :hardware-decode="playbackPreferences.hardwareDecode" :default-audio-delay="adjustments.audioDelay"
+        :default-subtitle-delay="adjustments.subDelay" :default-subtitle-position="subAppearance.position"
+        :default-subtitle-size="subAppearance.size" :default-subtitle-font="subAppearance.font"
+        :default-subtitle-color="subAppearance.color" :skip-intro="playbackPreferences.skipIntroSeconds"
+        :skip-outro="playbackPreferences.skipOutroSeconds" @activity="wake" @error="error = $event"
+        @pinned="playbackPinned = $event; wake()" :settings-request="settingsRequest" :loop-one="loopOne"
+        @toggle-loop="toggleLoop" @toggle-mute="toggleMute" @preference-edited="markPlaybackEdited"
+        @fullscreen="toggleFullscreen" @mini="toggleMiniMode" @add-subtitle="chooseSubtitle"
+        @search-subtitle="openSubtitleTools('subtitle')" @match-danmaku="openSubtitleTools('danmaku')"
+        @show-danmaku="setDanmakuEnabled" @danmaku-setting="setDanmakuPresentation"
+        @native-subtitle-style="appearance" @reset-native-subtitle-style="resetAppearance" />
     </div>
   </AppFrame>
 </template>
@@ -133,34 +304,6 @@ onUnmounted(() => { window.removeEventListener('keydown', key); if (hideTimer) c
 .soia-container.video-background { background: #000; transition: none; }
 .soia-loading{position:absolute;inset:0;pointer-events:none}
 .soia-playback-error { margin: auto; text-align: center; color: #fff; }
-.soia-notice { position: absolute; top: 18%; left: 15%; right: 15%; padding: 16px; background: #161b22e8; color: white; border-radius: 10px; z-index: 2100; text-align: center; }
-.playback-quality { position: relative; }
-.playback-quality__options {
-  position: absolute;
-  z-index: 20;
-  inset-inline-end: 0;
-  bottom: calc(100% + 12px);
-  width: max-content;
-  min-width: 180px;
-  max-width: min(300px, 80vw);
-  max-height: min(320px, 55vh);
-  overflow-y: auto;
-  border: 1px solid #ffffff33;
-  border-radius: 12px;
-  padding: 6px;
-  background: #191a1cf2;
-  color: white;
-}
-.playback-quality__options p { margin: 6px 10px; font-size: 12px; }
-.playback-quality__options button {
-  display: block;
-  width: 100%;
-  padding: 6px 10px;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-  color: inherit;
-  text-align: start;
-}
-.playback-quality__options button:hover, .playback-quality__options button[aria-pressed='true'] { background: #ffffff26; }
+.soia-osd { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: rgba(20, 22, 26, .82); color: #fff; font-size: 13px; font-weight: 500; pointer-events: none; z-index: 2050; backdrop-filter: blur(8px); }
+.soia-notice { position: absolute; bottom: 100px; left: 15%; right: 15%; padding: 16px; background: #161b22e8; color: white; border-radius: 10px; z-index: 2100; text-align: center; }
 </style>

@@ -15,7 +15,7 @@ import { Pan123Client } from "./pan123-client.js";
 import type { Pan123Credential } from "./pan123-client.js";
 import { Pan123StorageExecutor } from "./pan123-storage-executor.js";
 import type { StorageExecutor } from "./ports.js";
-import { QuarkCookieClient } from "./quark-cookie-client.js";
+import { QuarkCookieClient, UC_PROFILE } from "./quark-cookie-client.js";
 import { QuarkStorageExecutor } from "./quark-storage-executor.js";
 import { TianyiClient } from "./tianyi-client.js";
 import type { TianyiClientOptions, TianyiCredential } from "./tianyi-client.js";
@@ -42,13 +42,22 @@ export function createExecutorForBrand(input: {
     const env = {
       ...(input.env ?? process.env),
       PAN115_COOKIE: cookie,
-      ...(input.scopeCids.length > 0 ? { BOXPLAYER_115_WRITE_SCOPE_CIDS: input.scopeCids.join(",") } : {}),
+      ...(input.scopeCids.length > 0 ? { MEDIA_TRACK_115_WRITE_SCOPE_CIDS: input.scopeCids.join(",") } : {}),
     };
     return createProtectedPan115CookieStorageExecutorFromEnv({ env });
   }
   if (input.provider === "quark") {
     return new QuarkStorageExecutor({
       client: new QuarkCookieClient({ cookie: input.cookie ?? "" }),
+      writeScopeDirectoryIds: input.scopeCids,
+    });
+  }
+  if (input.provider === "uc") {
+    // Same executor, same client — only the CloudDriveProfile differs. This is
+    // why UC cost ~a tenth of the historical per-brand integration.
+    return new QuarkStorageExecutor({
+      client: new QuarkCookieClient({ cookie: input.cookie ?? "", profile: UC_PROFILE }),
+      profile: UC_PROFILE,
       writeScopeDirectoryIds: input.scopeCids,
     });
   }

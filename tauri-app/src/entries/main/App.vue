@@ -1,13 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import AgentWorkspace from '@/features/netdisk-agent/components/AgentWorkspace.vue'
+import FileAgentDrawer from '@/features/netdisk-agent/components/FileAgentDrawer.vue'
+import { useAgentStore } from '@/features/netdisk-agent/state/useAgentStore'
+import { startBackgroundIndex } from '@/features/netdisk-agent/state/backgroundIndex'
+import {startLandingScan} from '@/features/acquisition/startLandingScan'
+import {toggleFolderFavorite} from '@/features/files/folderFavorites'
+import GlobalSearchWorkspace from '@/features/intelligence/GlobalSearchWorkspace.vue'
+import DocumentAIHost from '@/features/intelligence/DocumentAIHost.vue'
+import PdfToolsHost from '@/features/intelligence/PdfToolsHost.vue'
+import type {GlobalSearchResult} from '@/features/media/electron/utils/globalSearch'
+import {defineAsyncComponent} from 'vue'
+const MediaWorkspace=defineAsyncComponent(()=>import('@/features/media/MediaWorkspace.vue').then(module=>module.default))
+import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
+import {createNativeTransferExecutor} from '@/features/files/drive/nativeTransfers'
+import {registerTransferEntryExecutor} from '@/features/files/drive/transferEntry'
 import {recoverLocalOperations} from '@/features/files/localRecovery'
 import {recoverRemoteOperationsWithPrompt as recoverRemoteOperations} from '@/features/files/remoteRecoveryPrompt'
 import {createScanScheduler,scanTargets} from '@/features/library/scanScheduler'
 import { listen } from '@tauri-apps/api/event'
 import FilesHeader from '@/features/files/electron/FilesHeader.vue'
-import { Film, Folder, Heart, Home, Library, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
+import { ArrowDownUp, Film, Folder, Heart, Home, Library, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
-import AccountManager from '@/features/sources/AccountManager.vue'
 import BoxPlayerAccount from '@/features/sources/BoxPlayerAccount.vue'
 import { useMembershipStore } from '@/stores/membership'
 import { createAutoSigner } from '@/features/sources/autoSign'
@@ -29,16 +42,17 @@ import FileBrowser from '@/features/files/FileBrowser.vue'
 import { buildFileSidebarEntries, type FileSidebarEntry } from '@/features/files/sidebar'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { asAppError, isNative, openFile, openWebsite, openWindow, runtimeInfo, showContextMenu, playFile, nativeCall } from '@/platform/native'
+function openTransfers(){void run(()=>openWindow('sources','transfers'))}
 const settings = useSettingsStore()
 const { t } = useI18n()
-type Selection = { key: MessageKey; source?: FileSidebarEntry; route?:string;serverRoute?:BrowseRoute }
+type Selection = { key: MessageKey | 'assistant'; source?: FileSidebarEntry; route?:string;serverRoute?:BrowseRoute }
+const agentStore = useAgentStore()
 const libraryPageTitle=ref(''),serverPageTitle=ref(''),filePageTitle=ref('')
 const fileWorkspace=ref<InstanceType<typeof FileBrowser>>(),fileCanBack=ref(false)
 const fileNavigationRevision = ref(0)
-const libraryDetail=ref(false),serverDetailActive=ref(false)
 const serverWorkspace=ref<InstanceType<typeof ServerWorkspace>>(),serverCanBack=ref(false)
 const serverNavigationRevision = ref(0)
-const showAccounts=ref(false)
+const libraryDetail=ref(false),serverDetailActive=ref(false)
 const showBoxPlayerAccount=ref(false)
 const membership=useMembershipStore()
 let membershipRefreshing=false
@@ -50,6 +64,16 @@ const selected = ref<Selection>({ key: 'home' })
 const contentBody = ref<HTMLElement>()
 function resetContentScroll() { if (contentBody.value) contentBody.value.scrollTop = 0 }
 watch(() => [selected.value.key, selected.value.source?.id, selected.value.route, selected.value.serverRoute], resetContentScroll, { flush: 'post' })
+const mediaPayload=ref<any>(),mediaVisited=ref({music:false,books:false})
+const mediaRoute=computed(()=>selected.value.key==='home'&&['music','books'].includes(selected.value.route||'')?selected.value.route:'')
+const hasWindowsControls = isNative() && /^win/i.test(navigator.platform)
+watch(mediaRoute,route=>{if(route)mediaVisited.value[route as 'music'|'books']=true},{immediate:true})
+function showMedia(payload:any){mediaPayload.value=payload;selectCatalog(payload?.view==='bookLibrary'?'books':'music','home')}
+function selectSidebarCatalog(route: string, origin?: 'home' | 'library') {
+  if (route === 'music' && origin === 'home') mediaPayload.value = { view: 'musicLibrary' }
+  selectCatalog(route, origin)
+}
+let mediaUnlisten:(()=>void)|undefined
 const history = ref<Selection[]>([])
 const fileSources = useFileSourcesStore()
 const videoCatalog=useVideoCatalog()
@@ -67,19 +91,21 @@ watch(fileEntries, entries => {
   }
 })
 const selectedServer = computed(()=>fileSources.accounts.find(account=>account.id===selected.value.source?.sourceId&&['jellyfin','emby','plex'].includes(account.providerId)))
-watch(()=>selected.value.source?.sourceId,()=>{if(searchTimer)clearTimeout(searchTimer);searchText.value='';serverSearch.value=''})
+watch(()=>selected.value.source?.sourceId,()=>{if(selected.value.key==='search')return;if(searchTimer)clearTimeout(searchTimer);searchText.value='';serverSearch.value=''})
 let searchTimer:ReturnType<typeof setTimeout>|undefined
 function scheduleSearch(){if(searchTimer)clearTimeout(searchTimer);searchTimer=setTimeout(()=>search(),250)}
-function search(){if(searchTimer)clearTimeout(searchTimer);if(selectedServer.value){serverSearch.value=searchText.value.trim();searchRevision.value++}else selectCatalog('search')}
-const selectionTitle = computed(() => (selectedServer.value&&serverPageTitle.value?serverPageTitle.value:selected.value.key==='files'&&filePageTitle.value?filePageTitle.value:selected.value.source?.title) ?? (selected.value.key!=='files'?(libraryPageTitle.value||libraryTitle(selected.value.route||selected.value.key)):t(selected.value.key)))
+function search(){if(searchTimer)clearTimeout(searchTimer);if(selectedServer.value){serverSearch.value=searchText.value.trim();searchRevision.value++}else navigate({key:'search'})}
+const selectionTitle = computed(() => (selected.value.key==='assistant'||selected.value.route?.startsWith('acquisition:'))?'网盘助手':selected.value.key==='search'?t('searchShort'): (selectedServer.value&&serverPageTitle.value?serverPageTitle.value:selected.value.key==='files'&&selected.value.source&&filePageTitle.value?filePageTitle.value:selected.value.source?.title) ?? (selected.value.key!=='files'?(libraryPageTitle.value||libraryTitle(selected.value.route||selected.value.key)):t(selected.value.key as MessageKey)))
 const collapsed = computed(() => settings.value.sidebarCollapsed)
 function navigate(next: Selection) {
   if (selected.value.key === next.key && selected.value.source?.id === next.source?.id&&selected.value.route===next.route&&JSON.stringify(selected.value.serverRoute)===JSON.stringify(next.serverRoute)) return
   history.value.push(selected.value)
   selected.value = next
 }
-function select(key: MessageKey) { libraryPageTitle.value='';navigate({ key }) }
-function selectCatalog(route:string,origin?:'home'|'library'){libraryPageTitle.value='';navigate({key:origin||(route==='home'?'home':route==='favorites'?'favorites':'library'),route})}
+function select(key: MessageKey) { libraryPageTitle.value='';if(key==='files'){filePageTitle.value='';fileCanBack.value=false;}navigate({ key }) }
+function selectAssistant() { libraryPageTitle.value=''; navigate({ key: 'assistant' }) }
+watch(() => agentStore.openWorkspaceSignal.seq, seq => { if (seq > 0) selectAssistant() })
+function selectCatalog(route:string,origin?:'home'|'library'){libraryPageTitle.value='';if(route.startsWith('acquisition:')){agentStore.workspaceRightTab='acquisition';navigate({key:'assistant',route});return}navigate({key:origin||(route==='home'?'home':route==='favorites'?'favorites':'library'),route})}
 function selectSource(source: FileSidebarEntry) {
   if (source.kind === 'mediaServer' || source.kind === 'serverFavorite') {
     openServerSelection(source, source.serverRoute)
@@ -131,6 +157,7 @@ function selectFolder(folder:{sourceId:string;path:string;local:boolean;favorite
  const entry=fileEntries.value.find(entry=>entry.kind==='favorite'&&entry.sourceId===folder.sourceId&&entry.favoriteId===folder.favoriteId)
  const bookmark=fileSources.findBookmark(folder.favoriteId)
  if(entry)selectSource(entry);else if(bookmark)selectSource({id:JSON.stringify(['favorite',folder.sourceId,folder.favoriteId]),kind:'favorite',sourceId:folder.sourceId,favoriteId:folder.favoriteId,title:bookmark.name})
+ else if(folder.local&&!folder.path){const root=fileEntries.value.find(entry=>entry.kind==='localFolder'&&entry.sourceId===folder.sourceId);if(root)selectSource(root)}
 }
 let scanTimer:ReturnType<typeof setInterval>|undefined
 const scanScheduler=createScanScheduler({
@@ -184,16 +211,44 @@ async function recoverFileState(){
   return false
  }
 }
+let transferSystemUnlisten:(()=>void)|undefined,transferShutdownUnlisten:(()=>void)|undefined,transferShutdownCancelledUnlisten:(()=>void)|undefined
+let transferRevealUnlisten:(()=>void)|undefined
+let stopTransfers:(()=>void)|undefined
 let unlisten: (() => void) | undefined
 let catalogUnlisten:(()=>void)|undefined
 let libraryUnlisten: (() => void) | undefined
+let stopLandingScan:(()=>void)|undefined
+let stopBackgroundIndex:(()=>void)|undefined
+let favoriteHandoffUnlisten:(()=>void)|undefined
+let mainDisposed=false
 let refreshUnlisten: (() => void) | undefined
 const reportServer = createServerReporter(() => fileSources.accounts, e => {const error=asAppError(e);if(error.code!=='ACCOUNT_MISSING')toast.error(error.message)})
 let reportUnlisten: (() => void) | undefined
 onMounted(async () => {
+  window.addEventListener('boxplayer:open-transfers',openTransfers)
   if (!isNative()) return
+  stopTransfers=registerTransferEntryExecutor(createNativeTransferExecutor())
   window.addEventListener('focus',onMembershipFocus)
   try {
+    mediaUnlisten=await listen('main:media',event=>showMedia(event.payload))
+    favoriteHandoffUnlisten=await listen<string>('files:favorite-request',event=>{void (async()=>{
+      const id=event.payload
+      let request:{sourceId:string;path:string;name:string;local:boolean;expected:boolean;rescan?:boolean}
+      try{request=await nativeCall('favorite_handoff_claim',{id})}catch{return}
+      let message:string|null=null
+      try{
+        if(!recoveryReady)throw new Error('主窗口正在恢复文件状态，请稍后重试')
+        await fileSources.refresh()
+        const known=request.local?fileSources.snapshot.localFolders.some(folder=>folder.id===request.sourceId):fileSources.accounts.some(account=>account.id===request.sourceId)
+        if(!known)throw new Error('来源已不可用，请刷新后重试')
+        const current=request.local&&!request.path?!fileSources.preferences.hiddenLocalRoots[request.sourceId]:fileSources.preferences.favorites.some(folder=>folder.sourceId===request.sourceId&&folder.path===request.path)
+        if(current!==request.expected)throw new Error('收藏状态已变化，请刷新后重试')
+        if(request.rescan){
+          if(!await videoCatalog.scanFolder(request.sourceId,request.path))throw new Error('扫描已取消')
+        }else await toggleFolderFavorite(fileSources,videoCatalog,request.sourceId,request.path,request.name,request.local)
+      }catch(error){message=asAppError(error).message}
+      await nativeCall('favorite_handoff_complete',{id,message}).catch(()=>{})
+    })()})
     unlisten = await listen<import('@/platform/contracts').OpenRequest[]>('shell:open', event => {
       for (const request of event.payload) { if (request.kind === 'file') void run(() => playFile(request.value)); else toast.info(t('requests')) }
     })
@@ -210,20 +265,39 @@ onMounted(async () => {
         try {
           const account = fileSources.accounts.find(a => a.id === event.payload.accountId && a.id === event.payload.sourceId)
           if (account) media = await driver(account).resolve(account, { id: event.payload.fileId, name: '', isDirectory: false, size: 0, playable: true })
+        } catch {
+          // The requester handles an unavailable refresh (including optional
+          // background thumbnails). Do not turn that failure into a global toast.
         } finally { await nativeCall('media_refresh_complete', { requestId: event.payload.requestId, media }) }
       })
     })
     await recoverFileState()
+    transferSystemUnlisten=await listen<{message:string}>('transfer:system-error',event=>toast.error(event.payload.message))
+    transferShutdownUnlisten=await listen<number>('transfer:shutdown-pending',()=>toast.warning(settings.value.language==='en'?'All transfers completed. Shutting down in 60 seconds.':'传输已完成，将在 60 秒后关机。',{id:'transfer-shutdown',duration:Infinity,action:{label:settings.value.language==='en'?'Cancel':'取消关机',onClick:()=>{void nativeCall('transfer_cancel_shutdown').then(()=>toast.dismiss('transfer-shutdown')).catch(error=>toast.error(asAppError(error).message))}}}))
+    transferShutdownCancelledUnlisten=await listen('transfer:shutdown-cancelled',()=>toast.dismiss('transfer-shutdown'))
+    transferRevealUnlisten=await listen<{accountId:string;fileId:string;parentId:string;isDirectory:boolean;name:string;providerId:string}>('transfer:reveal-source',event=>{void run(async()=>{selectSourceId(event.payload.accountId);await nextTick();await fileWorkspace.value?.revealTransferLocation(event.payload)})})
     await fileSources.refresh()
+    if (!mainDisposed) stopBackgroundIndex = startBackgroundIndex()
     await videoCatalog.ensureLoaded()
+    const stopScan=await startLandingScan(videoCatalog);if(mainDisposed)stopScan();else stopLandingScan=stopScan
     if(recoveryReady)void scanScheduler.tick()
     await membership.refresh()
     const info = await runtimeInfo()
     for (const request of info.pendingOpen) { if (request.kind === 'file') await playFile(request.value); else toast.info(t('requests')) }
   } catch (e) { toast.error(asAppError(e).message) }
 })
-onUnmounted(() => {scanScheduler.stop();if(scanTimer)clearInterval(scanTimer);if(searchTimer)clearTimeout(searchTimer); window.removeEventListener('focus',onMembershipFocus);catalogUnlisten?.();reportUnlisten?.(); unlisten?.(); libraryUnlisten?.(); refreshUnlisten?.() })
+function openSearchResult(event:Event){const result=(event as CustomEvent<GlobalSearchResult>).detail;void run(async()=>{if(result.source==='media_server'&&result.mediaServerId){openServer(result.mediaServerId,{kind:'detail',id:result.file_id,title:result.name});return}selectSourceId(result.user_id);await nextTick();await fileWorkspace.value?.revealTransferLocation({fileId:result.file_id,parentId:result.parent_file_id,isDirectory:result.isDir,name:result.name,providerId:result.provider})})}
+function onAgentKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'i') {
+    if (selected.value.key !== 'files' || selectedServer.value) return
+    event.preventDefault()
+    agentStore.drawerOpen = !agentStore.drawerOpen
+  }
+}
+onMounted(()=>{window.addEventListener('boxplayer:search-open-result',openSearchResult);window.addEventListener('keydown',onAgentKeydown);void agentStore.init()})
 onUnmounted(() => { stopAddedLocalScan?.(); addedLocalScans.clear() })
+onUnmounted(()=>{window.removeEventListener('boxplayer:search-open-result',openSearchResult);window.removeEventListener('keydown',onAgentKeydown);agentStore.dispose()})
+onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundIndex?.();stopLandingScan?.();window.removeEventListener('boxplayer:open-transfers',openTransfers);mediaUnlisten?.();transferSystemUnlisten?.();transferShutdownUnlisten?.();transferShutdownCancelledUnlisten?.();transferRevealUnlisten?.();stopTransfers?.();scanScheduler.stop();if(scanTimer)clearInterval(scanTimer);if(searchTimer)clearTimeout(searchTimer); window.removeEventListener('focus',onMembershipFocus);catalogUnlisten?.();reportUnlisten?.(); unlisten?.(); libraryUnlisten?.(); refreshUnlisten?.() })
 </script>
 <template>
   <AppFrame>
@@ -232,31 +306,51 @@ onUnmounted(() => { stopAddedLocalScan?.(); addedLocalScans.clear() })
         <form class="search-box" role="search" @submit.prevent="search">
           <Search :size="16" /><input v-if="!collapsed" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" /><button v-else type="submit" :aria-label="t('search')"><Search :size="17" /></button>
         </form>
-        <MainSidebarNav :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectCatalog" @server="openServer" @select-source="selectSource" />
+        <MainSidebarNav :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key === 'assistant' ? 'search' : selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectSidebarCatalog" @server="openServer" @select-source="selectSource" />
         <footer class="sidebar-footer">
           <div class="sidebar-actions">
+            <Button variant="ghost" size="icon" :aria-label="t('transfers')" :title="t('transfers')" @click="openTransfers"><ArrowDownUp :size="18"/></Button>
             <Button variant="ghost" size="icon" :disabled="settings.preview || !settings.ready || settings.saving" :aria-label="collapsed ? t('expand') : t('collapse')" @click="run(toggleSidebar)"><component :is="collapsed ? PanelLeftOpen : PanelLeftClose" :size="18" /></Button>
             <Button variant="ghost" size="icon" :aria-label="t('settings')" :title="t('settings')" @click="run(() => openWindow('settings'))"><Settings :size="18" /></Button>
-            <Button v-if="!collapsed" variant="ghost" size="icon" :aria-label="t('account')" @click="showAccounts=true"><CircleUserRound :size="18" /></Button>
+            <Button v-if="!collapsed" variant="ghost" size="icon" :aria-label="t('account')" @click="showBoxPlayerAccount=true"><CircleUserRound :size="18" /></Button>
           </div>
           <button v-if="!collapsed" class="pro-card" @click="showBoxPlayerAccount=true"><span><small>{{ membership.membership?.isPro ? t('account') : t('upgradeTo') }}</small><strong>BoxPlayer Pro</strong></span><ChevronRight :size="18" /></button>
         </footer>
       </aside>
       <main class="main-content">
-        <WindowBar v-show="!libraryDetail&&!(selectedServer&&serverDetailActive)" :class="{'electron-files-window-bar':!selectedServer}">
-          <FilesHeader v-if="selected.key==='files'&&!selectedServer" :title="selectionTitle" @back="selected.source||history.length||fileCanBack?back():select('home')"><div id="file-toolbar-actions"/></FilesHeader><LibraryHeader v-else-if="selected.key!=='files'" v-show="!(selected.key==='library'&&!selected.route)" :title="selectionTitle" :home="(selected.route||selected.key)==='home'" @back="back"><div id="library-toolbar-actions"/></LibraryHeader><div v-else class="toolbar"><Button v-if="(selected.route||selected.key)!=='home'&&(history.length||(selected.key==='files'&&(selectedServer?serverCanBack:fileCanBack)))" class="toolbar-back" variant="outline" size="icon" :aria-label="t('back')" @click="back"><ChevronLeft :size="20" /></Button><span class="toolbar-title">{{ selectionTitle }}</span><div class="toolbar-spacer" /><div v-if="selected.key === 'files'" id="file-toolbar-actions" /><div v-else id="library-toolbar-actions"/></div>
+        <WindowBar v-show="(!mediaRoute || (mediaRoute === 'music' && hasWindowsControls)) && !libraryDetail && !(selectedServer && serverDetailActive)" :class="{'electron-files-window-bar':!selectedServer}">
+          <FilesHeader v-if="selected.key==='files'&&!selectedServer" :title="selectionTitle" @back="selected.source||history.length||fileCanBack?back():select('home')"><button type="button" class="files-agent-toggle" :class="{ active: agentStore.drawerOpen }" title="展开/收起网盘助手 (⌘I / Ctrl+I)" data-testid="files-agent-toggle" @click="agentStore.drawerOpen = !agentStore.drawerOpen"><Sparkles :size="14" /><span>AI 助手</span></button><div id="file-toolbar-actions"/></FilesHeader><LibraryHeader v-else-if="selected.key!=='files'" v-show="!(selected.key==='library'&&!selected.route)" :title="selectionTitle" :home="(selected.route||selected.key)==='home'" @back="back"><div id="library-toolbar-actions"/></LibraryHeader><div v-else class="toolbar"><Button v-if="(selected.route||selected.key)!=='home'&&(history.length||(selected.key==='files'&&(selectedServer?serverCanBack:fileCanBack)))" class="toolbar-back" variant="outline" size="icon" :aria-label="t('back')" @click="back"><ChevronLeft :size="20" /></Button><span class="toolbar-title">{{ selectionTitle }}</span><div class="toolbar-spacer" /><div v-if="selected.key === 'files'" id="file-toolbar-actions" /><div v-else id="library-toolbar-actions"/></div>
         </WindowBar>
-        <div ref="contentBody" class="content-body" :class="{'server-content':selected.key==='files'&&!!selectedServer}">
-          <ServerWorkspace v-if="selected.key==='files'&&selectedServer" ref="serverWorkspace" :key="selectedServer.id" :account="selectedServer" :initial-route="selected.serverRoute" :navigation-revision="serverNavigationRevision" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @navigate="resetContentScroll" @detail-active="serverDetailActive=$event" @title="serverPageTitle=$event" @can-go-back="serverCanBack=$event" @go-back="back" @account-updated="run(()=>fileSources.refresh())" @switch-account="id=>openServer(id,{kind:'home',title:'主屏幕'})"/>
-          <FileBrowser ref="fileWorkspace" @title="filePageTitle=$event" @can-go-back="fileCanBack=$event" @go-back="back" v-else-if="selected.key === 'files'" :key="selected.source ? JSON.stringify([selected.source.id, fileNavigationRevision]) : 'files'" :source="selected.source" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @menu="openMenu" @select-source="selectSourceId" @open-folder="selectFolder" @server-route="openServer" />
-          <KeepAlive :max="2">
-          <LibraryWorkspace v-if="selected.key!=='files'" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @source="selectSourceId" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
-          </KeepAlive>
+        <div ref="contentBody" class="content-body" :class="{'files-content':selected.key==='files'&&!selectedServer,'server-content':selected.key==='files'&&!!selectedServer,'media-content':!!mediaRoute,'library-detail-content':libraryDetail,'assistant-content':selected.key==='assistant'||!!selected.route?.startsWith('acquisition:')}">
+          <MediaWorkspace v-if="mediaVisited.music" v-show="mediaRoute==='music'" kind="music" :active="mediaRoute==='music'" embedded :payload="mediaPayload?.view!=='bookLibrary'?mediaPayload:undefined"/>
+          <MediaWorkspace v-if="mediaVisited.books" v-show="mediaRoute==='books'" kind="reader" embedded :payload="mediaPayload?.view==='bookLibrary'?mediaPayload:undefined"/>
+          <template v-if="!mediaRoute">
+          <AgentWorkspace v-if="selected.key==='assistant'||selected.route?.startsWith('acquisition:')" /><GlobalSearchWorkspace v-else-if="selected.key==='search'" :query="searchText"/><ServerWorkspace v-else-if="selected.key==='files'&&selectedServer" ref="serverWorkspace" :key="selectedServer.id" :account="selectedServer" :initial-route="selected.serverRoute" :navigation-revision="serverNavigationRevision" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @navigate="resetContentScroll" @detail-active="serverDetailActive=$event" @title="serverPageTitle=$event" @can-go-back="serverCanBack=$event" @go-back="back" @account-updated="run(()=>fileSources.refresh())" @switch-account="id=>openServer(id,{kind:'home',title:'主屏幕'})"/>
+          <div v-else-if="selected.key === 'files'" class="files-with-agent-shell">
+            <div class="files-main-pane">
+              <FileBrowser ref="fileWorkspace" @title="filePageTitle=$event" @can-go-back="fileCanBack=$event" @go-back="back" :key="selected.source ? JSON.stringify([selected.source.id, fileNavigationRevision]) : 'files'" :source="selected.source" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @menu="openMenu" @select-source="selectSourceId" @open-folder="selectFolder" @server-route="openServer" />
+            </div>
+            <FileAgentDrawer :open="agentStore.drawerOpen" @close="agentStore.drawerOpen = false" />
+          </div>
 
+          </template>
+          <KeepAlive :max="2">
+          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @source="selectSourceId" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
+          </KeepAlive>
         </div>
       </main>
     </div>
-    <AccountManager v-if="showAccounts" @close="showAccounts=false" @select="selectSourceId"/>
+    <DocumentAIHost/>
+    <PdfToolsHost/>
     <BoxPlayerAccount v-if="showBoxPlayerAccount" @close="showBoxPlayerAccount=false"/>
   </AppFrame>
 </template>
+
+<style scoped>.media-content{padding:0!important;overflow:hidden!important}.media-content>.media-workspace-frame{height:100%;min-height:0}</style>
+<style scoped>.library-detail-content,.assistant-content{padding:0!important;overflow:hidden!important}</style>
+<style scoped>
+.files-agent-toggle{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--secondary);color:var(--foreground);font-size:12px;font-weight:600;cursor:pointer}
+.files-agent-toggle.active,.files-agent-toggle:hover{border-color:var(--primary);color:var(--primary)}
+.files-with-agent-shell{display:flex;flex:1;min-width:0;min-height:0;height:100%;overflow:hidden;position:relative}
+.files-main-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+</style>

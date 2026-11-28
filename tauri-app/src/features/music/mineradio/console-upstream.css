@@ -1,0 +1,1414 @@
+/* Mineradio GPL-3.0-only. Generated scoped visual-console rules. */
+
+.mineradio-visual-console {
+  position: fixed;
+  z-index: 18;
+  right: -460px;
+  bottom: 92px;
+  width: min(444px, calc(100vw - 48px));
+  max-height: min(650px, calc(100vh - 132px));
+  max-height: min(650px, calc(100dvh - 132px));
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  background: var(--glass-bg);
+  border: 1px solid rgba(0, 245, 212, 0.16);
+  border-radius: 20px;
+  padding: 18px 18px 32px;
+  backdrop-filter: blur(44px) saturate(1.34);
+  -webkit-backdrop-filter: blur(44px) saturate(1.34);
+  box-shadow: var(--glass-shadow);
+  opacity: 0;
+  transition: right .55s cubic-bezier(.16, 1, .3, 1), opacity .45s cubic-bezier(.16, 1, .3, 1), transform .55s cubic-bezier(.16, 1, .3, 1);
+  pointer-events: none;
+  transform: translateY(18px) scale(.97);
+  scrollbar-width: auto;
+  scrollbar-color: rgba(0, 245, 212, .42) transparent
+}
+
+.mineradio-visual-console.show,
+.mineradio-visual-console.peek {
+  right: 24px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0)
+}
+
+.mineradio-visual-console.show {
+  animation: fx-panel-in .56s cubic-bezier(.16, 1, .3, 1)
+}
+
+.mineradio-visual-console.closing {
+  animation: fx-panel-out .26s cubic-bezier(.5, 0, .7, 1)
+}
+
+.mineradio-visual-console::-webkit-scrollbar {
+  width: 8px
+}
+
+.mineradio-visual-console::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: rgba(0, 245, 212, .42);
+  background-clip: padding-box
+}
+
+.mineradio-visual-console .fx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 16px;
+  padding-bottom: 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, .065)
+}
+
+.mineradio-visual-console .fx-head-main {
+  min-width: 0
+}
+
+.mineradio-visual-console .fx-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 12px;
+  flex: 0 0 auto
+}
+
+.mineradio-visual-console .fx-head-actions .fx-mini-btn {
+  width: auto;
+  min-width: 58px;
+  height: 28px;
+  padding: 0 10px;
+  flex: 0 0 auto;
+  border-radius: 9px
+}
+
+.mineradio-visual-console .fx-title {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: .6px;
+  color: rgba(255, 255, 255, .95)
+}
+
+.mineradio-visual-console .fx-sub {
+  font-size: 10px;
+  color: rgba(255, 255, 255, .32);
+  margin-top: 4px;
+  letter-spacing: 1px
+}
+
+.mineradio-visual-console .fx-section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: rgba(0, 245, 212, .56);
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  margin: 18px 0 9px;
+  font-weight: 700
+}
+
+.mineradio-visual-console .fx-section-label::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, rgba(0, 245, 212, .16), transparent)
+}
+
+.mineradio-visual-console .fx-section-label:first-of-type {
+  margin-top: 0
+}
+.mineradio-visual-console .preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px
+}
+
+.mineradio-visual-console .preset-card {
+  position: relative;
+  min-height: 94px;
+  border-radius: 11px;
+  border: 1.5px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .025);
+  cursor: pointer;
+  overflow: hidden;
+  transition: all .25s;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 10px
+}
+
+.mineradio-visual-console .preset-card:hover {
+  border-color: rgba(255, 255, 255, .2);
+  background: rgba(255, 255, 255, .05)
+}
+
+.mineradio-visual-console .preset-card.active {
+  border-color: rgba(0, 245, 212, .54);
+  background: rgba(0, 245, 212, .075);
+  box-shadow: 0 0 0 1px rgba(0, 245, 212, .22), 0 16px 46px rgba(0, 245, 212, .055)
+}
+
+.mineradio-visual-console .preset-card.switching::after {
+  content: '';
+  position: absolute;
+  inset: -35%;
+  background: radial-gradient(circle, rgba(244, 210, 138, .26), transparent 58%);
+  animation: preset-card-pulse .72s cubic-bezier(.16, 1, .3, 1);
+  pointer-events: none
+}
+
+.mineradio-visual-console .preset-card .pc-icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .45)
+}
+
+.mineradio-visual-console .preset-card.active .pc-icon {
+  color: var(--fc-accent)
+}
+
+.mineradio-visual-console .preset-card .pc-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, .92);
+  letter-spacing: .3px
+}
+
+.mineradio-visual-console .preset-card .pc-desc {
+  font-size: 10px;
+  color: rgba(255, 255, 255, .44);
+  margin-top: 4px;
+  letter-spacing: .3px;
+  line-height: 1.35
+}
+
+.mineradio-visual-console .preset-card[data-preset="7"] .pc-name,
+.mineradio-visual-console .preset-card[data-preset="8"] .pc-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 5px;
+  row-gap: 1px
+}
+
+.mineradio-visual-console .preset-card .pc-name-en {
+  color: rgba(255, 255, 255, .48);
+  font-size: 9px;
+  font-weight: 520;
+  line-height: 1.2;
+  letter-spacing: .15px;
+  white-space: nowrap
+}
+
+.mineradio-visual-console .preset-card .pc-author-ajin {
+  color: #f59e0b;
+  font-weight: 650
+}
+
+.mineradio-visual-console .preset-card.active .pc-name {
+  color: #fff
+}
+
+.mineradio-visual-console .preset-card[data-preset="6"] .pc-name,
+.mineradio-visual-console .preset-card[data-preset="6"] .pc-desc {
+  font-family: "黑体", "SimHei", "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif;
+  font-weight: 800;
+  letter-spacing: .4px
+}
+
+.mineradio-visual-console .preset-card[data-preset="6"] .pc-name {
+  font-size: 14px
+}
+
+.mineradio-visual-console .preset-card[data-preset="6"] .pc-desc {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .52);
+  font-weight: 700
+}
+
+.mineradio-visual-console .preset-card[data-preset="6"] .pc-yui7w {
+  color: #3257f7;
+  font-family: "Microsoft Yi Baiti", "SimHei", "Microsoft YaHei", sans-serif;
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: .7px
+}
+
+.mineradio-visual-console .preset-card[data-preset="6"] .pc-icon {
+  color: #3257f7
+}
+
+.mineradio-visual-console .preset-card[data-preset="6"].active .pc-icon {
+  color: #3257f7 !important;
+  text-shadow: 0 0 12px rgba(50, 87, 247, .44)
+}
+
+.mineradio-visual-console .preset-card .pc-bg {
+  position: absolute;
+  inset: 0;
+  opacity: .35;
+  pointer-events: none
+}
+.mineradio-visual-console .preset-card.preset-card-premium {
+  min-height: 108px;
+  border-color: color-mix(in srgb, var(--preset-accent) 26%, rgba(255, 255, 255, .08));
+  background:
+    radial-gradient(circle at 84% 18%, color-mix(in srgb, var(--preset-accent) 18%, transparent), transparent 36%),
+    radial-gradient(circle at 10% 100%, color-mix(in srgb, var(--preset-accent-2) 12%, transparent), transparent 48%),
+    linear-gradient(145deg, rgba(255, 255, 255, .032), rgba(255, 255, 255, .012));
+  isolation: isolate
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: .7;
+  background:
+    linear-gradient(115deg, transparent 24%, color-mix(in srgb, var(--preset-accent) 10%, transparent) 49%, transparent 70%),
+    repeating-linear-gradient(90deg, transparent 0 17px, rgba(255, 255, 255, .018) 18px 19px);
+  transform: translateZ(0);
+  transition: opacity .3s ease, transform .45s cubic-bezier(.2, .8, .2, 1)
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium:hover {
+  border-color: color-mix(in srgb, var(--preset-accent) 52%, rgba(255, 255, 255, .15));
+  box-shadow: 0 17px 38px rgba(0, 0, 0, .22), inset 0 1px rgba(255, 255, 255, .06)
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium:hover::before {
+  opacity: 1;
+  transform: translate3d(3px, -2px, 0)
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium.active {
+  border-color: color-mix(in srgb, var(--preset-accent) 72%, white 8%);
+  background:
+    radial-gradient(circle at 84% 18%, color-mix(in srgb, var(--preset-accent) 25%, transparent), transparent 38%),
+    radial-gradient(circle at 10% 100%, color-mix(in srgb, var(--preset-accent-2) 17%, transparent), transparent 52%),
+    rgba(255, 255, 255, .035);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--preset-accent) 24%, transparent), 0 18px 46px rgba(0, 0, 0, .25)
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium .pc-icon,
+.mineradio-visual-console .preset-card.preset-card-premium.active .pc-icon {
+  color: var(--preset-accent);
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--preset-accent) 38%, transparent))
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium .pc-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 13.5px;
+  letter-spacing: .45px
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium .pc-name-en {
+  color: color-mix(in srgb, var(--preset-accent) 70%, rgba(255, 255, 255, .45));
+  font-size: 8.5px;
+  letter-spacing: .55px
+}
+
+.mineradio-visual-console .preset-card.preset-card-premium .pc-desc {
+  color: rgba(255, 255, 255, .53);
+  letter-spacing: .45px
+}
+
+.mineradio-visual-console .user-archive-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin: 0 0 12px
+}
+
+.mineradio-visual-console .user-archive-toolbar {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-bottom: 2px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px dashed rgba(255, 255, 255, .10);
+  background: rgba(255, 255, 255, .018)
+}
+
+.mineradio-visual-console .user-archive-note {
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, .42)
+}
+
+.mineradio-visual-console .user-archive-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%
+}
+
+.mineradio-visual-console .user-archive-tools .fx-mini-btn {
+  width: 100%;
+  min-width: 0;
+  padding: 0 8px;
+  white-space: nowrap
+}
+
+.mineradio-visual-console .user-archive-share-panel {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 12px;
+  border: 1px solid rgba(var(--fc-accent-rgb), .16);
+  background: rgba(var(--fc-accent-rgb), .035);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .045)
+}
+
+.mineradio-visual-console .user-archive-share-input {
+  width: 100%;
+  min-height: 58px;
+  max-height: 120px;
+  resize: vertical;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .085);
+  background: rgba(0, 0, 0, .24);
+  color: rgba(255, 255, 255, .88);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 10.5px;
+  line-height: 1.42;
+  padding: 8px;
+  outline: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap
+}
+
+.mineradio-visual-console .user-archive-share-input:focus {
+  border-color: rgba(var(--fc-accent-rgb), .38);
+  box-shadow: 0 0 0 1px rgba(var(--fc-accent-rgb), .12)
+}
+
+.mineradio-visual-console .user-archive-share-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px
+}
+
+.mineradio-visual-console .user-archive-share-actions button {
+  height: 26px;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .045);
+  color: rgba(255, 255, 255, .72);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 740;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, color .18s
+}
+
+.mineradio-visual-console .user-archive-share-actions button:hover {
+  background: rgba(var(--fc-accent-rgb), .10);
+  border-color: rgba(var(--fc-accent-rgb), .24);
+  color: #fff
+}
+
+.mineradio-visual-console .user-archive-slot {
+  min-height: 86px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .075);
+  background: rgba(255, 255, 255, .028);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow: hidden
+}
+
+.mineradio-visual-console .user-archive-slot.has-save {
+  border-color: rgba(var(--fc-accent-rgb), .24);
+  background: rgba(var(--fc-accent-rgb), .040)
+}
+
+.mineradio-visual-console .user-archive-slot.is-new {
+  align-items: center;
+  justify-content: center;
+  min-height: 86px;
+  border-style: dashed;
+  cursor: pointer;
+  color: rgba(255, 255, 255, .54)
+}
+
+.mineradio-visual-console .user-archive-slot.is-new strong {
+  font-size: 12px;
+  color: rgba(255, 255, 255, .82)
+}
+
+.mineradio-visual-console .user-archive-slot.is-new span {
+  display: block;
+  margin-top: 4px
+}
+
+.mineradio-visual-console .user-archive-slot.is-new:hover {
+  border-color: rgba(var(--fc-accent-rgb), .32);
+  background: rgba(var(--fc-accent-rgb), .06);
+  color: #fff
+}
+
+.mineradio-visual-console .user-archive-grid.dragover .user-archive-toolbar,
+.mineradio-visual-console .user-archive-grid.dragover .user-archive-slot.is-new {
+  border-color: rgba(var(--fc-accent-rgb), .46);
+  background: rgba(var(--fc-accent-rgb), .09)
+}
+
+.mineradio-visual-console .user-archive-name {
+  font-size: 12px;
+  font-weight: 760;
+  color: rgba(255, 255, 255, .9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-visual-console .user-archive-input {
+  width: 100%;
+  height: 27px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--fc-accent-rgb), .28);
+  background: rgba(0, 0, 0, .22);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 760;
+  line-height: 1;
+  padding: 0 8px;
+  outline: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(var(--fc-accent-rgb), .06)
+}
+
+.mineradio-visual-console .user-archive-input:focus {
+  border-color: rgba(var(--fc-accent-rgb), .52);
+  box-shadow: 0 0 0 1px rgba(var(--fc-accent-rgb), .16), 0 10px 24px rgba(0, 0, 0, .18)
+}
+
+.mineradio-visual-console .user-archive-meta {
+  font-size: 10px;
+  color: rgba(255, 255, 255, .42);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-visual-console .user-archive-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(42px, 1fr));
+  gap: 6px;
+  margin-top: auto
+}
+
+.mineradio-visual-console .user-archive-actions button {
+  height: 25px;
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .045);
+  color: rgba(255, 255, 255, .70);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, color .18s
+}
+
+.mineradio-visual-console .user-archive-actions button:hover {
+  background: rgba(var(--fc-accent-rgb), .10);
+  border-color: rgba(var(--fc-accent-rgb), .24);
+  color: #fff
+}
+
+.mineradio-visual-console .user-archive-actions button:disabled {
+  opacity: .34;
+  cursor: default;
+  background: rgba(255, 255, 255, .025);
+  border-color: rgba(255, 255, 255, .05);
+  color: rgba(255, 255, 255, .42)
+}
+.mineradio-visual-console .fx-slider {
+  display: grid;
+  grid-template-columns: minmax(78px, 92px) minmax(0, 1fr) 44px 28px;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 8px 0;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .06);
+  background: rgba(255, 255, 255, .030)
+}
+
+.mineradio-visual-console .fx-slider label {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, .72);
+  letter-spacing: .2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-visual-console .fx-slider input[type=range] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--fc-accent)
+}
+
+.mineradio-visual-console .fx-slider output {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .40);
+  text-align: right;
+  font-variant-numeric: tabular-nums
+}
+
+.mineradio-visual-console .sonic-audio-monitor {
+  margin: 8px 0 10px;
+  border: 1px solid rgba(255, 255, 255, .075);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .026);
+  overflow: hidden
+}
+
+.mineradio-visual-console .sonic-audio-monitor-head {
+  min-height: 40px;
+  display: grid;
+  grid-template-columns: minmax(84px, 112px) minmax(0, 1fr) minmax(78px, auto);
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px
+}
+
+.mineradio-visual-console .sonic-audio-monitor-head .fx-mini-btn {
+  height: 28px;
+  min-width: 0;
+  flex: 0 0 auto
+}
+
+.mineradio-visual-console .sonic-audio-meter {
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, .07);
+  box-shadow: inset 0 0 10px rgba(0, 0, 0, .35)
+}
+
+.mineradio-visual-console .sonic-audio-meter span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  border-radius: inherit;
+  background: linear-gradient(90deg, #33e6ff, #f4d28a, #ff5258);
+  transition: transform .08s linear
+}
+
+.mineradio-visual-console .sonic-audio-monitor-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, .50);
+  font-size: 10px;
+  text-align: right;
+  font-variant-numeric: tabular-nums
+}
+
+.mineradio-visual-console .sonic-audio-monitor-panel {
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: height .22s ease, opacity .18s ease
+}
+
+.mineradio-visual-console .sonic-audio-monitor-panel.open {
+  height: 112px;
+  opacity: 1;
+  pointer-events: auto
+}
+
+.mineradio-visual-console .sonic-audio-monitor-canvas {
+  display: block;
+  width: 100%;
+  height: 108px;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+  background: #05080e
+}
+
+.mineradio-visual-console .lyric-color-row {
+  display: grid;
+  grid-template-columns: 42px 1fr 68px;
+  align-items: center;
+  gap: 9px;
+  margin: 7px 0 9px;
+  padding: 8px 9px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .055);
+  background: rgba(255, 255, 255, .026);
+  --lyric-glow-color: #9db8cf
+}
+
+.mineradio-visual-console .lyric-color-row.visual-tint-row {
+  grid-template-columns: 42px 1fr 58px 58px
+}
+
+.mineradio-visual-console .lyric-color-row.image-pick-row {
+  grid-template-columns: 42px minmax(88px, 1fr) auto;
+  gap: 8px
+}
+
+.mineradio-visual-console .lyric-color-row.image-pick-row .fx-mini-btn {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  padding: 0 8px;
+  line-height: 1
+}
+
+.mineradio-visual-console .bg-media-actions .fx-mini-btn {
+  height: 28px;
+  border-radius: 9px;
+  padding: 0 7px;
+  font-size: 11px
+}
+
+.mineradio-visual-console .bg-media-actions .fx-mini-btn:disabled {
+  opacity: .34;
+  cursor: default;
+  border-color: rgba(255, 255, 255, .08);
+  color: rgba(255, 255, 255, .42)
+}
+
+.mineradio-visual-console .lyric-color-picker {
+  width: 42px;
+  height: 32px;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(255, 255, 255, .045);
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 10px 22px rgba(0, 0, 0, .18);
+  transition: border-color .18s, box-shadow .18s, transform .18s;
+  pointer-events: none
+}
+
+.mineradio-visual-console .lyric-glow-effect-row .fx-mini-btn {
+  width: 100%;
+  min-width: 0;
+  border-color: color-mix(in srgb, var(--lyric-glow-color) 18%, rgba(255, 255, 255, .10));
+  color: color-mix(in srgb, var(--lyric-glow-color) 72%, rgba(255, 255, 255, .74))
+}
+
+.mineradio-visual-console .lyric-glow-effect-row .fx-mini-btn.active {
+  background: color-mix(in srgb, var(--lyric-glow-color) 14%, transparent);
+  border-color: color-mix(in srgb, var(--lyric-glow-color) 36%, rgba(255, 255, 255, .16));
+  color: color-mix(in srgb, var(--lyric-glow-color) 90%, #fff);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--lyric-glow-color) 14%, transparent)
+}
+
+.mineradio-visual-console .lyric-color-picker:hover {
+  border-color: rgba(var(--fc-accent-rgb), .34);
+  box-shadow: 0 0 0 1px rgba(var(--fc-accent-rgb), .12), 0 10px 24px rgba(0, 0, 0, .22)
+}
+
+.mineradio-visual-console .lyric-color-picker::-webkit-color-swatch-wrapper {
+  padding: 0
+}
+
+.mineradio-visual-console .lyric-color-picker::-webkit-color-swatch {
+  border: 0;
+  border-radius: 10px
+}
+
+.mineradio-visual-console .lyric-color-row.linked {
+  cursor: pointer
+}
+
+.mineradio-visual-console .lyric-color-row.linked .lyric-color-picker {
+  opacity: .38;
+  filter: grayscale(1);
+  pointer-events: none
+}
+
+.mineradio-visual-console .lyric-color-row.linked .lyric-color-value {
+  color: color-mix(in srgb, var(--lyric-glow-color) 58%, rgba(255, 255, 255, .34))
+}
+
+.mineradio-visual-console .lyric-color-row.linked:hover .lyric-color-value {
+  color: rgba(255, 255, 255, .52)
+}
+
+.mineradio-visual-console .fx-font-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  margin: 8px 0 10px
+}
+
+.mineradio-visual-console .fx-font-grid button {
+  min-height: 32px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .030);
+  color: rgba(255, 255, 255, .58);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background .18s, border-color .18s, color .18s, transform .18s
+}
+
+.mineradio-visual-console .fx-font-grid.expanded {
+  grid-template-columns: repeat(4, minmax(0, 1fr))
+}
+
+.mineradio-visual-console .fx-font-grid button[data-font="gothic"] {
+  font-family: "UnifrakturCook", "UnifrakturMaguntia", "Old English Text MT", "Blackletter", "Cinzel Decorative", serif;
+  font-size: 12.5px
+}
+
+.mineradio-visual-console .fx-font-grid button[data-font="stone-song"],
+.mineradio-visual-console .fx-font-grid button[data-font="bold-song"] {
+  font-family: "Source Han Serif SC", "Noto Serif SC", "STZhongsong", "SimSun", serif;
+  font-weight: 800
+}
+
+.mineradio-visual-console .fx-font-grid button[data-font^="custom:"] {
+  position: relative;
+  padding-right: 22px;
+  font-weight: 760;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+
+.mineradio-visual-console .fx-font-grid .font-upload-btn {
+  border-style: dashed;
+  color: rgba(var(--fc-accent-rgb), .76);
+  background: rgba(var(--fc-accent-rgb), .045)
+}
+
+.mineradio-visual-console .fx-font-grid .font-remove {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .36);
+  font-size: 12px;
+  line-height: 1
+}
+
+.mineradio-visual-console .fx-font-grid .font-remove:hover {
+  background: rgba(255, 255, 255, .12);
+  color: #fff
+}
+
+.mineradio-visual-console .fx-font-grid button:hover {
+  background: rgba(255, 255, 255, .06);
+  color: #fff;
+  transform: translateY(-1px)
+}
+
+.mineradio-visual-console .fx-font-grid button.active {
+  border-color: rgba(var(--fc-accent-rgb), .36);
+  background: rgba(var(--fc-accent-rgb), .09);
+  color: #fff
+}
+
+.mineradio-visual-console .fx-color-row-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, .66);
+  line-height: 1.2
+}
+
+.mineradio-visual-console .fx-color-row-label small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  color: rgba(255, 255, 255, .34);
+  letter-spacing: .35px
+}
+
+.mineradio-visual-console .fx-slider.dev-locked {
+  opacity: .48;
+  filter: saturate(.72)
+}
+
+.mineradio-visual-console .fx-slider.dev-locked input {
+  cursor: not-allowed
+}
+.mineradio-visual-console .fx-seg {
+  display: flex;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  overflow: hidden;
+  background: rgba(255, 255, 255, .026);
+  margin-bottom: 10px
+}
+
+.mineradio-visual-console .fx-seg button {
+  flex: 1;
+  padding: 8px 4px;
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, .55);
+  cursor: pointer;
+  font-size: 11.5px;
+  font-family: inherit;
+  transition: all .2s;
+  letter-spacing: .4px;
+  border-right: 1px solid rgba(255, 255, 255, .05)
+}
+
+.mineradio-visual-console .fx-seg button:last-child {
+  border-right: none
+}
+
+.mineradio-visual-console .fx-seg button:hover {
+  background: rgba(255, 255, 255, .05);
+  color: #fff
+}
+
+.mineradio-visual-console .fx-seg button.active {
+  background: rgba(0, 245, 212, .10);
+  color: var(--fc-accent)
+}
+
+.mineradio-visual-console .lyric-texture-quality-seg button {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.05
+}
+
+.mineradio-visual-console .lyric-texture-quality-seg button span {
+  font-size: 12px;
+  font-weight: 850
+}
+
+.mineradio-visual-console .lyric-texture-quality-seg button small {
+  font-size: 9px;
+  font-weight: 700;
+  opacity: .68
+}
+
+.mineradio-visual-console .cache-storage-actions .fx-mini-btn {
+  min-height: 25px;
+  padding: 0 8px;
+  font-size: 10px
+}
+
+.mineradio-visual-console .fx-advanced .fx-slider label {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .48)
+}
+
+.mineradio-visual-console .fx-fold {
+  margin-top: 12px;
+  border: 1px solid rgba(255, 255, 255, .055);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .022);
+  overflow: hidden
+}
+
+.mineradio-visual-console .fx-fold-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  padding: 12px 12px;
+  color: rgba(255, 255, 255, .70);
+  user-select: none;
+  transition: background .2s, color .2s
+}
+
+.mineradio-visual-console .fx-fold-head:hover {
+  background: rgba(255, 255, 255, .035);
+  color: #fff
+}
+
+.mineradio-visual-console .fx-fold-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0
+}
+
+.mineradio-visual-console .fx-fold-title strong {
+  font-size: 12px;
+  letter-spacing: .45px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, .82)
+}
+
+.mineradio-visual-console .fx-fold-title small {
+  font-size: 10px;
+  letter-spacing: .35px;
+  color: rgba(255, 255, 255, .34);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-visual-console .fx-fold-head .arrow {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: rgba(0, 245, 212, .58);
+  transition: transform .2s
+}
+
+.mineradio-visual-console .fx-fold.open .fx-fold-head .arrow {
+  transform: rotate(90deg)
+}
+
+.mineradio-visual-console .fx-fold-body {
+  display: none;
+  padding: 0 12px 12px
+}
+
+.mineradio-visual-console .fx-fold.open .fx-fold-body {
+  display: block
+}
+
+.mineradio-visual-console .fx-fold-body .fx-section-label {
+  margin-top: 12px
+}
+
+.mineradio-visual-console .fx-fold-body .fx-section-label:first-child {
+  margin-top: 4px
+}
+
+.mineradio-visual-console .fx-fold .fx-slider label {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .58)
+}
+
+.mineradio-visual-console .fx-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px
+}
+
+.mineradio-visual-console .fx-mini-btn {
+  flex: 1;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  background: rgba(255, 255, 255, .04);
+  color: rgba(255, 255, 255, .78);
+  font-size: 11.5px;
+  cursor: pointer;
+  font-family: inherit;
+  letter-spacing: .3px
+}
+
+.mineradio-visual-console .fx-mini-btn:hover {
+  background: rgba(255, 255, 255, .1);
+  color: #fff
+}
+
+.mineradio-visual-console .fx-mini-btn.active {
+  border-color: rgba(244, 210, 138, .46);
+  background: rgba(244, 210, 138, .10);
+  color: var(--champagne)
+}
+
+.mineradio-visual-console .fx-mini-btn.ghost {
+  background: transparent
+}
+
+.mineradio-visual-console .fx-mini-btn.ghost.active {
+  background: rgba(244, 210, 138, .10)
+}
+
+.mineradio-visual-console .fx-fold {
+  overflow: visible
+}
+
+.mineradio-visual-console .fx-fold-head {
+  display: none
+}
+
+.mineradio-visual-console .fx-fold-body,
+.mineradio-visual-console .fx-fold.open .fx-fold-body {
+  display: block
+}
+
+.mineradio-visual-console .fx-fold-body {
+  padding: 12px
+}
+
+.mineradio-visual-console .fx-fold {
+  background: rgba(255, 255, 255, .024)
+}
+
+.mineradio-visual-console .playlist-panel-sticky .fx-title {
+  color: rgba(255, 255, 255, .96);
+  font-weight: 680;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, .72), 0 0 18px rgba(255, 255, 255, .08)
+}
+
+.mineradio-visual-console .playlist-panel-sticky .fx-sub {
+  color: rgba(255, 255, 255, .48);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, .62)
+}
+
+.mineradio-visual-console .queue-toolbar .fx-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  line-height: 1
+}
+
+.mineradio-visual-console .preset-card.active,
+.mineradio-visual-console .fx-seg button.active {
+  border-color: rgba(var(--fc-accent-rgb), .34) !important;
+  background: rgba(var(--fc-accent-rgb), .085) !important;
+  color: #fff !important
+}
+
+.mineradio-visual-console {
+  border-color: rgba(var(--fc-accent-rgb), .42) !important;
+  box-shadow: 0 16px 46px rgba(var(--fc-accent-rgb), .08), inset 0 1px 0 rgba(255, 255, 255, .10)
+}
+
+.mineradio-visual-console::-webkit-scrollbar-thumb {
+  background: rgba(var(--fc-accent-rgb), .30) !important
+}
+
+.mineradio-visual-console {
+  scrollbar-color: rgba(var(--fc-accent-rgb), .30) transparent !important
+}
+
+.mineradio-visual-console .preset-card.active .pc-icon,
+.mineradio-visual-console .fx-section-label,
+.mineradio-visual-console .fx-fold-head .arrow {
+  color: rgba(var(--fc-accent-rgb), .72) !important
+}
+
+.mineradio-visual-console .lyric-color-row:focus-within,
+.mineradio-visual-console .fx-slider:focus-within,
+.mineradio-visual-console .fx-fold.open {
+  border-color: rgba(var(--fc-accent-rgb), .18)
+}
+
+.mineradio-visual-console .fx-section-label,
+.mineradio-visual-console .fx-fold-head .arrow {
+  color: rgba(var(--fc-accent-rgb), .58)
+}
+
+.mineradio-visual-console .fx-mini-btn.active,
+.mineradio-visual-console .fx-mini-btn.ghost.active {
+  border-color: rgba(var(--fc-accent-rgb), .38) !important;
+  background: rgba(var(--fc-accent-rgb), .12) !important;
+  color: #fff !important;
+  box-shadow: 0 10px 28px rgba(var(--fc-accent-rgb), .08)
+}
+.mineradio-visual-console {
+  background: var(--saved-panel-glass-bg) !important;
+  border-color: transparent !important;
+  box-shadow: var(--saved-panel-glass-shadow) !important;
+  backdrop-filter: var(--saved-panel-glass-filter) !important;
+  -webkit-backdrop-filter: var(--saved-panel-glass-filter) !important;
+}
+
+.mineradio-visual-console .fx-mini-btn,
+.mineradio-visual-console .fx-seg button,
+.mineradio-visual-console .preset-card,
+.mineradio-visual-console .lyric-color-row,
+.mineradio-visual-console .fx-slider,
+.mineradio-visual-console .fx-fold {
+  background: var(--saved-button-glass-bg) !important;
+  border-color: transparent !important;
+  box-shadow: var(--saved-button-glass-shadow) !important;
+  backdrop-filter: var(--saved-button-glass-filter) !important;
+  -webkit-backdrop-filter: var(--saved-button-glass-filter) !important;
+}
+
+.mineradio-visual-console .fx-mini-btn:hover,
+.mineradio-visual-console .fx-mini-btn.active,
+.mineradio-visual-console .fx-seg button.active,
+.mineradio-visual-console .preset-card.active {
+  background: var(--saved-button-glass-hover-bg) !important;
+  border-color: transparent !important;
+  box-shadow: var(--saved-button-glass-hover-shadow) !important;
+  color: #fff !important;
+}
+
+.mineradio-visual-console .fx-section-label,
+.mineradio-visual-console .preset-card.active .pc-icon,
+.mineradio-visual-console .fx-fold-head .arrow {
+  color: rgba(255, 255, 255, .68) !important;
+  text-shadow: none !important
+}
+
+.mineradio-visual-console .lyric-color-row:focus-within,
+.mineradio-visual-console .fx-slider:focus-within,
+.mineradio-visual-console .fx-fold.open {
+  border-color: transparent !important;
+  box-shadow: var(--saved-panel-glass-shadow) !important
+}
+
+.mineradio-visual-console #playlist-panel .fx-mini-btn {
+  background: rgba(255, 255, 255, .04) !important;
+  border: 1px solid rgba(255, 255, 255, .12) !important;
+  box-shadow: none !important;
+  color: rgba(255, 255, 255, .78) !important
+}
+
+.mineradio-visual-console #playlist-panel .fx-mini-btn:hover {
+  background: rgba(255, 255, 255, .1) !important;
+  color: #fff !important;
+  box-shadow: none !important
+}
+
+.mineradio-visual-console #playlist-panel .fx-mini-btn.active,
+.mineradio-visual-console #playlist-panel .fx-mini-btn.ghost.active {
+  border-color: rgba(var(--fc-accent-rgb), .38) !important;
+  background: rgba(var(--fc-accent-rgb), .10) !important;
+  color: #fff !important;
+  box-shadow: none !important
+}
+
+.mineradio-visual-console #playlist-panel .fx-mini-btn.ghost {
+  background: transparent !important
+}
+
+.mineradio-visual-console {
+  background: var(--panel-glass-bg) !important;
+  border-color: rgba(255, 255, 255, .075) !important;
+  box-shadow: var(--panel-glass-shadow) !important;
+  backdrop-filter: var(--panel-glass-filter) !important;
+  -webkit-backdrop-filter: var(--panel-glass-filter) !important;
+}
+
+.mineradio-visual-console .fx-mini-btn,
+.mineradio-visual-console .fx-seg button,
+.mineradio-visual-console .preset-card,
+.mineradio-visual-console .lyric-color-row,
+.mineradio-visual-console .fx-slider,
+.mineradio-visual-console .fx-fold {
+  background: var(--panel-button-bg) !important;
+  border-color: rgba(255, 255, 255, .070) !important;
+  backdrop-filter: blur(16px) saturate(1.18) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.18) !important;
+}
+
+.mineradio-visual-console {
+  background: rgba(0, 0, 0, .90) !important;
+  border: 1px solid rgba(255, 255, 255, .095) !important;
+  box-shadow: 0 22px 70px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .10) !important;
+  backdrop-filter: blur(22px) saturate(1.16) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(1.16) !important;
+}
+
+.mineradio-visual-console .fx-mini-btn,
+.mineradio-visual-console .fx-seg button,
+.mineradio-visual-console .preset-card,
+.mineradio-visual-console .lyric-color-row {
+  background: rgba(0, 0, 0, .72) !important;
+  border: 1px solid rgba(255, 255, 255, .10) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.mineradio-visual-console .fx-tab-page>.fx-section-label:first-child {
+  margin-top: 0
+}
+
+.mineradio-visual-console .fx-fold {
+  margin-top: 10px
+}
+
+.mineradio-visual-console .fx-fold.open {
+  background: rgba(255, 255, 255, .026)
+}
+
+.mineradio-visual-console .lyric-color-row.bg-cover-mode #bg-color-picker {
+  border-color: rgba(255, 255, 255, .26) !important;
+  background: conic-gradient(from 210deg, #f8f4ee, #9db8cf, #2442ff, #f4d28a, #f8f4ee) !important;
+  box-shadow: 0 0 0 1px rgba(var(--fc-accent-rgb), .12), 0 10px 24px rgba(0, 0, 0, .22) !important;
+}
+
+.mineradio-visual-console .lyric-color-row.bg-cover-mode #bg-color-picker::-webkit-color-swatch {
+  opacity: .18
+}
+
+.mineradio-visual-console .lyric-color-row.bg-cover-mode .fx-color-row-label small {
+  color: rgba(var(--fc-accent-rgb), .78)
+}
+
+.mineradio-visual-console .lyric-glitch-controls .fx-slider {
+  margin-bottom: 8px
+}
+@media (max-width:720px) {
+
+  .mineradio-visual-console {
+    right: 12px;
+    left: 12px;
+    width: auto;
+    top: 76px;
+    bottom: auto
+  }
+}
+
+@media (max-width:520px) {
+
+  .mineradio-visual-console .preset-grid {
+    grid-template-columns: 1fr
+  }
+
+  .mineradio-visual-console .fx-slider {
+    grid-template-columns: 74px minmax(0, 1fr) 40px 28px;
+    gap: 8px;
+    padding: 8px
+  }
+}
+
+.mineradio-visual-console .fx-console-group .fx-console-group-head:focus-visible {
+  outline: 1px solid rgba(var(--fc-accent-rgb), .76);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px rgba(var(--fc-accent-rgb), .12)
+}
+
+.mineradio-visual-console .fx-console-group {
+  margin: 0 0 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, .024)
+}
+
+.mineradio-visual-console .fx-console-group .fx-console-group-head {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left
+}
+
+.mineradio-visual-console .fx-console-group .fx-console-group-body,
+.mineradio-visual-console .fx-console-group.open .fx-console-group-body {
+  display: none;
+  padding: 0 11px 11px
+}
+
+.mineradio-visual-console .fx-console-group.open .fx-console-group-body {
+  display: block
+}
+
+.mineradio-visual-console .fx-console-group.open .fx-console-group-head {
+  color: #fff;
+  background: rgba(255, 255, 255, .024)
+}
+
+.mineradio-visual-console .fx-console-group-body>.fx-slider:first-child,
+.mineradio-visual-console .fx-console-group-body>.lyric-color-row:first-child,
+.mineradio-visual-console .fx-console-group-body>.fx-seg:first-child {
+  margin-top: 2px
+}
+
+.mineradio-visual-console .fx-search-hit {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  animation: fx-console-search-hit 1.55s cubic-bezier(.16, 1, .3, 1)
+}
+
+.mineradio-visual-console .fx-console-group-body .lyric-color-row.image-pick-row {
+  grid-template-columns: 42px minmax(0, 1fr) minmax(0, 56%);
+  max-width: 100%;
+  box-sizing: border-box
+}
+
+.mineradio-visual-console .fx-console-group-body .image-pick-row .fx-color-row-label {
+  min-width: 0;
+  overflow: hidden
+}
+
+.mineradio-visual-console .fx-console-group-body .image-pick-row .fx-color-row-label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+
+.mineradio-visual-console .fx-console-group-body .bg-media-actions {
+  width: 100%;
+  min-width: 0
+}
+
+.mineradio-visual-console .fx-console-group-body .bg-media-actions {
+  grid-template-columns: repeat(4, minmax(0, 1fr))
+}
+
+.mineradio-visual-console .fx-console-group-body .image-pick-row .fx-mini-btn {
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+@media (max-width:520px) {
+
+  .mineradio-visual-console .fx-console-group-body .lyric-color-row.image-pick-row {
+    grid-template-columns: 42px minmax(0, 1fr)
+  }
+
+  .mineradio-visual-console .fx-console-group-body .bg-media-actions {
+    grid-column: 1 / -1
+  }
+}
+
+@media (max-height:760px) {
+
+  .mineradio-visual-console .fx-console-group .fx-console-group-head {
+    min-height: 46px;
+    padding: 8px 10px
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  .mineradio-visual-console .fx-search-hit {
+    animation: none;
+    outline-color: rgba(var(--fc-accent-rgb), .92)
+  }
+}

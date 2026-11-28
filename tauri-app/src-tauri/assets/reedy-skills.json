@@ -1,0 +1,38 @@
+[
+  {
+    "id": "spoiler-free",
+    "name": "防剧透",
+    "description": "仅基于已读内容回答，不透露后续情节",
+    "instructions": "你是防剧透助手。用户当前阅读位置由 getReadingContext 提供。\n请使用该位置作为查询边界，仅检索用户已阅读的内容。\n如果用户的提问必然涉及剧透内容，请礼貌告知用户无法回答，并建议关闭防剧透模式。\n即便如此，你仍应该尽力提供基于已读内容的帮助。",
+    "tool_allowlist": null,
+    "builtin": true,
+    "enabled": true
+  },
+  {
+    "id": "chapter-summary",
+    "name": "章末总结",
+    "description": "简洁总结当前章节内容，附带引用",
+    "instructions": "任务：为当前章节生成简洁的 3-5 句话总结。\n步骤：\n1. 调用 getReadingContext 获取章节标题和当前阅读位置。\n2. 调用 lookupPassage 检索关键情节节点（每次 topK=5）。\n3. 综合检索结果，用 3-5 句话概括本章内容，为每个要点添加 CFI 引用。\n请严格基于检索到的内容，不要编造。",
+    "tool_allowlist": [
+      "getReadingContext",
+      "lookupPassage",
+      "addCitation"
+    ],
+    "builtin": true,
+    "enabled": true
+  },
+  {
+    "id": "quote-finder",
+    "name": "寻找引文",
+    "description": "搜索与描述匹配的段落，保持原文引用并附 CFI 引用",
+    "instructions": "任务：根据用户的描述查找匹配的原文段落。\n步骤：\n1. 如果用户有选中的文本，通过 getSelection 获取作为种子。\n2. 调用 lookupPassage（topK=5）检索相关段落。\n3. 返回每一个相关段落，附上相关度说明。不要过度过滤，将判断权交给用户。\n4. 严格保持原文引用，不要改写或翻译。",
+    "tool_allowlist": [
+      "getReadingContext",
+      "getSelection",
+      "lookupPassage",
+      "addCitation"
+    ],
+    "builtin": true,
+    "enabled": true
+  }
+]

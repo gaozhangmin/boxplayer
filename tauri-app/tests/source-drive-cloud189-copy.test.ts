@@ -1,7 +1,9 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
-import {defineComponent,h} from 'vue'
+import {defineComponent,h,ref} from 'vue'
 import SourceDriveManager from '@/features/files/drive/SourceDriveManager.vue'
 import {getDrivePane} from '@/features/files/drive/ports'
 import {useFileSourcesStore} from '@/stores/fileSources'
@@ -28,6 +30,19 @@ beforeEach(()=>{
  })
 })
 async function browser(){const pinia=createPinia();useFileSourcesStore(pinia).accounts=[account];const wrapper=mount(SourceDriveManager,{props:{sourceId:account.id,name:account.name},global:{plugins:[pinia],stubs:{AList:list}},attachTo:document.body});await flushPromises();await getDrivePane().load(account.id,id('-11'),true);await flushPromises();return {wrapper,pinia}}
+it('releases the previous pane before mounting a different source',async()=>{
+ const pinia=createPinia(),first=account,second={...account,id:account.id+'-second',name:'Second'}
+ useFileSourcesStore(pinia).accounts=[first,second]
+ const selected=ref(first)
+ const wrapper=mount(defineComponent({setup:()=>()=>h(SourceDriveManager,{key:selected.value.id,sourceId:selected.value.id,name:selected.value.name})}),{global:{plugins:[pinia],stubs:{AList:list}},attachTo:document.body})
+ try{
+  await flushPromises();expect(getDrivePane().sourceId).toBe(first.id)
+  selected.value=second;await flushPromises()
+  expect(getDrivePane().sourceId).toBe(second.id)
+  await getDrivePane().load(second.id,id('-11'),true);await flushPromises()
+  expect(getDrivePane().store.ListDataRaw.some(row=>row.name==='Movie.mkv')).toBe(true)
+ }finally{wrapper.unmount()}
+})
 it('copies through original Cmd+C and directory picker without moving or importing source media',async()=>{
  const {wrapper,pinia}=await browser(),update=vi.spyOn(useVideoCatalog(pinia),'update').mockResolvedValue(undefined)
  try{
@@ -47,7 +62,7 @@ it('resumes a confirmed task whose result was not yet visible through the origin
  apply=false;const {wrapper,pinia}=await browser(),update=vi.spyOn(useVideoCatalog(pinia),'update').mockResolvedValue(undefined)
  try{
   const args=[account.id,account.id,[id('9007199254740997')],account.id,id('target')]
-  expect(await getDrivePane().action('copyBatch',args)).toEqual([]);expect(wrapper.text()).toContain('尚未确认')
+  expect(await getDrivePane().action('copyBatch',args)).toEqual([]);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('尚未确认'),position:'bottom-right'}))
   moved=true;expect(await getDrivePane().action('copyBatch',args)).toEqual([id('9007199254740997')])
   expect(rawRequest).toHaveBeenCalledTimes(2);expect(update).not.toHaveBeenCalled()
  }finally{wrapper.unmount();update.mockRestore()}

@@ -74,6 +74,9 @@ export function menuCopySelectedFile(istree: boolean, copyby: string) {
       if (!selectedData.isCurrent()) return
       await PanDAL.aReLoadOneDirToRefreshTree(selectedData.user_id, selectFile.drive_id, selectFile.file_id)
       TreeStore.ClearDirSize(selectedData.drive_id, [selectFile.file_id])
+      if (successList.length === file_idList.length && successList.length > 0) {
+        message.success(`已确认复制 ${successList.length} 项`)
+      }
     } else {
       successList = await AliFileCmd.ApiMoveBatch(
         user_id,

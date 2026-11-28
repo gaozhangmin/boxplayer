@@ -21,10 +21,58 @@ body .media-detail.media-detail :is(.play-button, .action-button, .version-butto
 
 .media-detail .version-button { position: relative; overflow: hidden; }
 
-/* Keep the controls anchored to the viewport edge, independently of title width. */
-.media-detail .detail-header { box-sizing: border-box; padding-right: 8px; }
-.media-detail .detail-header-actions { position: absolute; right: 8px; top: 0; bottom: 0; gap: 8px; }
-.media-detail .detail-back { max-width: calc(100% - 128px); min-width: 0; }
+/* Let title and actions share real space; growing action groups must not overlay. */
+.media-detail .detail-header {
+  box-sizing: border-box;
+  padding-right: 8px;
+  height: auto;
+  min-height: 54px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.media-detail .detail-header-actions {
+  position: static;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  gap: 8px;
+}
+.media-detail .detail-header-actions button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  word-break: normal;
+}
+.media-detail .detail-header-left {
+  display: flex;
+  flex: 1 1 120px;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  color: var(--scraped-detail-copy, var(--foreground));
+}
+.media-detail .detail-header-left .detail-back-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.media-detail .detail-back,
+[arco-theme='dark'] .media-detail .detail-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 40px;
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+}
 /* The trigger's 60px intrinsic width must agree with its child's flex basis. */
 body .media-detail.media-detail .detail-header-actions .action-button:has(> svg + svg) {
   width: 60px;

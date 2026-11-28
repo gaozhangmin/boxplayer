@@ -1,3 +1,4 @@
+import {useFileSourcesStore} from '@/stores/fileSources'
 /** Native persistence boundary for the unchanged Electron category browser. */
 import {computed, reactive,toRaw} from 'vue'
 import {cachedArtwork,originalArtwork} from '../artworkCache'
@@ -5,7 +6,7 @@ import {useVideoCatalog, type VideoItem} from '../catalog'
 import {videoGroups} from '../presentation'
 import {message} from '@/features/files/adapters/sourceServices'
 import type {MediaLibraryItem, DriveFileItem} from '@/features/files/electron/mediaTypes'
-export function nativeFile(item:VideoItem):DriveFileItem{return {id:item.id,name:item.fileName,path:item.fileId,userId:item.sourceId,driveId:item.local?'local':item.sourceId,driveServerId:item.local?'local':item.sourceId,fileSize:item.size,height:item.height,videoDuration:item.duration?String(item.duration):undefined}}
+export function nativeFile(item:VideoItem):DriveFileItem{return {id:item.id,name:item.fileName,path:item.fileId,userId:item.sourceId,cloudType:item.local?'local':useFileSourcesStore().accounts.find(account=>account.id===item.sourceId)?.providerId,driveId:item.local?'local':item.sourceId,driveServerId:item.local?'local':item.sourceId,fileSize:item.size,height:item.height,videoDuration:item.duration?String(item.duration):undefined}}
 export function originalItem(item:VideoItem,files:VideoItem[]=[item]):MediaLibraryItem{
  const result:MediaLibraryItem={...item.originalMetadata,...item,id:item.id,parentId:'',posterUrl:cachedArtwork(item.poster),backdropUrl:cachedArtwork(item.backdrop),addedAt:new Date(item.addedAt),lastWatched:item.lastWatched?new Date(item.lastWatched):undefined,watchProgress:(item.progress||0)/100,mediaSubtype:item.mediaSubtype as MediaLibraryItem['mediaSubtype'],metadataSource:item.metadataSource==='server'?undefined:item.metadataSource,networks:item.networks?.map((name,index)=>({id:index,name,logo_path:''})),driveFiles:files.map(nativeFile),collectionMovies:undefined}
  if(item.type==='tv'){

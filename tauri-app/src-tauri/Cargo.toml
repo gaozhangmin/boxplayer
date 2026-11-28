@@ -25,9 +25,11 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+http = "1"
 thiserror = "2"
 
 tempfile = "3"
@@ -36,6 +38,7 @@ libloading = "0.8"
 libc = "0.2"
 rusqlite = { version = "0.37", features = ["bundled"] }
 sha2 = "0.10"
+sha1 = "0.10"
 md-5 = "0.10.6"
 chrono = "0.4.45"
 regex = "1.13.1"
@@ -50,20 +53,26 @@ tokio = { version = "1", features = ["net", "time", "sync", "rt", "rt-multi-thre
 tokio-util = "0.7"
 axum = "0.8"
 futures-util = "0.3"
+futures = "0.3"
+async-stream = "0.3"
+bytes = "1"
 url = "2"
+tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
 keyring = { version = "3.6.3", features = ["windows-native"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service = "4.1"
+raw-window-handle = "0.6"
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 system-configuration = "0.7"
 keyring = { version = "3.6.3", features = ["apple-native"] }
 objc2 = "0.6"
+objc2-foundation = {version="0.3",features= ["NSString", "NSURL", "NSURLRequest"] }
 objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSColor"] }
 
 [dev-dependencies]

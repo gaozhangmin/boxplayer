@@ -16,11 +16,13 @@ const selectDir = (drive_id: string, file_id: string, album_id: string) => {
     <div class='toppannav' :style="{ display: settingStore.uiShowPanPath ? '' : 'none' }">
       <div v-for='(item, index) in pantreeStore.selectDirPath' :key='item.file_id' class='toppannavitem'
            :title='item.name'>
-        <a-dropdown v-if='index == 0' class='rightmenu' trigger='hover' position='bl'
-                    @click='() => selectDir(item.drive_id, item.file_id, item.album_id || "")'>
-          <span> &nbsp; {{ item.name }} </span>
+        <a-dropdown v-if='index == 0' class='rightmenu' trigger='click' position='bl'>
+          <button type="button" class="pan-root-nav-button" :aria-label="'目录导航：' + item.name" aria-haspopup="menu">{{ item.name }}</button>
           <template #content>
             <a-doption v-for='option in [...pantreeStore.selectDirPath,...pantreeStore.navigationOptions.filter(option=>!pantreeStore.selectDirPath.some(item=>item.file_id===option.file_id))]' :key="'drop' + option.file_id"
+                       role='menuitem' tabindex='0' :aria-label='option.name'
+                       @keydown.enter.prevent='() => selectDir(option.drive_id, option.file_id, item.album_id || "")'
+                       @keydown.space.prevent='() => selectDir(option.drive_id, option.file_id, item.album_id || "")'
                        @click='() => selectDir(option.drive_id, option.file_id, item.album_id || "")'>
               <template #icon><IconFont :name="option.icon || 'iconfile-folder'" /></template>
               <template #default>{{ option.name }}</template>
@@ -100,5 +102,14 @@ const selectDir = (drive_id: string, file_id: string, album_id: string) => {
   display: inline-block;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+</style>
+
+<style>
+.pan-root-nav-button {
+  font: inherit; color: inherit; cursor: pointer;
+  background: transparent !important; box-shadow: none !important;
+  border: 0 !important; border-radius: 0 !important;
+  padding: 0 4px !important; min-height: 0; line-height: 20px;
 }
 </style>

@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
@@ -48,7 +50,7 @@ it('keeps an unconfirmed move out of local catalog updates and resumes its task 
  apply=false;const {wrapper,pinia}=await browser(),update=vi.spyOn(useVideoCatalog(pinia),'update').mockResolvedValue(undefined)
  try{
   const args=[account.id,account.id,[id('9007199254740997')],account.id,id('target')]
-  expect(await getDrivePane().action('moveBatch',args)).toEqual([]);expect(update).not.toHaveBeenCalled();expect(wrapper.text()).toContain('尚未确认')
+  expect(await getDrivePane().action('moveBatch',args)).toEqual([]);expect(update).not.toHaveBeenCalled();expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('尚未确认'),position:'bottom-right'}))
   apply=true;expect(await getDrivePane().action('moveBatch',args)).toEqual([id('9007199254740997')]);expect(update).toHaveBeenCalledOnce()
   expect(vi.mocked(rawRequest).mock.calls.filter(call=>call[2].endsWith('createBatchTask.action'))).toHaveLength(1)
  }finally{wrapper.unmount();update.mockRestore()}
@@ -59,7 +61,7 @@ it.each(['refresh','reopen'])('recovers a remote move whose local sync failed th
  let active=wrapper
  try{
   expect(await getDrivePane().action('moveBatch',[account.id,account.id,[item.fileId],account.id,id('target')])).toEqual([item.fileId])
-  expect(wrapper.text()).toContain('同步失败');expect(item.folderPath).toBe(id('-11'))
+  expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('同步失败'),position:'bottom-right'}));expect(item.folderPath).toBe(id('-11'))
   if(mode==='refresh'){await getDrivePane().load(account.id,'refresh',false);await flushPromises()}
   else{wrapper.unmount();active=mount(SourceDriveManager,{props:{sourceId:account.id,name:account.name},global:{plugins:[pinia],stubs:{AList:list}},attachTo:document.body});await flushPromises()}
   expect(item).toMatchObject({id:'stable',name:'Manual',progress:37,folderPath:id('target'),folderAncestors:['',id('-11'),id('target')]})

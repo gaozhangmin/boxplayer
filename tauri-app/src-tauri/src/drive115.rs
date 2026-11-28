@@ -15,9 +15,45 @@ use std::{
 };
 const API: &str = "https://proapi.115.com";
 const REFRESH: &str = "https://passportapi.115.com/open/refreshToken";
+// The 115 Open driver in OpenList defaults to one API request per second.
+// Share the start-time gate between metadata and download-link requests so a
+// batch of small files does not issue the two calls back-to-back.
+async fn wait_open_api_turn() {
+    static NEXT: std::sync::OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = std::sync::OnceLock::new();
+    let mut next = NEXT.get_or_init(|| tokio::sync::Mutex::new(None)).lock().await;
+    if let Some(deadline) = *next {
+        tokio::time::sleep_until(deadline).await;
+    }
+    *next = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+}
 pub const DOWN_AGENT:&str="Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) aDrive/4.12.0 Chrome/108.0.5359.215 Electron/22.3.24 Safari/537.36";
 fn error(message: &str) -> AppError {
     AppError::new("DRIVE115", message, false)
+}
+// Provider messages and URLs may contain private data. Diagnostics retain only numeric codes.
+fn numeric_failure_code(data: &serde_json::Value) -> Option<i64> {
+    ["code", "errno"].iter().filter_map(|key| {
+        data[*key].as_i64().or_else(|| data[*key].as_str().and_then(|value| value.parse::<i64>().ok()))
+    }).find(|code| *code != 0)
+}
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::{numeric_failure_code, wait_open_api_turn};
+    #[test]
+    fn diagnostics_only_extract_nonzero_numeric_codes() {
+        assert_eq!(numeric_failure_code(&serde_json::json!({"code":0,"errno":"42","message":"private"})), Some(42));
+        assert_eq!(numeric_failure_code(&serde_json::json!({"code":"private","message":"secret"})), None);
+        assert_eq!(numeric_failure_code(&serde_json::json!({"code":0})), None);
+    }
+    #[tokio::test]
+    async fn concurrent_open_requests_are_spaced() {
+        let (first, second) = tokio::join!(
+            async { wait_open_api_turn().await; tokio::time::Instant::now() },
+            async { wait_open_api_turn().await; tokio::time::Instant::now() },
+        );
+        let gap = if first > second { first - second } else { second - first };
+        assert!(gap >= std::time::Duration::from_millis(950), "requests were only {gap:?} apart");
+    }
 }
 struct Session {
     created: Instant,
@@ -122,6 +158,7 @@ async fn api_with_headers(
     body: Option<String>,
     mut headers: Headers,
 ) -> Result<serde_json::Value, AppError> {
+    wait_open_api_turn().await;
     if body.is_some() {
         headers.insert(
             "Content-Type".into(),
@@ -142,6 +179,7 @@ async fn api_with_headers(
         })
         .await?;
     if response.status != 200 {
+        log::warn!("115 api request failed: http_status={}", response.status);
         return Err(error("115 接口请求失败，请稍后重试"));
     }
     let data: serde_json::Value =
@@ -150,6 +188,7 @@ async fn api_with_headers(
         || data["errno"].as_i64().is_some_and(|c| c != 0)
         || data["code"].as_i64().is_some_and(|c| c != 0)
     {
+        log::warn!("115 api request rejected: numeric_code={:?}", numeric_failure_code(&data));
         return Err(error("115 接口返回错误，请重新登录或稍后重试"));
     }
     Ok(data)
@@ -340,12 +379,21 @@ async fn pick_code(state: &Backend, account_id: &str, file_id: &str) -> Result<S
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("file_id", file_id)
         .finish();
-    let detail = api(state, "GET", format!("{API}/open/folder/get_info?{query}"), account_id, None).await?;
+    let detail = api(
+        state,
+        "GET",
+        format!("{}/open/folder/get_info?{}", API, query),
+        account_id,
+        None,
+    )
+    .await.map_err(|err| if err.code == "DRIVE115" {
+        AppError::new("DRIVE115_FILE_INFO_FAILED", "115 文件信息查询失败", err.retryable)
+    } else { err })?;
     detail["data"]["pick_code"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| error("115 文件缺少提取码"))
+        .ok_or_else(|| AppError::new("DRIVE115_PICK_CODE_MISSING", "115 文件缺少提取码", false))
 }
 
 pub(crate) async fn video_play(state: &Backend, account_id: &str, file_id: &str) -> Result<(serde_json::Value, Headers), AppError> {
@@ -390,7 +438,7 @@ pub async fn resolve(
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("pick_code", &pick)
         .finish();
-    let mut request = HttpRequest {
+    let request = HttpRequest {
         request_id: uuid::Uuid::new_v4().to_string(),
         provider_id: "115".into(),
         account_id: account_id.into(),
@@ -407,23 +455,26 @@ pub async fn resolve(
         timeout_ms: Some(30000),
         proxy: None,
     };
+    wait_open_api_turn().await;
     let response = state.request(request.clone()).await?;
     if response.status != 200 {
-        return Err(error("115 取链失败"));
+        log::warn!("115 downurl failed: http_status={}", response.status);
+        return Err(AppError::new("DRIVE115_DOWNURL_HTTP", "115 取链失败", false));
     }
     let data: serde_json::Value =
-        serde_json::from_slice(&response.body).map_err(|_| error("115 取链响应无效"))?;
+        serde_json::from_slice(&response.body).map_err(|_| AppError::new("DRIVE115_DOWNURL_INVALID", "115 取链响应无效", false))?;
     if data["code"].as_i64() != Some(0) {
-        return Err(error("115 取链返回错误"));
+        log::warn!("115 downurl rejected: numeric_code={:?}", numeric_failure_code(&data));
+        return Err(AppError::new("DRIVE115_DOWNURL_REJECTED", "115 取链返回错误", false));
     }
     let info = data["data"]
         .as_object()
         .and_then(|m| m.values().next())
-        .ok_or_else(|| error("115 未返回下载信息"))?;
+        .ok_or_else(|| AppError::new("DRIVE115_DOWNURL_INFO_MISSING", "115 未返回下载信息", false))?;
     let url = info["url"]["url"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| error("115 未返回下载地址"))?;
+        .ok_or_else(|| AppError::new("DRIVE115_DOWNURL_URL_MISSING", "115 未返回下载地址", false))?;
     let parsed = url::Url::parse(url).map_err(|_| error("115 下载地址无效"))?;
     if !matches!(parsed.scheme(), "http" | "https")
         || !parsed.username().is_empty()
@@ -431,15 +482,9 @@ pub async fn resolve(
     {
         return Err(error("115 下载地址无效"));
     }
-    // Retrieve current auth after any token refresh performed while obtaining the link.
-    state.accounts.authorize(&mut request)?;
-    let headers = request
-        .headers
-        .into_iter()
-        .filter(|(name, _)| {
-            name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("user-agent")
-        })
-        .collect();
+    // The signed download URL is bound to the User-Agent used for downurl.
+    // OAuth credentials belong to the API request, not the download host.
+    let headers = Headers::from([("User-Agent".into(), DOWN_AGENT.into())]);
     state.prepared_media.insert(ResolvedMedia {
         schema_version: 1,
         source_id: account.id.clone(),

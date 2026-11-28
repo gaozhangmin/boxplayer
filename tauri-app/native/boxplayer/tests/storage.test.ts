@@ -2,7 +2,8 @@ import {afterEach,beforeEach,describe,expect,it} from 'bun:test'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {openHost,closeHost,getBoxPlayerRepository,saveDriveTarget,driveTargetId} from '../host'
+import {openHost,closeHost,getBoxPlayerRepository,saveDriveTarget,getDriveTarget,driveTargetId} from '../host'
+import {bindBoxPlayerRuntime,unbindBoxPlayerRuntime} from '../runtimeBindings'
 import {dispatch,request} from '../protocol'
 import {queueTrackingInitialization} from '../upstream/commands'
 import type {MediaTitle,TrackedSeason} from '../upstream/domain'
@@ -15,7 +16,7 @@ async function queue(storage:string,run='run-a'){
  return queueTrackingInitialization({title,season,keyword:title.title,repository:getBoxPlayerRepository(),connectedStorageId:storage,createWorkflowRunId:()=>run})
 }
 beforeEach(async()=>{directory=mkdtempSync(join(tmpdir(),'tauri-boxplayer-'));await openHost(join(directory,'boxplayer.db'))})
-afterEach(()=>{closeHost();rmSync(directory,{recursive:true,force:true})})
+afterEach(()=>{unbindBoxPlayerRuntime();closeHost();rmSync(directory,{recursive:true,force:true})})
 describe('original Electron boxplayer repository on native SQLite',()=>{
  it('persists queued tasks and projects the original UI contract across restart',async()=>{
   const drive=await saveDriveTarget(target);await queue(drive.id)
@@ -67,6 +68,18 @@ describe('original Electron boxplayer repository on native SQLite',()=>{
   expect(second.id).toBe(first.id);expect(second.createdAt).toBe(first.createdAt)
   expect(driveTargetId({...target,platform:'alipan',folderId:'root'})).toBe(driveTargetId({...target,platform:'aliyun',folderId:'root'}))
   expect(driveTargetId({...target,driveId:'drive-b'})).not.toBe(first.id)
+ })
+ it('keeps old task targets immutable when the same native source is reauthenticated',async()=>{
+  const old=await saveDriveTarget({...target,accountIdentity:'old-account-generation'});const replacement=await saveDriveTarget({...target,accountIdentity:'new-account-generation'});
+  expect(replacement.id).not.toBe(old.id);expect(await getDriveTarget(old.id)).toMatchObject({accountIdentity:'old-account-generation'});expect(await getDriveTarget(replacement.id)).toMatchObject({accountIdentity:'new-account-generation'});
+ })
+ it('resolves only finished landing locations after native account identity validation',async()=>{
+  const drive=await saveDriveTarget({...target,accountIdentity:'fixture-generation'});await queue(drive.id);let valid=true,checked=0;
+  bindBoxPlayerRuntime({requestConfig:async()=>null,requestResource:async()=>{throw Error('unused')},resolveStorage:()=>{throw Error('unused')},validateTarget:async current=>{checked++;expect(current).toMatchObject({accountIdentity:'fixture-generation'});if(!valid)throw Error('account replaced')}})
+  await expect(dispatch('resolveLanding',{id:'run-a'})).rejects.toThrow('尚未完成');expect(checked).toBe(0)
+  const repository=getBoxPlayerRepository(),snapshot=(await repository.getWorkflowRunSnapshot('run-a'))!;snapshot.workflowRun.status='succeeded';snapshot.workflowRun.finishedAt='2026-11-14T10:00:00Z';snapshot.season.storageDirectoryId='landed-season';await repository.saveWorkflowRunSnapshot(snapshot)
+  const landed=await dispatch('resolveLanding',{id:'run-a'});expect(landed).toMatchObject({sourceId:target.userId,folderId:'landed-season',driveId:'drive-a',metadata:{tmdbId:100,mediaType:'tv',seasonNumber:1}});expect(landed).not.toHaveProperty('accountIdentity');expect(checked).toBe(1)
+  valid=false;await expect(dispatch('resolveLanding',{id:'run-a'})).rejects.toThrow('account replaced')
  })
  it('rejects unavailable execution and invalid requests without changing storage',async()=>{
   for(const method of ['createRun','retryRun','runPatrol','sql','getCredentials'])expect(await request({id:1,method,args:{}})).toMatchObject({id:1,error:{code:'BOXPLAYER_STORAGE'}})

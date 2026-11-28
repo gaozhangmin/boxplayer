@@ -1,9 +1,12 @@
+import {installHostBrands} from './hostBrands'
+installHostBrands()
 import {createHash} from 'node:crypto'
 import type {BoxPlayerDriveTarget} from './boxplayer'
 import {openWorkflowRepository} from './sqlite'
 import {normalizeBoxPlayerPlatform,providerFolderId} from './driveIdentity'
 export const LAST_SWEEP_SETTING='boxplayer_last_sweep_completed_at'
 const TARGET_SETTING_PREFIX='boxplayer_drive_target:'
+const MULTI_DRIVE_SETTING_PREFIX='boxplayer_multi_drive_targets:'
 const SWEEP_TIMES_SETTING='daily_sweep_times'
 const DEFAULT_SWEEP_TIME='06:00'
 const HHMM=/^([01]\d|2[0-3]):[0-5]\d$/
@@ -19,13 +22,15 @@ export function closeHost(){repository?.close();repository=undefined;changed=und
 export function getBoxPlayerRepository(){if(!repository)throw new Error('BoxPlayer storage not opened');return repository}
 export function notifyBoxPlayerChanged(workflowRunId?:string){changed?.(workflowRunId)}
 /** Folder ids are normalized so the same folder chosen twice maps to one connected storage. */
-export function driveTargetId(target: Pick<BoxPlayerDriveTarget, 'platform' | 'userId' | 'driveId' | 'folderId'>): string {
+export function driveTargetId(target: Pick<BoxPlayerDriveTarget, 'platform' | 'userId' | 'driveId' | 'folderId'> & {accountIdentity?:string}): string {
   const platform = normalizeBoxPlayerPlatform(target.platform)
-  const key = [platform, target.userId, target.driveId, providerFolderId(platform, target.folderId)].join('|')
+  const parts = [platform, target.userId, target.driveId, providerFolderId(platform, target.folderId)]
+  if(target.accountIdentity)parts.push(target.accountIdentity)
+  const key = parts.join('|')
   return `bp_${createHash('sha256').update(key).digest('hex').slice(0, 20)}`
 }
 
-export async function saveDriveTarget(input: Omit<BoxPlayerDriveTarget, 'id' | 'createdAt'>): Promise<BoxPlayerDriveTarget> {
+export async function saveDriveTarget(input: Omit<BoxPlayerDriveTarget, 'id' | 'createdAt'> & {accountIdentity?:string}): Promise<BoxPlayerDriveTarget> {
   const id = driveTargetId(input)
   const existing = await getDriveTarget(id)
   const target: BoxPlayerDriveTarget = { ...input, platform: normalizeBoxPlayerPlatform(input.platform), id, createdAt: existing?.createdAt || Date.now() }
@@ -40,6 +45,22 @@ export async function getDriveTarget(id: string | null | undefined): Promise<Box
     return raw ? JSON.parse(raw) as BoxPlayerDriveTarget : null
   } catch {
     return null
+  }
+}
+
+export async function saveMultiDriveTargets(primaryId: string, secondaryIds: string[]): Promise<void> {
+  const unique = [...new Set(secondaryIds.filter(id => id && id !== primaryId))]
+  await getBoxPlayerRepository().setSetting(`${MULTI_DRIVE_SETTING_PREFIX}${primaryId}`, JSON.stringify(unique))
+}
+
+export async function getMultiDriveTargets(primaryId: string | null | undefined): Promise<string[]> {
+  if (!primaryId) return []
+  const raw = await getBoxPlayerRepository().getSetting(`${MULTI_DRIVE_SETTING_PREFIX}${primaryId}`)
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : null
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id.length > 0 && id !== primaryId) : []
+  } catch {
+    return []
   }
 }
 

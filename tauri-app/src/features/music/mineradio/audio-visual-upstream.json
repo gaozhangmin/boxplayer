@@ -1,0 +1,33 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/11-main-loop.js",
+      "snapshot": "source-audit/public__js__modules__11-main-loop.js.txt",
+      "sha256": "46d2f1cffa6ae0d7011124c441ccbdd3f494379f9dd9cd6e2b16a1530fd08514"
+    },
+    {
+      "source": "public/js/modules/00-state/00-core-stores.js",
+      "snapshot": "source-audit/public__js__modules__00-state__00-core-stores.js.txt",
+      "sha256": "7b66c5156d08cf0632d621f0fc0e05852f5d09a011336f10c598afba337c43b2"
+    },
+    {
+      "source": "public/js/modules/01-scene/02-beat-camera-runtime.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__02-beat-camera-runtime.js.txt",
+      "sha256": "ff573a026361239d90a403ddbf094f6a0e519c3474c8f50014fdada495a2fb7b"
+    }
+  ],
+  "generated": {
+    "path": "audio-visual-upstream.js",
+    "sha256": "9d51f5b0cab81695a2699c2f3d2504597f4d14b44ea7ac50a8a21ae140d82ac6"
+  },
+  "scope": "Original live band normalization, dynamic peaks, camera acceptance gates, smooth energy/profile and per-preset intensity/vinyl projection. Numeric inputs only.",
+  "adaptations": [
+    "Host supplies genuine FFT/RMS and a previously computed original realtime event; detector and Sonic monitor remain separate owned factories.",
+    "Existing map readiness and scheduled pulse are host data. The fresh-audio hook executes original map pulse scheduling before monitor/profile/envelope updates; it does not launch analysis; busy/timer flags are false because offline analysis is explicitly skipped.",
+    "Camera scheduling and dynamics/profile updates return data to the camera owner; no independent camera or audio session is created.",
+    "Preset 5 keeps original numeric gains; the local variable is renamed discAudio and no wallpaper runtime or assets are imported.",
+    "Original sustained sunlight energy/voice/melody/air envelope and its adaptive hold/peak thresholds are included; visual glow layers consume this numeric value separately."
+  ]
+}

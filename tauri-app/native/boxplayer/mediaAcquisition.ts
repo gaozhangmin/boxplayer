@@ -175,7 +175,72 @@ export interface MediaAcquisitionRunView extends MediaAcquisitionRun {
 
 export type MediaAcquisitionState = Pick<MediaAcquisitionRun, 'id' | 'status' | 'phase' | 'progress' | 'activity' | 'finishedAt'> & { mediaKey: string; title: string; mediaType: MediaAcquisitionTarget['mediaType']; targetUserId: string; targetDriveId: string; targetParentFileId: string }
 
+export interface SecondaryDriveTargetInput {
+  targetUserId: string
+  targetDriveId: string
+  targetPlatform: string
+  targetParentFileId: string
+}
+
+export interface WorkMessageView {
+  results?: Array<{episode:string;outcome:'replaced'|'not_found';note:string;sizeBytes?:number}>
+  id: string
+  titleKey: string
+  drive: string
+  body: string
+  episodeTags: string[]
+  status: 'pending' | 'processing' | 'done' | 'withdrawn'
+  urgent: boolean
+  runId: string | null
+  createdAt: string
+  processedAt: string | null
+}
+
+export interface RejectedResourceView {
+  id: string
+  titleKey: string
+  titleName: string | null
+  episode: string
+  label: string
+  sizeBytes: number | null
+  reason: string
+  createdAt: string
+}
+
+export interface AgentMemoryItemView {
+  id: string
+  scope: 'title' | 'global'
+  titleKey: string | null
+  titleName: string | null
+  name: string
+  description: string
+  kind: string
+  body: string
+  provider: string | null
+  updatedAt: string
+}
+
+export interface StagingCleanupReport {
+  scannedDrives: number
+  removed: number
+  removedUntracked: number
+  queued: number
+  skippedDeep: number
+  skippedUnmatched: number
+  notRemoved: number
+}
+
+export interface PlatformCapabilityItem {
+  platform: string
+  brand: string
+  label: string
+  status: 'enabled' | 'deferred'
+  reason?: string
+}
+
 export interface CreateMediaAcquisitionRunInput {
+  /** Omitted preserves legacy acquisition and patrol behavior. */
+  mode?: 'download' | 'track' | 'reserve'
   existingTargetId?: string
   force?: boolean
   kind: MediaAcquisitionRunKind
@@ -193,6 +258,7 @@ export interface CreateMediaAcquisitionRunInput {
   targetDriveId: string
   targetPlatform: string
   targetParentFileId: string
+  secondaryTargets?: SecondaryDriveTargetInput[]
   preferredQuality?: string
   fetchSubtitles?: boolean
   preferredLanguage?: string

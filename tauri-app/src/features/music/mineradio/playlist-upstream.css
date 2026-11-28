@@ -1,0 +1,323 @@
+/* Mineradio GPL-3.0-only. Original playlist card/detail rules, scoped to Vue. */
+
+
+.mineradio-playlist-catalog .pl-built-in-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(244, 210, 138, .24);
+  border-radius: 8px;
+  background: radial-gradient(circle at 32% 24%, rgba(255,255,255,.16), transparent 38%), rgba(244, 210, 138, .08);
+  color: rgba(255, 237, 190, .88);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: .08em;
+}
+
+.mineradio-playlist-catalog .pl-detail-remove {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255,255,255,.08);
+  border-radius: 999px;
+  background: rgba(255,255,255,.035);
+  color: rgba(255,255,255,.45);
+  font: 600 16px/1 var(--font-sans);
+  cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s;
+}
+
+.mineradio-playlist-catalog .pl-detail-remove:hover,
+.mineradio-playlist-catalog .pl-detail-top-btn.danger:hover {
+  border-color: rgba(255, 118, 118, .32);
+  background: rgba(255, 92, 92, .10);
+  color: rgba(255, 210, 210, .94);
+}
+
+.mineradio-playlist-catalog .pl-detail-virtual-spacer {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 0;
+  pointer-events: none
+}
+
+.mineradio-playlist-catalog .pl-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, .025);
+  border: 1px solid rgba(255, 255, 255, .04);
+  transition: all .2s;
+  cursor: pointer;
+  margin-bottom: 7px;
+  will-change: transform, opacity
+}
+
+.mineradio-playlist-catalog .pl-card:hover {
+  background: rgba(255, 255, 255, .06)
+}
+
+.mineradio-playlist-catalog .pl-card img {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, .06);
+  flex-shrink: 0
+}
+
+.mineradio-playlist-catalog .pl-name {
+  font-size: 12px;
+  color: rgba(255, 255, 255, .9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-playlist-catalog .pl-sub {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .42);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-playlist-catalog .pl-inline-detail {
+  position: relative;
+  margin: -1px 0 14px;
+  padding: 0 0 12px;
+  scroll-margin-top: 16px;
+  height: min(55vh, 520px);
+  min-height: 330px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden
+}
+
+.mineradio-playlist-catalog .pl-detail-sticky {
+  position: sticky;
+  top: -10px;
+  z-index: 4;
+  margin: 0 -2px 10px;
+  padding: 8px 2px 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(14, 17, 24, .92), rgba(14, 17, 24, .76) 68%, rgba(14, 17, 24, 0));
+  backdrop-filter: blur(20px) saturate(1.18);
+  -webkit-backdrop-filter: blur(20px) saturate(1.18)
+}
+
+.mineradio-playlist-catalog .pl-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, .06)
+}
+
+.mineradio-playlist-catalog .pl-detail-sticky .pl-detail-head {
+  margin: 0 0 8px;
+  padding-bottom: 8px
+}
+
+.mineradio-playlist-catalog .pl-detail-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, .06);
+  flex: 0 0 auto
+}
+
+.mineradio-playlist-catalog .pl-detail-title {
+  font-size: 13px;
+  font-weight: 780;
+  color: rgba(255, 255, 255, .94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-playlist-catalog .pl-detail-sub {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, .42);
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-playlist-catalog .pl-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px
+}
+
+.mineradio-playlist-catalog .pl-detail-play {
+  height: 30px;
+  min-width: 98px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--fc-accent-rgb), .32);
+  background: rgba(var(--fc-accent-rgb), .10);
+  color: #fff;
+  font: 700 11.5px var(--font-sans);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer
+}
+
+.mineradio-playlist-catalog .pl-detail-play svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor
+}
+
+.mineradio-playlist-catalog .pl-detail-top-btn {
+  height: 30px;
+  min-width: 82px;
+  flex: 0 0 auto;
+  padding: 0 12px
+}
+
+.mineradio-playlist-catalog .pl-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-behavior: smooth
+}
+
+.mineradio-playlist-catalog .pl-detail-list::-webkit-scrollbar {
+  width: 3px
+}
+
+.mineradio-playlist-catalog .pl-detail-list::-webkit-scrollbar-thumb {
+  background: rgba(var(--fc-accent-rgb), .22);
+  border-radius: 3px
+}
+
+.mineradio-playlist-catalog .pl-detail-loading-row {
+  cursor: default;
+  min-height: 52px
+}
+
+.mineradio-playlist-catalog .pl-detail-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .025);
+  border: 1px solid rgba(255, 255, 255, .04);
+  cursor: pointer
+}
+
+.mineradio-playlist-catalog .pl-detail-row:hover {
+  background: rgba(255, 255, 255, .055)
+}
+
+.mineradio-playlist-catalog .pl-detail-count {
+  margin-left: auto;
+  color: rgba(255, 255, 255, .38);
+  font-size: 10.5px;
+  white-space: nowrap
+}
+
+.mineradio-playlist-catalog .pl-detail-progress {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .34);
+  font-size: 10.5px
+}
+
+.mineradio-playlist-catalog .pl-detail-load-more {
+  width: 100%;
+  height: 42px;
+  margin: 10px 0 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 760
+}
+
+.mineradio-playlist-catalog .pl-detail-row img {
+  width: 34px;
+  height: 34px;
+  border-radius: 7px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, .06);
+  flex: 0 0 auto
+}
+
+.mineradio-playlist-catalog .pl-detail-row-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: rgba(255, 255, 255, .86);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-playlist-catalog .pl-detail-row-artist {
+  display: inline-flex;
+  max-width: 100%;
+  border: 0;
+  background: transparent;
+  color: rgba(var(--fc-accent-rgb), .68);
+  font: 500 10.5px var(--font-sans);
+  padding: 0;
+  margin-top: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis
+}
+
+.mineradio-playlist-catalog .pl-detail-row-artist:hover {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px
+}
+
+.mineradio-playlist-catalog .pl-card.expanded {
+  border-color: rgba(var(--fc-accent-rgb), .32);
+  background: rgba(var(--fc-accent-rgb), .060)
+}
+
+.mineradio-playlist-catalog .pl-card.podcast-card {
+  border-color: rgba(0, 245, 212, .075);
+  background: rgba(0, 245, 212, .030)
+}
+
+.mineradio-playlist-catalog .pl-card.podcast-card:hover {
+  border-color: rgba(0, 245, 212, .20);
+  background: rgba(0, 245, 212, .070)
+}
+
+.mineradio-playlist-catalog .pl-card.podcast-child {
+  margin-left: 10px;
+  background: rgba(255, 255, 255, .03)
+}
+
+.mineradio-playlist-catalog .pl-card[data-playlist-index] {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none
+}

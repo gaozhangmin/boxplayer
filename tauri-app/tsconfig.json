@@ -1,10 +1,40 @@
 {
   "compilerOptions": {
-    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
-    "strict": true, "skipLibCheck": true, "isolatedModules": true,
-    "resolveJsonModule": true, "esModuleInterop": true, "noEmit": true,
-    "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["vite/client", "node"],
-    "baseUrl": ".", "paths": { "@/*": ["src/*"] }
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "noEmit": true,
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "vite/client",
+      "node"
+    ],
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "src/*"
+      ],
+      "@shared/*": [
+        "src/features/intelligence/shared/*"
+      ],
+      "@cc/*": [
+        "src/vendor/cc-switch/src/*"
+      ]
+    }
   },
-  "include": ["src/**/*.ts", "src/**/*.vue", "tests/**/*.ts", "vite.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.vue",
+    "tests/**/*.ts",
+    "vite.config.ts"
+  ]
 }

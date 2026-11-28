@@ -1,0 +1,31 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/03-beat/06-sonic-audio-monitor.js",
+      "snapshot": "source-audit/public__js__modules__03-beat__06-sonic-audio-monitor.js.txt",
+      "sha256": "3818caffc1e0a32410777ce54fc3831594f95ba826f85ec3be502530a54762d0"
+    },
+    {
+      "source": "public/js/modules/00-state/04-fx-defaults.js",
+      "snapshot": "source-audit/public__js__modules__00-state__04-fx-defaults.js.txt",
+      "sha256": "c842b07cc5fb10c77e86b3cb48d838beed8e1072fc08fefdd3ed688040735546"
+    },
+    {
+      "source": "public/js/modules/01-scene/02-beat-camera-runtime.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__02-beat-camera-runtime.js.txt",
+      "sha256": "ff573a026361239d90a403ddbf094f6a0e519c3474c8f50014fdada495a2fb7b"
+    }
+  ],
+  "generated": {
+    "path": "sonic-audio-upstream.js",
+    "sha256": "38c2b0e0bf656001a246fe6e3109fd7bcf5b6af829dac6fe2e4dde0506f0befb"
+  },
+  "scope": "Original numeric frequency bands, automatic/manual kick tracking, transient/trigger envelopes, camera assistance and original bounded canvas drawing. GPL application module; no non-commercial shader derivative, UI handlers, audio provider or offline analysis.",
+  "adaptations": [
+    "Factory owns original monitor state; host supplies live FFT/sample format, current audio time, sample delta and monotonic clock.",
+    "Settings map original normalized property names back to host configuration.",
+    "The original canvas draw block takes host context/canvas/snapshot; original timers, DOM queries and global handlers are excluded. Reset replaces only private transient state."
+  ]
+}

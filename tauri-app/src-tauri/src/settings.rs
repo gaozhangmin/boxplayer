@@ -12,6 +12,8 @@ pub struct Settings {
     pub revision: u64,
     pub theme: Theme,
     pub language: Language,
+    #[serde(default="default_metadata_language")]
+    pub metadata_language: String,
     pub sidebar_collapsed: bool,
     pub close_to_tray: bool,
     pub launch_at_login: bool,
@@ -23,7 +25,130 @@ pub struct Settings {
     #[serde(default)]
     pub server_playback: ServerPlaybackSettings,
     #[serde(default)]
+    pub playback_preferences: PlaybackPreferences,
+    #[serde(default)]
     pub proxy: crate::network_proxy::ProxySettings,
+    #[serde(default)]
+    pub local_mcp_enabled: bool,
+    #[serde(default)]
+    pub local_mcp_port: u16,
+}
+
+fn default_metadata_language()->String { "zh-CN".into() }
+fn valid_track_language(value:&str)->bool {
+    value.is_empty() || value.len()<=35 && value.split('-').all(|part|!part.is_empty()&&part.len()<=8&&part.bytes().all(|c|c.is_ascii_alphanumeric()))
+}
+fn validate_metadata_language(value:&str)->Result<(),AppError> {
+    let supported: Vec<serde_json::Value>=serde_json::from_str(include_str!("../../src/platform/metadataLanguages.json"))
+        .map_err(|_|AppError::new("METADATA_LANGUAGE", "元数据语言表无效", false))?;
+    if supported.iter().any(|language|language["value"].as_str()==Some(value)) {Ok(())}
+    else {Err(AppError::new("METADATA_LANGUAGE","不支持的元数据语言",false))}
+}
+
+/// Per-file playback defaults. Old settings files use the existing player defaults.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaybackPreferences {
+    pub seek_forward_seconds: u32,
+    pub seek_backward_seconds: u32,
+    pub resume_offset_seconds: u32,
+    pub skip_intro_seconds: u32,
+    pub skip_outro_seconds: u32,
+    pub hardware_decode: bool,
+    pub subtitle_font: String,
+    pub subtitle_size: u32,
+    pub subtitle_color: String,
+    pub subtitle_position: u32,
+    pub audio_delay: f64,
+    pub subtitle_delay: f64,
+    pub auto_hide_seconds: f64,
+    pub playback_title_mode: String,
+    pub compact_mode_enabled: bool,
+    pub audio_language: String,
+    pub subtitle_language: String,
+}
+impl Default for PlaybackPreferences {
+    fn default() -> Self { Self {
+        seek_forward_seconds: 5,
+        seek_backward_seconds: 5,
+        resume_offset_seconds: 0,
+        skip_intro_seconds: 0,
+        skip_outro_seconds: 0,
+        hardware_decode: true,
+        subtitle_font: String::new(),
+        subtitle_size: 55,
+        subtitle_color: "#FFFFFF".into(),
+        subtitle_position: 100,
+        audio_delay: 0.0,
+        subtitle_delay: 0.0,
+        auto_hide_seconds: 2.5,
+        playback_title_mode: "Show".into(),
+        compact_mode_enabled: true,
+        audio_language: String::new(),
+        subtitle_language: String::new(),
+    } }
+}
+impl PlaybackPreferences {
+    pub fn validate(&self) -> Result<(), AppError> {
+        if !(1..=600).contains(&self.seek_forward_seconds) || !(1..=600).contains(&self.seek_backward_seconds)
+            || self.resume_offset_seconds > 600 || self.skip_intro_seconds > 600 || self.skip_outro_seconds > 600
+            || !(8..=120).contains(&self.subtitle_size) || self.subtitle_position > 100
+            || self.subtitle_font.len() > 128 || self.subtitle_font.chars().any(char::is_control)
+            || self.subtitle_color.len()!=7 || !self.subtitle_color.starts_with('#')
+            || !self.subtitle_color[1..].bytes().all(|b|b.is_ascii_hexdigit())
+            || !self.auto_hide_seconds.is_finite() || !(0.0..=60.0).contains(&self.auto_hide_seconds)
+            || !["Show","Editable","Hidden"].contains(&self.playback_title_mode.as_str())
+            || !valid_track_language(&self.audio_language) || !valid_track_language(&self.subtitle_language)
+            || !self.audio_delay.is_finite() || !(-30.0..=30.0).contains(&self.audio_delay)
+            || !self.subtitle_delay.is_finite() || !(-120.0..=120.0).contains(&self.subtitle_delay) {
+            return Err(AppError::new("PLAYBACK_PREFERENCES", "播放默认设置超出允许范围", false));
+        }
+        Ok(())
+    }
+}
+/// Nested settings patches preserve unrelated playback preferences.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaybackPreferencesPatch {
+    pub seek_forward_seconds: Option<u32>,
+    pub seek_backward_seconds: Option<u32>,
+    pub resume_offset_seconds: Option<u32>,
+    pub skip_intro_seconds: Option<u32>,
+    pub skip_outro_seconds: Option<u32>,
+    pub hardware_decode: Option<bool>,
+    pub subtitle_font: Option<String>,
+    pub subtitle_size: Option<u32>,
+    pub subtitle_color: Option<String>,
+    pub subtitle_position: Option<u32>,
+    pub audio_delay: Option<f64>,
+    pub subtitle_delay: Option<f64>,
+    pub auto_hide_seconds: Option<f64>,
+    pub playback_title_mode: Option<String>,
+    pub compact_mode_enabled: Option<bool>,
+    pub audio_language: Option<String>,
+    pub subtitle_language: Option<String>,
+}
+impl PlaybackPreferencesPatch {
+    fn apply(self, target: &mut PlaybackPreferences) -> Result<(), AppError> {
+        if let Some(value)=self.seek_forward_seconds { target.seek_forward_seconds=value; }
+        if let Some(value)=self.seek_backward_seconds { target.seek_backward_seconds=value; }
+        if let Some(value)=self.resume_offset_seconds { target.resume_offset_seconds=value; }
+        if let Some(value)=self.skip_intro_seconds { target.skip_intro_seconds=value; }
+        if let Some(value)=self.skip_outro_seconds { target.skip_outro_seconds=value; }
+        if let Some(value)=self.hardware_decode { target.hardware_decode=value; }
+        if let Some(value)=self.subtitle_font { target.subtitle_font=value; }
+        if let Some(value)=self.subtitle_size { target.subtitle_size=value; }
+        if let Some(value)=self.subtitle_color { target.subtitle_color=value; }
+        if let Some(value)=self.subtitle_position { target.subtitle_position=value; }
+        if let Some(value)=self.audio_delay { target.audio_delay=value; }
+        if let Some(value)=self.subtitle_delay { target.subtitle_delay=value; }
+        if let Some(value)=self.auto_hide_seconds { target.auto_hide_seconds=value; }
+        if let Some(value)=self.playback_title_mode { target.playback_title_mode=value; }
+        if let Some(value)=self.compact_mode_enabled { target.compact_mode_enabled=value; }
+        if let Some(value)=self.audio_language { target.audio_language=value; }
+        if let Some(value)=self.subtitle_language { target.subtitle_language=value; }
+        target.validate()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -150,6 +275,7 @@ impl Default for Settings {
             revision: 0,
             theme: Theme::System,
             language: Language::ZhCn,
+            metadata_language: default_metadata_language(),
             sidebar_collapsed: false,
             close_to_tray: true,
             launch_at_login: false,
@@ -157,7 +283,10 @@ impl Default for Settings {
             auto_sign: false,
             library_scan_minutes: 0,
             server_playback: ServerPlaybackSettings::default(),
+            playback_preferences: PlaybackPreferences::default(),
             proxy: Default::default(),
+            local_mcp_enabled: false,
+            local_mcp_port: 0,
         }
     }
 }
@@ -166,6 +295,7 @@ impl Default for Settings {
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
     pub language: Option<Language>,
+    pub metadata_language: Option<String>,
     pub sidebar_collapsed: Option<bool>,
     pub close_to_tray: Option<bool>,
     pub launch_at_login: Option<bool>,
@@ -173,7 +303,10 @@ pub struct SettingsPatch {
     pub auto_sign: Option<bool>,
     pub library_scan_minutes: Option<u32>,
     pub server_playback: Option<ServerPlaybackSettings>,
+    pub playback_preferences: Option<PlaybackPreferencesPatch>,
     pub proxy: Option<crate::network_proxy::ProxySettings>,
+    pub local_mcp_enabled: Option<bool>,
+    pub local_mcp_port: Option<u16>,
 }
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
@@ -224,6 +357,8 @@ impl SettingsStore {
                     ));
                 }
                 settings.server_playback.validate()?;
+                settings.playback_preferences.validate()?;
+                validate_metadata_language(&settings.metadata_language)?;
                 settings.proxy.validate()?;
                 settings
             }
@@ -251,6 +386,7 @@ impl SettingsStore {
         if let Some(v) = patch.language {
             next.language = v;
         }
+        if let Some(value)=patch.metadata_language { validate_metadata_language(&value)?; next.metadata_language=value; }
         if let Some(v) = patch.sidebar_collapsed {
             next.sidebar_collapsed = v;
         }
@@ -270,11 +406,25 @@ impl SettingsStore {
             if value!=0 && !(15..=10080).contains(&value) {return Err(AppError::new("SCAN_INTERVAL","扫描间隔须为15分钟至7天，或关闭",false));}
             next.library_scan_minutes=value;
         }
+        if let Some(value) = patch.playback_preferences { value.apply(&mut next.playback_preferences)?; }
         if let Some(value) = patch.server_playback {
             value.validate()?;
             next.server_playback = value;
         }
         if let Some(proxy)=patch.proxy{proxy.validate()?;next.proxy=proxy;}
+        if let Some(enabled) = patch.local_mcp_enabled {
+            next.local_mcp_enabled = enabled;
+        }
+        if let Some(port) = patch.local_mcp_port {
+            if port != 0 && port < 1024 {
+                return Err(AppError::new(
+                    "MCP_PORT_INVALID",
+                    "本地 MCP 端口须为 0（自动分配）或 1024–65535",
+                    false,
+                ));
+            }
+            next.local_mcp_port = port;
+        }
         next.revision = next.revision.checked_add(1).ok_or_else(|| {
             AppError::new("REVISION_OVERFLOW", "Settings revision overflow", false)
         })?;
@@ -478,5 +628,85 @@ mod playback_settings_tests {
         }
         assert_eq!(store.current.revision, 0);
         assert!(!directory.path().join("settings.json").exists());
+    }
+}
+
+#[cfg(test)]
+mod playback_preferences_tests {
+    use super::*;
+    #[test]
+    fn playback_defaults_migrate_old_files_and_partial_preferences_without_changing_existing_settings(){
+        let dir=tempfile::tempdir().unwrap();
+        let mut old=serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("playbackPreferences");old["theme"]=serde_json::json!("dark");old["closeToTray"]=serde_json::json!(false);
+        std::fs::write(dir.path().join("settings.json"),serde_json::to_vec(&old).unwrap()).unwrap();
+        let store=SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(store.current.playback_preferences,PlaybackPreferences::default());assert_eq!(store.current.theme,Theme::Dark);assert!(!store.current.close_to_tray);
+        old["playbackPreferences"]=serde_json::json!({"subtitleColor":"#11AAbb"});
+        std::fs::write(dir.path().join("settings.json"),serde_json::to_vec(&old).unwrap()).unwrap();
+        let store=SettingsStore::open(dir.path()).unwrap();assert_eq!(store.current.playback_preferences.subtitle_color,"#11AAbb");assert_eq!(store.current.playback_preferences.seek_forward_seconds,5);
+    }
+    #[test]
+    fn playback_nested_patch_persists_and_preserves_unrelated_values_and_revision_contract(){
+        let dir=tempfile::tempdir().unwrap();let mut store=SettingsStore::open(dir.path()).unwrap();
+        let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":{"seekForwardSeconds":30,"seekBackwardSeconds":10,"hardwareDecode":false,"subtitleFont":"Example","audioDelay":-0.75}})).unwrap();
+        let next=store.prepare(0,patch).unwrap();store.commit(next).unwrap();
+        let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":{"subtitleDelay":1.5,"skipIntroSeconds":20,"skipOutroSeconds":15,"resumeOffsetSeconds":5}})).unwrap();
+        let next=store.prepare(1,patch).unwrap();store.commit(next).unwrap();
+        let read=SettingsStore::open(dir.path()).unwrap();let p=&read.current.playback_preferences;
+        assert_eq!(p.seek_forward_seconds,30);assert_eq!(p.seek_backward_seconds,10);assert!(!p.hardware_decode);assert_eq!(p.subtitle_font,"Example");assert_eq!(p.audio_delay,-0.75);assert_eq!(p.subtitle_delay,1.5);
+        assert_eq!(p.skip_intro_seconds,20);assert_eq!(p.skip_outro_seconds,15);assert_eq!(p.resume_offset_seconds,5);assert_eq!(p.subtitle_size,55);assert_eq!(p.subtitle_position,100);
+        assert_eq!(read.current.revision,2);assert_eq!(read.current.server_playback,ServerPlaybackSettings::default());assert!(read.current.close_to_tray);
+        assert_eq!(read.prepare(0,SettingsPatch::default()).unwrap_err().code,"REVISION_CONFLICT");
+    }
+    #[test]
+    fn playback_invalid_patches_do_not_commit_or_clobber_existing_file(){
+        let dir=tempfile::tempdir().unwrap();let mut store=SettingsStore::open(dir.path()).unwrap();let next=store.prepare(0,SettingsPatch::default()).unwrap();store.commit(next).unwrap();
+        let before=std::fs::read(dir.path().join("settings.json")).unwrap();
+        for invalid in [serde_json::json!({"seekForwardSeconds":0}),serde_json::json!({"seekBackwardSeconds":601}),serde_json::json!({"resumeOffsetSeconds":601}),serde_json::json!({"skipIntroSeconds":601}),serde_json::json!({"skipOutroSeconds":601}),serde_json::json!({"subtitleSize":7}),serde_json::json!({"subtitlePosition":101}),serde_json::json!({"subtitleColor":"red"}),serde_json::json!({"subtitleFont":"line\nbreak"}),serde_json::json!({"audioDelay":31}),serde_json::json!({"subtitleDelay":121})] {
+            let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":invalid})).unwrap();
+            assert_eq!(store.prepare(1,patch).unwrap_err().code,"PLAYBACK_PREFERENCES");
+        }
+        assert_eq!(std::fs::read(dir.path().join("settings.json")).unwrap(),before);
+        assert!(serde_json::from_value::<SettingsPatch>(serde_json::json!({"playbackPreferences":{"typo":5}})).is_err());
+        let mut invalid=PlaybackPreferences::default();invalid.audio_delay=f64::NAN;assert!(invalid.validate().is_err());invalid.audio_delay=0.0;invalid.subtitle_delay=f64::INFINITY;assert!(invalid.validate().is_err());
+    }
+    #[test]
+    fn playback_corrupt_new_fields_preserve_existing_settings_file(){
+        let dir=tempfile::tempdir().unwrap();let mut settings=serde_json::to_value(Settings::default()).unwrap();settings["playbackPreferences"]["subtitleSize"]=serde_json::json!(500);
+        let bytes=serde_json::to_vec(&settings).unwrap();std::fs::write(dir.path().join("settings.json"),&bytes).unwrap();
+        assert!(SettingsStore::open(dir.path()).is_err());assert_eq!(std::fs::read(dir.path().join("settings.json")).unwrap(),bytes);
+    }
+}
+
+#[cfg(test)]
+mod common_player_language_tests {
+    use super::*;
+    #[test]
+    fn common_player_preferences_and_metadata_language_default_independently_for_legacy_files(){
+        let dir=tempfile::tempdir().unwrap();let mut old=serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("metadataLanguage");old.as_object_mut().unwrap().remove("playbackPreferences");
+        old["language"]=serde_json::json!("en");std::fs::write(dir.path().join("settings.json"),serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut store=SettingsStore::open(dir.path()).unwrap();assert_eq!(store.current.metadata_language,"zh-CN");assert_eq!(store.current.language,Language::En);
+        assert_eq!(store.current.playback_preferences.auto_hide_seconds,2.5);assert_eq!(store.current.playback_preferences.playback_title_mode,"Show");assert!(store.current.playback_preferences.compact_mode_enabled);
+        assert!(store.current.playback_preferences.audio_language.is_empty());assert!(store.current.playback_preferences.subtitle_language.is_empty());
+        let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"metadataLanguage":"ja-JP","playbackPreferences":{"autoHideSeconds":0,"playbackTitleMode":"Hidden","compactModeEnabled":false,"audioLanguage":"jpn","subtitleLanguage":"zh-Hans"}})).unwrap();
+        let next=store.prepare(0,patch).unwrap();store.commit(next).unwrap();let read=SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(read.current.metadata_language,"ja-JP");assert_eq!(read.current.language,Language::En);assert_eq!(read.current.playback_preferences.auto_hide_seconds,0.0);assert!(!read.current.playback_preferences.compact_mode_enabled);
+        assert_eq!(read.current.playback_preferences.playback_title_mode,"Hidden");assert_eq!(read.current.playback_preferences.audio_language,"jpn");assert_eq!(read.current.playback_preferences.subtitle_language,"zh-Hans");
+        assert_eq!(read.current.playback_preferences.seek_forward_seconds,5);
+    }
+    #[test]
+    fn common_language_and_interface_validation_rejects_invalid_values_without_persisting(){
+        let dir=tempfile::tempdir().unwrap();let store=SettingsStore::open(dir.path()).unwrap();
+        for language in ["","x","中文","en,ja","en US","https://example.invalid","a-123","zz-ZZ","en"] {
+            let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"metadataLanguage":language})).unwrap();assert_eq!(store.prepare(0,patch).unwrap_err().code,"METADATA_LANGUAGE");
+        }
+        for invalid in [serde_json::json!({"autoHideSeconds":-1}),serde_json::json!({"autoHideSeconds":61}),serde_json::json!({"playbackTitleMode":"unknown"}),serde_json::json!({"audioLanguage":"ja\nINJECT"}),serde_json::json!({"subtitleLanguage":"en,zh"})] {
+            let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":invalid})).unwrap();assert_eq!(store.prepare(0,patch).unwrap_err().code,"PLAYBACK_PREFERENCES");
+        }
+        assert!(!dir.path().join("settings.json").exists());
+        for language in ["en-US","zh-CN","zh-TW","ja-JP","pt-BR"]{assert!(validate_metadata_language(language).is_ok())}
+        let invalid=PlaybackPreferences{auto_hide_seconds:f64::NAN,..Default::default()};assert!(invalid.validate().is_err());
     }
 }

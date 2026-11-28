@@ -31,3 +31,21 @@ it('keeps original media metadata and play cursor formatting',()=>{
 it.each([{items:[file,file]},{items:[file],next_marker:'again'},{items:[file],next_marker:42},{items:undefined}])('rejects duplicate entries and incomplete pagination %j',async data=>{
  vi.mocked(json).mockResolvedValue(data);await expect(alipan.list(account,id('root'),'again')).rejects.toThrow()
 })
+
+it.each(['aliyun','alipan-open'] as const)('lists %s folders with unknown sizes alongside decimal-string file sizes',async providerId=>{
+ const source={...account,providerId}
+ vi.mocked(json).mockResolvedValue({items:[
+  {...file,file_id:'folder-null',name:'Folder',type:'folder',size:null},
+  {...file,file_id:'folder-unknown',name:'Unknown',type:'folder',size:-1},
+  {...file,file_id:'folder-string',name:'String sentinel',type:'folder',size:'-1'},
+  {...file,size:'2048'}
+ ],next_marker:'next'})
+ const page=await alipan.list(source,id('root'))
+ expect(page.nextCursor).toBe('next')
+ expect(page.entries.map(row=>row.size)).toEqual([0,0,0,2048])
+ expect(page.entries.map(row=>row.isDirectory)).toEqual([true,true,true,false])
+ expect((page.entries[3] as ReturnType<typeof aliDirectoryEntry>).electronModel.sizeStr).toBe('2.00KB')
+})
+it.each([null,-1,'-1','',true,'abc','1.5','9007199254740992'])('rejects invalid regular-file size %j',size=>{
+ expect(()=>aliDirectoryEntry(account,'drive','root',{...file,size})).toThrow('阿里目录文件大小无效')
+})

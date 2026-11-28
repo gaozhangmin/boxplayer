@@ -6,6 +6,7 @@ import {useVideoCatalog} from '@/features/library/catalog'
 import {apiCloud123RenameBatch} from '@/features/files/drive/batchRenamePorts'
 import SourceDriveManager from '@/features/files/drive/SourceDriveManager.vue'
 import RenameMulti from '@/features/files/drive/electron/pan/topbtns/RenameMultiModal.vue'
+import RenameModal from '@/features/files/drive/electron/pan/topbtns/RenameModal.vue'
 import {getDrivePane} from '@/features/files/drive/ports'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {driver} from '@/features/sources/drivers'
@@ -21,6 +22,16 @@ let names:Record<string,string>,deny:string
 const response=(data:unknown)=>({status:200,headers:{},body:Array.from(new TextEncoder().encode(JSON.stringify(data))),finalUrl:''})
 beforeEach(()=>{vi.resetAllMocks();names={'12':'Old.mkv','13':'Other.mkv'};deny='';vi.stubGlobal('localStorage',{getItem:()=>null,setItem:()=>{}});vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});vi.mocked(driver).mockReturnValue(cloud123);vi.mocked(json).mockImplementation(async()=>({code:0,data:{fileList:Object.entries(names).map(([fileId,filename])=>({fileId:Number(fileId),parentFileId:0,filename,type:0,size:42})),lastFileId:-1}}));vi.mocked(request).mockImplementation(async(_a,method,url,body)=>{if(url.endsWith('/rename')){for(const value of JSON.parse(body!).renameList){const [id,name]=value.split('|');if(id!==deny)names[id]=name}return response({code:0})}const id=method==='GET'?new URL(url).searchParams.get('fileID')!:String(JSON.parse(body!).fileId);if(method==='PUT'){if(id===deny)return response({code:403});names[id]=JSON.parse(body!).fileName}return response({code:0,data:{fileId:Number(id),parentFileId:0,filename:names[id],type:0,trashed:0}})})})
 async function browser(){const pinia=createPinia();useFileSourcesStore(pinia).accounts=[account];const wrapper=mount(SourceDriveManager,{props:{sourceId:account.id,name:account.name},global:{plugins:[pinia],stubs:{AList:list}},attachTo:document.body});await flushPromises();return {wrapper,pinia}}
+it('routes the single-file modal through the verified 123 rename and updates the list',async()=>{
+ const {wrapper,pinia}=await browser(),update=vi.spyOn(useVideoCatalog(pinia),'update').mockImplementation(async mutate=>mutate({items:[]} as any))
+ try{
+  getDrivePane().store.mMouseSelect('12',false,false);await getDrivePane().action('rename',[false]);await flushPromises()
+  const modal=wrapper.getComponent(RenameModal),state=(modal.vm as any).$.setupState
+  state.handleOpen();state.handleRename('New.mkv');await flushPromises()
+  expect(names['12']).toBe('New.mkv');expect(getDrivePane().store.ListDataRaw.find(row=>row.file_id==='12')?.name).toBe('New.mkv')
+  expect(vi.mocked(request).mock.calls.filter(row=>row[1]==='PUT')).toHaveLength(1)
+ }finally{wrapper.unmount();update.mockRestore()}
+})
 it('keeps failed 123 batch items out of catalog updates and preserves manual titles/progress',async()=>{
  deny='13';const {wrapper,pinia}=await browser(),snapshot:any={items:[{id:'stable',sourceId:account.id,fileId:'12',fileName:'Old.mkv',name:'Manual',metadataSource:'manual',progress:37}]},update=vi.spyOn(useVideoCatalog(pinia),'update').mockImplementation(async mutate=>mutate(snapshot))
  try{expect(await apiCloud123RenameBatch(account.id,['12','13'],['New.mkv','Another.mkv'])).toEqual([{file_id:'12',parent_file_id:'',name:'New.mkv',isDir:false}]);expect(snapshot.items[0]).toMatchObject({id:'stable',fileName:'New.mkv',name:'Manual',progress:37});expect(names['13']).toBe('Other.mkv')}finally{wrapper.unmount();update.mockRestore()}

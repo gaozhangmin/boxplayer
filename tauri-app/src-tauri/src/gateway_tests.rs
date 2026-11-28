@@ -11,13 +11,13 @@ async fn emby_user_agent_is_applied_to_matching_hops_without_leaking_on_redirect
         .route("/initial", get(move |headers: HeaderMap| {
             let location = location.clone();
             async move {
-                assert_eq!(headers["user-agent"], "SenPlayer");
+                assert_eq!(headers["user-agent"], "senplayer");
                 assert_eq!(headers.get_all("user-agent").iter().count(), 1);
                 (StatusCode::FOUND, [("location", location)])
             }
         }))
         .route("/final", get(|headers: HeaderMap| async move {
-            assert_ne!(headers.get("user-agent").and_then(|value| value.to_str().ok()), Some("SenPlayer"));
+            assert_ne!(headers.get("user-agent").and_then(|value| value.to_str().ok()), Some("senplayer"));
             assert!(headers.get("x-emby-token").is_none());
             StatusCode::OK
         }));
@@ -41,13 +41,30 @@ fn server_media_user_agent_matches_ios_host_policy() {
     for host in ["emby.younoyes.com", "onatoshi.example", "drivemby.com", "a.drivemby.com"] {
         let mut headers = Headers::from([("user-agent".into(), "BoxPlayer".into())]);
         apply_server_media_user_agent(&format!("https://{host}/Items/1/Download"), &mut headers);
-        assert_eq!(headers, Headers::from([("User-Agent".into(), "SenPlayer".into())]));
+        assert_eq!(headers, Headers::from([("User-Agent".into(), "senplayer".into())]));
     }
     for url in ["https://drivemby.com.example/", "https://unrelated.test/younoyes"] {
         let mut headers = Headers::new();
         apply_server_media_user_agent(url, &mut headers);
         assert!(headers.is_empty());
     }
+}
+#[tokio::test]
+async fn webview_audio_fetch_exposes_range_only_to_application_origins() {
+    let f = fixture().await;
+    let g = gateway(&f);
+    let stream = g.register(media(&f.base, "/media")).await.unwrap();
+    let client = Client::new();
+    let response = client.get(&stream).header("origin", "tauri://localhost").header("range", "bytes=0-7").send().await.unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers().get("access-control-allow-origin").and_then(|v|v.to_str().ok()), Some("tauri://localhost"));
+    assert!(response.headers().get("access-control-expose-headers").unwrap().to_str().unwrap().contains("content-range"));
+    assert_eq!(response.bytes().await.unwrap().as_ref(), &SAMPLE[..8]);
+    let preflight = client.request(reqwest::Method::OPTIONS, &stream).header("origin", "tauri://localhost").header("access-control-request-method", "GET").header("access-control-request-headers", "range").send().await.unwrap();
+    assert_eq!(preflight.status(), 204);
+    assert!(preflight.headers().get("access-control-allow-credentials").is_none());
+    let foreign = client.get(&stream).header("origin", "https://foreign.invalid").send().await.unwrap();
+    assert!(foreign.headers().get("access-control-allow-origin").is_none());
 }
 pub(crate) const SAMPLE_PATH: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/mpv-sample.mp4");
@@ -751,6 +768,13 @@ fn pending_subtitles_follow_committed_root_alias_and_keep_account_scope(){
     let mut subtitle=root.clone();subtitle.file_id="subtitle".into();gateway.set_subtitles(&root,vec![crate::player::Subtitle{title:"Custom".into(),media:subtitle}]);
     let mut foreign=root.clone();foreign.account_id="foreign".into();foreign.source_id="foreign".into();assert!(gateway.take_subtitles(&foreign).is_empty());
     root.file_id="new".into();let rows=gateway.take_subtitles(&root);assert_eq!(rows.len(),1);assert_eq!(rows[0].media.file_id,"new-subtitle");assert_eq!(rows[0].title,"Custom");assert_eq!(rows[0].media.url,"boxplayer-queue:");assert!(gateway.take_subtitles(&root).is_empty());
+}
+
+#[tokio::test]async fn native_upload_stream_throttles_actual_send_and_cancels_before_next_chunk(){
+ use crate::transfer::{limits::Limiter,upload::UploadFlow};use std::time::{Instant,Duration};
+ let received=Arc::new(Mutex::new(Vec::<(Instant,usize)>::new()));let observed=received.clone();let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let url=format!("http://{}/upload",listener.local_addr().unwrap());let router=Router::new().route("/upload",axum::routing::put(move|body:axum::body::Body|{let observed=observed.clone();async move{let mut stream=body.into_data_stream();while let Some(chunk)=stream.next().await{if let Ok(chunk)=chunk{observed.lock().unwrap().push((Instant::now(),chunk.len()));}}"ok"}}));let server=tokio::spawn(async move{axum::serve(listener,router).await.unwrap()});
+ let gateway=Gateway::new(Arc::new(|media|Box::pin(async move{Ok(media)}))).unwrap();let rate=Arc::new(Limiter::new(65536));let cancel=CancellationToken::new();let flow=UploadFlow{global:rate.clone(),task:Arc::new(Limiter::new(0)),cancel:cancel.clone()};let request=HttpRequest{request_id:"stream".into(),provider_id:String::new(),account_id:String::new(),method:"PUT".into(),url:url.clone(),headers:Default::default(),body:Some(vec![7;49152]),timeout_ms:Some(1000),proxy:None};let start=Instant::now();gateway.request_controlled(request.clone(),Some(flow.clone())).await.unwrap();assert!(start.elapsed()>=Duration::from_millis(600));let points=received.lock().unwrap().clone();assert_eq!(points.iter().map(|(_,length)|length).sum::<usize>(),49152);assert!(points.last().unwrap().0.duration_since(points[0].0)>=Duration::from_millis(200));
+ received.lock().unwrap().clear();rate.set(1);let stop=cancel.clone();tokio::spawn(async move{tokio::time::sleep(Duration::from_millis(30)).await;stop.cancel();});let start=Instant::now();assert!(gateway.request_controlled(request,Some(flow)).await.is_err());assert!(start.elapsed()<Duration::from_secs(1));assert!(received.lock().unwrap().is_empty());server.abort();
 }
 
 #[tokio::test]

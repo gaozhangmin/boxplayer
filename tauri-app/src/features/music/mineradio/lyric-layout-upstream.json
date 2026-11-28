@@ -1,0 +1,37 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/02-lyrics-state-layout.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__02-lyrics-state-layout.js.txt",
+      "sha256": "147a08adf65b92e103711da44fcfbebbf0876c363b34a11b54ba5edbd969f09d"
+    },
+    {
+      "source": "public/js/modules/02-visual/14-stage-lyrics-rendering.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__14-stage-lyrics-rendering.js.txt",
+      "sha256": "eb1f2ea10fda8e557aad9aad53173685522eadc4b90028ec51116e4812f28a61"
+    },
+    {
+      "source": "public/js/modules/02-visual/01-float-skull-backcover.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__01-float-skull-backcover.js.txt",
+      "sha256": "b7f28a6013ae26be1b7eb8bf5e131330e4eeb152ea5a454d521939e5b7bfdbdb"
+    },
+    {
+      "source": "public/js/modules/01-scene/03-focus-cinema-camera.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__03-focus-cinema-camera.js.txt",
+      "sha256": "7cd994887229623df325f687cb7a6da193465dd9f748de1db553eee703420d92"
+    }
+  ],
+  "generated": {
+    "path": "lyric-layout-upstream.js",
+    "sha256": "cead8a4bf9319d1d26c6cd859d0cfa31062ce271d84a7ee574faa125bf2b2d0c"
+  },
+  "scope": "Original lyric root position, local basis/tilt, camera-lock fit/easing/snap, shelf avoidance and skull-mouth anchor. Host camera is read-only.",
+  "adaptations": [
+    "Wallpaper lyric lock and shelf branches are excluded; preset 5 uses the ordinary lyric layout.",
+    "Camera and cover/skull anchors are copied into original world units, then the result is returned to the Tauri world scale.",
+    "Host supplies actual bounded glyph union bounds, shelf open/presence/hover and optional edge guard.",
+    "Enabling camera lock requests the original eight-frame snap. Frequency titles use a separate unlocked layout owner."
+  ]
+}

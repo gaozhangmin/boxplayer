@@ -16,4 +16,5 @@ export const clearCompletedAcquisitionRuns=()=>call<number>('clearCompletedRuns'
 export const clearAcquisitionNotifications=()=>call<number>('clearNotifications')
 export const markAcquisitionNotificationsRead=(ids?:string[])=>call<void>('markNotificationsRead',ids?{ids}:{})
 export const onAcquisitionChanged=(callback:()=>void)=>listen('boxplayer:changed',callback)
-// No create/retry/patrol wrapper until the worker can actually execute them.
+export const retryAcquisitionRun=(id:string)=>call<MediaAcquisitionRunView|null>('retryRun',{id})
+export const runAcquisitionPatrol=()=>call<void>('patrol')

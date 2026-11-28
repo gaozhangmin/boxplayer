@@ -40,17 +40,25 @@ export async function copyCloud123Batch(account:Account,selected:IAliGetFileMode
  if(receipt.launch){const launch=receipt.launch;try{await launch}catch(error){if(!receipt.submitted)receipts.delete(receipt);throw error}finally{if(receipt.launch===launch)delete receipt.launch}}
  check()
  if(!receipt.accepted)throw Error('123 批量复制受理状态未知，请核对目标，勿重复提交')
- const rows=await scan(),used=new Set<string>(),success:string[]=[],failures:string[]=[]
- for(const file of receipt.files){
-  check()
-  if(receipt.confirmed.has(file.file_id)){if(files.some(row=>row.file_id===file.file_id))success.push(file.file_id);continue}
-  const candidates=rows.filter(row=>!receipt.before.has(row.file_id)&&!receipt.targets.has(row.file_id)&&!receipt!.files.some(old=>old.file_id===row.file_id)&&row.name===file.name&&row.isDir===file.isDir&&(file.isDir||row.size===file.size)&&(!file.content_hash||row.content_hash===file.content_hash))
-  const sameSelection=receipt.files.filter(old=>old.name===file.name&&old.isDir===file.isDir&&(file.isDir||old.size===file.size)&&old.content_hash===file.content_hash)
-  if(sameSelection.length!==1||candidates.length!==1||used.has(candidates[0]!.file_id)){failures.push(file.name+'：批量复制新副本尚未唯一确认，勿重复提交');continue}
-  const candidate=candidates[0]!,detail=await apiCloud123FileDetail(account.id,candidate.file_id);check()
-  if(String(detail?.fileId??detail?.fileID??'')!==candidate.file_id||String(detail?.parentFileId??detail?.parentFileID??'')!==parent||detail?.filename!==file.name||detail?.type!==(file.isDir?1:0)||detail?.trashed!==0){failures.push(file.name+'：批量复制详情尚未确认');continue}
-  used.add(candidate.file_id);receipt.targets.add(candidate.file_id);receipt.confirmed.add(file.file_id);if(files.some(row=>row.file_id===file.file_id))success.push(file.file_id)
+ // Accepted asynchronous copies may not appear in the first listing. Re-read a
+ // bounded number of times; never resend the mutation or weaken identity checks.
+ for(let attempt=0;attempt<4;attempt++){
+  if(attempt){await new Promise(resolve=>setTimeout(resolve,500));check()}
+  const rows=await scan()
+  for(const file of receipt.files){
+   check()
+   if(receipt.confirmed.has(file.file_id))continue
+   const candidates=rows.filter(row=>!receipt.before.has(row.file_id)&&!receipt.targets.has(row.file_id)&&!receipt!.files.some(old=>old.file_id===row.file_id)&&row.name===file.name&&row.isDir===file.isDir&&(file.isDir||row.size===file.size)&&(!file.content_hash||row.content_hash===file.content_hash))
+   const sameSelection=receipt.files.filter(old=>old.name===file.name&&old.isDir===file.isDir&&(file.isDir||old.size===file.size)&&old.content_hash===file.content_hash)
+   if(sameSelection.length!==1||candidates.length!==1)continue
+   const candidate=candidates[0]!,detail=await apiCloud123FileDetail(account.id,candidate.file_id);check()
+   if(String(detail?.fileId??detail?.fileID??'')!==candidate.file_id||String(detail?.parentFileId??detail?.parentFileID??'')!==parent||detail?.filename!==file.name||detail?.type!==(file.isDir?1:0)||detail?.trashed!==0)continue
+   receipt.targets.add(candidate.file_id);receipt.confirmed.add(file.file_id)
+  }
+  if(receipt.confirmed.size===receipt.files.length)break
  }
+ const success=files.filter(file=>receipt!.confirmed.has(file.file_id)).map(file=>file.file_id)
+ const failures=files.filter(file=>!receipt!.confirmed.has(file.file_id)).map(file=>file.name+'：批量复制新副本尚未唯一确认，勿重复提交')
  if(receipt.confirmed.size===receipt.files.length)receipts.delete(receipt)
  return {success,failures}
 }

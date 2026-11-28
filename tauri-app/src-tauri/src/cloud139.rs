@@ -150,7 +150,11 @@ pub fn sign_request(request: &mut HttpRequest) -> Result<(), AppError> {
     let body = std::str::from_utf8(request.body.as_deref().unwrap_or(b"{}"))
         .map_err(|_| error("移动云盘请求正文无效"))?;
     let url = url::Url::parse(&request.url).map_err(|_| error("移动云盘请求地址无效"))?;
-    let headers = signed_headers(&token, body, url.as_str() == ROUTE);
+    let headers = signed_headers(
+        &token,
+        body,
+        url.as_str() == ROUTE || url.host_str() == Some("user-njs.yun.139.com"),
+    );
     for (name, value) in headers {
         request
             .headers

@@ -1,0 +1,841 @@
+{
+  "sourceRepository": "mediary-scout (user-designated local source)",
+  "sourceDirectory": "/Users/yunqi/mediary-scout",
+  "sourceTreeSha256": "bcd5355b198a2bb8f39542e08808436f8401768fd7bbc2acd0c5f4e6df2b2efe",
+  "license": "0BSD",
+  "licenseSha256": "ed2ee50c77073460d79e46377e11321bdebb0599da67feffad0e24bc3f9c6198",
+  "files": [
+    {
+      "source": "packages/workflow/src/account-credentials.ts",
+      "target": "native/boxplayer/upstream/account-credentials.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/account-credentials.ts.source",
+      "sourceSha256": "a36798f808014e98a14d6384139d12bc11c361a3888ac1468bc2d659b0381284",
+      "targetSha256": "a36798f808014e98a14d6384139d12bc11c361a3888ac1468bc2d659b0381284",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/activity.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/activity.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/activity.ts.source",
+      "sourceSha256": "e169f2521ec15965c30c1bc7a0cf04203e578f0ae62040f3c1a193b0acc897d1",
+      "targetSha256": "e169f2521ec15965c30c1bc7a0cf04203e578f0ae62040f3c1a193b0acc897d1",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/agent-loop-guards.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/agent-loop-guards.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/agent-loop-guards.ts.source",
+      "sourceSha256": "bbf31317df65c438b43ce783ecff3536083cb3e40aff6111305916cb2f8055f0",
+      "targetSha256": "bbf31317df65c438b43ce783ecff3536083cb3e40aff6111305916cb2f8055f0",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/agent-loop.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/agent-loop.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/agent-loop.ts.source",
+      "sourceSha256": "024a07f2a441fb264623a3269a5165c15ebeae28f2c00cf436e0f687a14d1e5c",
+      "targetSha256": "024a07f2a441fb264623a3269a5165c15ebeae28f2c00cf436e0f687a14d1e5c",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/agent-trace-sink.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/agent-trace-sink.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/agent-trace-sink.ts.source",
+      "sourceSha256": "272049ab5f67ffbe1afa63f3e486019aaf61e6e308a831abead127c8538360f8",
+      "targetSha256": "272049ab5f67ffbe1afa63f3e486019aaf61e6e308a831abead127c8538360f8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/candidate-registry.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/candidate-registry.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/candidate-registry.ts.source",
+      "sourceSha256": "5c995de1344556d8deddd3bbf1c384a9d75ba4ee6182c9b975fd9e8613ada2e8",
+      "targetSha256": "5c995de1344556d8deddd3bbf1c384a9d75ba4ee6182c9b975fd9e8613ada2e8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/dead-links.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/dead-links.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/dead-links.ts.source",
+      "sourceSha256": "977b1af7fffb8b35765ab6a535160d9e84f1299fde35e39acc564e64deb18836",
+      "targetSha256": "977b1af7fffb8b35765ab6a535160d9e84f1299fde35e39acc564e64deb18836",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/directory-lifecycle.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/directory-lifecycle.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/directory-lifecycle.ts.source",
+      "sourceSha256": "6155cb39f4ff8868475c81b1dfee377bf1343765b704a5ee7798d87953aa0c1d",
+      "targetSha256": "6155cb39f4ff8868475c81b1dfee377bf1343765b704a5ee7798d87953aa0c1d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/fake-provider.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/fake-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/fake-provider.ts.source",
+      "sourceSha256": "d44c4657f5c521ad84598475cc01cdfeb2dc1af90ba46bdb47778cfe930e0ddb",
+      "targetSha256": "d44c4657f5c521ad84598475cc01cdfeb2dc1af90ba46bdb47778cfe930e0ddb",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/interrogation.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/interrogation.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/interrogation.ts.source",
+      "sourceSha256": "7ecf7cfdcde4e190d8d7938685f4228c4cfddb7418a4ff58a22dc0a0f08cc47f",
+      "targetSha256": "7ecf7cfdcde4e190d8d7938685f4228c4cfddb7418a4ff58a22dc0a0f08cc47f",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/landed-size.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/landed-size.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/landed-size.ts.source",
+      "sourceSha256": "309199f8995bfd7e70940de1059e6f0a198dcbf9ba6f6c9db9ee8c19b71136b1",
+      "targetSha256": "309199f8995bfd7e70940de1059e6f0a198dcbf9ba6f6c9db9ee8c19b71136b1",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/link-history.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/link-history.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/link-history.ts.source",
+      "sourceSha256": "5587deafa2e9b8aad9efa70c6724ad0e0bdcdc7726f12ef34a2d31be32dab9da",
+      "targetSha256": "5587deafa2e9b8aad9efa70c6724ad0e0bdcdc7726f12ef34a2d31be32dab9da",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/multi-drive-storage.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/multi-drive-storage.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/multi-drive-storage.ts.source",
+      "sourceSha256": "6cf7778bba99e32bac88539bc6ec13669b45748a60f7b4e9910fe88a2e6b2a07",
+      "targetSha256": "6cf7778bba99e32bac88539bc6ec13669b45748a60f7b4e9910fe88a2e6b2a07",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/orchestrator.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/orchestrator.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/orchestrator.ts.source",
+      "sourceSha256": "de09a659cdcad358a78df5abfc1e68b5faf506130f517ba760e6da59faf48a0a",
+      "targetSha256": "de09a659cdcad358a78df5abfc1e68b5faf506130f517ba760e6da59faf48a0a",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/progress-sink.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/progress-sink.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/progress-sink.ts.source",
+      "sourceSha256": "55a3d2ebb434628d96fd3744709c82f078c854fa37b017175a081fbd6fc451b4",
+      "targetSha256": "55a3d2ebb434628d96fd3744709c82f078c854fa37b017175a081fbd6fc451b4",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/real-provider-adapter.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/real-provider-adapter.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/real-provider-adapter.ts.source",
+      "sourceSha256": "4b35e59b04e2dfc2e0ec68fca0a5abeb9a526cb3de63a8e0537a05a24fa286cd",
+      "targetSha256": "4b35e59b04e2dfc2e0ec68fca0a5abeb9a526cb3de63a8e0537a05a24fa286cd",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/real-storage-adapter.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/real-storage-adapter.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/real-storage-adapter.ts.source",
+      "sourceSha256": "170c3c8c070efc34e48098f0ef8ad39ff8ed557b4d6748e0d4126a0a0e147393",
+      "targetSha256": "170c3c8c070efc34e48098f0ef8ad39ff8ed557b4d6748e0d4126a0a0e147393",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/repetition-stop.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/repetition-stop.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/repetition-stop.ts.source",
+      "sourceSha256": "b909df50fd8a8d1ec29727243d4e0f117205e498d63adb385f6f633ce737eca8",
+      "targetSha256": "b909df50fd8a8d1ec29727243d4e0f117205e498d63adb385f6f633ce737eca8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/resource-link.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/resource-link.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/resource-link.ts.source",
+      "sourceSha256": "9ddb480abacb7aafd115a0e08e0645859d14b189a223650f9fef939677d7460a",
+      "targetSha256": "9ddb480abacb7aafd115a0e08e0645859d14b189a223650f9fef939677d7460a",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/run-tv-v2.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/run-tv-v2.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/run-tv-v2.ts.source",
+      "sourceSha256": "40eab7d1d0f3892dbed8b4766c537ba5b7ed9c757b21d4ca44acdcd44f9aa9a5",
+      "targetSha256": "40eab7d1d0f3892dbed8b4766c537ba5b7ed9c757b21d4ca44acdcd44f9aa9a5",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/sandbox.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/sandbox.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/sandbox.ts.source",
+      "sourceSha256": "2d5e8eda225443602892e53425308e8e42c74e1dde9f98c6eaefc95ccc52691b",
+      "targetSha256": "2d5e8eda225443602892e53425308e8e42c74e1dde9f98c6eaefc95ccc52691b",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/search-profile.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/search-profile.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/search-profile.ts.source",
+      "sourceSha256": "4cf496292ac86d7e89070b4eb1d891ae7e7281f41a94a916dbc3470e6db97dfc",
+      "targetSha256": "4cf496292ac86d7e89070b4eb1d891ae7e7281f41a94a916dbc3470e6db97dfc",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/search-source-fault.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/search-source-fault.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/search-source-fault.ts.source",
+      "sourceSha256": "21d7d6dd2a3a652ba3877a9bf3ae9dc719c569ea936a53e9cc06d75947d43999",
+      "targetSha256": "21d7d6dd2a3a652ba3877a9bf3ae9dc719c569ea936a53e9cc06d75947d43999",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/skill.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/skill.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/skill.ts.source",
+      "sourceSha256": "c412cac608aeb08bfb39d36d186f8250646a71d6d8837fa5000a7a11cf0fbc1b",
+      "targetSha256": "7d6c9fe32bcc5cc4f30be435a17b281be1cb8f92d18813131bc7aa6574c01133",
+      "policy": "host-brand-extension"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/storage-115-simulator.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/storage-115-simulator.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/storage-115-simulator.ts.source",
+      "sourceSha256": "559f948bf15881c7b6354a8cead15af4e28979ed461d2e733429ca9773fd5bb0",
+      "targetSha256": "559f948bf15881c7b6354a8cead15af4e28979ed461d2e733429ca9773fd5bb0",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/stub-model.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/stub-model.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/stub-model.ts.source",
+      "sourceSha256": "9ff47f62ffeec6566cd69824347907c0d16109e34519c4562cf695c90fa3b1b8",
+      "targetSha256": "9ff47f62ffeec6566cd69824347907c0d16109e34519c4562cf695c90fa3b1b8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/subtitle-renewal.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/subtitle-renewal.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/subtitle-renewal.ts.source",
+      "sourceSha256": "d3b6cb0bd67819f69e2715ae03da79967bea77167d1e05bca794cdad53d1af45",
+      "targetSha256": "d3b6cb0bd67819f69e2715ae03da79967bea77167d1e05bca794cdad53d1af45",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/sync-need.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/sync-need.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/sync-need.ts.source",
+      "sourceSha256": "2f8f7ef0d05d812a57876009c6d1c2e443ffd11ec39b5b8e91f29f592319cc71",
+      "targetSha256": "2f8f7ef0d05d812a57876009c6d1c2e443ffd11ec39b5b8e91f29f592319cc71",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/task-agents.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/task-agents.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/task-agents.ts.source",
+      "sourceSha256": "2fd391c4c02c71419907c09d97d29d9c3b047b89abe636209d6fc97adfd6c383",
+      "targetSha256": "2fd391c4c02c71419907c09d97d29d9c3b047b89abe636209d6fc97adfd6c383",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/title-research.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/title-research.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/title-research.ts.source",
+      "sourceSha256": "ee55a03634b5fe5bd5a32a1d307d2167bf49a7120079d8c9ee6ed070cd947bba",
+      "targetSha256": "ee55a03634b5fe5bd5a32a1d307d2167bf49a7120079d8c9ee6ed070cd947bba",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/transfer-block.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/transfer-block.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/transfer-block.ts.source",
+      "sourceSha256": "cb67b241afc2789866f8654720eaa43336f156343ffac5c94f7bf18082b9ac8d",
+      "targetSha256": "cb67b241afc2789866f8654720eaa43336f156343ffac5c94f7bf18082b9ac8d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/transient-error.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/transient-error.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/transient-error.ts.source",
+      "sourceSha256": "e86af01d0572728b0bcc796f1a28b325f9c2505865b657c473346efe7939be98",
+      "targetSha256": "e86af01d0572728b0bcc796f1a28b325f9c2505865b657c473346efe7939be98",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/user-request-block.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/user-request-block.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/user-request-block.ts.source",
+      "sourceSha256": "f3725b96bfb5150bf81962fd41aa206caabf16a47d834a188972d89bf96b3bbe",
+      "targetSha256": "f3725b96bfb5150bf81962fd41aa206caabf16a47d834a188972d89bf96b3bbe",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/workflow-v2-bridge.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/workflow-v2-bridge.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/workflow-v2-bridge.ts.source",
+      "sourceSha256": "f03ca4cbf96243417eb05065f022d9976b25e2f270023695271f56e346204d41",
+      "targetSha256": "f03ca4cbf96243417eb05065f022d9976b25e2f270023695271f56e346204d41",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/acquisition-v2/workflow-v2.ts",
+      "target": "native/boxplayer/upstream/acquisition-v2/workflow-v2.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/acquisition-v2/workflow-v2.ts.source",
+      "sourceSha256": "8c941ae8efbf12bea99b8a156f8b5bf98b6fb67e433eb0a67f9d07ebdad87e63",
+      "targetSha256": "8c941ae8efbf12bea99b8a156f8b5bf98b6fb67e433eb0a67f9d07ebdad87e63",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/agent-error.ts",
+      "target": "native/boxplayer/upstream/agent-error.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/agent-error.ts.source",
+      "sourceSha256": "bfe8bbb5cedcb5d00e3d8c6bfc214fc27fa1ca2d9f58e3ff9e1bed99737f3ec9",
+      "targetSha256": "bfe8bbb5cedcb5d00e3d8c6bfc214fc27fa1ca2d9f58e3ff9e1bed99737f3ec9",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/agent-memory.ts",
+      "target": "native/boxplayer/upstream/agent-memory.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/agent-memory.ts.source",
+      "sourceSha256": "c0303fcf585df9d75deaa840f3a86235f099776ace27ccc3b08d87ac00841c60",
+      "targetSha256": "c0303fcf585df9d75deaa840f3a86235f099776ace27ccc3b08d87ac00841c60",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/agent-model.ts",
+      "target": "native/boxplayer/upstream/agent-model.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/agent-model.ts.source",
+      "sourceSha256": "62d2472ae245fdcf1438bc4517d7e2d13215f7e2e36906e5488780131067596e",
+      "targetSha256": "cd381f1a369da41192e47ca833d5eb79a94c4f24d62af28f567640563b7ceb0b",
+      "policy": "bun-fetch-compatibility"
+    },
+    {
+      "source": "packages/workflow/src/auth/password.ts",
+      "target": "native/boxplayer/upstream/auth/password.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/auth/password.ts.source",
+      "sourceSha256": "38d493c85a622e5c7fc7f319eecf97792fa907c3f3b850850310be44dccfbac9",
+      "targetSha256": "38d493c85a622e5c7fc7f319eecf97792fa907c3f3b850850310be44dccfbac9",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/auth/session.ts",
+      "target": "native/boxplayer/upstream/auth/session.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/auth/session.ts.source",
+      "sourceSha256": "4be8a2fe32cbd853c640dd9072d5fbd4ad9025830e0938f6a330490b8a7d98c5",
+      "targetSha256": "4be8a2fe32cbd853c640dd9072d5fbd4ad9025830e0938f6a330490b8a7d98c5",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/commands.ts",
+      "target": "native/boxplayer/upstream/commands.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/commands.ts.source",
+      "sourceSha256": "50b4e780b87105a6bf2ee240ed6ee621a2df120e61bd2798d369c3a3753c00a8",
+      "targetSha256": "50b4e780b87105a6bf2ee240ed6ee621a2df120e61bd2798d369c3a3753c00a8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/composite-provider.ts",
+      "target": "native/boxplayer/upstream/composite-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/composite-provider.ts.source",
+      "sourceSha256": "4cd9003e30f9998b71f8189d373f0a261723213d1e275c018ff797651188139c",
+      "targetSha256": "4cd9003e30f9998b71f8189d373f0a261723213d1e275c018ff797651188139c",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/domain.ts",
+      "target": "native/boxplayer/upstream/domain.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/domain.ts.source",
+      "sourceSha256": "12728f6ddcbe469968cc9498b53b54ee025b4df6f784164c071dbf0be8e74c72",
+      "targetSha256": "6cd70af31176d89451e8f5824d16c1370ddd1f0bf52c3cf73f47b04daa45eda8",
+      "policy": "host-brand-extension"
+    },
+    {
+      "source": "packages/workflow/src/drive-pacer.ts",
+      "target": "native/boxplayer/upstream/drive-pacer.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/drive-pacer.ts.source",
+      "sourceSha256": "a29d8456134df3c81348f279d374de995cc8bd5fe836f07f8cf8e48b44b14a6d",
+      "targetSha256": "a29d8456134df3c81348f279d374de995cc8bd5fe836f07f8cf8e48b44b14a6d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/episode-code.ts",
+      "target": "native/boxplayer/upstream/episode-code.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/episode-code.ts.source",
+      "sourceSha256": "bbef5100d64a932a588052feb80281c179dbe54458e0bb903608ad0637f89ff9",
+      "targetSha256": "bbef5100d64a932a588052feb80281c179dbe54458e0bb903608ad0637f89ff9",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/fakes.ts",
+      "target": "native/boxplayer/upstream/fakes.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/fakes.ts.source",
+      "sourceSha256": "0242d4abfe45664027e8789b792662d820def258a3fa829daa8e2414cb481b01",
+      "targetSha256": "0242d4abfe45664027e8789b792662d820def258a3fa829daa8e2414cb481b01",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/fallback-provider.ts",
+      "target": "native/boxplayer/upstream/fallback-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/fallback-provider.ts.source",
+      "sourceSha256": "a5fc459e8019c3b3125faa54bb60393acf41ae5023b9e593dd886550149faacf",
+      "targetSha256": "a5fc459e8019c3b3125faa54bb60393acf41ae5023b9e593dd886550149faacf",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/fetch-with-timeout.ts",
+      "target": "native/boxplayer/upstream/fetch-with-timeout.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/fetch-with-timeout.ts.source",
+      "sourceSha256": "e10a16030e12dfdadf854f736218f7557be36e1045547667f8c5a936eafc30b5",
+      "targetSha256": "e10a16030e12dfdadf854f736218f7557be36e1045547667f8c5a936eafc30b5",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/guangya-client.ts",
+      "target": "native/boxplayer/upstream/guangya-client.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/guangya-client.ts.source",
+      "sourceSha256": "eb46393493f56f195ec435d4f466e0bbfd494aea6d3682348cb8425fdfee7ff7",
+      "targetSha256": "eb46393493f56f195ec435d4f466e0bbfd494aea6d3682348cb8425fdfee7ff7",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/guangya-device-login.ts",
+      "target": "native/boxplayer/upstream/guangya-device-login.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/guangya-device-login.ts.source",
+      "sourceSha256": "38d213bfabf1f4ae15ee986ce663e8e43650041e3b28a3d483169e15fe213129",
+      "targetSha256": "38d213bfabf1f4ae15ee986ce663e8e43650041e3b28a3d483169e15fe213129",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/guangya-storage-executor.ts",
+      "target": "native/boxplayer/upstream/guangya-storage-executor.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/guangya-storage-executor.ts.source",
+      "sourceSha256": "744b4e4b34e4d51142f18a1e30c61a1b1487219f8cde1446efffb04ce63e1f9e",
+      "targetSha256": "744b4e4b34e4d51142f18a1e30c61a1b1487219f8cde1446efffb04ce63e1f9e",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/haisou-provider.ts",
+      "target": "native/boxplayer/upstream/haisou-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/haisou-provider.ts.source",
+      "sourceSha256": "5daba26f6d8979d91c55b2a0e971fb313781727518e95705da4c41255ffc23d1",
+      "targetSha256": "5daba26f6d8979d91c55b2a0e971fb313781727518e95705da4c41255ffc23d1",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/index.ts",
+      "target": "native/boxplayer/upstream/index.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/index.ts.source",
+      "sourceSha256": "23e136fc69fcc7e19545101af566ba6190a97afb2bea23d74308149af464089a",
+      "targetSha256": "23e136fc69fcc7e19545101af566ba6190a97afb2bea23d74308149af464089a",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/jev-client.ts",
+      "target": "native/boxplayer/upstream/jev-client.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/jev-client.ts.source",
+      "sourceSha256": "abddd23b0575355d703f77e70fc3f13638f049d1e4c4bd8dc5bebfe92f9afcad",
+      "targetSha256": "abddd23b0575355d703f77e70fc3f13638f049d1e4c4bd8dc5bebfe92f9afcad",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/jev-judge.ts",
+      "target": "native/boxplayer/upstream/jev-judge.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/jev-judge.ts.source",
+      "sourceSha256": "4f629fd89a9ef820e67384882d6817e90ad20763964e9dd264197070198eba6a",
+      "targetSha256": "4f629fd89a9ef820e67384882d6817e90ad20763964e9dd264197070198eba6a",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/jev-prefilter-provider.ts",
+      "target": "native/boxplayer/upstream/jev-prefilter-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/jev-prefilter-provider.ts.source",
+      "sourceSha256": "956443c90839040ace55b7a0e9e01d8dcc379c5334396b4c9401744d50068e58",
+      "targetSha256": "956443c90839040ace55b7a0e9e01d8dcc379c5334396b4c9401744d50068e58",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/keyed-pool.ts",
+      "target": "native/boxplayer/upstream/keyed-pool.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/keyed-pool.ts.source",
+      "sourceSha256": "1aa347fd5b1c12f975191d0708f2947fa1530acfd374e222baf87343dfabcebc",
+      "targetSha256": "1aa347fd5b1c12f975191d0708f2947fa1530acfd374e222baf87343dfabcebc",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/media-classification.ts",
+      "target": "native/boxplayer/upstream/media-classification.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/media-classification.ts.source",
+      "sourceSha256": "6d774729bd8040c05ceac60412d2c10452cacb5e2df50e11d026635161009f3c",
+      "targetSha256": "6d774729bd8040c05ceac60412d2c10452cacb5e2df50e11d026635161009f3c",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/media-library-folder.ts",
+      "target": "native/boxplayer/upstream/media-library-folder.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/media-library-folder.ts.source",
+      "sourceSha256": "f4ed7e679204c5aeae969a8eb575979a1d6953a8fb1147d064d075f3a19d2cbb",
+      "targetSha256": "f4ed7e679204c5aeae969a8eb575979a1d6953a8fb1147d064d075f3a19d2cbb",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/movie-workflow-v2.ts",
+      "target": "native/boxplayer/upstream/movie-workflow-v2.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/movie-workflow-v2.ts.source",
+      "sourceSha256": "9895afbb3e15c560698eb9a1c5763d8ad02cda27c3a64fb3073b7d784522c1d6",
+      "targetSha256": "9895afbb3e15c560698eb9a1c5763d8ad02cda27c3a64fb3073b7d784522c1d6",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/natural-language-search.ts",
+      "target": "native/boxplayer/upstream/natural-language-search.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/natural-language-search.ts.source",
+      "sourceSha256": "cdacedc58b57a14a7a39533bab248f7625304d1a6ff25ccef973c9dfbd24d5f9",
+      "targetSha256": "cdacedc58b57a14a7a39533bab248f7625304d1a6ff25ccef973c9dfbd24d5f9",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/notification-report.ts",
+      "target": "native/boxplayer/upstream/notification-report.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/notification-report.ts.source",
+      "sourceSha256": "17b5765b33139f876d6cf33c01804d45740e0a6dbbc9e7a7f007c21deb7688a1",
+      "targetSha256": "17b5765b33139f876d6cf33c01804d45740e0a6dbbc9e7a7f007c21deb7688a1",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/notify.ts",
+      "target": "native/boxplayer/upstream/notify.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/notify.ts.source",
+      "sourceSha256": "8d9779989f38ec0c3c5071af0ce6a6055dd81c57cd49ab93a1a0a81a906e9c59",
+      "targetSha256": "8d9779989f38ec0c3c5071af0ce6a6055dd81c57cd49ab93a1a0a81a906e9c59",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan115-cookie-client.ts",
+      "target": "native/boxplayer/upstream/pan115-cookie-client.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan115-cookie-client.ts.source",
+      "sourceSha256": "10ac41b0c871b38f7539c08fabdbce7b993d2c9a4e610b96e430b21ae1ce6c12",
+      "targetSha256": "10ac41b0c871b38f7539c08fabdbce7b993d2c9a4e610b96e430b21ae1ce6c12",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan115-lixian-cipher.ts",
+      "target": "native/boxplayer/upstream/pan115-lixian-cipher.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan115-lixian-cipher.ts.source",
+      "sourceSha256": "c50fd5e0d955177383bd73810daa290c9dafacf653c29aea4723f3052ff6ca6c",
+      "targetSha256": "c50fd5e0d955177383bd73810daa290c9dafacf653c29aea4723f3052ff6ca6c",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan115-qrcode-login.ts",
+      "target": "native/boxplayer/upstream/pan115-qrcode-login.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan115-qrcode-login.ts.source",
+      "sourceSha256": "63fd133123ff28df82682eb225c5e39d4a48de4526b09b7764bdbe7662e7d989",
+      "targetSha256": "63fd133123ff28df82682eb225c5e39d4a48de4526b09b7764bdbe7662e7d989",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan115-storage-factory.ts",
+      "target": "native/boxplayer/upstream/pan115-storage-factory.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan115-storage-factory.ts.source",
+      "sourceSha256": "8a23c20de01a4db9e4f3bee613bab8297858f2e87b1fff15ea6789aeea345997",
+      "targetSha256": "8a23c20de01a4db9e4f3bee613bab8297858f2e87b1fff15ea6789aeea345997",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan115-transfer-smoke.ts",
+      "target": "native/boxplayer/upstream/pan115-transfer-smoke.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan115-transfer-smoke.ts.source",
+      "sourceSha256": "5a920a20df5d443d9ed97d17a7990e6efb146f6b6b888abe50cbfd4d8130bc3d",
+      "targetSha256": "5a920a20df5d443d9ed97d17a7990e6efb146f6b6b888abe50cbfd4d8130bc3d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan123-client.ts",
+      "target": "native/boxplayer/upstream/pan123-client.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan123-client.ts.source",
+      "sourceSha256": "f358ee966a8b2cb3f4d15654951c979f9e791946f7cd4be5f0f10966924eaa15",
+      "targetSha256": "f358ee966a8b2cb3f4d15654951c979f9e791946f7cd4be5f0f10966924eaa15",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan123-qrcode-login.ts",
+      "target": "native/boxplayer/upstream/pan123-qrcode-login.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan123-qrcode-login.ts.source",
+      "sourceSha256": "ee1076dc881d99bb1a5e7ce5eae805d31e3beaa958a0fe1c8e8bf89ff5e16380",
+      "targetSha256": "ee1076dc881d99bb1a5e7ce5eae805d31e3beaa958a0fe1c8e8bf89ff5e16380",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pan123-storage-executor.ts",
+      "target": "native/boxplayer/upstream/pan123-storage-executor.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pan123-storage-executor.ts.source",
+      "sourceSha256": "99f52c0e7c49d715627e29b64c7f7f3ec958f9b0bf2ab5d5b96b96c01e38148d",
+      "targetSha256": "99f52c0e7c49d715627e29b64c7f7f3ec958f9b0bf2ab5d5b96b96c01e38148d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/pansou-provider.ts",
+      "target": "native/boxplayer/upstream/pansou-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/pansou-provider.ts.source",
+      "sourceSha256": "7816aec8daba6ec60dd618436c157f07916dcee9fbaeec8dc8cf9ed0749762a3",
+      "targetSha256": "aeac84c504696e023e1ddc3c5da5ae971c6fd643ccd0b204bc4939913e430155",
+      "policy": "host-brand-extension"
+    },
+    {
+      "source": "packages/workflow/src/planning-search-gate.ts",
+      "target": "native/boxplayer/upstream/planning-search-gate.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/planning-search-gate.ts.source",
+      "sourceSha256": "a5379a51381e5ef5bda2aa838f7d8638d68afe991742f91a4f7cd86569509516",
+      "targetSha256": "a5379a51381e5ef5bda2aa838f7d8638d68afe991742f91a4f7cd86569509516",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/ports.ts",
+      "target": "native/boxplayer/upstream/ports.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/ports.ts.source",
+      "sourceSha256": "c899db24e2cae0f155b801726d6aaa1baa00a0468ee7543d2de995cd23ae824c",
+      "targetSha256": "c899db24e2cae0f155b801726d6aaa1baa00a0468ee7543d2de995cd23ae824c",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/postgres.ts",
+      "target": "native/boxplayer/upstream/postgres.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/postgres.ts.source",
+      "sourceSha256": "b95a16b7adeed7674ccbfb427f4b167dc663b0e9a1f6c2ef8376c0782f3b6d12",
+      "targetSha256": "b95a16b7adeed7674ccbfb427f4b167dc663b0e9a1f6c2ef8376c0782f3b6d12",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/prowlarr-provider.ts",
+      "target": "native/boxplayer/upstream/prowlarr-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/prowlarr-provider.ts.source",
+      "sourceSha256": "e91500ecb33ad5c045cc55d38c6ded7a4f6be5a4c83f06728c9bd29c09b99a10",
+      "targetSha256": "e91500ecb33ad5c045cc55d38c6ded7a4f6be5a4c83f06728c9bd29c09b99a10",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/quark-cookie-client.ts",
+      "target": "native/boxplayer/upstream/quark-cookie-client.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/quark-cookie-client.ts.source",
+      "sourceSha256": "9250fdfbb231dfa142ab6a816b8c7976b3279ed4f3f1d680da81e24108190f58",
+      "targetSha256": "9250fdfbb231dfa142ab6a816b8c7976b3279ed4f3f1d680da81e24108190f58",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/quark-qrcode-login.ts",
+      "target": "native/boxplayer/upstream/quark-qrcode-login.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/quark-qrcode-login.ts.source",
+      "sourceSha256": "745cd5e316793ed1af9028487e0b1a01cf92094dfe0b42705a550e087cad1d67",
+      "targetSha256": "745cd5e316793ed1af9028487e0b1a01cf92094dfe0b42705a550e087cad1d67",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/quark-storage-executor.ts",
+      "target": "native/boxplayer/upstream/quark-storage-executor.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/quark-storage-executor.ts.source",
+      "sourceSha256": "3bb83d11e1ec34b69d7ab0e2d0d8d70d18e74dd4485348bcb87d75b5873cedcc",
+      "targetSha256": "3bb83d11e1ec34b69d7ab0e2d0d8d70d18e74dd4485348bcb87d75b5873cedcc",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/queries.ts",
+      "target": "native/boxplayer/upstream/queries.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/queries.ts.source",
+      "sourceSha256": "1a3fcba01dbc5a71acac807e678e398f15dff59b0a12571dabdf14f3736c0137",
+      "targetSha256": "1a3fcba01dbc5a71acac807e678e398f15dff59b0a12571dabdf14f3736c0137",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/replace-request.ts",
+      "target": "native/boxplayer/upstream/replace-request.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/replace-request.ts.source",
+      "sourceSha256": "6f02713d0316c471af6524ab93a31ab72df8968bd1a28d180fdc68eef3e0d190",
+      "targetSha256": "6f02713d0316c471af6524ab93a31ab72df8968bd1a28d180fdc68eef3e0d190",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/repository.ts",
+      "target": "native/boxplayer/upstream/repository.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/repository.ts.source",
+      "sourceSha256": "84c3520092012b2c40401d3b24cc0bd2f351cf47bd51d586e31902140066480f",
+      "targetSha256": "84c3520092012b2c40401d3b24cc0bd2f351cf47bd51d586e31902140066480f",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/resource-source-health.ts",
+      "target": "native/boxplayer/upstream/resource-source-health.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/resource-source-health.ts.source",
+      "sourceSha256": "87f05734cd369da562773237c694d44ac3aef50003142b68c7f12b4d1e4e18ee",
+      "targetSha256": "87f05734cd369da562773237c694d44ac3aef50003142b68c7f12b4d1e4e18ee",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/runner-v2.ts",
+      "target": "native/boxplayer/upstream/runner-v2.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/runner-v2.ts.source",
+      "sourceSha256": "c1e59c2e2d987c3441d45c1e2e0176e7d5ba1118d03b5c1c05e0f5b60a3adec8",
+      "targetSha256": "c1e59c2e2d987c3441d45c1e2e0176e7d5ba1118d03b5c1c05e0f5b60a3adec8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/runtime-policy.ts",
+      "target": "native/boxplayer/upstream/runtime-policy.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/runtime-policy.ts.source",
+      "sourceSha256": "386c0999bc64bfe24fbd9610ab28213a984b46ab1df3672ac40cf05214fa7d47",
+      "targetSha256": "386c0999bc64bfe24fbd9610ab28213a984b46ab1df3672ac40cf05214fa7d47",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/search-view.ts",
+      "target": "native/boxplayer/upstream/search-view.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/search-view.ts.source",
+      "sourceSha256": "c7dcf5012a386ea0dd247f6889d162fa9db6e78e58e5c3ca51571f5ee3cdc437",
+      "targetSha256": "c7dcf5012a386ea0dd247f6889d162fa9db6e78e58e5c3ca51571f5ee3cdc437",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/season-sync.ts",
+      "target": "native/boxplayer/upstream/season-sync.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/season-sync.ts.source",
+      "sourceSha256": "73f099559041a477ba1ef7949514a8f43d9d5b194ecd152821b7bb3191f19927",
+      "targetSha256": "73f099559041a477ba1ef7949514a8f43d9d5b194ecd152821b7bb3191f19927",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/sqlite.ts",
+      "target": "native/boxplayer/upstream/sqlite.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/sqlite.ts.source",
+      "sourceSha256": "700710bf5948f59b309ab74765e4fe877c9eb9bd3295b92bfc7020270b0dde3d",
+      "targetSha256": "700710bf5948f59b309ab74765e4fe877c9eb9bd3295b92bfc7020270b0dde3d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/staging-depth.ts",
+      "target": "native/boxplayer/upstream/staging-depth.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/staging-depth.ts.source",
+      "sourceSha256": "288bc98c6a9852d774efa286e4fd42269f5540bdbebdc8bdebfc1c404e8ff8f6",
+      "targetSha256": "288bc98c6a9852d774efa286e4fd42269f5540bdbebdc8bdebfc1c404e8ff8f6",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/staging-janitor.ts",
+      "target": "native/boxplayer/upstream/staging-janitor.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/staging-janitor.ts.source",
+      "sourceSha256": "8f03a3b0bb401ddbd36db598302f6425ac53f6c492d126f0b54bd8ba1308597d",
+      "targetSha256": "8f03a3b0bb401ddbd36db598302f6425ac53f6c492d126f0b54bd8ba1308597d",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/staging-recovery.ts",
+      "target": "native/boxplayer/upstream/staging-recovery.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/staging-recovery.ts.source",
+      "sourceSha256": "c8a482d8419061aa7eb64c30f40f0dbfc3b868c44bd6c4797151d067735283ad",
+      "targetSha256": "c8a482d8419061aa7eb64c30f40f0dbfc3b868c44bd6c4797151d067735283ad",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/storage-115-executor.ts",
+      "target": "native/boxplayer/upstream/storage-115-executor.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/storage-115-executor.ts.source",
+      "sourceSha256": "0a71f47b50a7fc0569419b154bf6c714889a12cb3d8964e1415f1d8b1164e07c",
+      "targetSha256": "0a71f47b50a7fc0569419b154bf6c714889a12cb3d8964e1415f1d8b1164e07c",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/storage-auth-error.ts",
+      "target": "native/boxplayer/upstream/storage-auth-error.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/storage-auth-error.ts.source",
+      "sourceSha256": "ab564d2a095a5ccfd3baf06df0eda25515b1eb2897244bbdf8d6413852c0b9d1",
+      "targetSha256": "ab564d2a095a5ccfd3baf06df0eda25515b1eb2897244bbdf8d6413852c0b9d1",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/storage-brands.ts",
+      "target": "native/boxplayer/upstream/storage-brands.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/storage-brands.ts.source",
+      "sourceSha256": "d0631032121eb789a48e13660502f606a01fe295b6a109e861920eef71858d78",
+      "targetSha256": "0249dba25a15ea6fa40ed99c969e2b248ea496bd3d1838287962270a8cda471b",
+      "policy": "host-brand-extension"
+    },
+    {
+      "source": "packages/workflow/src/storage-executor-factory.ts",
+      "target": "native/boxplayer/upstream/storage-executor-factory.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/storage-executor-factory.ts.source",
+      "sourceSha256": "8b813ace6fecdede5e0e39cd54566aca4201f6c97c3b207c0f0cf8b1638c5f12",
+      "targetSha256": "8b813ace6fecdede5e0e39cd54566aca4201f6c97c3b207c0f0cf8b1638c5f12",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/subtitle-provider.ts",
+      "target": "native/boxplayer/upstream/subtitle-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/subtitle-provider.ts.source",
+      "sourceSha256": "c2661eaf45fb5c04729f9c76972c34335caadfb65126343ea84f2375a8a387d2",
+      "targetSha256": "c2661eaf45fb5c04729f9c76972c34335caadfb65126343ea84f2375a8a387d2",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/tianyi-client.ts",
+      "target": "native/boxplayer/upstream/tianyi-client.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/tianyi-client.ts.source",
+      "sourceSha256": "73671865e07ef37dd82a2b975dd7555acd230ac32caba5b37886d08453e727d8",
+      "targetSha256": "73671865e07ef37dd82a2b975dd7555acd230ac32caba5b37886d08453e727d8",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/tianyi-qrcode-login.ts",
+      "target": "native/boxplayer/upstream/tianyi-qrcode-login.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/tianyi-qrcode-login.ts.source",
+      "sourceSha256": "bb5f7f309fecc7b98d2c4ebf9194f33e1419017b4ed43e14b0268533abd81eb2",
+      "targetSha256": "bb5f7f309fecc7b98d2c4ebf9194f33e1419017b4ed43e14b0268533abd81eb2",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/tianyi-storage-executor.ts",
+      "target": "native/boxplayer/upstream/tianyi-storage-executor.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/tianyi-storage-executor.ts.source",
+      "sourceSha256": "e360f06a3563363343f67bb0453cab01df63a8a35d4cf78835f258b928a633b7",
+      "targetSha256": "e360f06a3563363343f67bb0453cab01df63a8a35d4cf78835f258b928a633b7",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/tmdb-provider.ts",
+      "target": "native/boxplayer/upstream/tmdb-provider.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/tmdb-provider.ts.source",
+      "sourceSha256": "fd25d660075c4634d5992476ea2a37ed4589e4f7dbd62724230ee01243e0d0c6",
+      "targetSha256": "fd25d660075c4634d5992476ea2a37ed4589e4f7dbd62724230ee01243e0d0c6",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/user-requests.ts",
+      "target": "native/boxplayer/upstream/user-requests.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/user-requests.ts.source",
+      "sourceSha256": "8f1145ca53a64e2f425fcc45f17ae892451bd2a70d3dc926cec153885622a682",
+      "targetSha256": "8f1145ca53a64e2f425fcc45f17ae892451bd2a70d3dc926cec153885622a682",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/web-search.ts",
+      "target": "native/boxplayer/upstream/web-search.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/web-search.ts.source",
+      "sourceSha256": "36575be4e00ac159cb3acfbcb52e0ce3181f006ecce22f4f3f133cde2fc74981",
+      "targetSha256": "36575be4e00ac159cb3acfbcb52e0ce3181f006ecce22f4f3f133cde2fc74981",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/worker.ts",
+      "target": "native/boxplayer/upstream/worker.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/worker.ts.source",
+      "sourceSha256": "806e5ba60b19a3763122dcad8686460396a29ab1f013765730ba41cc1834685a",
+      "targetSha256": "806e5ba60b19a3763122dcad8686460396a29ab1f013765730ba41cc1834685a",
+      "policy": "exact"
+    },
+    {
+      "source": "packages/workflow/src/workflow-scope.ts",
+      "target": "native/boxplayer/upstream/workflow-scope.ts",
+      "snapshot": "native/boxplayer/source-audit/scout-current/workflow-scope.ts.source",
+      "sourceSha256": "32ec3d0b332dfd85601fade279bfbaca468bb77f63afefd51a2189fa585a7646",
+      "targetSha256": "32ec3d0b332dfd85601fade279bfbaca468bb77f63afefd51a2189fa585a7646",
+      "policy": "exact"
+    }
+  ]
+}

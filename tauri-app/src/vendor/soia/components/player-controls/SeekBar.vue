@@ -216,7 +216,7 @@ onUnmounted(() => {
 }
 
 .progress-area.is-disabled:hover .progress-bg {
-    height: 6px;
+    height: 3px;
 }
 
 .progress-area.is-disabled[data-disabled-reason]:hover::after {
@@ -239,31 +239,29 @@ onUnmounted(() => {
 }
 
 .progress-bg {
-    height: 6px;
+    height: 3px;
     width: 100%;
-    background: rgba(57, 57, 57, 0.8);
-    border-radius: 999px;
-    box-shadow: inset 0 0 0 1px rgba(255,255,255,.22);
+    background: rgba(58, 58, 58, 0.92);
     position: relative;
     overflow: hidden;
     transition: height 0.1s;
 }
 
 .progress-area:hover .progress-bg {
-    height: 6px;
+    height: 5px;
 }
 
 .progress-area.is-dragging .progress-bg {
-    height: 6px;
+    height: 5px;
 }
 
 .progress-area.always-show-scrubber .progress-bg {
-    height: 6px;
+    height: 5px;
 }
 
 .progress-current {
     height: 100%;
-    background: #fff;
+    background: var(--progress-color);
     position: relative;
     z-index: 2;
 }
@@ -272,7 +270,7 @@ onUnmounted(() => {
     position: absolute;
     top: 0;
     height: 100%;
-    background: #8d8d8d;
+    background: rgba(141, 141, 141, 0.88);
     z-index: 1;
     pointer-events: none;
 }
@@ -284,7 +282,7 @@ onUnmounted(() => {
     transform: translate(-50%, -50%) scale(0.6);
     width: 8px;
     height: 8px;
-    background: #fff;
+    background: var(--progress-color);
     border: 1px solid rgba(236, 243, 255, 0.95);
     border-radius: 50%;
     box-shadow: 0 0 0 1px rgba(10, 22, 40, 0.2);

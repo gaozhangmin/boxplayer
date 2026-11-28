@@ -14,9 +14,11 @@ it('opens every retained original task page from the original four-item menu',as
  for(const label of labels){await wrapper.findAll('.arco-menu-item').find(item=>item.text()===label)!.trigger('click');await flushPromises();expect(wrapper.get('.arco-menu-selected').text()).toBe(label);expect(wrapper.get(`[aria-label="${label}"]`).isVisible()).toBe(true)}
  expect(wrapper.text()).not.toContain('M3U8');expect(wrapper.findAll('.fileitem')).toHaveLength(0)
 })
-it('connects the M5 source-dialog task entry and closes the nested task window',async()=>{
+it('routes the source-dialog task entry to the native window and closes the source dialog',async()=>{
  const wrapper=mount(AddFileSourceModal,{props:{visible:true,deviceName:'Mac',sources:[]},global:{plugins:[createPinia()],stubs:{IconFont:true,UserLogin:true,ServerRegistry:true}},attachTo:document.body});await flushPromises()
  const body=new DOMWrapper(document.body),entry=body.findAll('.file-source-navigation button').find(button=>button.text()==='传输文件')!
- expect(entry).toBeDefined();await entry.trigger('click');await flushPromises();expect(body.find('.source-transfer-modal [aria-label="传输任务"]').exists()).toBe(true)
- await body.get('.source-transfer-modal .arco-modal-close-btn').trigger('click');await flushPromises();expect(body.find('.source-transfer-modal').exists()).toBe(false);expect(wrapper.emitted('close')).toBeUndefined()
+ expect(entry).toBeDefined();await entry.trigger('click');await flushPromises()
+ expect(wrapper.emitted('transfers')).toHaveLength(1);expect(wrapper.emitted('close')).toBeUndefined()
+ expect(body.find('.source-transfer-modal').exists()).toBe(false)
+ wrapper.unmount()
 })

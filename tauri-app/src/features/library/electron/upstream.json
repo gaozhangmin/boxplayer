@@ -1591,22 +1591,31 @@
       "target": "src/features/library/LibraryWorkspace.vue",
       "changes": [
         "Original Home/favorites/settings/toolbar/modal/reorder regions extracted from mixed video/music/books/files entry point; native routes, storage and data projection",
-        "Public TMDB artwork URLs route through native mscache adapter; original Home and toolbar templates unchanged"
+        "Public TMDB artwork URLs route through native mscache adapter; original Home and toolbar templates unchanged",
+        "Adding a local source uses the unified video/music/book scrape pipeline.",
+        "Restore original xbybody style ancestor; notify main host while detail owns header and viewport"
       ],
       "snapshot": "src/vendor/electron-library/upstream/src__views__UnifiedMediaLibraryView.vue.source",
       "sha256": "d5b484d45b5ac356387e8b611d9b6ff6f775ebb11c68c604491edd97407a3d7b",
-      "targetSha256": "0cd507e15366b386116a5cb12f6248d74f7d01b41d607a3a5759d78a9afb9d7e"
+      "targetSha256": "6b5985e658aa97cb464d0bffe18f5a2911ef72142f39d6562289ee5641a6c409",
+      "nativeExtensions": [
+        "Host semantic light/dark colors and left-aligned responsive library settings; retained Electron page logic.",
+        "Remove the extra Trakt account button above library statistics at user request."
+      ]
     },
     {
       "source": "src/views/UnifiedMediaLibraryView.vue",
       "target": "src/features/files/MainSidebarNav.vue",
       "changes": [
         "Original Home/Library sidebar subtrees and homeNavigationIcon; native group identity, routes and excluded music/books",
-        "Preserve Home origin for all Home sidebar routes, including independently placed category children; Library clicks retain Library origin"
+        "Preserve Home origin for all Home sidebar routes, including independently placed category children; Library clicks retain Library origin",
+        "M7 music and books are Home children rendered inside the main content area; collapsed navigation shares one icon rail.",
+        "M7 dedicated music/book entry and M8 acquisition tasks/tracking/notifications navigation; catalog route events retained",
+        "2026-11-14: User requested removal of the media acquisition sidebar group; defer its entry to the future cloud-drive Agent integration."
       ],
       "snapshot": "src/vendor/electron-library/upstream/src__views__UnifiedMediaLibraryView.vue.source",
       "sha256": "d5b484d45b5ac356387e8b611d9b6ff6f775ebb11c68c604491edd97407a3d7b",
-      "targetSha256": "9e83b51f1e55e706107add2b33fa79d3f3f252d00f5e3ad30cc07cd73efb4de3"
+      "targetSha256": "9ead32690a63ea9c90c9fb61defd19002e5d303de92f200a066a4717882afb21"
     },
     {
       "source": "src/views/UnifiedMediaLibraryView.vue",

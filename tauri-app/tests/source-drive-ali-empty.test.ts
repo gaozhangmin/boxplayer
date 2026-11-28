@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,describe,it,expect,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises} from '@vue/test-utils'
@@ -33,7 +35,7 @@ describe('original Ali empty-bin UI through native repeated-first-page operation
   expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/batch'))).toHaveLength(3);wrapper.unmount();update.mockRestore()
  })
  it('cleans confirmed catalog entries on partial failure but preserves the failed drive',async()=>{
-  failed=true;const {wrapper,snapshot,update}=await browser();await expect(getDrivePane().action('emptyTrashDirect',[account.id,account.id])).rejects.toThrow('未完全清空');await flushPromises();expect(bins.backup).toEqual(['a']);expect(snapshot.items.map(item=>item.id)).toEqual(['backup-a','other']);expect(wrapper.text()).toContain('未确认');wrapper.unmount();update.mockRestore()
+  failed=true;const {wrapper,snapshot,update}=await browser();await expect(getDrivePane().action('emptyTrashDirect',[account.id,account.id])).rejects.toThrow('未完全清空');await flushPromises();expect(bins.backup).toEqual(['a']);expect(snapshot.items.map(item=>item.id)).toEqual(['backup-a','other']);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('未确认'),position:'bottom-right'}));wrapper.unmount();update.mockRestore()
  })
  it('stops if provider repeats a confirmed-deleted row instead of looping forever',async()=>{
   repeated=true;const {wrapper,update}=await browser();await expect(getDrivePane().action('emptyTrashDirect',[account.id,account.id])).rejects.toThrow('未完全清空');expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/batch'))).toHaveLength(1);wrapper.unmount();update.mockRestore()

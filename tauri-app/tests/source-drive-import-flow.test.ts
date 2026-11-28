@@ -43,3 +43,4 @@ describe('Ali import through original source-browser dialogs',()=>{
   const {wrapper,pinia}=await browser();await button(viewer(),'一键导入全部').trigger('click');await flushPromises();const oldPort=getDrivePane(),other={...account,id:'other'};useFileSourcesStore(pinia).accounts.push(other);await wrapper.setProps({sourceId:'other'});await flushPromises();expect(body().find('.showsharemodal').exists()).toBe(false);expect(picker()).toBeUndefined();expect(vi.mocked(nativeCall).mock.calls.some(([,args])=>(args as any).request.url.endsWith('/batch'))).toBe(false);expect(oldPort.sourceId).toBe('other');wrapper.unmount()
  })
 })
+

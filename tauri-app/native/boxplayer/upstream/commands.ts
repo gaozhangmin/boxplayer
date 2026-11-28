@@ -8,6 +8,10 @@ import {
   type TrackedSeason,
   type WorkflowStatus,
 } from "./domain.js";
+import {
+  ensureMediaLibraryDirectory,
+  legacyMediaLibraryFolderName,
+} from "./media-library-folder.js";
 import type { StorageExecutor } from "./ports.js";
 import type { WorkflowRepository } from "./repository.js";
 
@@ -195,7 +199,11 @@ export async function queueSeriesInitialization(input: {
     id: `${input.title.id}_s${firstSeason.seasonNumber}`,
     mediaTitleId: input.title.id,
     seasonNumber: firstSeason.seasonNumber,
-    status: firstSeason.latestAiredEpisode >= firstSeason.totalEpisodes ? "completed" : "active",
+    // Enqueue-time lock row: nothing obtained yet → "active" even for a 完结
+    // series. The bridge grades it "completed" only once fully obtained; grading
+    // it completed on airing alone would leave a failed/pre-bridge run stuck
+    // completed-with-gaps and the patrol would skip it forever.
+    status: "active",
     qualityPreference: "4K",
     storageDirectoryId: "",
     totalEpisodes: firstSeason.totalEpisodes,
@@ -418,15 +426,25 @@ export async function importForeignWorkAsMovie(input: {
   movieTitle: string;
   year: number;
   moviesParentDirectoryId: string;
+  /** When known, folder becomes `Title (Year) {tmdb-N}`; otherwise legacy name. */
+  tmdbId?: number;
 }): Promise<ForeignWorkImportResult> {
   if (input.providerFileIds.length === 0) {
     throw new Error("FOREIGN_WORK_IMPORT_EMPTY: no files to import");
   }
-  const movieName = `${input.movieTitle} (${input.year})`;
-  const movieDirectoryId = await input.storage.createDirectory({
-    name: movieName,
-    parentId: input.moviesParentDirectoryId,
-  });
+  const movieDirectoryId =
+    input.tmdbId != null
+      ? await ensureMediaLibraryDirectory({
+          executor: input.storage,
+          parentId: input.moviesParentDirectoryId,
+          title: input.movieTitle,
+          year: input.year,
+          tmdbId: input.tmdbId,
+        })
+      : await input.storage.createDirectory({
+          name: legacyMediaLibraryFolderName({ title: input.movieTitle, year: input.year }),
+          parentId: input.moviesParentDirectoryId,
+        });
   const { moved } = await input.storage.moveFiles({
     fileIds: input.providerFileIds,
     targetDirectoryId: movieDirectoryId,

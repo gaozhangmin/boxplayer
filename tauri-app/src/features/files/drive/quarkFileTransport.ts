@@ -20,6 +20,9 @@ export async function quarkRequest<T=any>(user:string,path:string,init:RequestIn
  if(path==='file'&&method==='GET'){
   if(data!==undefined||Object.keys(params).length!==1||!('fids'in params))throw Error('夸克详情参数无效')
   quarkId(params.fids)
+ }else if(path==='file/info'&&method==='GET'){
+  if(data!==undefined||Object.keys(params).length!==1||!('fid'in params))throw Error('夸克身份参数无效')
+  quarkId(params.fid)
  }else if(path==='file/recycle/list'&&method==='GET'){
   if(data!==undefined||Object.keys(params).length!==3||params._fetch_total!==1||!Number.isSafeInteger(params._page)||Number(params._page)<1||params._size!==100)throw Error('夸克回收站分页参数无效')
  }else if(path==='file/sort'&&method==='GET'){

@@ -1,4 +1,4 @@
-const PROVIDER_ROOTS: Record<string, string> = { '115': '0', cloud123: '0', aliyun: 'root', pikpak: '' }
+const PROVIDER_ROOTS: Record<string, string> = { '115': '0', cloud123: '0', aliyun: 'root', pikpak: '', quark: '0', guangya: '' }
 const LABELS: Record<string, string> = { '115': '115 网盘', cloud123: '123 云盘', aliyun: '阿里云盘', pikpak: 'PikPak' }
 /** BoxPlayer's own placeholder ids for a drive root. */
 const ROOT_ALIASES = new Set(['root', 'drive115', 'drive115_root', 'cloud123', 'cloud_root', 'pikpak', 'pikpak_root', 'quark', 'quark_root', 'guangya', 'guangya_root'])
@@ -14,7 +14,10 @@ export function normalizeBoxPlayerPlatform(platform: string): string {
 /** The provider id for a folder id as BoxPlayer stores it. */
 export function providerFolderId(platform: string, folderId: string): string {
   const id = String(folderId || '').trim()
-  if (!id || ROOT_ALIASES.has(id)) return PROVIDER_ROOTS[normalizeBoxPlayerPlatform(platform)] ?? '0'
+  const normalized = normalizeBoxPlayerPlatform(platform)
+  if (!id || ROOT_ALIASES.has(id) || (id === '0' && PROVIDER_ROOTS[normalized] === '')) {
+    return PROVIDER_ROOTS[normalized] ?? '0'
+  }
   return id
 }
 

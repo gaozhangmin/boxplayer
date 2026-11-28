@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,describe,it,expect,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
@@ -43,7 +45,7 @@ describe('original Ali deleted-file recovery UI and native jobs',()=>{
  })
  it('rejects result IDs not present in the submitted selection',async()=>{
   vi.mocked(nativeCall).mockImplementation(async(_command,args)=>{const req=(args as any).request;return req.url.endsWith('/resumeDeleted')?response({task_id:'task'}):response({state:'done',results:[{file_id:'foreign',status:200}]})})
-  const {wrapper}=await browser();await wrapper.trigger('keydown',{key:'a',metaKey:true});await getDrivePane().action('recover',[]);await flushPromises();expect(getDrivePane().store.ListDataRaw).toHaveLength(2);expect(wrapper.text()).toContain('结果不匹配');wrapper.unmount()
+  const {wrapper}=await browser();await wrapper.trigger('keydown',{key:'a',metaKey:true});await getDrivePane().action('recover',[]);await flushPromises();expect(getDrivePane().store.ListDataRaw).toHaveLength(2);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('结果不匹配'),position:'bottom-right'}));wrapper.unmount()
  })
  it('does not resubmit a recovery with a missing acceptance receipt',async()=>{
   let launches=0;vi.mocked(nativeCall).mockImplementation(async()=>{launches++;return response({})})

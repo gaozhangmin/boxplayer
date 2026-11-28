@@ -1,4 +1,6 @@
+import { parseFiniteMetric } from "./domain.js";
 import { lixianRsaEncrypt } from "./pan115-lixian-cipher.js";
+import { fetchWithTimeout } from "./fetch-with-timeout.js";
 import type {
   Pan115ActionResult,
   Pan115DirectoryInfo,
@@ -19,7 +21,8 @@ const PAN115_ANDROID_USER_AGENT =
 const DEFAULT_LIST_LIMIT = 200; // 115's per-page cap for /files
 const DEFAULT_MAX_LIST_TOTAL = 1000; // stitch up to this across pages; beyond it, fail loud
 const DEFAULT_LIST_PAGE_DELAY_MS = 1_200; // 逆鳞 spacing between page fetches (matches the guard)
-const DEFAULT_USER_AGENT = "boxplayer/0.1";
+const DEFAULT_USER_AGENT = "media-track/0.1";
+const DEFAULT_HTTP_TIMEOUT_MS = 20_000;
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -289,6 +292,27 @@ export class Pan115CookieClient implements Pan115StorageApi {
     return actionResultFromResponse(response);
   }
 
+  /** Query total and used storage capacity (`GET /user/space`). */
+  async getSpace(): Promise<{ totalBytes: number; usedBytes: number } | null> {
+    const response = await this.fetchJson(`${PAN115_WEBAPI_BASE_URL}/user/space`, {
+      method: "GET",
+      headers: {
+        ...this.headers(),
+        Referer: "https://115.com/",
+      },
+    });
+    if (!responseState(response)) {
+      throwResponseFailure(response, `PAN115_SPACE_FAILED: ${responseMessage(response)}`);
+    }
+    const data = recordValue(response, "data");
+    const totalBytes = parseFiniteMetric(recordValue(recordValue(data, "all_total"), "size"));
+    const usedBytes = parseFiniteMetric(recordValue(recordValue(data, "all_use"), "size"));
+    if (!Number.isFinite(totalBytes) || !Number.isFinite(usedBytes) || totalBytes <= 0) {
+      return null;
+    }
+    return { totalBytes, usedBytes };
+  }
+
   private async getJson(url: string, params: Array<[string, string]>): Promise<unknown> {
     const query = new URLSearchParams(params);
     return this.fetchJson(`${url}?${query.toString()}`, {
@@ -341,7 +365,7 @@ async function defaultFetchJson(url: string, init: Pan115HttpInit): Promise<unkn
   if (init.body !== undefined) {
     requestInit.body = init.body;
   }
-  const response = await fetch(url, requestInit);
+  const response = await fetchWithTimeout(url, requestInit, DEFAULT_HTTP_TIMEOUT_MS);
   if (!response.ok) {
     throw new Error(`PAN115_HTTP_FAILED: ${response.status}`);
   }

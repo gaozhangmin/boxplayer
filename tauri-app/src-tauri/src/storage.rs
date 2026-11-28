@@ -156,6 +156,24 @@ impl Library {
         }
         Ok(selected)
     }
+    pub fn read_file_bounded(&self, source_id: &str, relative: &str, max_bytes: usize) -> Result<Vec<u8>, AppError> {
+        let target = self.resolve(source_id, relative)?;
+        let meta = fs::metadata(&target).map_err(AppError::io)?;
+        if !meta.is_file() {
+            return Err(AppError::new("NOT_FILE", "Target is not a file", false));
+        }
+        if meta.len() > max_bytes as u64 {
+            return Err(AppError::new("FILE_TOO_LARGE", "File exceeds read limit", false));
+        }
+        use std::io::Read;
+        let file = fs::File::open(&target).map_err(AppError::io)?;
+        let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
+        file.take((max_bytes + 1) as u64).read_to_end(&mut bytes).map_err(AppError::io)?;
+        if bytes.len() > max_bytes {
+            return Err(AppError::new("FILE_TOO_LARGE", "File exceeds read limit", false));
+        }
+        Ok(bytes)
+    }
     pub fn list(&self, source_id: &str, relative: &str) -> Result<LocalListing, AppError> {
         let root = self.resolve(source_id, "")?;
         let current = self.resolve(source_id, relative)?;

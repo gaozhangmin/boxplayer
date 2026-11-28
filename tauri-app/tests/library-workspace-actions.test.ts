@@ -1,3 +1,9 @@
+import {toast} from 'vue-sonner'
+import {readFileSync,writeFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {compileStyleAsync,parse} from 'vue/compiler-sfc'
+import LibraryHeader from '@/features/library/electron/LibraryHeader.vue'
+import LibraryMediaDetail from '@/features/library/electron/MediaDetail.vue'
 import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
@@ -14,6 +20,7 @@ import {generalPreferences,seriesPreferences} from '@/features/library/displayPr
 import type {VideoItem} from '@/features/library/catalog'
 import {useFileSourcesStore} from '@/stores/fileSources'
 vi.mock('@/features/servers/ServerHomeSections.vue',()=>({default:{name:'ServerHomeSections',props:{hideFavorites:Boolean,hasLocalResume:Boolean},setup:()=>({card:{key:'remote-film',title:'Remote film',duration:300,progress:20,action:()=>{}}}),template:`<div><slot name="lead" :kind="hasLocalResume ? 'resume' : 'latest'" :cards="[card]" /></div>`}}))
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
 const fixture=vi.hoisted(()=>({catalog:null as any,native:vi.fn(),list:vi.fn(),browse:vi.fn(),share:vi.fn()}))
 vi.mock('@/platform/native', async original => ({
  ...await original<object>(),
@@ -34,7 +41,7 @@ vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key)??null,setItem
 let wrappers:ReturnType<typeof mount>[]=[]
 function page(route:string,toolbarTarget?:string){const wrapper=mount(Workspace,{props:{route,toolbarTarget},attachTo:document.body});wrappers.push(wrapper);return wrapper}
 function menuButton(label:string){const button=[...document.querySelectorAll<HTMLButtonElement>('[role=menuitem],.media-poster-menu button,.arco-dropdown-option')].find(b=>b.textContent?.trim()===(({个人评分:'评分',添加到继续观看:'加入正在观看列表',从继续观看移除:'从正在观看列表移除',添加到播放列表:'播放列表'} as Record<string,string>)[label]||label));expect(button,label+': '+[...document.querySelectorAll('.home-poster-popup button,.arco-dropdown-option')].map(b=>b.textContent?.trim()).join('|')).toBeTruthy();button!.click()}
-beforeEach(()=>{for(const w of wrappers)w.unmount();wrappers=[];document.body.innerHTML='';localStorage.clear();generalPreferences.fileManagement=true;seriesPreferences.mergeVersions=true;seriesPreferences.defaultVersion='auto';seriesPreferences.playbackVersion='auto';seriesPreferences.showMovies=false;seriesPreferences.useCustom=true;seriesPreferences.useTMDB=true;setActivePinia(createPinia());fixture.browse.mockReset();fixture.list.mockReset();fixture.native.mockReset();fixture.native.mockImplementation(async command=>command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined);const data=reactive({revision:1,items:[item('One'),item('Two')],playlists:{Mix:['One']} as Record<string,string[]>,series:{Saga:['Two']} as Record<string,string[]>});useFileSourcesStore().accounts.push({id:'cloud',providerId:'webdav',name:'Cloud',baseUrl:'https://example.org',authOrigins:[]});fixture.catalog=reactive({data,get items(){return data.items},dailyRanking:[],ensureLoaded:vi.fn(()=>fixture.catalog.load()),load:vi.fn(),loadRanking:vi.fn(),cancelScan:vi.fn(),play:vi.fn(),playMany:vi.fn(),patch:vi.fn(async(id:string,patch:Partial<VideoItem>)=>{Object.assign(data.items.find(i=>i.id===id)!,patch);data.revision++}),update:vi.fn(async(action:any)=>{action(data);data.revision++}),scan:vi.fn(),remove:vi.fn()})})
+beforeEach(()=>{for(const w of wrappers)w.unmount();wrappers=[];document.body.innerHTML='';localStorage.clear();generalPreferences.fileManagement=true;seriesPreferences.mergeVersions=true;seriesPreferences.defaultVersion='auto';seriesPreferences.playbackVersion='auto';seriesPreferences.showMovies=false;seriesPreferences.useCustom=true;seriesPreferences.useTMDB=true;setActivePinia(createPinia());fixture.browse.mockReset();fixture.list.mockReset();fixture.native.mockReset();fixture.native.mockImplementation(async command=>command==='player_direct_video_history'?[]:command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined);const data=reactive({revision:1,items:[item('One'),item('Two')],playlists:{Mix:['One']} as Record<string,string[]>,series:{Saga:['Two']} as Record<string,string[]>});useFileSourcesStore().accounts.push({id:'cloud',providerId:'webdav',name:'Cloud',baseUrl:'https://example.org',authOrigins:[]});fixture.catalog=reactive({data,get items(){return data.items},dailyRanking:[],ensureLoaded:vi.fn(()=>fixture.catalog.load()),load:vi.fn(),loadRanking:vi.fn(),cancelScan:vi.fn(),play:vi.fn(),playMany:vi.fn(),patch:vi.fn(async(id:string,patch:Partial<VideoItem>)=>{Object.assign(data.items.find(i=>i.id===id)!,patch);data.revision++}),update:vi.fn(async(action:any)=>{action(data);data.revision++}),scan:vi.fn(),remove:vi.fn()})})
 afterEach(()=>{for(const w of wrappers)w.unmount();wrappers=[]})
 describe('workspace targeted actions',()=>{
  it('opens scraped movies in the shared detail page and returns to the library',async()=>{
@@ -43,7 +50,11 @@ describe('workspace targeted actions',()=>{
    await wrapper.get('.media-card').trigger('click')
    await vi.waitFor(()=>expect(wrapper.findComponent(MediaDetailPage).exists()).toBe(true))
    const detail=wrapper.getComponent(MediaDetailPage)
-   expect(detail.get('.detail-header').text()).toBe('One')
+   expect(detail.get('.detail-header-left > .detail-back-title').text()).toBe('One')
+   expect(detail.get('.detail-back').text()).toBe('')
+   expect(detail.get('.detail-back').attributes('aria-label')).toBe('返回')
+   expect(detail.get('.detail-back').attributes('title')).toBe('返回')
+   expect(detail.get('.detail-back-title').element.tagName).toBe('H1')
    expect(detail.get('.detail-file-name').text()).toBe('One.mkv')
    await detail.get('.detail-back').trigger('click')
    expect(wrapper.findComponent(MediaDetailPage).exists()).toBe(false)
@@ -91,7 +102,7 @@ describe('home integration boundaries',()=>{
  it('uses the shared source queue action with the correct folder scope',async()=>{const sources=useFileSourcesStore();sources.preferences.favorites.push({id:'folder1',sourceId:'cloud',path:'child',name:'Folder',local:false});const included=item('inside',{sourceId:'cloud',local:false,folderPath:'child/sub',folderAncestors:['child']}),unrelated=item('outside',{sourceId:'cloud',local:false,folderPath:'other'});fixture.catalog.items.push(included,unrelated);const wrapper=page('home');await flushPromises();await wrapper.findAll('.favorite-shortcut').find(c=>c.text()==='Folder')!.trigger('contextmenu');await flushPromises();menuButton('循环播放');await flushPromises();expect(fixture.catalog.playMany).toHaveBeenCalledWith([included],'loop')})
  it("opens the shared server favorite menu, refreshes its title, and avoids duplicate server favorite sections",async()=>{const sources=useFileSourcesStore();sources.accounts.push(serverAccount);writePreferences('server',{version:1,favorites:[{key:'movies',title:'Server movies',route:{kind:'category',category:'movies',title:'Movies'}}],home:[],layout:'grid',portrait:true});const wrapper=page('home');await flushPromises();await wrapper.get('[data-favorite-key="server-category:server:movies"]').trigger('contextmenu');await flushPromises();expect(document.body.textContent).toContain('重命名收藏夹');menuButton('重命名收藏夹');await flushPromises();const body=new DOMWrapper(document.body);await body.get('.arco-modal-body input').setValue('Renamed server movies');await body.findAll('.arco-modal-footer button').find(row=>row.text()==='确定')!.trigger('click');await flushPromises();expect(wrapper.findAll('.favorite-shortcut').some(row=>row.text()==='Renamed server movies')).toBe(true);expect(wrapper.findComponent({name:'ServerHomeSections'}).props('hideFavorites')).toBe(true)})
 
- it('counts server totals instead of home preview lengths and surfaces inaccessible accounts',async()=>{fixture.browse.mockImplementation(async(_a:any,route:any)=>({items:[],total:route.category==='movies'?120:40}));expect(await serverLibraryStatistics(serverAccount)).toEqual({movies:120,tv:40});const sources=useFileSourcesStore();sources.accounts.push(serverAccount);fixture.catalog.items.push(item('server-film',{sourceId:'server',local:false}));const wrapper=page('library');await flushPromises();expect(wrapper.text()).toContain('122');expect(wrapper.text()).toContain('40');fixture.browse.mockRejectedValue(new Error('Server unavailable'));await wrapper.setProps({route:'recent'});await wrapper.setProps({route:'library'});await flushPromises();expect(wrapper.get('[role=alert]').text()).toContain('Server unavailable')})
+ it('counts server totals instead of home preview lengths and surfaces inaccessible accounts',async()=>{fixture.browse.mockImplementation(async(_a:any,route:any)=>({items:[],total:route.category==='movies'?120:40}));expect(await serverLibraryStatistics(serverAccount)).toEqual({movies:120,tv:40});const sources=useFileSourcesStore();sources.accounts.push(serverAccount);fixture.catalog.items.push(item('server-film',{sourceId:'server',local:false}));const wrapper=page('library');await flushPromises();expect(wrapper.text()).toContain('122');expect(wrapper.text()).toContain('40');fixture.browse.mockRejectedValue(new Error('Server unavailable'));await wrapper.setProps({route:'recent'});await wrapper.setProps({route:'library'});await flushPromises();expect(wrapper.find('[role=alert]').exists()).toBe(false);expect(toast.error).toHaveBeenCalledWith('媒体库操作未完成',expect.objectContaining({description:expect.stringContaining('Server unavailable'),position:'bottom-right'}))})
  it('counts Plex section totals without loading whole film catalogs or counting nonvideo libraries',async()=>{const plex={...serverAccount,providerId:'plex' as const};fixture.browse.mockImplementation(async(_a:any,route:any)=>route.kind==='root'?{items:[{id:'section:1',name:'Movies',libraryType:'movie'},{id:'section:1',name:'Movies duplicate',libraryType:'movie'},{id:'section:2',name:'TV',libraryType:'show'},{id:'music',libraryType:'artist'}]}:{items:[],total:route.id==='section:1'?20:5});expect(await serverLibraryStatistics(plex)).toEqual({movies:20,tv:5});expect(fixture.browse).toHaveBeenCalledTimes(3);expect(fixture.browse).toHaveBeenCalledWith(plex,{kind:'category',id:'section:1',category:'movies',title:'Movies duplicate'},{offset:0,limit:1})})
  it('paginates when a server omits totals and rejects a repeated statistics cursor',async()=>{fixture.browse.mockImplementation(async(_a:any,route:any,options:any)=>({items:route.category==='movies'&&options.offset<2?[{id:String(options.offset)}]:[],nextOffset:route.category==='movies'&&options.offset<2?options.offset+1:undefined}));expect(await serverLibraryStatistics(serverAccount)).toEqual({movies:2,tv:0});fixture.browse.mockResolvedValue({items:[{id:'x'}],nextOffset:0});await expect(serverLibraryStatistics(serverAccount)).rejects.toThrow('分页重复')})
 })
@@ -234,10 +245,145 @@ it('preserves selected season when watched or favorite data for the same detail 
 it('requires Trakt for the detail watchlist and persists its state only after sync',async()=>{
  const {default:Detail}=await import('@/features/library/electron/MediaDetail.vue'),{originalItem}=await import('@/features/library/adapters/libraryData')
  const target=item('watchlist',{tmdbId:99});fixture.catalog.data.items=[target]
- fixture.native.mockImplementation(async command=>command==='trakt_status'?{configured:true,connected:true,settings:{enabled:true,range:-1}}:undefined)
+ fixture.native.mockImplementation(async command=>command==='player_direct_video_history'?[]:command==='trakt_status'?{configured:true,connected:true,settings:{enabled:true,range:-1}}:undefined)
  const view=mount(Detail,{props:{mediaItem:originalItem(target)},attachTo:document.body});wrappers.push(view);await flushPromises()
  await view.findAll('[title="加入待看列表"]')[0]!.trigger('click');await flushPromises()
  expect(fixture.native).toHaveBeenCalledWith('trakt_sync',{identity:{type:'movie',tmdbId:99},action:'watchlist-add',rating:null});expect(fixture.catalog.data.items[0].continueAdded).toBe(true)
- fixture.catalog.update.mockClear();fixture.native.mockClear();fixture.native.mockImplementation(async command=>command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined)
+ fixture.catalog.update.mockClear();fixture.native.mockClear();fixture.native.mockImplementation(async command=>command==='player_direct_video_history'?[]:command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined)
  await view.findAll('[title="从待看列表移除"]')[0]!.trigger('click');await flushPromises();expect(fixture.catalog.update).not.toHaveBeenCalled();expect(fixture.native.mock.calls.some(([command])=>command==='trakt_sync')).toBe(false)
+})
+
+describe('scan progress in library toolbars',()=>{
+ it.each(['home','movies/all'])('shows processed video counts and a busy refresh on %s without restarting the active scan',async route=>{
+  const target=document.createElement('div');target.id='scan-toolbar';document.body.append(target)
+  const wrapper=page(route,'#scan-toolbar');await flushPromises()
+  const loads=fixture.catalog.load.mock.calls.length
+  fixture.catalog.cancelScan.mockImplementation(()=>{fixture.catalog.scanning=false})
+  Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:25})
+  await flushPromises()
+  const toolbar=new DOMWrapper(target)
+  const status=toolbar.get('[data-testid="library-scan-status"]')
+  expect(status.text()).toContain('Cloud');expect(status.text()).toContain('已处理 25 个视频')
+  expect(status.text()).not.toMatch(/成功|已入库|刮削完成/)
+  expect(wrapper.find('.scan-status').exists()).toBe(false)
+  const refresh=toolbar.get<HTMLButtonElement>('[aria-label="刷新"]')
+  expect(refresh.attributes('aria-busy')).toBe('true');expect(refresh.element.disabled).toBe(true)
+  expect(refresh.find('.media-loading-indicator').exists()).toBe(true)
+  expect(fixture.catalog.scan).not.toHaveBeenCalled();expect(fixture.catalog.cancelScan).not.toHaveBeenCalled()
+  await refresh.trigger('click');await flushPromises();expect(fixture.catalog.load).toHaveBeenCalledTimes(loads)
+  fixture.catalog.scanCount=401;await flushPromises();expect(status.text()).toContain('已处理 401 个视频')
+  await toolbar.get('[aria-label="停止扫描"]').trigger('click');await flushPromises()
+  expect(fixture.catalog.cancelScan).toHaveBeenCalledOnce()
+  expect(toolbar.find('[data-testid="library-scan-status"]').exists()).toBe(false)
+  expect(fixture.catalog.load).toHaveBeenCalledTimes(loads)
+  if(route==='home'){expect(toolbar.get<HTMLButtonElement>('[aria-label="刷新"]').element.disabled).toBe(false);await toolbar.get('[aria-label="刷新"]').trigger('click');await flushPromises();expect(fixture.catalog.load).toHaveBeenCalledTimes(loads+1)}
+  else expect(toolbar.find('[aria-label="刷新"]').exists()).toBe(false)
+ })
+ it('keeps scan state and the assistant inside the actual detail header and restores the browse toolbar on return',async()=>{
+  const target=document.createElement('div');target.id='detail-scan-toolbar';document.body.append(target)
+  const wrapper=page('movies/all','#detail-scan-toolbar');await flushPromises()
+  Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:401})
+  await wrapper.get('.media-card').trigger('click')
+  await vi.waitFor(()=>expect(wrapper.findComponent(MediaDetailPage).exists()).toBe(true));await flushPromises()
+  const header=wrapper.get('.detail-header')
+  expect(header.get('[data-testid="library-scan-status"]').text()).toContain('已处理 401 个视频')
+  expect(header.get('[data-testid="media-detail-agent-handoff"]').text()).toContain('让助手搜源补全')
+  expect(header.get('[aria-label="刷新"]').attributes('aria-busy')).toBe('true')
+  expect(target.querySelector('[data-testid="library-scan-status"]')).toBeNull()
+  expect(wrapper.find('.scan-status').exists()).toBe(false);expect(wrapper.find('.detail-agent-bar').exists()).toBe(false)
+  await header.get('.detail-back').trigger('click');await flushPromises()
+  expect(target.querySelector('[data-testid="library-scan-status"]')?.textContent).toContain('已处理 401 个视频')
+  expect(wrapper.find('[data-testid="media-detail-agent-handoff"]').exists()).toBe(false)
+  expect(fixture.catalog.cancelScan).not.toHaveBeenCalled();expect(fixture.catalog.scan).not.toHaveBeenCalled()
+ })
+ it('does not clear an independent server refresh when scanning stops',async()=>{
+  const target=document.createElement('div');target.id='overlapping-scan-toolbar';document.body.append(target)
+  const wrapper=page('home','#overlapping-scan-toolbar');await flushPromises()
+  wrapper.getComponent({name:'ServerHomeSections'}).vm.$emit('loading',true)
+  Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:0});await flushPromises()
+  fixture.catalog.scanning=false;await flushPromises()
+  const button=target.querySelector<HTMLButtonElement>('[aria-label="刷新"]')!
+  expect(button.disabled).toBe(true);expect(button.getAttribute('aria-busy')).toBe('true')
+  wrapper.getComponent({name:'ServerHomeSections'}).vm.$emit('loading',false);await flushPromises()
+  expect(button.disabled).toBe(false);expect(button.getAttribute('aria-busy')).toBe('false')
+ })
+ it('provides a labelled toolbar when there is no external header target, without cancelling on unmount',async()=>{
+  Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:0})
+  const wrapper=page('home');await flushPromises()
+  expect(wrapper.get('[role="toolbar"]').get('[data-testid="library-scan-status"]').text()).toContain('已处理 0 个视频')
+  expect(wrapper.get('[aria-label="停止扫描"]').element.tagName).toBe('BUTTON')
+  wrapper.unmount();expect(fixture.catalog.cancelScan).not.toHaveBeenCalled()
+ })
+})
+
+it('keeps scan controls in the mounted header across home, browse and detail, including a long source name',async()=>{
+ fixture.catalog.items[0].name='Long detail title '+ 'Long-title-'.repeat(14)
+ fixture.catalog.items[0].originalMetadata={cast:[{id:101,name:'Missing actor'},{id:102,name:'Failed actor',profile_path:'https://fixture.invalid/failed.jpg'}]}
+ const source=useFileSourcesStore().accounts[0]!
+ source.name='Scan source '+ 'Long-name-'.repeat(16)
+ Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:401})
+ const header=mount(LibraryHeader,{props:{title:'Library toolbar fixture'},slots:{default:'<div id="library-toolbar-actions"></div>'},attachTo:document.body})
+ wrappers.push(header as any)
+ const wrapper=page('home','#library-toolbar-actions');await flushPromises()
+ const prefix=process.env.SCAN_TOOLBAR_LAYOUT_FIXTURE
+ let css=''
+ if(prefix){
+  for(const component of [Workspace,LibraryHeader,LibraryMediaDetail]){
+   const file=(component as any).__file
+   for(const style of parse(readFileSync(file,'utf8')).descriptor.styles){
+    const compiled=await compileStyleAsync({filename:file,source:style.content,id:(component as any).__scopeId,scoped:style.scoped})
+    expect(compiled.errors).toEqual([]);css+='\n'+compiled.code
+   }
+  }
+  const file=resolve('src/components/media-detail/media-detail.less')
+  const detailCss=await compileStyleAsync({filename:file,source:readFileSync(file,'utf8'),preprocessLang:'less',id:'detail',scoped:false})
+  expect(detailCss.errors).toEqual([])
+  css+='\n'+detailCss.code+'\n'+readFileSync(resolve('src/styles/glass-controls.css'),'utf8')
+ }
+ const save=(name:string)=>{if(prefix)writeFileSync(prefix+'-'+name+'.html',`<style>*{box-sizing:border-box}body{margin:0;font:15px Arial,sans-serif}:root{--background:#fff;--foreground:#222;--secondary:#eee;--border:#ccc;--muted-text:#888}#host{height:900px;margin-left:100px}${css}</style><div id="host">${header.html()}${wrapper.html()}</div>`)}
+ expect(document.querySelector('#library-toolbar-actions [data-testid="library-scan-status"]')?.textContent).toContain('已处理 401 个视频');save('home')
+ await wrapper.setProps({route:'movies/all'});await flushPromises();save('browse')
+ await wrapper.get('.media-card').trigger('click');await vi.waitFor(()=>expect(wrapper.findComponent(MediaDetailPage).exists()).toBe(true));await flushPromises()
+ expect(wrapper.get('.detail-header').get('[data-testid="library-scan-status"]').text()).toContain('已处理 401 个视频')
+ await wrapper.get('.cast-avatar img').trigger('error');await flushPromises();save('detail')
+ fixture.catalog.scanning=false;await flushPromises();save('detail-idle')
+ expect(fixture.catalog.cancelScan).not.toHaveBeenCalled();expect(fixture.catalog.scan).not.toHaveBeenCalled()
+})
+
+describe('real media detail actor image fallbacks',()=>{
+ it('centres UserRound for missing/error images, retains names outside the avatar and accepts a replacement source',async()=>{
+  fixture.catalog.items[0].originalMetadata={cast:[
+   {id:101,name:'Missing actor',character:'Missing role'},
+   {id:102,name:'Failed actor',profile_path:'https://fixture.invalid/failed.jpg'},
+   {id:103,name:'Loaded actor',profile_path:'https://fixture.invalid/loaded.jpg'}
+  ]}
+  const wrapper=page('movies/all');await flushPromises();await wrapper.get('.media-card').trigger('click')
+  await vi.waitFor(()=>expect(wrapper.findComponent(LibraryMediaDetail).exists()).toBe(true));await flushPromises()
+  let actors=wrapper.findAll('.cast-card');expect(actors).toHaveLength(3)
+  expect(actors[0]!.get('.cast-avatar-placeholder').find('svg').exists()).toBe(true)
+  expect(actors[0]!.find('.cast-avatar img').exists()).toBe(false)
+  expect(actors[0]!.get('.cast-avatar-placeholder').text()).toBe('')
+  expect(actors[0]!.get('.cast-name').text()).toBe('Missing actor')
+  const failed=actors[1]!.get('.cast-avatar img');expect(failed.attributes('alt')).toBe('')
+  await failed.trigger('error');await flushPromises()
+  actors=wrapper.findAll('.cast-card')
+  expect(actors[1]!.find('.cast-avatar img').exists()).toBe(false)
+  expect(actors[1]!.get('.cast-avatar-placeholder').find('svg').exists()).toBe(true)
+  expect(actors[1]!.get('.cast-avatar-placeholder').text()).toBe('')
+  expect(actors[1]!.get('.cast-name').text()).toBe('Failed actor')
+  await actors[2]!.get('.cast-avatar img').trigger('load');expect(actors[2]!.find('.cast-avatar-placeholder').exists()).toBe(false)
+  fixture.catalog.items[0].originalMetadata.cast[1].profile_path='https://fixture.invalid/replacement.jpg'
+  await flushPromises();actors=wrapper.findAll('.cast-card')
+  expect(actors[1]!.get('.cast-avatar img').attributes('src')).toBe('https://fixture.invalid/replacement.jpg')
+  // A removed image can report its old failure without hiding the new source.
+  await failed.trigger('error');await flushPromises()
+  expect(wrapper.findAll('.cast-card')[1]!.get('.cast-avatar img').attributes('src')).toBe('https://fixture.invalid/replacement.jpg')
+ })
+})
+
+it('keeps global scan errors outside page content and dismisses them after a successful reload',async()=>{
+ const wrapper=page('home');await flushPromises();fixture.catalog.error='光鸭文件列表响应无效';await flushPromises()
+ expect(wrapper.text()).not.toContain('光鸭文件列表响应无效')
+ expect(toast.error).toHaveBeenCalledWith('媒体库操作未完成',expect.objectContaining({description:'光鸭文件列表响应无效',position:'bottom-right'}))
+ fixture.catalog.error='';await flushPromises();expect(toast.dismiss).toHaveBeenCalled()
 })

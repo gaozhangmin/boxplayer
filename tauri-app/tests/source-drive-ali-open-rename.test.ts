@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,it,expect,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
@@ -28,7 +30,7 @@ it('renames from the original single-file dialog and retains catalog ID, manual 
 })
 it('returns only confirmed rows from the original batch command and preserves failed item metadata',async()=>{
  denied='other';const {wrapper,pinia}=await browser(),snapshot:any={items:Object.entries(names).map(([fileId,fileName])=>({id:fileId,sourceId:account.id,fileId:id(fileId),fileName,name:'Manual',metadataSource:'manual'}))},update=vi.spyOn(useVideoCatalog(pinia),'update').mockImplementation(async mutate=>mutate(snapshot))
- try{const result=await getDrivePane().action('renameBatch',[account.id,account.id,[id('movie'),id('other')],['New.mkv','Another.mkv']]);expect(result.map((row:any)=>row.file_id)).toEqual([id('movie')]);expect(snapshot.items.map((row:any)=>row.fileName)).toEqual(['New.mkv','Other.mkv']);expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/update'))).toHaveLength(2);expect(wrapper.text()).toContain('未确认重命名')}finally{wrapper.unmount();update.mockRestore()}
+ try{const result=await getDrivePane().action('renameBatch',[account.id,account.id,[id('movie'),id('other')],['New.mkv','Another.mkv']]);expect(result.map((row:any)=>row.file_id)).toEqual([id('movie')]);expect(snapshot.items.map((row:any)=>row.fileName)).toEqual(['New.mkv','Other.mkv']);expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/update'))).toHaveLength(2);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('未确认重命名'),position:'bottom-right'}))}finally{wrapper.unmount();update.mockRestore()}
 })
 it('does not submit old rename work after switching source during preflight',async()=>{
  const {wrapper,pinia}=await browser(),update=vi.spyOn(useVideoCatalog(pinia),'update').mockResolvedValue(undefined);let finish!:(value:any)=>void

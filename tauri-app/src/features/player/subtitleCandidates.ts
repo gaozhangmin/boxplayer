@@ -1,0 +1,2 @@
+export interface SubtitleCandidate{fileId:string;title:string}
+export function matchingSubtitles(name:string,siblings:Array<{id:string;name:string;isDirectory:boolean}>):SubtitleCandidate[]{const stem=name.replace(/\.[^.]+$/,'').toLocaleLowerCase();return siblings.filter(row=>!row.isDirectory&&/\.(srt|ass|ssa|vtt)$/i.test(row.name)&&row.name.toLocaleLowerCase().startsWith(stem+'.')).slice(0,32).map(row=>({fileId:row.id,title:row.name}))}

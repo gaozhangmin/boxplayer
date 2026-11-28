@@ -7,6 +7,7 @@ fn main() {
         "ALIYUN_APP_SECRET",
         "BAIDU_APP_ID",
         "BAIDU_APP_SECRET",
+        "BAIDU_PCS_APP_ID",
         "CLOUD123_APP_ID",
         "CLOUD123_APP_SECRET",
         "DRIVE115_APP_ID",
@@ -23,7 +24,7 @@ fn main() {
         "PIKPAK_CLIENT_ID",
         "PIKPAK_CLIENT_SECRET",
         "BOXPLAYER_SITE_URL",
-        "TRAKT_CLIENT_ID",
+        "TRAKT_CLIENT_ID", "SUBTITLE_DOWNLOAD_API_KEY", "SUBTITLE_SEARCH_API_KEY",
     ] {
         let env_key = format!("BOXPLAYER_{}", key);
         println!("cargo:rerun-if-env-changed={}", env_key);

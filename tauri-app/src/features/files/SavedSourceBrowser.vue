@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useErrorNotice} from '@/lib/useErrorNotice'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import { computed, ref, watch, onUnmounted } from 'vue'
 import { ArrowLeft, Folder, File, Film, Star, Download, RefreshCw } from 'lucide-vue-next'
@@ -46,11 +47,12 @@ async function applyFavorite(){const current=pending.value;if(!current||busy.val
 async function download(row:Row){if(!account.value||downloading.value)return;downloading.value=row.id;try{await nativeCall('source_download',{accountId:account.value.id,fileId:row.id,name:row.name})}catch(cause){error.value=asAppError(cause).message}finally{downloading.value=''}}
 function description(row:Row){const date=row.modified?new Date(row.modified<1e12?row.modified*1000:row.modified).toLocaleDateString():'';const size=row.isDirectory?'':row.size>=1024**3?(row.size/1024**3).toFixed(1)+' GB':row.size>=1024**2?(row.size/1024**2).toFixed(1)+' MB':Math.ceil(row.size/1024)+' KB';return [date,size].filter(Boolean).join(' - ')}
 const rootRow=computed<Row>(()=>({id:'',path:'',name:'所有文件夹',isDirectory:true,playable:false,size:0}))
+useErrorNotice(()=>rows.value.length?error.value:'',{title:'文件操作未完成',retry:()=>load()})
 </script>
 <template>
  <section class="saved-browser" aria-label="已保存来源文件浏览">
   <div class="saved-browser-toolbar"><button v-if="history.length" aria-label="返回上一级" :disabled="loading" @click="back"><ArrowLeft :size="18"/></button><span>{{history.at(-1)?.name||'所有文件'}}</span><button aria-label="刷新文件列表" :disabled="loading" @click="load()"><RefreshCw :size="17"/></button></div>
-  <p v-if="error" role="alert">{{error}}</p><ContentLoading v-if="loading" label="正在加载文件"/>
+  <div v-if="error&&!loading&&!rows.length" class="saved-load-error" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="load()">重试</button></div><ContentLoading v-if="loading" label="正在加载文件"/>
   <div v-if="!atDevice&&!path&&!loading" class="compact-row"><button class="compact-main" @click="load()"><Folder :size="21"/><span>所有文件夹</span></button><button :disabled="busy||server" :aria-label="isFavorite(rootRow)?'取消收藏 所有文件夹':'收藏 所有文件夹'" @click="requestFavorite(rootRow)"><Star :size="19" :fill="isFavorite(rootRow)||server?'currentColor':'none'"/></button></div>
   <div v-for="row in rows" :key="row.id" class="compact-row"><button class="compact-main" :disabled="!row.isDirectory&&!row.playable" @click="open(row)"><component :is="row.isDirectory?Folder:row.playable?Film:File" :size="21"/><span><strong>{{row.name}}</strong><small v-if="description(row)">{{description(row)}}</small></span></button><button v-if="row.isDirectory" :disabled="busy" :aria-label="(isFavorite(row)?'取消收藏 ':'收藏 ')+row.name" @click="requestFavorite(row)"><Star :size="19" :fill="isFavorite(row)?'currentColor':'none'"/></button><button v-else-if="row.playable" :disabled="local||!!downloading" :aria-label="'下载 '+row.name" @click="download(row)"><Download :size="19"/></button></div>
   <button v-if="cursor" :disabled="loading" @click="load(cursor)">加载更多</button><div v-if="!rows.length&&!loading&&!error" class="saved-empty"><strong>空文件夹</strong><p>这儿什么都没有。</p></div>
@@ -60,3 +62,5 @@ const rootRow=computed<Row>(()=>({id:'',path:'',name:'所有文件夹',isDirecto
 <style scoped>
 .saved-browser{padding:8px 24px 24px;overflow:auto;flex:1;position:relative}.saved-browser-toolbar{display:flex;align-items:center;gap:12px;min-height:38px}.saved-browser-toolbar span{flex:1}.saved-browser button{border:0;background:transparent;color:inherit;cursor:pointer;padding:8px}.saved-browser button:disabled{opacity:.45;cursor:default}.compact-row{display:flex;align-items:center;min-height:52px;border-bottom:1px solid var(--border)}.compact-main{display:flex;align-items:center;gap:12px;min-width:0;flex:1;text-align:left}.compact-main svg{color:var(--primary);flex-shrink:0}.compact-main span{min-width:0}.compact-main strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500}.compact-main small{display:block;font-size:11px;color:var(--muted-text)}.compact-row>button:not(.compact-main){color:var(--primary)}.saved-empty{text-align:center;margin:64px 0;color:var(--muted-text)}.favorite-prompt{position:sticky;bottom:0;border:1px solid var(--border);background:var(--background);border-radius:10px;padding:16px}.favorite-prompt input{display:block;padding:8px;margin:8px 0;width:100%}
 </style>
+
+<style scoped>.saved-load-error{min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;overflow-wrap:anywhere;color:var(--muted-text)}.saved-load-error strong{color:var(--foreground)}</style>

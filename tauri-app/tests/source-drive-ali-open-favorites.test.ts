@@ -1,3 +1,4 @@
+import {toast} from 'vue-sonner'
 import {beforeEach,describe,it,expect,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises} from '@vue/test-utils'
@@ -9,6 +10,8 @@ import {useVideoCatalog} from '@/features/library/catalog'
 import {driver} from '@/features/sources/drivers'
 import {alipan} from '@/features/sources/alipan'
 import {request} from '@/features/sources/transport'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
+function noticeText(){return vi.mocked(toast.error).mock.calls.map(call=>call[1]?.description||'').join('\n')}
 vi.mock('@/features/sources/alipan',()=>({alipan:{list:vi.fn()}}))
 vi.mock('@/features/sources/drivers',()=>({driver:vi.fn(),playSource:vi.fn()}))
 vi.mock('@/features/sources/transport',()=>({request:vi.fn(),json:vi.fn(),text:(value:{body:number[]})=>new TextDecoder().decode(new Uint8Array(value.body)),playable:()=>true}))
@@ -46,7 +49,7 @@ describe('Ali Open original favorites UI with account-bound update/list ports',(
   failed=true;const {wrapper}=await browser();await getDrivePane().action('clearFavorites',[]);await flushPromises();expect(favorites.resource).toEqual([]);expect(favorites.backup).toEqual(['a']);expect(wrapper.text()).toContain('未完全清空');wrapper.unmount()
  })
  it('stops repeated provider rows rather than spinning on clear',async()=>{
-  repeated=true;const {wrapper}=await browser();vi.mocked(request).mockClear();await getDrivePane().action('clearFavorites',[]);await flushPromises();expect(wrapper.text()).toContain('未确认完成');expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/update'))).toHaveLength(1);wrapper.unmount()
+  repeated=true;const {wrapper}=await browser();vi.mocked(request).mockClear();await getDrivePane().action('clearFavorites',[]);await flushPromises();expect(noticeText()).toContain('未确认完成');expect(vi.mocked(request).mock.calls.filter(call=>call[2].endsWith('/update'))).toHaveLength(1);wrapper.unmount()
  })
  it('does not apply a late favorite receipt to another source with the same ID',async()=>{
   favorites.resource=[];const {wrapper,pinia}=await browser('');await wrapper.get('.fileitem').trigger('click');let resolveRequest!:(value:any)=>void;vi.mocked(request).mockImplementationOnce(()=>new Promise(resolve=>{resolveRequest=resolve}));const pending=getDrivePane().action('favorite',[false,true]);await flushPromises();useFileSourcesStore(pinia).accounts.push({...account,id:'other'});await wrapper.setProps({sourceId:'other'});await flushPromises();resolveRequest(response({file_id:'a',drive_id:'resource',parent_file_id:'root',name:'a.mkv',type:'file',starred:true}));await pending;await flushPromises();expect(getDrivePane().sourceId).toBe('other');expect(getDrivePane().store.ListDataRaw[0]!.starred).toBe(false);wrapper.unmount()
@@ -55,7 +58,7 @@ describe('Ali Open original favorites UI with account-bound update/list ports',(
   failed=true;const {wrapper}=await browser();await getDrivePane().action('clearFavorites',[]);await flushPromises();expect(wrapper.text()).toContain('未完全清空');failed=false;await getDrivePane().action('clearFavorites',[]);await flushPromises();expect(favorites).toEqual({resource:[],backup:[]});expect(wrapper.find('.drive-error').exists()).toBe(false);wrapper.unmount()
  })
  it('rejects mismatched favorite receipts without flipping the UI marker',async()=>{
-  favorites.resource=[];const {wrapper}=await browser('');vi.mocked(request).mockResolvedValueOnce(response({file_id:'wrong',drive_id:'resource',parent_file_id:'root',name:'a.mkv',type:'file',starred:true}));await wrapper.get('.fileitem').trigger('click');await getDrivePane().action('favorite',[false,true]);await flushPromises();expect(getDrivePane().store.ListDataRaw[0]!.starred).toBe(false);expect(wrapper.text()).toContain('身份或位置已变化');wrapper.unmount()
+  favorites.resource=[];const {wrapper}=await browser('');vi.mocked(request).mockResolvedValueOnce(response({file_id:'wrong',drive_id:'resource',parent_file_id:'root',name:'a.mkv',type:'file',starred:true}));await wrapper.get('.fileitem').trigger('click');await getDrivePane().action('favorite',[false,true]);await flushPromises();expect(getDrivePane().store.ListDataRaw[0]!.starred).toBe(false);expect(noticeText()).toContain('身份或位置已变化');wrapper.unmount()
  })
  it('rejects same-ID account replacement before the update request',async()=>{
   favorites.resource=[];const {wrapper,pinia}=await browser('');await wrapper.get('.fileitem').trigger('click')
@@ -70,7 +73,7 @@ describe('Ali Open original favorites UI with account-bound update/list ports',(
   const real=vi.mocked(request).getMockImplementation()!
   vi.mocked(request).mockImplementation(async(...args)=>args[2].endsWith('/update')?response({}):real(...args))
   await getDrivePane().action('favorite',[false,true]);await flushPromises()
-  expect(getDrivePane().store.ListDataRaw[0]!.starred).toBe(false);expect(wrapper.text()).toContain('未确认完成');wrapper.unmount()
+  expect(getDrivePane().store.ListDataRaw[0]!.starred).toBe(false);expect(noticeText()).toContain('未确认完成');wrapper.unmount()
  })
  it('retries an already-confirmed remote favorite without repeating the update',async()=>{
   favorites.resource=[];const {wrapper}=await browser('');await wrapper.get('.fileitem').trigger('click');favorites.resource=['a'];vi.mocked(request).mockClear()

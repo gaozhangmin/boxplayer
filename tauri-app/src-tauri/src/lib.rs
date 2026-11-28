@@ -1,5 +1,8 @@
 mod accounts;
+mod favorite_handoff;
+mod agent;
 mod transfer_entry;
+mod transfer;
 mod alipan;
 mod alist_auth;
 mod aliyun_web;
@@ -13,6 +16,7 @@ mod artwork_cache;
 mod file_artwork;
 mod catalog_migration;
 mod boxplayer;
+mod boxplayer_runtime;
 mod trakt;
 mod cloud139;
 mod cloud139_web;
@@ -21,6 +25,34 @@ mod commands;
 mod cookie_sessions;
 mod drive115;
 mod gateway;
+mod media_store;
+mod media_assets;
+mod music_audio;
+mod local_music_files;
+mod media_http;
+mod intelligence_http;
+mod ai_gateway;
+mod ai_cloud;
+mod ai_vercel;
+mod ai_auth;
+mod copilot_auth;
+mod codex_auth;
+mod acquisition_effects;
+#[path="cc_gateway/mod.rs"]
+mod proxy;
+#[path="cc_gateway/provider_types.rs"]
+mod provider;
+mod intelligence_store;
+mod intelligence_reedy;
+mod document_reading;
+mod pdf_tools;
+mod reedy_db;
+mod media_windows;
+mod media_hotkeys;
+mod office_preview;
+mod subtitle_tools;
+mod web_preview;
+mod player_mini;
 mod guangya;
 mod hls;
 mod network_proxy;
@@ -171,6 +203,96 @@ fn settings_update(
     }
     Ok(saved)
 }
+#[cfg(target_os = "macos")]
+fn platform_system_fonts() -> Vec<String> {
+    use core::ffi::c_void;
+    use std::ffi::CStr;
+    #[link(name = "CoreText", kind = "framework")]
+    extern "C" {
+        fn CTFontManagerCopyAvailableFontFamilyNames() -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFArrayGetCount(array: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(array: *const c_void, idx: isize) -> *const c_void;
+        fn CFStringGetCString(
+            string: *const c_void,
+            buffer: *mut std::ffi::c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+        fn CFRelease(cf: *const c_void);
+    }
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    let mut fonts = std::collections::BTreeSet::new();
+    unsafe {
+        let array = CTFontManagerCopyAvailableFontFamilyNames();
+        if !array.is_null() {
+            let count = CFArrayGetCount(array);
+            let mut buf = [0 as std::ffi::c_char; 256];
+            for idx in 0..count {
+                let item = CFArrayGetValueAtIndex(array, idx);
+                if !item.is_null()
+                    && CFStringGetCString(
+                        item,
+                        buf.as_mut_ptr(),
+                        buf.len() as isize,
+                        K_CF_STRING_ENCODING_UTF8,
+                    ) != 0
+                {
+                    if let Ok(name) = CStr::from_ptr(buf.as_ptr()).to_str() {
+                        let trimmed = name.trim();
+                        if !trimmed.is_empty()
+                            && !trimmed.starts_with('.')
+                            && trimmed.len() <= 128
+                            && !trimmed.chars().any(char::is_control)
+                        {
+                            fonts.insert(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+            CFRelease(array);
+        }
+    }
+    fonts.into_iter().collect()
+}
+
+#[cfg(target_os = "linux")]
+fn platform_system_fonts() -> Vec<String> {
+    let mut fonts = std::collections::BTreeSet::new();
+    if let Ok(output) = std::process::Command::new("fc-list")
+        .args([":", "family"])
+        .output()
+    {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                for part in line.split(',') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty()
+                        && !trimmed.starts_with('.')
+                        && trimmed.len() <= 128
+                        && !trimmed.chars().any(char::is_control)
+                    {
+                        fonts.insert(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+    fonts.into_iter().collect()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn platform_system_fonts() -> Vec<String> {
+    Vec::new()
+}
+
+#[tauri::command]
+fn system_fonts() -> Vec<String> {
+    platform_system_fonts()
+}
+
 #[tauri::command]
 fn runtime_info(state: State<'_, ShellState>) -> Result<RuntimeInfo, AppError> {
     let pending_open = state
@@ -189,13 +311,28 @@ fn runtime_info(state: State<'_, ShellState>) -> Result<RuntimeInfo, AppError> {
 }
 // Creating a WebView2 window from the IPC thread can deadlock on Windows.
 #[tauri::command(async)]
-fn window_open(app: tauri::AppHandle, kind: String) -> Result<(), AppError> {
+fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Result<(), AppError> {
+    if view.as_deref().is_some_and(|v| {
+        !((kind == "sources" && matches!(v, "shares" | "transfers"))
+            || (kind == "settings" && matches!(v, "providers" | "add-provider" | "ai" | "general")))
+    }) {
+        return Err(AppError::new("WINDOW_INVALID", "Unknown source window view", false));
+    }
     let (title, file, width, height) = match kind.as_str() {
         "settings" => ("BoxPlayer Dev · Settings", "settings.html", 1040.0, 780.0),
+        "sources" => ("BoxPlayer Dev · Sources", "sources.html", 1040.0, 760.0),
         "player" => ("BoxPlayer Dev · Player", "player.html", 960.0, 600.0),
+        "music" => ("BoxPlayer Dev · Music", "media.html", 1160.0, 780.0),
+        "reader" => ("BoxPlayer Dev · Reader", "media.html", 1040.0, 780.0),
+        "preview" => ("BoxPlayer Dev · Preview", "media.html", 1000.0, 760.0),
+        "lyrics" => ("BoxPlayer Dev · Lyrics", "media.html", 720.0, 180.0),
         _ => return Err(AppError::new("WINDOW_INVALID", "Unknown window", false)),
     };
     if let Some(window) = app.get_webview_window(&kind) {
+        if let Some(view) = view.as_deref() {
+            let event = if kind == "settings" { "settings:panel" } else { "sources:view" };
+            window.emit(event, view).map_err(|_| platform_error("Unable to switch source view"))?;
+        }
         window
             .show()
             .map_err(|_| platform_error("Unable to show window"))?;
@@ -206,12 +343,25 @@ fn window_open(app: tauri::AppHandle, kind: String) -> Result<(), AppError> {
     }
     let state = app.state::<ShellState>();
     let selected_theme = state.store.lock().map_err(|_| poisoned())?.current.theme;
+    let file = if kind == "sources" {
+        format!("{file}?view={}", view.as_deref().unwrap_or("shares"))
+    } else if kind == "settings" {
+        if let Some(panel) = view.as_deref() {
+            format!("{file}?panel={panel}")
+        } else {
+            file.to_owned()
+        }
+    } else {
+        file.to_owned()
+    };
     let builder = WebviewWindowBuilder::new(&app, &kind, WebviewUrl::App(file.into()))
         .title(title)
         .inner_size(width, height)
-        .min_inner_size(if kind=="settings"{760.0}else{600.0}, if kind=="settings"{540.0}else{440.0})
+        .min_inner_size(if kind=="lyrics"{320.0}else if matches!(kind.as_str(),"settings"|"sources"){760.0}else{600.0}, if kind=="lyrics"{100.0}else if matches!(kind.as_str(),"settings"|"sources"){540.0}else{440.0})
         .theme(theme(selected_theme))
-        .transparent(kind == "player");
+        .transparent(kind == "player"||kind=="lyrics")
+        .always_on_top(kind=="lyrics")
+        .decorations(kind!="lyrics");
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     #[cfg(target_os = "windows")]
@@ -301,7 +451,7 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
         "settings" => {
             let app = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                if let Err(error) = window_open(app, "settings".into()) {
+                if let Err(error) = window_open(app, "settings".into(), None) {
                     log::warn!("Unable to open settings from the menu: {error:?}");
                 }
             });
@@ -312,7 +462,7 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
 }
 pub fn run() {
     player::configure_vulkan();
-    let builder = artwork_cache::register(tauri::Builder::default())
+    let builder = media_assets::register(artwork_cache::register(tauri::Builder::default()))
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             accept_open(app, args.into_iter().skip(1));
             show_main(app);
@@ -324,20 +474,126 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
+            web_preview::web_preview_open,
+            player_mini::player_mini,
+            player_mini::player_always_on_top,
+            subtitle_tools::player_choose_subtitle,
+            subtitle_tools::player_subtitle_appearance,
+            subtitle_tools::player_download_subtitle,
+            pdf_tools::pdf_tools_capability,
+            pdf_tools::pdf_tools_choose,
+            pdf_tools::pdf_tools_prepare,
+            pdf_tools::pdf_tools_forget,
+            pdf_tools::pdf_tools_convert,
+            pdf_tools::pdf_tools_cancel,
+            pdf_tools::pdf_tools_export,
+            office_preview::office_preview_capability,
+            office_preview::office_convert,
+            media_hotkeys::media_hotkeys_configure,
+            media_windows::media_lyrics_close,
+            media_windows::media_window_open,
+            media_windows::media_window_state,
+            media_windows::media_lyric_send,
+            music_audio::music_audio_load,
+            music_audio::music_audio_capability,
+            music_audio::music_audio_validate_source,
+            music_audio::music_audio_control,
+            music_audio::music_audio_status,
+            music_audio::music_audio_spectrum,
+            intelligence_reedy::intelligence_reedy,
+            intelligence_store::intelligence_value,
+            intelligence_store::intelligence_config,
+            intelligence_http::intelligence_fetch,
+            intelligence_http::intelligence_fetch_cancel,
+            intelligence_http::intelligence_probe,
+            ai_auth::intelligence_auth,
+            media_http::media_fetch,
+            media_http::media_fetch_cancel,
+            media_assets::media_public_prepare,
+            media_assets::media_prepare,
+            media_assets::media_choose_audio,
+            media_assets::media_restore_audio,
+            media_assets::media_choose_books,
+            media_assets::media_release,
+            media_store::media_library_load,
+            media_store::media_library_save,
             boxplayer::boxplayer_request,
+            agent::commands::agent_session_list,
+            agent::commands::agent_session_create,
+            agent::commands::agent_session_archive,
+            agent::commands::agent_session_update_context,
+            agent::commands::agent_session_detail,
+            agent::commands::agent_run_begin,
+            agent::commands::agent_run_append_message,
+            agent::commands::agent_run_finish,
+            agent::commands::agent_run_cancel,
+            agent::commands::agent_issue_handles,
+            agent::commands::agent_hygiene_hash_handles,
+            agent::commands::agent_resolve_handle,
+            agent::commands::agent_wrap_untrusted,
+            agent::commands::agent_plan_preview_validate,
+            agent::share_import::agent_share_import_inspect,
+            agent::share_import::agent_share_import_propose,
+            agent::commands::agent_plan_create,
+            agent::commands::agent_plan_execute,
+            agent::commands::agent_plan_reconcile,
+            agent::commands::agent_plan_undo,
+            agent::commands::agent_active_summary,
+            agent::commands::agent_handoff,
+            agent::commands::agent_recipe_list,
+            agent::commands::agent_recipe_upsert,
+            agent::commands::agent_recipe_delete,
+            agent::commands::agent_schedule_list,
+            agent::commands::agent_schedule_upsert,
+            agent::commands::agent_schedule_delete,
+            agent::commands::agent_schedule_trigger_now,
+            agent::commands::agent_index_upsert,
+            agent::commands::agent_index_replace_folder,
+            agent::commands::agent_index_search,
+            agent::commands::agent_index_stats,
+            agent::commands::agent_index_clear_source,
+            agent::commands::agent_relay_create,
+            agent::commands::agent_relay_list,
+            agent::commands::agent_relay_step,
+            agent::commands::agent_relay_pause,
+            agent::commands::agent_relay_resume,
+            agent::commands::agent_relay_cancel,
+            agent::commands::agent_mcp_status,
+            agent::commands::agent_mcp_set_enabled,
+            agent::commands::agent_mcp_rotate_token,
             settings_get,
             network_proxy::network_proxy_test,
             settings_update,
+            system_fonts,
             runtime_info,
             window_open,
             choose_file,
             transfer_entry::choose_transfer_paths,
+            transfer::runtime::transfer_snapshot,
+            transfer::runtime::transfer_snapshot_if_changed,
+            transfer::runtime::transfer_downloads_snapshot,
+            transfer::runtime::transfer_upload_create,
+            transfer::runtime::transfer_upload_command,
+            transfer::runtime::transfer_upload_open,
+            transfer::runtime::transfer_destination_allowed,
+            transfer::runtime::transfer_download_create,
+            transfer::runtime::transfer_zip_create,
+            transfer::runtime::transfer_command,
+            transfer::runtime::transfer_configure,
+            transfer::runtime::transfer_config,
+            transfer::runtime::transfer_cancel_shutdown,
+            transfer::runtime::transfer_open,
+            transfer::runtime::transfer_remove_completed,
             reveal_data_directory,
             open_website,
             show_context_menu,
             commands::local_sources,
             commands::local_thumbnail,
+            commands::local_video_preview,
+            commands::source_artwork,
             commands::source_thumbnail,
             commands::server_artwork,
             commands::local_remove_source,
@@ -347,6 +603,11 @@ pub fn run() {
             commands::local_save_chosen_source,
             commands::local_cancel_folder,
             commands::local_list,
+            commands::local_read_text,
+            commands::local_cache_artwork,
+            commands::network_share_read_text,
+            commands::network_share_cache_artwork,
+            commands::catalog_cache_artwork_bytes,
             commands::local_operations_recover,
             commands::remote_operations_pending,
             commands::remote_identity_commit,
@@ -360,10 +621,12 @@ pub fn run() {
             commands::player_direct_video_history,
             commands::player_open_catalog_queue,
             commands::player_state,
-            player::quality::player_cloud_qualities,
-            player::quality::player_set_cloud_quality,
             commands::player_show_main,
             commands::player_control,
+            player::panel::player_panel_set,
+            player::panel::player_panel_add_track,
+            player::quality::player_cloud_qualities,
+            player::quality::player_set_cloud_quality,
             commands::player_close,
             commands::accounts_list,
             commands::account_save,
@@ -407,6 +670,12 @@ pub fn run() {
             trakt::trakt_public_rating,
             trakt::trakt_personal_ratings,
             commands::catalog_save,
+            commands::catalog_scan_begin,
+            favorite_handoff::favorite_handoff_request,
+            favorite_handoff::favorite_handoff_claim,
+            favorite_handoff::favorite_handoff_complete,
+            commands::catalog_scan_commit,
+            commands::catalog_scan_cancel,
             commands::catalog_metadata,
             commands::quark_poll,
             commands::quark_cancel,
@@ -453,6 +722,15 @@ pub fn run() {
         ])
         .on_menu_event(|app, event| handle_menu(app, event.id().as_ref()))
         .on_window_event(|window, event| {
+            #[cfg(target_os = "linux")]
+            if window.label() == "player" {
+                if let tauri::WindowEvent::Resized(size) = event {
+                    window.state::<commands::Backend>().player.resize(size.width, size.height);
+                }
+            }
+            if matches!(window.label(),"main"|"sources"){if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop{paths,..})=event{if let Some(backend)=window.app_handle().try_state::<commands::Backend>(){for path in paths{backend.transfers.uploads.grant(path.clone());}}}}
+
+            if let tauri::WindowEvent::Destroyed = event {if matches!(window.label(),"main"|"settings"){let app=window.app_handle().clone();let owner=window.label().to_string();tauri::async_runtime::spawn(async move{if let Some(backend)=app.try_state::<commands::Backend>(){backend.ai_auth.close_owner(&owner).await;}});}pdf_tools::close(window.label());media_assets::close(window.app_handle(),window.label());if window.label()=="player"{player_mini::reset();}let stop_music=(window.label()=="music"&&media_windows::music_closed(window.app_handle()))||(window.label()=="main"&&!media_windows::music_is_detached());if stop_music{music_audio::stop();media_hotkeys::clear(window.app_handle());}}
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "player" {
                     api.prevent_close();
@@ -497,6 +775,7 @@ pub fn run() {
                     .build(),
             )?;
             app.manage(artwork_cache::ArtworkCache::new(directory.join("artwork-cache")));
+            app.manage(local_music_files::LocalMusicFiles::new(directory.join("local-music-files.json")));
             app.manage(ShellState {
                 store: Mutex::new(store),
                 data_dir: directory,
@@ -509,6 +788,57 @@ pub fn run() {
             let trakt_client = provider_config::client("trakt", String::new(), None).0;
             app.manage(trakt::Trakt::new(&app.state::<ShellState>().data_dir, app.state::<commands::Backend>().gateway.clone(), trakt_client)?);
             app.manage(boxplayer::BoxPlayer::new(&app.state::<ShellState>().data_dir)?);
+            app.manage(agent::AgentState::open(&app.state::<ShellState>().data_dir)?);
+            // Service polling belongs to the native app lifecycle, not a WebView.
+            let acquisition_app=app.handle().clone();
+            tauri::async_runtime::spawn(async move{
+                loop{
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    if acquisition_app.state::<commands::Backend>().exiting.load(std::sync::atomic::Ordering::SeqCst){break}
+                    let _=acquisition_effects::poll(&acquisition_app).await;
+                }
+            });
+            let schedule_app=app.handle().clone();
+            tauri::async_runtime::spawn(async move{
+                loop{
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    if schedule_app.state::<commands::Backend>().exiting.load(std::sync::atomic::Ordering::SeqCst){break}
+                    let _=agent::scheduler::poll(&schedule_app).await;
+                }
+            });
+            // NA-P4.2: Advance active cross-drive relay jobs smoothly in background.
+            let relay_app=app.handle().clone();
+            tauri::async_runtime::spawn(async move{
+                loop{
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    if relay_app.state::<commands::Backend>().exiting.load(std::sync::atomic::Ordering::SeqCst){break}
+                    let worker_app=relay_app.clone();
+                    let rt=tokio::runtime::Handle::current();
+                    if let Ok(Ok(updated))=tauri::async_runtime::spawn_blocking(move||{
+                        let agent=worker_app.state::<agent::AgentState>();
+                        let backend=worker_app.state::<commands::Backend>();
+                        let driver=agent::relay::RealRelayDriver::new(&backend,rt);
+                        agent::relay::step_active_relay_jobs(&agent.ledger,&driver)
+                    }).await{
+                        for job in updated{
+                            let _=relay_app.emit_to("main","agent:relay-updated",&job);
+                        }
+                    }
+                }
+            });
+            // NA-P4.3: Only start Local MCP Server when explicitly opted-in (default: OFF, zero ports bound).
+            if saved.local_mcp_enabled{
+                let mcp_app=app.handle().clone();
+                let mcp_port=saved.local_mcp_port;
+                tauri::async_runtime::spawn(async move{
+                    let agent=mcp_app.state::<agent::AgentState>();
+                    let sources=agent::mcp_server::make_app_sources_provider(mcp_app.clone());
+                    let hook=agent::commands::build_mcp_approval_hook(mcp_app.clone());
+                    if let Err(err)=agent.mcp.start(agent.ledger.clone(),mcp_port,sources,hook).await{
+                        log::warn!("Local MCP server failed to start on startup: {}",err.message);
+                    }
+                });
+            }
             let menu = shell_menu(app.handle())?;
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
             tauri::tray::TrayIconBuilder::with_id("boxplayer-dev")
@@ -548,6 +878,14 @@ pub fn run() {
             } else {
                 log::info!("Main window remains hidden on automatic startup");
             }
+            // Resume jobs that were already queued. Interrupted running jobs are
+            // recovered as paused by the stores and must not be retried implicitly.
+            let startup_transfers = app.state::<commands::Backend>().transfers.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = startup_transfers.kick().await {
+                    log::warn!("Queued transfers could not resume at startup: {}", error.code);
+                }
+            });
             log::info!("BoxPlayer Dev M2 started");
             Ok(())
         });
@@ -565,6 +903,8 @@ pub fn run() {
                         let player = state.player.clone();
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
+                            if let Some(agent)=app.try_state::<agent::AgentState>() { agent.mcp.stop().await; }
+                            if let Some(backend)=app.try_state::<commands::Backend>() {backend.transfers.shutdown().await;}
                             if let Some(boxplayer)=app.try_state::<boxplayer::BoxPlayer>() { boxplayer.stop().await; }
                             let _ =
                                 tauri::async_runtime::spawn_blocking(move || player.stop()).await;
@@ -593,4 +933,22 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod system_fonts_tests {
+    use super::*;
+
+    #[test]
+    fn system_fonts_returns_clean_family_names() {
+        let fonts = platform_system_fonts();
+        #[cfg(target_os = "macos")]
+        assert!(!fonts.is_empty(), "macOS CoreText should list installed system font families");
+        for name in &fonts {
+            assert!(!name.is_empty());
+            assert!(!name.starts_with('.'));
+            assert!(name.len() <= 128);
+            assert!(!name.chars().any(char::is_control));
+        }
+    }
 }

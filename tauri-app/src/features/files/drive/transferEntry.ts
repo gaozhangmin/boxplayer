@@ -3,7 +3,7 @@ import {getDrivePane,message} from './ports'
 import {mutationAccount} from './providerTransport'
 import type {Account} from '@/features/sources/contracts'
 
-export type TransferIntent={kind:'upload'|'download';account:Account;parent:string;paths?:string[];files?:Array<{id:string;name:string;isDirectory:boolean}>;destination?:string;conflict?:string;zip?:boolean}
+export type TransferIntent={kind:'upload'|'download';account:Account;parent:string;paths?:string[];files?:Array<{id:string;name:string;isDirectory:boolean;size?:number}>;destination?:string;conflict?:string;zip?:boolean}
 export interface TransferEntryExecutor {submit(intent:TransferIntent,check:()=>void):Promise<boolean>}
 let executor:TransferEntryExecutor|undefined
 /** M6 installs execution. M5 keeps the original entries without inventing tasks. */

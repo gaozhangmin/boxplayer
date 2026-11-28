@@ -127,6 +127,7 @@ pub struct Subscription {
     entitlement_scope: String,
     current_period_end: Option<String>,
 }
+impl Subscription{pub(crate) fn allows_cloud_ai(&self)->bool{self.is_pro}}
 pub async fn subscription(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,

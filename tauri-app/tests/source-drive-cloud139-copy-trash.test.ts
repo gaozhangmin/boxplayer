@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
@@ -50,7 +52,7 @@ it.each(['refresh','reopen'])('recovers a failed local recycle save through %s w
  const {wrapper,pinia}=await browser(),snapshot:any={items:[{id:'video',sourceId:account.id,fileId:'movie'}],playlists:{watch:['video']},series:{}}
  const update=vi.spyOn(useVideoCatalog(pinia),'update').mockRejectedValueOnce(Error('fixture save denied')).mockImplementation(async mutate=>mutate(snapshot));let active=wrapper
  try{
-  expect(await getDrivePane().action('trashBatch',[account.id,account.id,['movie']])).toEqual(['movie']);expect(wrapper.text()).toContain('同步失败');expect(snapshot.items).toHaveLength(1)
+  expect(await getDrivePane().action('trashBatch',[account.id,account.id,['movie']])).toEqual(['movie']);expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('同步失败'),position:'bottom-right'}));expect(snapshot.items).toHaveLength(1)
   if(mode==='refresh'){await getDrivePane().load(account.id,'refresh',false);await flushPromises()}
   else{wrapper.unmount();active=mount(SourceDriveManager,{props:{sourceId:account.id,name:account.name},global:{plugins:[pinia],stubs:{AList:list}},attachTo:document.body});await flushPromises()}
   expect(snapshot.items).toEqual([]);expect(snapshot.playlists.watch).toEqual([]);expect(update).toHaveBeenCalledTimes(2)

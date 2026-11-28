@@ -1,0 +1,1069 @@
+{
+  "upstreamCommit": "74c257584fad841e455f7ab2f16f177a96007ac7",
+  "baseline": "Local Electron checkout snapshot; existing uncommitted upstream edits are identified by per-file hashes.",
+  "files": [
+    {
+      "source": "src/aliapi/alimodels.ts",
+      "target": "src/features/media/electron/aliapi/alimodels.ts",
+      "sourceSha256": "a018f211ee451032278ac863d896df85b0e75dc1024aaed439a0a92657368c4f",
+      "targetSha256": "a018f211ee451032278ac863d896df85b0e75dc1024aaed439a0a92657368c4f",
+      "changes": []
+    },
+    {
+      "source": "src/components/IconFont.vue",
+      "target": "src/features/media/electron/components/IconFont.vue",
+      "sourceSha256": "808b59342e4b20225ca7b86c599807ada01d5bcd033e6481603ca6329f4b31ab",
+      "targetSha256": "808b59342e4b20225ca7b86c599807ada01d5bcd033e6481603ca6329f4b31ab",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/LibraryScanPanel.vue",
+      "target": "src/features/media/electron/components/LibraryScanPanel.vue",
+      "sourceSha256": "787db830792307a6bf7f6cc7340685d0a9fc94bbd2595d9c4f6827d77e67edbb",
+      "targetSha256": "787db830792307a6bf7f6cc7340685d0a9fc94bbd2595d9c4f6827d77e67edbb",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/MediaEmptyFolder.vue",
+      "target": "src/features/media/electron/components/MediaEmptyFolder.vue",
+      "sourceSha256": "46ee9b35e2db33b6a731ee07fccc00c09a05db2f2055891260e460712b23bb86",
+      "targetSha256": "46ee9b35e2db33b6a731ee07fccc00c09a05db2f2055891260e460712b23bb86",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/SoundEffectBtn.vue",
+      "target": "src/features/media/electron/components/SoundEffectBtn.vue",
+      "sourceSha256": "e69c26173be671c3292d4814b10857e0a6359106f7055214537a49a1a0b579d3",
+      "targetSha256": "eb4911d8fe31db64022022a98f4cac4218b13b8a6215f4a2a532a57f21faed1d",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/radio/CoverCropModal.vue",
+      "target": "src/features/media/electron/components/radio/CoverCropModal.vue",
+      "sourceSha256": "fd111cb1ed1a113484dda7afd4e1aab793505fd6e5caa18c0f087dcaf78afa5c",
+      "targetSha256": "fd111cb1ed1a113484dda7afd4e1aab793505fd6e5caa18c0f087dcaf78afa5c",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/radio/CustomLyricModal.vue",
+      "target": "src/features/media/electron/components/radio/CustomLyricModal.vue",
+      "sourceSha256": "d9d7161fcb08502218f6cb221276e172e4e57af92e766db9dac73d90e6f35564",
+      "targetSha256": "d9d7161fcb08502218f6cb221276e172e4e57af92e766db9dac73d90e6f35564",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/radio/PlaylistManagerPanel.vue",
+      "target": "src/features/media/electron/components/radio/PlaylistManagerPanel.vue",
+      "sourceSha256": "d666515a95e9993ada5180cb96695ccd06207b642e936e83e70fe13d20805d74",
+      "targetSha256": "d666515a95e9993ada5180cb96695ccd06207b642e936e83e70fe13d20805d74",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/radio/PodcastPanel.vue",
+      "target": "src/features/media/electron/components/radio/PodcastPanel.vue",
+      "sourceSha256": "27de28959801066e72e5930bec198a6429e7898b7b64f38f6c58a23040e01bd3",
+      "targetSha256": "27de28959801066e72e5930bec198a6429e7898b7b64f38f6c58a23040e01bd3",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/components/radio/TrialBanner.vue",
+      "target": "src/features/media/electron/components/radio/TrialBanner.vue",
+      "sourceSha256": "110d0c43cbccf33337fa13cf9ca75621aa37aa35027c1e00af52f05a85dc7dff",
+      "targetSha256": "110d0c43cbccf33337fa13cf9ca75621aa37aa35027c1e00af52f05a85dc7dff",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/i18n/index.ts",
+      "target": "src/features/media/electron/i18n/index.ts",
+      "sourceSha256": "22440f0f5994838937d3a2c5cbe40232c68a8b3df6c327a9f03f1fb84a19f292",
+      "targetSha256": "a47df9dd4ad98c569bc69ab0131b58d717b9c660eaab39874235ab43baf440c6",
+      "changes": [
+        "2026-11-13: Standard/flowing lyric mode, shared Canvas renderer and independent color preferences; native playback boundaries preserved.",
+        "2026-11-14: Preserve concurrent session download-status UI/translation additions; PageMusic keeps existing native input/transport adaptations.",
+        "2026-11-15: Add six Chinese/English inline search-status and retry translations; reviewed against current upstream, remaining translation content identical."
+      ]
+    },
+    {
+      "source": "src/layout/PageCode.vue",
+      "target": "src/features/media/electron/layout/PageCode.vue",
+      "sourceSha256": "497f9e2ede66537ca3131de0f532eb9fd4109cfd9a28b7a69ca8c2b700ccb198",
+      "targetSha256": "497f9e2ede66537ca3131de0f532eb9fd4109cfd9a28b7a69ca8c2b700ccb198",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/PageDocx.vue",
+      "target": "src/features/media/electron/layout/PageDocx.vue",
+      "sourceSha256": "e7a3ddca1cef8a4b5cb8f2eea2ea212a163be53148da5a80a6621fee961584e1",
+      "targetSha256": "9610dbdff3f37d54f1a4eff225a47e7f70eb364e0ce415cd3c6cf2eff378dc4b",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/PageImage.vue",
+      "target": "src/features/media/electron/layout/PageImage.vue",
+      "sourceSha256": "4b6f62f1f5e0f46019cfb3468ec46ad40015cc6af138653da3e705ecef44bf3b",
+      "targetSha256": "1d7d512ab7ad2b7aefc21e6633f305c6dbd07a24672c6345650de32e32a9ce41",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/PageMusic.vue",
+      "target": "src/features/media/electron/layout/PageMusic.vue",
+      "sourceSha256": "ef7bf9e83ca9f2ff99968b12156d14d28802b5398f648c76990cbd4e32b41353",
+      "targetSha256": "6db1af64a4bbdb3cb01f340c847c1411eb85a957957d4b271deaff14fcd038b3",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below.",
+        "2026-11-13: Standard/flowing lyric mode, shared Canvas renderer and independent color preferences; native playback boundaries preserved.",
+        "Tauri embedded player receives library transport and queue-next store commands; original separate load watcher remains unchanged.",
+        "2026-11-14: Preserve concurrent session download-status UI/translation additions; PageMusic keeps existing native input/transport adaptations.",
+        "2026-11-14: User requested a music-player control to detach/dock playback. Add only a window-control slot to the original console; standalone window excludes music library.",
+        "Native window already supplies macOS traffic lights; suppress original Electron-only traffic-light markup with nativeWindow flag.",
+        "2026-11-14: User-reported white veil: preserve dark cinematic stage/captions in both app themes; scope light text colors to light settings/dialog surfaces only. Templates and playback unchanged.",
+        "2026-11-14: User requested hiding cover particles while standard lyrics are visible and moving lyric mode to the bottom console; keep the console accessible in flowing mode."
+      ],
+      "templatePolicy": "native-window-control-slot",
+      "templateReplacements": [
+        {
+          "from": "    >\n      <template #lyric-mode>\n        <select v-model=\"lyricPresentation\" class=\"music-lyric-mode\" :aria-label=\"t('music.lyricMode')\" :title=\"t('music.lyricMode')\" @change=\"showLyrics = true\" @dblclick.stop>\n          <option value=\"standard\">{{ t('music.standardLyrics') }}</option>\n          <option value=\"flowing\">{{ t('music.flowingLyrics') }}</option>\n        </select>\n      </template>\n      <template #window-control><slot name=\"window-control\" /></template>\n    </MusicBottomConsole>",
+          "to": "    ><template #window-control><slot name=\"window-control\" /></template></MusicBottomConsole>"
+        },
+        {
+          "from": "    <MusicBottomConsole\n",
+          "to": "    <MusicBottomConsole\n      v-if=\"!flowingLyricsVisible\"\n"
+        },
+        {
+          "from": "      <div class=\"music-fx-section\">{{ t('music.lyricAppearance') }}</div>\n",
+          "to": "      <div class=\"music-fx-section\">{{ t('music.lyricAppearance') }}</div>\n      <label class=\"music-fx-slider\">\n        <span>{{ t('music.lyricMode') }}</span>\n        <select v-model=\"lyricPresentation\">\n          <option value=\"standard\">{{ t('music.standardLyrics') }}</option>\n          <option value=\"flowing\">{{ t('music.flowingLyrics') }}</option>\n        </select>\n      </label>\n"
+        }
+      ]
+    },
+    {
+      "source": "src/layout/PageMusicLibrary.vue",
+      "target": "src/features/media/electron/layout/PageMusicLibrary.vue",
+      "sourceSha256": "8d421b847226983052fbd67dd1bf6f88b6009436b28eb3748db87c7414e73401",
+      "targetSha256": "c85ccd2370d86fda5105ef92723b03ba83166ae8427f165845a3790aecf2f44f",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/PageSheet.vue",
+      "target": "src/features/media/electron/layout/PageSheet.vue",
+      "sourceSha256": "91118b6908bbd5d8d9f7b02ee43a65d7b7d8d188467ba21e63ce54e8090fb94e",
+      "targetSha256": "bd29fd63b8ab130ba0fe0518c172b11909b960b8ca4dee7d6c14702a2b7dfb33",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/music/MusicActionMenu.vue",
+      "target": "src/features/media/electron/layout/music/MusicActionMenu.vue",
+      "sourceSha256": "cf515afb1f809f8cd7199e20fe1ccdb847ef14145756e7c73b7629c9b6c1242e",
+      "targetSha256": "cf515afb1f809f8cd7199e20fe1ccdb847ef14145756e7c73b7629c9b6c1242e",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/music/MusicBottomConsole.vue",
+      "target": "src/features/media/electron/layout/music/MusicBottomConsole.vue",
+      "sourceSha256": "77ab15731571d97a2f4b8e09b5a9827d5946fc5bb0e8a67a25a1dd9434f6affa",
+      "targetSha256": "0b59eb57159e2bf141aeafd35e0b6904fb3ca3e4c48d07f0e4d288925c6dd8b6",
+      "changes": [
+        "2026-11-14: User requested a music-player control to detach/dock playback. Add only a window-control slot to the original console; standalone window excludes music library.",
+        "2026-11-14: User requested hiding cover particles while standard lyrics are visible and moving lyric mode to the bottom console; keep the console accessible in flowing mode.",
+        "2026-11-14: User requested removing the nonfunctional source-quality button and popover; remove its local menu state/options too."
+      ],
+      "templatePolicy": "native-window-control-slot",
+      "templateReplacements": [
+        {
+          "from": "        <slot name=\"lyric-mode\" />\n",
+          "to": ""
+        },
+        {
+          "from": "        <button :class=\"['ctrl-btn', 'heart-btn', isFav ? 'liked' : '']\"",
+          "to": "        <div :class=\"['quality-control', 'source-control', qualityOpen ? 'open' : '']\">\n          <button id=\"quality-btn\" class=\"ctrl-btn quality-pill\" :title=\"tt('music.qualityCloudOriginalTitle')\" @click=\"qualityOpen = !qualityOpen\">\n            <span id=\"quality-btn-label\">{{ sourceLabel }}</span>\n          </button>\n          <div class=\"quality-popover\">\n            <button v-for=\"option in qualityOptions\" :key=\"option.key\" :class=\"['quality-option', option.key === 'lossless' ? 'active' : '', option.locked ? 'locked' : '']\" type=\"button\">\n              <span>{{ option.label }}</span>\n              <small>{{ option.meta }}</small>\n            </button>\n          </div>\n        </div>\n        <button :class=\"['ctrl-btn', 'heart-btn', isFav ? 'liked' : '']\""
+        }
+      ]
+    },
+    {
+      "source": "src/layout/music/MusicImmersiveStage.vue",
+      "target": "src/features/media/electron/layout/music/MusicImmersiveStage.vue",
+      "sourceSha256": "48206f0d5b6dfe9c193d0217b75660aa4d3218f8a169dde4c835dace934ad712",
+      "targetSha256": "969b9057c81ac9d5aae973989117eda3e6f6146ba253b0ccd14beeca7726e66d",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below.",
+        "2026-11-14: User requested hiding cover particles while standard lyrics are visible and moving lyric mode to the bottom console; keep the console accessible in flowing mode."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/music/MusicLibraryBrowser.vue",
+      "target": "src/features/media/electron/layout/music/MusicLibraryBrowser.vue",
+      "sourceSha256": "0a2d4c7b878d33b693539315dd48605fbec9e455be2243b2a222e7aae1985b0e",
+      "targetSha256": "17dfb6bb064467cc3afc0b5dd60dd0642c7b2c1b6b130e20e7ea8e101103acba",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/music/MusicLibraryRail.vue",
+      "target": "src/features/media/electron/layout/music/MusicLibraryRail.vue",
+      "sourceSha256": "988193c1d94a02c660d9e08cfa9eb638f3c9ebc5c8353c9c8587a65f9ebcf949",
+      "targetSha256": "a27c2123a792e2eb4c85918615ab513f2953552ba13dab5de0a1f39af93b7bdd",
+      "changes": [
+        "User requested removal of independent scan/import/clear panel; unified source folder scraping indexes music and books."
+      ],
+      "templatePolicy": "native-adaptation"
+    },
+    {
+      "source": "src/layout/music/MusicMiniQueue.vue",
+      "target": "src/features/media/electron/layout/music/MusicMiniQueue.vue",
+      "sourceSha256": "2663fc74f99cbb222cb318895461f9193a756b71b0fbd3bfcaa78d76ae25b459",
+      "targetSha256": "2663fc74f99cbb222cb318895461f9193a756b71b0fbd3bfcaa78d76ae25b459",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/music/MusicQueuePanel.vue",
+      "target": "src/features/media/electron/layout/music/MusicQueuePanel.vue",
+      "sourceSha256": "f732485e0af2cbd8c98bdbd679c9ebf8c8c5ad234a3a531e29c91d77ea454c25",
+      "targetSha256": "f732485e0af2cbd8c98bdbd679c9ebf8c8c5ad234a3a531e29c91d77ea454c25",
+      "changes": [
+        "2026-11-14: Preserve concurrent session download-status UI/translation additions; PageMusic keeps existing native input/transport adaptations."
+      ],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/lyric/PageLyric.vue",
+      "target": "src/features/media/electron/lyric/PageLyric.vue",
+      "sourceSha256": "f5c8bdd3d8ee6c4b161c9e348924b4d725e352f2f0e7696d780e7e7fb872011a",
+      "targetSha256": "fa03110511c76624828022495838a81a79b23e27b839db4f32674c1907009cf9",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below.",
+        "Adapt original player rich lyric style payload and reduced-motion-aware animation; preserve original lyric controls and timeline.",
+        "Desktop widget normal/flowing rendering and payload normalization.",
+        "Keep desktop controls in a single responsive row, reserve lyric stage space while unlocked, and clip native overlay corners.",
+        "Desktop font/color controls apply locally until the owner changes that setting; reserve toolbar space and retain flowing mode.",
+        "Desktop toolbar participates in flex layout with an opaque surface, avoiding transparent-WebView backdrop compositing and absolute-position overlap.",
+        "Desktop transparent text-only rendering: no canvas background/halo/ambient dots, hover-only controls; main-player backdrop unchanged.",
+        "Retain native widget appearance controls; default unlocked dragging with global move/up cleanup."
+      ],
+      "templatePolicy": "native-adaptation"
+    },
+    {
+      "source": "src/module/audioplayer/index.ts",
+      "target": "src/features/media/electron/module/audioplayer/index.ts",
+      "sourceSha256": "a410fc41f9440f9b0f70df5894aff103e80efa9a55968ae222e85c7fa738e326",
+      "targetSha256": "426b3baa4c920799542bc968d2dc1f459cf6978dfc3a73b4e8ef7c6fb71c0c38",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ]
+    },
+    {
+      "source": "src/module/music-head/client.ts",
+      "target": "src/features/media/electron/module/music-head/client.ts",
+      "sourceSha256": "fa46b488dfd0dfea8f9d88c7ca00b4974023ae719a41cf1f3c6095ca554f4ae5",
+      "targetSha256": "fa46b488dfd0dfea8f9d88c7ca00b4974023ae719a41cf1f3c6095ca554f4ae5",
+      "changes": []
+    },
+    {
+      "source": "src/module/music-head/music-head.js",
+      "target": "src/features/media/electron/module/music-head/music-head.js",
+      "sourceSha256": "0bc1ff6d248240a5ab67f470c654622298b882233e42ac503b3be557231008d9",
+      "targetSha256": "0bc1ff6d248240a5ab67f470c654622298b882233e42ac503b3be557231008d9",
+      "changes": []
+    },
+    {
+      "source": "src/module/musicsdk/index.ts",
+      "target": "src/features/media/electron/module/musicsdk/index.ts",
+      "sourceSha256": "3374f284294560ca27d2da9b969a844eb90fbcf207a22caedbce4cf4f3f35d9a",
+      "targetSha256": "3374f284294560ca27d2da9b969a844eb90fbcf207a22caedbce4cf4f3f35d9a",
+      "changes": []
+    },
+    {
+      "source": "src/module/musicsdk/kg/index.ts",
+      "target": "src/features/media/electron/module/musicsdk/kg/index.ts",
+      "sourceSha256": "cd85d67d1d50bd22ee24bc5583b623c571223783927275a53a5b1e7962c53d20",
+      "targetSha256": "cd85d67d1d50bd22ee24bc5583b623c571223783927275a53a5b1e7962c53d20",
+      "changes": []
+    },
+    {
+      "source": "src/module/musicsdk/request.ts",
+      "target": "src/features/media/electron/module/musicsdk/request.ts",
+      "sourceSha256": "c5b8bc9cd7dd9771699eb5f764287fbf98514c9057350bf9514a3f6cb0d0a96f",
+      "targetSha256": "1130b2400660fb709e84d57d06e5fa503247947f7ed7e98d6582bb6539678f4d",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ]
+    },
+    {
+      "source": "src/module/musicsdk/wy/crypto.ts",
+      "target": "src/features/media/electron/module/musicsdk/wy/crypto.ts",
+      "sourceSha256": "4d5c8120b5722f24d8af9c91016d496d74f60bde5393d9e836d0ee80b44408c8",
+      "targetSha256": "4d5c8120b5722f24d8af9c91016d496d74f60bde5393d9e836d0ee80b44408c8",
+      "changes": []
+    },
+    {
+      "source": "src/module/musicsdk/wy/index.ts",
+      "target": "src/features/media/electron/module/musicsdk/wy/index.ts",
+      "sourceSha256": "1e47d3bc138b17bcc3d8ffdfc2fcbf2348eb78d8e2903093460394f6ad889f8f",
+      "targetSha256": "1e47d3bc138b17bcc3d8ffdfc2fcbf2348eb78d8e2903093460394f6ad889f8f",
+      "changes": []
+    },
+    {
+      "source": "src/store/keyboardstore.ts",
+      "target": "src/features/media/electron/store/keyboardstore.ts",
+      "sourceSha256": "624a4a1f4ef84acd85b10002f58c80e8273408479ee0fadade5aebe16a242215",
+      "targetSha256": "624a4a1f4ef84acd85b10002f58c80e8273408479ee0fadade5aebe16a242215",
+      "changes": []
+    },
+    {
+      "source": "src/store/musiclibrary.ts",
+      "target": "src/features/media/electron/store/musiclibrary.ts",
+      "sourceSha256": "e5d30669271a9c9c87335d297ac2faeac047d7079ba0c4da63a5d5ba3bc40dae",
+      "targetSha256": "6479a823803dc01351141c114e874b6f299b33cd06f6c2fdc382284ff2456f45",
+      "changes": [
+        "Allow forced reload after native library-change events from the source/reader window."
+      ]
+    },
+    {
+      "source": "src/store/musicplayerstore.ts",
+      "target": "src/features/media/electron/store/musicplayerstore.ts",
+      "sourceSha256": "d72915f8ce249e24bedff422b14da4b50633053854b313b82a9651e1af4e3e85",
+      "targetSha256": "d72915f8ce249e24bedff422b14da4b50633053854b313b82a9651e1af4e3e85",
+      "changes": []
+    },
+    {
+      "source": "src/types/librarySource.ts",
+      "target": "src/features/media/electron/types/librarySource.ts",
+      "sourceSha256": "30b27008fdd5ec6a94d24eb72770bb265fb21e56b387c9e5d6917bfffe963290",
+      "targetSha256": "30b27008fdd5ec6a94d24eb72770bb265fb21e56b387c9e5d6917bfffe963290",
+      "changes": []
+    },
+    {
+      "source": "src/types/mediaServer.ts",
+      "target": "src/features/media/electron/types/mediaServer.ts",
+      "sourceSha256": "c3083b78bf3f0dacb12db817f4466d65a9eb19f93cda48ed8f9dca9b26e882f8",
+      "targetSha256": "c3083b78bf3f0dacb12db817f4466d65a9eb19f93cda48ed8f9dca9b26e882f8",
+      "changes": []
+    },
+    {
+      "source": "src/types/mediaServerContent.ts",
+      "target": "src/features/media/electron/types/mediaServerContent.ts",
+      "sourceSha256": "b00fca678efaef7e2490c03565ad217d22e91529d80fc5d0b10a1208dfe4ba4a",
+      "targetSha256": "b00fca678efaef7e2490c03565ad217d22e91529d80fc5d0b10a1208dfe4ba4a",
+      "changes": []
+    },
+    {
+      "source": "src/types/music.ts",
+      "target": "src/features/media/electron/types/music.ts",
+      "sourceSha256": "eb62345887475054c772efe520727d1d31c4336f238436dfe22e64e6c9da9694",
+      "targetSha256": "eb62345887475054c772efe520727d1d31c4336f238436dfe22e64e6c9da9694",
+      "changes": []
+    },
+    {
+      "source": "src/utils/danmakuApi.ts",
+      "target": "src/features/media/electron/utils/danmakuApi.ts",
+      "sourceSha256": "a40fe726000f2c708ae278309d21b066483d2d3e93e7732c1a7a13a1ca8df649",
+      "targetSha256": "a40fe726000f2c708ae278309d21b066483d2d3e93e7732c1a7a13a1ca8df649",
+      "changes": []
+    },
+    {
+      "source": "src/utils/debounce.ts",
+      "target": "src/features/media/electron/utils/debounce.ts",
+      "sourceSha256": "e9e14285220381322babb127c207a092069ac7f787cfc3406167adff8b6505b8",
+      "targetSha256": "e9e14285220381322babb127c207a092069ac7f787cfc3406167adff8b6505b8",
+      "changes": []
+    },
+    {
+      "source": "src/utils/keyboardhelper.ts",
+      "target": "src/features/media/electron/utils/keyboardhelper.ts",
+      "sourceSha256": "d60fab0c545f7ec97f0528cb912c9b4bddec0d117e94085dca9d0c0afa116d80",
+      "targetSha256": "d60fab0c545f7ec97f0528cb912c9b4bddec0d117e94085dca9d0c0afa116d80",
+      "changes": []
+    },
+    {
+      "source": "src/utils/musicCatalog.ts",
+      "target": "src/features/media/electron/utils/musicCatalog.ts",
+      "sourceSha256": "a3c983192ff14349d962b5ad4a4cbc69a9db635daee4b18f38b31ffb0ca68d6e",
+      "targetSha256": "a3c983192ff14349d962b5ad4a4cbc69a9db635daee4b18f38b31ffb0ca68d6e",
+      "changes": []
+    },
+    {
+      "source": "src/utils/musicDownload.ts",
+      "target": "src/features/media/electron/utils/musicDownload.ts",
+      "sourceSha256": "61519fb8e5282876530ca3502dc5ab48adfae7a1d8eea52c76ec2ff446ec6732",
+      "targetSha256": "61519fb8e5282876530ca3502dc5ab48adfae7a1d8eea52c76ec2ff446ec6732",
+      "changes": []
+    },
+    {
+      "source": "src/utils/musicEnrichment.ts",
+      "target": "src/features/media/electron/utils/musicEnrichment.ts",
+      "sourceSha256": "405da2c88e5e365d541011f41c77f0203cf2c6e8dc3efec5abb31bc55ddc75cc",
+      "targetSha256": "b2ebc6db37981a43790d2057fb5f03097cc7fde037e190ae6364b743326d96d8",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ]
+    },
+    {
+      "source": "src/utils/musicMetadata.ts",
+      "target": "src/features/media/electron/utils/musicMetadata.ts",
+      "sourceSha256": "6c071d60a989f9cabf47a0d81ee43ec830cd69bc22be55c40b4a41e475a2fccf",
+      "targetSha256": "591098c254b3f81b14433c07884408f37252964329cdb6685506efe5bd9bc624",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ]
+    },
+    {
+      "source": "src/utils/musicPins.ts",
+      "target": "src/features/media/electron/utils/musicPins.ts",
+      "sourceSha256": "cd026bd00d167b24d10aaf0ad81173174c46187b6afc80ebf691dd71c79aec84",
+      "targetSha256": "cd026bd00d167b24d10aaf0ad81173174c46187b6afc80ebf691dd71c79aec84",
+      "changes": []
+    },
+    {
+      "source": "src/utils/musicPlayerStorage.ts",
+      "target": "src/features/media/electron/utils/musicPlayerStorage.ts",
+      "sourceSha256": "e9d5c4101975e14f3755ed25d68096b4df02c6f3a542b72156f0d4154f5ffe39",
+      "targetSha256": "e9d5c4101975e14f3755ed25d68096b4df02c6f3a542b72156f0d4154f5ffe39",
+      "changes": []
+    },
+    {
+      "source": "src/utils/musicTrackMerge.ts",
+      "target": "src/features/media/electron/utils/musicTrackMerge.ts",
+      "sourceSha256": "05167ce8d1e3a50a77f9ee63e1531ff83e3d779431bd87970fdb150841b1d4bc",
+      "targetSha256": "05167ce8d1e3a50a77f9ee63e1531ff83e3d779431bd87970fdb150841b1d4bc",
+      "changes": []
+    },
+    {
+      "source": "src/utils/pageMusicEvents.ts",
+      "target": "src/features/media/electron/utils/pageMusicEvents.ts",
+      "sourceSha256": "c0311a04c8750c9dcdf235a0bd96c18159d00a0ea95ac4bb79a7746182ce2807",
+      "targetSha256": "c0311a04c8750c9dcdf235a0bd96c18159d00a0ea95ac4bb79a7746182ce2807",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/BeatAnalyzer.ts",
+      "target": "src/features/media/electron/utils/radio/BeatAnalyzer.ts",
+      "sourceSha256": "8f0d9cbd883bc15842452c3bf424c61754c3c3459262c5708e85b8cbb6a844da",
+      "targetSha256": "af3ec32dcbd2d98e97041aadd496a249af248e586f44853ba24e5343604a4ae5",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ]
+    },
+    {
+      "source": "src/utils/radio/BeatMapCache.ts",
+      "target": "src/features/media/electron/utils/radio/BeatMapCache.ts",
+      "sourceSha256": "0b1cdd83d5596f6a2b94b2aed3bfc9ca868208e137faa75ec9026ae4e7f606c8",
+      "targetSha256": "0b1cdd83d5596f6a2b94b2aed3bfc9ca868208e137faa75ec9026ae4e7f606c8",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/BloomEffect.ts",
+      "target": "src/features/media/electron/utils/radio/BloomEffect.ts",
+      "sourceSha256": "72dd6b24e9364b92900163799bd29e0005f1418ab5730eeef202b7036f368a6b",
+      "targetSha256": "72dd6b24e9364b92900163799bd29e0005f1418ab5730eeef202b7036f368a6b",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/CinemaCamera.ts",
+      "target": "src/features/media/electron/utils/radio/CinemaCamera.ts",
+      "sourceSha256": "03fd84c370b213290de0d03a65a9f5e940161e51c0de6d5e9c0d1eb9f562fc1e",
+      "targetSha256": "03fd84c370b213290de0d03a65a9f5e940161e51c0de6d5e9c0d1eb9f562fc1e",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/CoverColorExtractor.ts",
+      "target": "src/features/media/electron/utils/radio/CoverColorExtractor.ts",
+      "sourceSha256": "feaf004fe3752542bf4f2287027bce7cc98c487f5b28022af8148ced2d15699f",
+      "targetSha256": "feaf004fe3752542bf4f2287027bce7cc98c487f5b28022af8148ced2d15699f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/FreeCamera.ts",
+      "target": "src/features/media/electron/utils/radio/FreeCamera.ts",
+      "sourceSha256": "81c554c57eda3f5f09381776ec12269de4d4f3827d02c303d1e0038d4504f7f9",
+      "targetSha256": "81c554c57eda3f5f09381776ec12269de4d4f3827d02c303d1e0038d4504f7f9",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/FxConfig.ts",
+      "target": "src/features/media/electron/utils/radio/FxConfig.ts",
+      "sourceSha256": "e2c7b8adcfe595a3c7ece7079ba72671aba2d43dac0652c353de8ac6724a27b8",
+      "targetSha256": "e2c7b8adcfe595a3c7ece7079ba72671aba2d43dac0652c353de8ac6724a27b8",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/HotkeyConfig.ts",
+      "target": "src/features/media/electron/utils/radio/HotkeyConfig.ts",
+      "sourceSha256": "0140790aa64ef49d7ec05bf09071f16753ec12d1b3f766d2937cdab3afa84e0e",
+      "targetSha256": "0140790aa64ef49d7ec05bf09071f16753ec12d1b3f766d2937cdab3afa84e0e",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/LocalPlaylistManager.ts",
+      "target": "src/features/media/electron/utils/radio/LocalPlaylistManager.ts",
+      "sourceSha256": "d264f9684c16f57e8c886dcfdcdc25a7f87b7fff6bfa6ab003e078f211082622",
+      "targetSha256": "d264f9684c16f57e8c886dcfdcdc25a7f87b7fff6bfa6ab003e078f211082622",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/MineradioStorage.ts",
+      "target": "src/features/media/electron/utils/radio/MineradioStorage.ts",
+      "sourceSha256": "e2b28ab01eae1dd527dc94de6fbf39d19851b04a5c6fdd3969daa0b750dd323c",
+      "targetSha256": "e2b28ab01eae1dd527dc94de6fbf39d19851b04a5c6fdd3969daa0b750dd323c",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/RealtimeBeatEngine.ts",
+      "target": "src/features/media/electron/utils/radio/RealtimeBeatEngine.ts",
+      "sourceSha256": "86e969ac38352ded868b728e0f19cd8eedd2279ba5cc1b71b80cf37d7e2ac3ab",
+      "targetSha256": "86e969ac38352ded868b728e0f19cd8eedd2279ba5cc1b71b80cf37d7e2ac3ab",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/RenderPerformanceManager.ts",
+      "target": "src/features/media/electron/utils/radio/RenderPerformanceManager.ts",
+      "sourceSha256": "e737d867fc9f4bc5079eb1360a36b4ea788498791b46b2e3f1f19ec4f82d224f",
+      "targetSha256": "e737d867fc9f4bc5079eb1360a36b4ea788498791b46b2e3f1f19ec4f82d224f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/ShelfManager.ts",
+      "target": "src/features/media/electron/utils/radio/ShelfManager.ts",
+      "sourceSha256": "b1765449beead17f336a501a846efd191a92330ddc3bd61a3409d848fa9206e6",
+      "targetSha256": "b1765449beead17f336a501a846efd191a92330ddc3bd61a3409d848fa9206e6",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/SkullPreset.ts",
+      "target": "src/features/media/electron/utils/radio/SkullPreset.ts",
+      "sourceSha256": "8795632df73fac9026c1bf362526722a66ceb7a51241e9e1c503c650ffe64de0",
+      "targetSha256": "8795632df73fac9026c1bf362526722a66ceb7a51241e9e1c503c650ffe64de0",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/StageLyrics.ts",
+      "target": "src/features/media/electron/utils/radio/StageLyrics.ts",
+      "sourceSha256": "b8fc84b49c853ffb3e7b89ef3c00d7da3897ffe8228ecef8b1e5e2cff110ef06",
+      "targetSha256": "b8fc84b49c853ffb3e7b89ef3c00d7da3897ffe8228ecef8b1e5e2cff110ef06",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/WeatherService.ts",
+      "target": "src/features/media/electron/utils/radio/WeatherService.ts",
+      "sourceSha256": "2ad1f447d047896ee6afa0abefe334eba4cb2424fa9b50efa83a5fca9b8f9db1",
+      "targetSha256": "388ebc9a0a246bd69f120efab97e8a23a85909e94bc5075cb69d798f6d2fbb9e",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below."
+      ]
+    },
+    {
+      "source": "src/utils/radio/beatUtils.ts",
+      "target": "src/features/media/electron/utils/radio/beatUtils.ts",
+      "sourceSha256": "d7f06867d30111a98785f4e12a80b1fefb2d1ba88427ea51ac1df05391143ace",
+      "targetSha256": "d7f06867d30111a98785f4e12a80b1fefb2d1ba88427ea51ac1df05391143ace",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/index.ts",
+      "target": "src/features/media/electron/utils/radio/index.ts",
+      "sourceSha256": "3fa1a17c6a48c39768b5f6b6db5aa4703654bf830971ab82bef9fb68160c9c15",
+      "targetSha256": "3fa1a17c6a48c39768b5f6b6db5aa4703654bf830971ab82bef9fb68160c9c15",
+      "changes": []
+    },
+    {
+      "source": "src/utils/subtitleApi.ts",
+      "target": "src/features/media/electron/utils/subtitleApi.ts",
+      "sourceSha256": "d53a38eaf2d1cd28f42e46ef581c8b7d17f2be8cf8ecc5830c6f374a4f00248f",
+      "targetSha256": "d53a38eaf2d1cd28f42e46ef581c8b7d17f2be8cf8ecc5830c6f374a4f00248f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/subtitleDiscovery.ts",
+      "target": "src/features/media/electron/utils/subtitleDiscovery.ts",
+      "sourceSha256": "59227ac126f4fce69c1c595df1db49c9940ddf7f1639fe35ef3f778d94ac07e8",
+      "targetSha256": "59227ac126f4fce69c1c595df1db49c9940ddf7f1639fe35ef3f778d94ac07e8",
+      "changes": []
+    },
+    {
+      "source": "src/utils/subtitleSelector.ts",
+      "target": "src/features/media/electron/utils/subtitleSelector.ts",
+      "sourceSha256": "1e5a70e5008a466b14c386032f50f2db038c015be9c14a619f27cc3d39ddabb0",
+      "targetSha256": "1e5a70e5008a466b14c386032f50f2db038c015be9c14a619f27cc3d39ddabb0",
+      "changes": []
+    },
+    {
+      "source": "src/layout/BookReaderModal.vue",
+      "target": "src/features/media/electron/layout/BookReaderModal.vue",
+      "sourceSha256": "b44ecd8c1b10847e83ccea28a204ccce8ab89b3cacbff6b2647ec178f13f8f14",
+      "targetSha256": "9655a46d74e3938558009ddca5a4326845a2b51d2b337b0c36380995c47ee20e",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below.",
+        "Disable untrusted book JavaScript in native reader; correct Arco/numeric typing.",
+        "Native reader disables active book scripts; exposes edge toolbars to keyboard and accessibility for real annotation checks.",
+        "2026-11-13: user-requested opaque green reader controls, structured settings and native button layout selectors; remove nested html columns while ReaderKit body owns double-page pagination.",
+        "Native focusable reader trigger/menu buttons and explicit panel-lock accessibility state.",
+        "Reader slider hit target stays transparent; track pseudo-element is a 4px rounded rail with a circular green thumb. Remove old full-height gray fill.",
+        "Rebind native reader document events across iframe load/replacement and clean exact old documents; show note editor in auto-note mode and route plain highlights to Highlight tab.",
+        "M8 reader Reedy indexing branch, shared request/index lifetime, cancellation and late-result guards; pass chapter DOMs and trusted spoiler boundary; persist/navigate citations with original CitationCard; enable stop/cancel actions.",
+        "Mount original SkillChips in existing chat; load and validate enabled skills, bind summary callback and unique conversation session; filter later assistant history and persist read bound, abort pending consolidation on next turn."
+      ],
+      "templatePolicy": "reader-controls-adapted"
+    },
+    {
+      "source": "src/layout/PageBookLibrary.vue",
+      "target": "src/features/media/electron/layout/PageBookLibrary.vue",
+      "sourceSha256": "6e8fb2c6c058e0558d7ad7d047247229e6959c904e96e424042386733f83f90c",
+      "targetSha256": "44fce64d075773a551a09fd8e9fca5f469213e3d3792bc37e9c0ece62645eecc",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below.",
+        "Book records never invoke physical deletion; disabled delete-original option.",
+        "User requested removal of independent scan/import/clear panel; unified source folder scraping indexes music and books.",
+        "User-requested app-wide repeated field clicks toggle direction; shared arrow menu replaces independent direction rows for books and notes."
+      ],
+      "templatePolicy": "native-adaptation"
+    },
+    {
+      "source": "src/layout/PageBookReader.vue",
+      "target": "src/features/media/electron/layout/PageBookReader.vue",
+      "sourceSha256": "866763716e6b32def78c36fe30330067a3e64ede976a9bf701dd9a11e2c241d5",
+      "targetSha256": "866763716e6b32def78c36fe30330067a3e64ede976a9bf701dd9a11e2c241d5",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/StatsPage.vue",
+      "target": "src/features/media/electron/layout/StatsPage.vue",
+      "sourceSha256": "4ebd305ba629fdb582cd18d35f51443876a8f12227d53e024ce0b5c06f7bf9b5",
+      "targetSha256": "4ebd305ba629fdb582cd18d35f51443876a8f12227d53e024ce0b5c06f7bf9b5",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/book-reader/ReaderBackground.vue",
+      "target": "src/features/media/electron/layout/book-reader/ReaderBackground.vue",
+      "sourceSha256": "9d9ae6b1030bcc6511578b41bcc9a74ea1345fa5fd85e62b97bee7aeb69a5615",
+      "targetSha256": "9d9ae6b1030bcc6511578b41bcc9a74ea1345fa5fd85e62b97bee7aeb69a5615",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/book-reader/ReaderPageWidget.vue",
+      "target": "src/features/media/electron/layout/book-reader/ReaderPageWidget.vue",
+      "sourceSha256": "aaaeac996663593f62a4bc2fbca6208f47728d45baf447a1e27b68d2dc1bb4c1",
+      "targetSha256": "aaaeac996663593f62a4bc2fbca6208f47728d45baf447a1e27b68d2dc1bb4c1",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/book-reader/ReaderPanelButton.vue",
+      "target": "src/features/media/electron/layout/book-reader/ReaderPanelButton.vue",
+      "sourceSha256": "0715bfc5d7e80b87d369dbffcbc82080fe53609e9bd7ee9492dd735306ec4c7b",
+      "targetSha256": "367ee13be6471d8403ec46e0ca4cdcc7975367594f618d3481299d1c871c4fe7",
+      "changes": [
+        "Native focusable reader trigger/menu buttons and explicit panel-lock accessibility state."
+      ],
+      "templatePolicy": "reader-controls-adapted"
+    },
+    {
+      "source": "src/layout/book-reader/ReaderShell.vue",
+      "target": "src/features/media/electron/layout/book-reader/ReaderShell.vue",
+      "sourceSha256": "e60e9f4514fc3113eff13c0f934c5b6c4a037d1fb158260194ef6644eae69b65",
+      "targetSha256": "e60e9f4514fc3113eff13c0f934c5b6c4a037d1fb158260194ef6644eae69b65",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/store/booklibrary.ts",
+      "target": "src/features/media/electron/store/booklibrary.ts",
+      "sourceSha256": "5e8f584294354a30f36b5ae4768288b9ef83dd69b65a557444fb27118726cde5",
+      "targetSha256": "62a8645e29920da3e9573634074e619fc1812912c76d800eafa716942c3917e4",
+      "changes": [
+        "Allow forced reload and reset pagination after native library-change events.",
+        "Atomic book notification refresh retains visible rows, pagination and hydration caches; unchanged media documents do not write or broadcast again.",
+        "2026-11-14: Reading-progress timestamps must not freeze filename-inferred metadata; retain actual manual edits and reader state across EPUB rescans."
+      ]
+    },
+    {
+      "source": "src/types/book.ts",
+      "target": "src/features/media/electron/types/book.ts",
+      "sourceSha256": "348879a48df96c4c062070cefc367dee4755944a16c5dabfd7fb86d288779d26",
+      "targetSha256": "348879a48df96c4c062070cefc367dee4755944a16c5dabfd7fb86d288779d26",
+      "changes": []
+    },
+    {
+      "source": "src/types/bookBookmark.ts",
+      "target": "src/features/media/electron/types/bookBookmark.ts",
+      "sourceSha256": "254d6231c45454131901b0f590600b51c64a5c1935a9172597b5107713ade008",
+      "targetSha256": "254d6231c45454131901b0f590600b51c64a5c1935a9172597b5107713ade008",
+      "changes": []
+    },
+    {
+      "source": "src/types/bookNote.ts",
+      "target": "src/features/media/electron/types/bookNote.ts",
+      "sourceSha256": "5dc3508ddecd97c54cae0c544ddae67926dbc4cd3203c9ddc9b9895fdbda5f74",
+      "targetSha256": "5dc3508ddecd97c54cae0c544ddae67926dbc4cd3203c9ddc9b9895fdbda5f74",
+      "changes": []
+    },
+    {
+      "source": "src/types/bookShelf.ts",
+      "target": "src/features/media/electron/types/bookShelf.ts",
+      "sourceSha256": "41250444df9460cca4a9bc9c4c4cf9087c0d59f8a1d4ebbb58ec7e49ca9dfaaa",
+      "targetSha256": "41250444df9460cca4a9bc9c4c4cf9087c0d59f8a1d4ebbb58ec7e49ca9dfaaa",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookAnnotationExport.ts",
+      "target": "src/features/media/electron/utils/bookAnnotationExport.ts",
+      "sourceSha256": "d13357f5db97c6aeff956cd8655971dbff054433aa06ddf3b3208b1389d5c8d0",
+      "targetSha256": "d13357f5db97c6aeff956cd8655971dbff054433aa06ddf3b3208b1389d5c8d0",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookBookmarks.ts",
+      "target": "src/features/media/electron/utils/bookBookmarks.ts",
+      "sourceSha256": "01902081a3757440b9b8d16f76f9430d0a55267c89bf5be983b6414bdc76bcd5",
+      "targetSha256": "01902081a3757440b9b8d16f76f9430d0a55267c89bf5be983b6414bdc76bcd5",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookEpubMeta.ts",
+      "target": "src/features/media/electron/utils/bookEpubMeta.ts",
+      "sourceSha256": "f44b24413ba4d29338f3987e2754e5d87bb634250dc3f976160c6c36be6f3e2f",
+      "targetSha256": "f44b24413ba4d29338f3987e2754e5d87bb634250dc3f976160c6c36be6f3e2f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookFilenameMeta.ts",
+      "target": "src/features/media/electron/utils/bookFilenameMeta.ts",
+      "sourceSha256": "2896628871dd87c2ff837c214f3827f09d8a56e41fd2a4a502ac8881b6202745",
+      "targetSha256": "2896628871dd87c2ff837c214f3827f09d8a56e41fd2a4a502ac8881b6202745",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookFullTranslation.ts",
+      "target": "src/features/media/electron/utils/bookFullTranslation.ts",
+      "sourceSha256": "cf65d58c291153ab70b9aac2d47a938df38e5dfb2cc36abf8bd573e61bd497e5",
+      "targetSha256": "cf65d58c291153ab70b9aac2d47a938df38e5dfb2cc36abf8bd573e61bd497e5",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookImageViewer.ts",
+      "target": "src/features/media/electron/utils/bookImageViewer.ts",
+      "sourceSha256": "0f2c8a9377c58542ac7a20314144360b89efe2ea84bc4f93304366400a582e0e",
+      "targetSha256": "0f2c8a9377c58542ac7a20314144360b89efe2ea84bc4f93304366400a582e0e",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookLookup.ts",
+      "target": "src/features/media/electron/utils/bookLookup.ts",
+      "sourceSha256": "c5a02294f79d0d7058d6bbbb357281719d45d80af996ae7fd7b5d2be7986a837",
+      "targetSha256": "c5a02294f79d0d7058d6bbbb357281719d45d80af996ae7fd7b5d2be7986a837",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookManagerParity.ts",
+      "target": "src/features/media/electron/utils/bookManagerParity.ts",
+      "sourceSha256": "0caf994fd83e5694e38cf4ba61d86a348a8eaf5d92b96b9c435cc07742d12231",
+      "targetSha256": "0caf994fd83e5694e38cf4ba61d86a348a8eaf5d92b96b9c435cc07742d12231",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookManagerPreferences.ts",
+      "target": "src/features/media/electron/utils/bookManagerPreferences.ts",
+      "sourceSha256": "4bcb53cfd5b2708a10fb51a87679d2c580b02e5a2ef419cd889a14c062e766ba",
+      "targetSha256": "4bcb53cfd5b2708a10fb51a87679d2c580b02e5a2ef419cd889a14c062e766ba",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookNotes.ts",
+      "target": "src/features/media/electron/utils/bookNotes.ts",
+      "sourceSha256": "ae4d3ddff7510e9aa7d5989a1c09ac6d4de8a08185e32812390402b4ded743e9",
+      "targetSha256": "ae4d3ddff7510e9aa7d5989a1c09ac6d4de8a08185e32812390402b4ded743e9",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookPopupActions.ts",
+      "target": "src/features/media/electron/utils/bookPopupActions.ts",
+      "sourceSha256": "74fba8ae75a156e16b7dfe3f18e957cea03a3c60008dd83038e48d1278a0f611",
+      "targetSha256": "74fba8ae75a156e16b7dfe3f18e957cea03a3c60008dd83038e48d1278a0f611",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReader.ts",
+      "target": "src/features/media/electron/utils/bookReader.ts",
+      "sourceSha256": "e4ade3d4ac85491a448d5c7cbc4560ebf5c3ff6e70d5af119e47a7001d00b0fd",
+      "targetSha256": "ad8fb0d1cf585d0fd8684d5a1f015d2476bc8e5e3fed2526ed1a55c50784e8eb",
+      "changes": [
+        "Tauri native transport, credentials and persistence boundaries; original renderer behavior retained except the explicit adaptations below.",
+        "Decode inline imported bytes directly; surface staged reader failures; permit internal reader Blob loads through app CSP.",
+        "2026-11-13: user-requested opaque green reader controls, structured settings and native button layout selectors; remove nested html columns while ReaderKit body owns double-page pagination.",
+        "Await all ReaderKit chapter documents, load original sections, retain DOMs for native CFI chunking rather than indexing current-text fallback only."
+      ]
+    },
+    {
+      "source": "src/utils/bookReaderCapabilities.ts",
+      "target": "src/features/media/electron/utils/bookReaderCapabilities.ts",
+      "sourceSha256": "373d939c8ff8f40c34ed3c2b485d6584835ee0924c190285a5c17a490602e69f",
+      "targetSha256": "373d939c8ff8f40c34ed3c2b485d6584835ee0924c190285a5c17a490602e69f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReaderLayout.ts",
+      "target": "src/features/media/electron/utils/bookReaderLayout.ts",
+      "sourceSha256": "754f022c0f12203a759d45600f1fe961be496ad09d29ff274c2aad3e10fc784d",
+      "targetSha256": "754f022c0f12203a759d45600f1fe961be496ad09d29ff274c2aad3e10fc784d",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReaderParity.ts",
+      "target": "src/features/media/electron/utils/bookReaderParity.ts",
+      "sourceSha256": "348d67aec6599f5f21b64ab26bf2905f04aa4fdc42344abc494a8e879d531be4",
+      "targetSha256": "348d67aec6599f5f21b64ab26bf2905f04aa4fdc42344abc494a8e879d531be4",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReaderPreferences.ts",
+      "target": "src/features/media/electron/utils/bookReaderPreferences.ts",
+      "sourceSha256": "d11d86b9093b2a67710780de9bf4aa5e84a49bf0b79ae9df425530b7342fa8f0",
+      "targetSha256": "d11d86b9093b2a67710780de9bf4aa5e84a49bf0b79ae9df425530b7342fa8f0",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReaderProgress.ts",
+      "target": "src/features/media/electron/utils/bookReaderProgress.ts",
+      "sourceSha256": "41285766ac907613460151796d64d266b1580a917d0203a011184e376c46ad48",
+      "targetSha256": "41285766ac907613460151796d64d266b1580a917d0203a011184e376c46ad48",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReaderScroll.ts",
+      "target": "src/features/media/electron/utils/bookReaderScroll.ts",
+      "sourceSha256": "2e588758d21948bc2fa26475ac610be8e74a85d0b9ad8568db0952f4d459f5e4",
+      "targetSha256": "2e588758d21948bc2fa26475ac610be8e74a85d0b9ad8568db0952f4d459f5e4",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReaderState.ts",
+      "target": "src/features/media/electron/utils/bookReaderState.ts",
+      "sourceSha256": "aaa7ea706782a7049e2e4597af52b7ff5b4722f00feba92db9b83ba789ec3cca",
+      "targetSha256": "aaa7ea706782a7049e2e4597af52b7ff5b4722f00feba92db9b83ba789ec3cca",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookReadingRecords.ts",
+      "target": "src/features/media/electron/utils/bookReadingRecords.ts",
+      "sourceSha256": "86fc55f28986c13dd173839f8d74e776a88db5ae1802f29547be07ac5c47addc",
+      "targetSha256": "86fc55f28986c13dd173839f8d74e776a88db5ae1802f29547be07ac5c47addc",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookRefer.ts",
+      "target": "src/features/media/electron/utils/bookRefer.ts",
+      "sourceSha256": "aab111f5af91254e719cb53d94d4c4a20e906607de107670dbfcae18dd24c2b9",
+      "targetSha256": "aab111f5af91254e719cb53d94d4c4a20e906607de107670dbfcae18dd24c2b9",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookTextToSpeech.ts",
+      "target": "src/features/media/electron/utils/bookTextToSpeech.ts",
+      "sourceSha256": "b84bb180ab6ae4f53b3a84be4e8591b3880159f99bd19fca266ccbc6d05e0432",
+      "targetSha256": "b84bb180ab6ae4f53b3a84be4e8591b3880159f99bd19fca266ccbc6d05e0432",
+      "changes": []
+    },
+    {
+      "source": "src/utils/bookWorks.ts",
+      "target": "src/features/media/electron/utils/bookWorks.ts",
+      "sourceSha256": "7dd6c6cc74176337a51abe4fc39b2aa163efb91b9ac74cf0315e68abc1bacfa6",
+      "targetSha256": "7dd6c6cc74176337a51abe4fc39b2aa163efb91b9ac74cf0315e68abc1bacfa6",
+      "changes": []
+    },
+    {
+      "source": "src/utils/readerI18n.ts",
+      "target": "src/features/media/electron/utils/readerI18n.ts",
+      "sourceSha256": "aa84662a0e21027d6491c29962bf39aa569a94a5440a1d338ae7a1656283bea3",
+      "targetSha256": "aa84662a0e21027d6491c29962bf39aa569a94a5440a1d338ae7a1656283bea3",
+      "changes": []
+    },
+    {
+      "source": "src/utils/translators/ai.ts",
+      "target": "src/features/media/electron/utils/translators/ai.ts",
+      "sourceSha256": "80fdb3b772897a33e3040b4dfc62d1a7f1bef268b398b6958270b6422fe7ba9f",
+      "targetSha256": "80fdb3b772897a33e3040b4dfc62d1a7f1bef268b398b6958270b6422fe7ba9f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/translators/azure.ts",
+      "target": "src/features/media/electron/utils/translators/azure.ts",
+      "sourceSha256": "f5e0b74d2f4302f2f9fb2d319f86406defdf9d8a0c9d432b3e0786c450889155",
+      "targetSha256": "f5e0b74d2f4302f2f9fb2d319f86406defdf9d8a0c9d432b3e0786c450889155",
+      "changes": []
+    },
+    {
+      "source": "src/utils/translators/google.ts",
+      "target": "src/features/media/electron/utils/translators/google.ts",
+      "sourceSha256": "af01c0c2dc41e228768c75477e284d416a1eef6f0c39ebe0a12530966667e185",
+      "targetSha256": "af01c0c2dc41e228768c75477e284d416a1eef6f0c39ebe0a12530966667e185",
+      "changes": []
+    },
+    {
+      "source": "src/utils/translators/index.ts",
+      "target": "src/features/media/electron/utils/translators/index.ts",
+      "sourceSha256": "08c28e733db264c8817e231bebf790f3b492bfc62842d487a6ffc5da8f62765f",
+      "targetSha256": "08c28e733db264c8817e231bebf790f3b492bfc62842d487a6ffc5da8f62765f",
+      "changes": []
+    },
+    {
+      "source": "src/utils/translators/types.ts",
+      "target": "src/features/media/electron/utils/translators/types.ts",
+      "sourceSha256": "2279bb1932094c6dad3c86f37484b72e34ee9a6fe2a9d494632e030b30700d31",
+      "targetSha256": "2279bb1932094c6dad3c86f37484b72e34ee9a6fe2a9d494632e030b30700d31",
+      "changes": []
+    },
+    {
+      "source": "src/vendor/reader/readerkit.min.js",
+      "target": "src/features/media/electron/vendor/reader/readerkit.min.js",
+      "sourceSha256": "d059a8f8dbff2df17377b8ca27b920d6e620d712b19589270307599a9e29e704",
+      "targetSha256": "d059a8f8dbff2df17377b8ca27b920d6e620d712b19589270307599a9e29e704",
+      "changes": []
+    },
+    {
+      "source": "src/utils/radio/FlowingLyrics.ts",
+      "target": "src/features/media/electron/utils/radio/FlowingLyrics.ts",
+      "changes": [
+        "2026-11-13: Standard/flowing lyric mode, shared Canvas renderer and independent color preferences; native playback boundaries preserved.",
+        "Honor optional desktop font size and shrink long lyric lines to the viewport budget.",
+        "Desktop transparent text-only rendering: no canvas background/halo/ambient dots, hover-only controls; main-player backdrop unchanged."
+      ],
+      "sourceSha256": "9e79094271e6607bc35446dfbe22d571e01cd8c0828e2194f03873790225f4eb",
+      "targetSha256": "07e08fdbbe6899c92df4d8d62014455a07336eb0c4c47d188f075d4effbeca94"
+    },
+    {
+      "source": "src/layout/music/MusicFlowingLyrics.vue",
+      "target": "src/features/media/electron/layout/music/MusicFlowingLyrics.vue",
+      "changes": [
+        "2026-11-13: Standard/flowing lyric mode, shared Canvas renderer and independent color preferences; native playback boundaries preserved.",
+        "Forward optional desktop font size and rerender on font-size changes; full-player automatic sizing remains available.",
+        "Desktop transparent text-only rendering: no canvas background/halo/ambient dots, hover-only controls; main-player backdrop unchanged.",
+        "Explicit user-requested template extension: transparent class for text-only desktop overlay; this component is no longer an exact template copy."
+      ],
+      "templatePolicy": "desktop-transparent-adaptation",
+      "sourceSha256": "c09f5a1b9c781158bde692aaf2fd0886da85b7bfee7d2d81c1ac5c3cf0c42dfb",
+      "targetSha256": "5cf1b3b4aee9f37474f8652d437b0881533290cd5329a218a3875b5a521bc382"
+    },
+    {
+      "source": "src/utils/desktopLyricPayload.ts",
+      "target": "src/features/media/electron/utils/desktopLyricPayload.ts",
+      "changes": [],
+      "sourceSha256": "2160ca4b5ba05077958cef79f07ae0f838e52f9d4536000eb9482e1285573b7f",
+      "targetSha256": "2160ca4b5ba05077958cef79f07ae0f838e52f9d4536000eb9482e1285573b7f"
+    },
+    {
+      "source": "src/layout/music/MusicDownloadBadge.vue",
+      "target": "src/features/media/electron/layout/music/MusicDownloadBadge.vue",
+      "changes": [],
+      "sourceSha256": "e64ca3f8ff4cff84affe083a88408ac3000b46204a5f59669741d69fd50705d7",
+      "targetSha256": "d0a1938e0fb8a5f9148ba73e1b55ea37a21c597bf22146bbcd09ef318c6287a8"
+    },
+    {
+      "source": "src/utils/musicDownloadStatus.ts",
+      "target": "src/features/media/electron/utils/musicDownloadStatus.ts",
+      "changes": [],
+      "sourceSha256": "3e4c3fa383c05b2bf02f76be148de2943b20c9eb548767c10704ffbeeb1cb6d8",
+      "targetSha256": "3e4c3fa383c05b2bf02f76be148de2943b20c9eb548767c10704ffbeeb1cb6d8"
+    },
+    {
+      "source": "src/utils/useMusicDownloads.ts",
+      "target": "src/features/media/electron/utils/useMusicDownloads.ts",
+      "changes": [
+        "Native transfer_snapshot adapter; Electron observes Dexie/Pinia transfer tasks."
+      ],
+      "sourceSha256": "132363f6553737885e32a9f93b3ca6223af5d6dd487c00fc35d8cdfee33df66b",
+      "targetSha256": "27853eb0f7e16cb0dc986c02b845fdaf930623749cf8cad1e17770e08f848c26"
+    },
+    {
+      "source": "src/layout/aisearch/MediaAcquisitionTasks.vue",
+      "target": "src/features/media/electron/layout/aisearch/MediaAcquisitionTasks.vue",
+      "sourceSha256": "fcbbe78391b99ae27041b14c2ea7441741d730e40795f9d6a6b443ab74149f77",
+      "targetSha256": "fcbbe78391b99ae27041b14c2ea7441741d730e40795f9d6a6b443ab74149f77",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/aisearch/MediaAcquisitionTracking.vue",
+      "target": "src/features/media/electron/layout/aisearch/MediaAcquisitionTracking.vue",
+      "sourceSha256": "ea6d6c8b3f75e35fffab5a9e631fcb6c916250ae84c5302d24863c73cb1df422",
+      "targetSha256": "ea6d6c8b3f75e35fffab5a9e631fcb6c916250ae84c5302d24863c73cb1df422",
+      "changes": [],
+      "templatePolicy": "exact"
+    },
+    {
+      "source": "src/layout/aisearch/MediaAcquisitionNotifications.vue",
+      "target": "src/features/media/electron/layout/aisearch/MediaAcquisitionNotifications.vue",
+      "sourceSha256": "c2ce115d0ef779226122091244d4509fa8a0d8133d51c082249eb71ef51b3443",
+      "targetSha256": "c2ce115d0ef779226122091244d4509fa8a0d8133d51c082249eb71ef51b3443",
+      "changes": [],
+      "templatePolicy": "exact"
+    }
+  ],
+  "nativeAdapters": [
+    "src/features/media/electron/aliapi/alihttp.ts",
+    "src/features/media/electron/aliapi/file.ts",
+    "src/features/media/electron/aliapi/filecmd.ts",
+    "src/features/media/electron/config.ts",
+    "src/features/media/electron/down/DownDAL.ts",
+    "src/features/media/electron/media-server/contentGateway.ts",
+    "src/features/media/electron/module/music-head/THIRD-PARTY-NOTICES.txt",
+    "src/features/media/electron/module/music-head/manifest.json",
+    "src/features/media/electron/secrets.generated.ts",
+    "src/features/media/electron/services/ai/adapters/retrievalBackend.ts",
+    "src/features/media/electron/services/ai/embeddingPolicy.ts",
+    "src/features/media/electron/services/ai/providers/index.ts",
+    "src/features/media/electron/services/reedy/ReedyAgent.ts",
+    "src/features/media/electron/setting/settingstore.ts",
+    "src/features/media/electron/store/appstore.ts",
+    "src/features/media/electron/store/index.ts",
+    "src/features/media/electron/store/mediaServerRegistry.ts",
+    "src/features/media/electron/user/userdal.ts",
+    "src/features/media/electron/user/userstore.ts",
+    "src/features/media/electron/utils/bookAI.ts",
+    "src/features/media/electron/utils/bookExternalMetadata.ts",
+    "src/features/media/electron/utils/bookScanner.ts",
+    "src/features/media/electron/utils/boxplayerCloudAI.ts",
+    "src/features/media/electron/utils/db.ts",
+    "src/features/media/electron/utils/debuglog.ts",
+    "src/features/media/electron/utils/driveProvider.ts",
+    "src/features/media/electron/utils/electronhelper.ts",
+    "src/features/media/electron/utils/format.ts",
+    "src/features/media/electron/utils/message.ts",
+    "src/features/media/electron/utils/musicHeadMetadata.ts",
+    "src/features/media/electron/utils/musicScanner.ts",
+    "src/features/media/electron/utils/proxyhelper.ts",
+    "src/features/media/electron/utils/remoteDriveAccount.ts",
+    "src/features/media/electron/utils/subtitleLanguage.ts",
+    "src/features/media/electron/utils/usageLimit.ts",
+    "src/features/media/electron/utils/webdavClient.ts",
+    "src/features/media/electron/vendor/reader/readerkit.min.d.ts"
+  ],
+  "nativeBoundary": "Main sidebar embeds music library/player and bookshelf. Only active book reading, floating lyrics and external/document previews use separate native windows. M8 AI is gated."
+}

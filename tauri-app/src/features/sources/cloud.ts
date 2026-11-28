@@ -20,11 +20,18 @@ function media(account:Account,fileId:string,url:string):ResolvedMedia {
 function entry(id:string,name:string,folder:boolean,size:number):SourceEntry{return{id,name,isDirectory:folder,size,playable:!folder&&playable(name)}}
 function originalEntry(model:IAliGetFileModel):SourceEntry&{electronModel:IAliGetFileModel}{
  if(!model.file_id||!model.name||!Number.isSafeInteger(model.size)||model.size<0)throw Error('来源文件模型标识或大小无效')
- return {...entry(model.file_id,model.name,model.isDir,model.size),electronModel:model}
+ return {...entry(model.file_id,model.name,model.isDir,model.size),thumbnail:model.thumbnail,electronModel:model}
 }
 type GraphItem=OneDriveItem
 const graph='https://graph.microsoft.com/v1.0'
 export const onedrive:SourceDriver={
+ async search(account,query,cursor,signal){
+  const url=cursor||`${graph}/me/drive/search(q='${seg(query.replace(/'/g,"''"))}')?$expand=thumbnails`
+  const parsed=new URL(url);if(parsed.origin!=='https://graph.microsoft.com'||!parsed.pathname.startsWith('/v1.0/'))throw Error('OneDrive 搜索分页地址无效')
+  const data=await json<{value:GraphItem[];'@odata.nextLink'?:string}>(account,'GET',url,undefined,JSON.parse,{},signal)
+  if(!Array.isArray(data.value)||data['@odata.nextLink']&&data['@odata.nextLink']===cursor)throw Error('OneDrive 搜索响应无效')
+  return {entries:data.value.map(i=>originalEntry(mapOneDriveItemToAliModel(i,account.id,i.parentReference?.id||''))),nextCursor:data['@odata.nextLink']}
+ },
  async list(account,parent,cursor){
   const url=cursor||graph+buildOneDriveChildrenPath(parent,200)
   const parsed=new URL(url);if(parsed.origin!=='https://graph.microsoft.com'||!parsed.pathname.startsWith('/v1.0/'))throw new Error('OneDrive 分页地址无效')
@@ -35,6 +42,16 @@ export const onedrive:SourceDriver={
 }
 const dbx='https://api.dropboxapi.com/2'
 export const dropbox:SourceDriver={
+ async search(account,query,cursor,signal){
+  const data=await json<{matches:{metadata?:DropboxMetadata|{metadata?:DropboxMetadata}}[];has_more?:boolean;cursor?:string}>(account,'POST',`${dbx}/files/${cursor?'search/continue_v2':'search_v2'}`,cursor?{cursor}:{query,options:{file_status:'active',filename_only:false,max_results:100}},JSON.parse,{},signal)
+  if(!Array.isArray(data.matches)||data.has_more&&(!data.cursor||data.cursor===cursor))throw Error('Dropbox 搜索响应无效')
+  const entries=data.matches.map(match=>{
+   const outer=match.metadata;const item=outer&&'metadata'in outer?outer.metadata:outer as DropboxMetadata|undefined
+   if(!item)throw Error('Dropbox 搜索项目无效')
+   return item
+  }).filter(item=>item['.tag']!=='deleted').map(item=>originalEntry(mapDropboxFileToAliModel(item,account.id,'')))
+  return {entries,nextCursor:data.has_more?data.cursor:undefined}
+ },
  async list(account,parent,cursor){
   const data=await json<{entries:DropboxMetadata[];cursor:string;has_more:boolean}>(account,'POST',`${dbx}/files/list_folder${cursor?'/continue':''}`,cursor?{cursor}:{path:parent||'',limit:200,recursive:false,include_deleted:false})
   return{entries:data.entries.filter(i=>i['.tag']!=='deleted').map(i=>originalEntry(mapDropboxFileToAliModel(i,account.id,parent))),nextCursor:data.has_more?data.cursor:undefined}
@@ -54,6 +71,14 @@ const googleApi='https://www.googleapis.com/drive/v3'
 // Scope shared-drive folder ancestry to exact account metadata, not a global file-id cache.
 const googleSharedFolders=new Map<string,Map<string,string>>()
 export const google:SourceDriver={
+ async search(account,query,cursor,signal){
+  const escaped=query.replace(/\\/g,'\\\\').replace(/'/g,"\\'")
+  const params=new URLSearchParams({q:`fullText contains '${escaped}' and trashed = false`,pageSize:'100',fields:'nextPageToken,files(id,name,mimeType,size,parents,thumbnailLink,resourceKey,shortcutDetails)',spaces:'drive',supportsAllDrives:'true',includeItemsFromAllDrives:'true'})
+  if(cursor)params.set('pageToken',cursor)
+  const data=await json<{files:GoogleDriveFile[];nextPageToken?:string}>(account,'GET',googleApi+'/files?'+params,undefined,JSON.parse,{},signal)
+  if(!Array.isArray(data.files)||data.nextPageToken&&data.nextPageToken===cursor)throw Error('Google 搜索响应无效')
+  return {entries:data.files.map(item=>originalEntry(mapGoogleFileToAliModel(item,account.id,item.parents?.[0]||''))),nextCursor:data.nextPageToken}
+ },
  async list(account,parent,cursor){
   const owner=JSON.stringify(account);let folders=googleSharedFolders.get(owner)
   if(!folders){folders=new Map();googleSharedFolders.set(owner,folders)}
@@ -78,18 +103,18 @@ export const google:SourceDriver={
  async resolve(account,item){return media(account,item.id,`${googleApi}/files/${seg(item.id)}?alt=media&supportsAllDrives=true`)}
 }
 interface Cloud123Result<T>{code:number;message:string;data:T}
-function unwrap123<T>(data:Cloud123Result<T>):T{if(data.code!==0)throw new Error(`123 请求失败（${data.code}）`);return data.data}
+function unwrap123<T>(data:Cloud123Result<T>,stage:'目录列表'|'下载地址'):T{if(data.code!==0)throw new Error(`123 ${stage}请求失败（${data.code}）`);return data.data}
 export const cloud123:SourceDriver={
  async list(account,parent,cursor){
   const q=new URLSearchParams({parentFileId:cloud123Id(parent||'0',true),limit:'100',trashed:'0'});if(cursor)q.set('lastFileId',cloud123Id(cursor,true))
-  const data=unwrap123(await json<Cloud123Result<{fileList:unknown[];lastFileId:number}>>(account,'GET',`https://open-api.123pan.com/api/v2/file/list?${q}`,undefined,JSON.parse,{Platform:'open_platform'}))
+  const data=unwrap123(await json<Cloud123Result<{fileList:unknown[];lastFileId:number}>>(account,'GET',`https://open-api.123pan.com/api/v2/file/list?${q}`,undefined,JSON.parse,{Platform:'open_platform'}),'目录列表')
   const last=data?.lastFileId??-1
   if(!data||!Array.isArray(data.fileList)||!Number.isSafeInteger(last)||last< -1||last>=0&&String(last)===cursor||!data.fileList.length&&last>=0)throw Error('123 目录分页响应无效或游标重复')
   const entries=data.fileList.filter(row=>!row||typeof row!=='object'||!('trashed'in row)||row.trashed!==1).map(row=>cloud123DirectoryEntry(account,parent,row))
   if(new Set(entries.map(row=>row.id)).size!==entries.length)throw Error('123 目录返回重复文件')
   return{entries,nextCursor:last>=0?String(last):undefined}
  },
- async resolve(account,item){const data=unwrap123(await json<Cloud123Result<{downloadUrl:string}>>(account,'GET',`https://open-api.123pan.com/api/v1/file/download_info?fileId=${seg(item.id)}`));return media(account,item.id,data.downloadUrl)}
+ async resolve(account,item){const data=unwrap123(await json<Cloud123Result<{downloadUrl:string}>>(account,'GET',`https://open-api.123pan.com/api/v1/file/download_info?fileId=${seg(item.id)}`,undefined,JSON.parse,{Platform:'open_platform'}),'下载地址');return media(account,item.id,data.downloadUrl)}
 }
 
 export const drive115:SourceDriver={

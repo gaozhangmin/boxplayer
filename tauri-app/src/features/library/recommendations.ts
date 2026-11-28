@@ -1,3 +1,4 @@
+import { getMetadataLanguage } from '@/platform/metadataLanguage'
 import type { VideoItem as MediaLibraryItem } from './catalog'
 export interface TmdbRankedEntry { id: number; type: 'movie' | 'tv' }
 export function matchLibraryRanking(items: MediaLibraryItem[], ranking: TmdbRankedEntry[]): MediaLibraryItem[] {
@@ -26,11 +27,12 @@ export function matchDailyLibraryRanking(items: MediaLibraryItem[], ranking: Tmd
   }
   return result
 }
-export async function fetchRankingPages(base: string, endpoint: string, type: 'movie' | 'tv', request: (url: string) => Promise<Response>, maxPages = 5): Promise<TmdbRankedEntry[]> {
+export async function fetchRankingPages(base: string, endpoint: string, type: 'movie' | 'tv', request: (url: string) => Promise<Response>, maxPages = 5, language?: string): Promise<TmdbRankedEntry[]> {
+  const selectedLanguage = await getMetadataLanguage(language)
   const results: TmdbRankedEntry[] = []
   const seen = new Set<number>()
   for (let page = 1; page <= maxPages; page++) {
-    const response = await request(base + endpoint + '?language=zh-CN&page=' + page)
+    const response = await request(base + endpoint + '?language=' + encodeURIComponent(selectedLanguage) + '&page=' + page)
     if (!response.ok) throw new Error('TMDB ranking HTTP ' + response.status)
     const payload = await response.json()
     const data = payload?.data?.results ? payload.data : payload

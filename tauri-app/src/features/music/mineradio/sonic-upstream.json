@@ -1,0 +1,27 @@
+{
+  "files": [
+    {
+      "source": "public/sonic-topography-preset.js",
+      "snapshot": "source-audit/public__sonic-topography-preset.js.txt",
+      "sha256": "c4b48ae186e5893b87e512e0eb644f97695f3d1f4778505e3ffec652fd31944d"
+    },
+    {
+      "source": "public/js/modules/00-state/04-fx-defaults.js",
+      "snapshot": "source-audit/public__js__modules__00-state__04-fx-defaults.js.txt",
+      "sha256": "c842b07cc5fb10c77e86b3cb48d838beed8e1072fc08fefdd3ed688040735546"
+    },
+    {
+      "source": "public/js/modules/01-scene/01-orbit-free-camera.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__01-orbit-free-camera.js.txt",
+      "sha256": "83bb1ced884b068b3c2d92b3b86aab2800ca9830ff6c29bf128f1b1c59754714"
+    }
+  ],
+  "generated": {
+    "path": "sonic-upstream.js",
+    "sha256": "e9dd631254e7c94be320e3a5f71775329f8ddf6fdf3ea5c09c707ac98b99e267"
+  },
+  "license": "Non-Commercial Learning License; yin-yizhen/sonic-topography 1.1.1 at 3ff303e",
+  "licenseSource": "https://raw.githubusercontent.com/yin-yizhen/sonic-topography/3ff303e/LICENSE",
+  "authorization": "User explicitly limited this task to personal non-commercial running, 2026-11-15. No commercial permission asserted.",
+  "scope": "Original terrain GLSL, floating blocks, ripple, meteors and trails. Explicit THREE/palette/scene/audio/rotation inputs; no React/player/provider/iframe runtime."
+}

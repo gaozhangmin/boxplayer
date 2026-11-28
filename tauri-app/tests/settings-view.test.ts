@@ -2,22 +2,38 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import App from '@/entries/settings/App.vue'
-import { defaultSettings } from '@/platform/contracts'
+import { defaultSettings, defaultPlaybackPreferences } from '@/platform/contracts'
 import * as native from '@/platform/native'
+import { resetSystemFontsCache } from '@/features/settings/systemFonts'
+import { accountsList } from '@/features/sources/transport'
+const events = vi.hoisted(() => ({ handlers: new Map<string, (event: { payload: unknown }) => void>() }))
+const catalogFixture = vi.hoisted(() => ({ ensureLoaded: vi.fn(), update: vi.fn() }))
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => { events.handlers.set(name, handler); return () => events.handlers.delete(name) }), emit: vi.fn(async () => {}) }))
+vi.mock('@/features/sources/transport',async original=>({...await original<object>(),accountsList:vi.fn(async()=>[])}))
+vi.mock('@/features/library/catalog', async original => ({ ...await original<object>(), useVideoCatalog: () => catalogFixture }))
+let snapshot = defaultSettings()
 vi.mock('@/platform/native', async importOriginal => {
   const actual = await importOriginal<typeof import('@/platform/native')>()
-  return { ...actual, isNative: vi.fn(() => true), runtimeInfo: vi.fn(), nativeCall:vi.fn(), inspectMigration:vi.fn(), importMigration:vi.fn(), exportMigration:vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(), onSettingsChanged: vi.fn(async () => () => {}) }
+  return { ...actual, isNative: vi.fn(() => true), runtimeInfo: vi.fn(), listSystemFonts: vi.fn(async () => ['PingFang SC', 'Fixture Sans', 'Helvetica Neue']), nativeCall:vi.fn(), localSources:vi.fn(async()=>[]), inspectMigration:vi.fn(), importMigration:vi.fn(), exportMigration:vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(), onSettingsChanged: vi.fn(async () => () => {}) }
 })
-vi.mock('vue-sonner', () => ({ Toaster: { template: '<div />' }, toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('vue-sonner', () => ({ Toaster: { template: '<div />' }, toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 beforeEach(() => {
   vi.clearAllMocks()
+  resetSystemFontsCache()
+  events.handlers.clear()
+  window.history.replaceState({}, '', '/settings.html')
+  snapshot = defaultSettings()
+  vi.mocked(accountsList).mockResolvedValue([])
+  vi.mocked(native.localSources).mockResolvedValue([])
+  vi.mocked(native.listSystemFonts).mockResolvedValue(['PingFang SC', 'Fixture Sans', 'Helvetica Neue'])
+  vi.mocked(native.updateSettings).mockImplementation(async (_revision, patch) => { snapshot = { ...snapshot, ...patch, playbackPreferences: { ...defaultPlaybackPreferences(), ...snapshot.playbackPreferences, ...patch.playbackPreferences }, revision: snapshot.revision + 1 }; return structuredClone(snapshot) })
   vi.mocked(native.isNative).mockReturnValue(true)
   vi.mocked(native.getSettings).mockResolvedValue(defaultSettings())
   vi.mocked(native.runtimeInfo).mockResolvedValue({ schemaVersion: 1, platform: 'macos', dataDirectory: '/dev-only', version: '0.1.0', pendingOpen: [] })
 })
-async function render() {
+async function render(stubs: Record<string, any> = {}) {
   const pinia = createPinia()
-  const wrapper = mount(App, { global: { plugins: [pinia] } })
+  const wrapper = mount(App, { global: { plugins: [pinia], stubs } })
   const { useSettingsStore } = await import('@/stores/settings')
   await useSettingsStore(pinia).initialize()
   await flushPromises()
@@ -60,4 +76,145 @@ it('saves custom proxy settings and tests the draft without changing saved setti
 })
 it('rejects a proxy URL containing credentials before saving or testing',async()=>{
  const wrapper=await render();await wrapper.findAll('button').find(row=>row.text()==='网络与代理')!.trigger('click');await wrapper.get('[data-testid="proxy-mode"]').setValue('custom');await wrapper.get('[data-testid="proxy-url"]').setValue('http://user:secret@localhost:7890');await wrapper.get('form').trigger('submit');await wrapper.get('[data-testid="proxy-test"]').trigger('click');await flushPromises();expect(native.updateSettings).not.toHaveBeenCalled();expect(native.nativeCall).not.toHaveBeenCalled();wrapper.unmount()
+})
+
+it('opens Add provider directly from sidebar into its own full content route',async()=>{
+ vi.mocked(native.nativeCall).mockImplementation(async(command:string)=>command==='intelligence_config'?{} as any:undefined as any)
+ const wrapper=await render()
+ const navigation=wrapper.get('nav[aria-label="偏好设置"]')
+ const add=navigation.findAll('button').find(button=>button.text()==='添加供应商')!
+ expect(add).toBeDefined();await add.trigger('click');await flushPromises()
+ expect(wrapper.get('.settings-pane-title h1').text()).toBe('添加供应商')
+ expect(wrapper.get('.settings-body').classes()).toContain('provider-page')
+ expect(wrapper.find('.cc-switch-catalog').exists()).toBe(true)
+ expect(wrapper.find('.cc-empty').exists()).toBe(false)
+ expect(wrapper.find('.ai-reedy-label').exists()).toBe(false)
+ await navigation.findAll('button').find(button=>button.text()==='AI 与媒体获取')!.trigger('click');await flushPromises()
+ expect(wrapper.find('.cc-switch-catalog').exists()).toBe(false)
+ expect(wrapper.find('.cc-provider-manager').exists()).toBe(false)
+ expect(wrapper.text()).toContain('Reedy')
+ wrapper.unmount()
+})
+
+
+const macOrderedPanels = [
+  'general', 'language',
+  'player', 'shortcuts',
+  'video', 'audio', 'subtitle', 'danmaku',
+  'sync', 'media-library', 'series-versions', 'account',
+  'launch', 'network', 'transfers', 'migration', 'storage',
+  'providers', 'add-provider', 'ai',
+] as const
+const macPanels = ['account','player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
+async function navigate(wrapper: Awaited<ReturnType<typeof render>>, panel: string) {
+ await wrapper.get(`[data-testid="settings-nav-${panel}"]`).trigger('click'); await flushPromises()
+}
+it('groups navigation items following macOS sections and mounts all panels',async()=>{
+ const wrapper=await render()
+ expect(wrapper.findAll('.settings-nav .settings-tab').map(button=>button.attributes('data-testid')?.replace('settings-nav-',''))).toEqual([...macOrderedPanels])
+ expect(wrapper.findAll('.settings-nav-group-title').map(el=>el.text())).toEqual(['播放器','音视频','其他','桌面与网络','AI 与智能'])
+ for(const panel of macPanels){await navigate(wrapper,panel);expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page');expect(wrapper.get('.settings-pane-title h1').text()).toBe(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-label'))}
+ await navigate(wrapper,'media-library');expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(true);expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(false)
+ await navigate(wrapper,'series-versions');expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(true);expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(false)
+ expect(native.updateSettings).not.toHaveBeenCalled();wrapper.unmount()
+})
+it.each([...macOrderedPanels])('opens initial URL panel=%s through the same panel registry',async panel=>{
+ window.history.replaceState({},'',`/settings.html?panel=${panel}`)
+ const wrapper=await render();expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page');wrapper.unmount()
+})
+it('routes settings:panel to every panel, ignores unknown events and defaults unknown URLs to general',async()=>{
+ window.history.replaceState({},'','/settings.html?panel=not-supported')
+ const wrapper=await render();expect(wrapper.get('[data-testid="settings-nav-general"]').attributes('aria-current')).toBe('page')
+ const handle=events.handlers.get('settings:panel')!
+ expect(handle).toBeTypeOf('function')
+ for(const panel of [...macOrderedPanels]){handle({payload:panel});await flushPromises();expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page')}
+ handle({payload:'not-supported'});await flushPromises();expect(wrapper.get('[data-testid="settings-nav-ai"]').attributes('aria-current')).toBe('page')
+ wrapper.unmount();expect(events.handlers.has('settings:panel')).toBe(false)
+})
+it.each([
+ ['player','seekForwardSeconds',30],['video','hardwareDecode',false],['audio','audioDelay',1.5],['subtitle','subtitleFont','Fixture Sans'],
+] as const)('saves the %s playback group through an isolated nested patch',async(panel,key,value)=>{
+ const wrapper=await render();await navigate(wrapper,panel)
+ const input=wrapper.get(`[data-testid="playback-${key}"]`)
+ if(typeof value==='boolean')await input.trigger('click');else await input.setValue(value)
+ await flushPromises();expect(native.updateSettings).toHaveBeenCalledWith(0,{playbackPreferences:{[key]:value}})
+ expect(wrapper.get('[role="status"]').text()).toContain('已保存')
+ const {useSettingsStore}=await import('@/stores/settings');expect(useSettingsStore().value.playbackPreferences?.subtitleColor).toBe('#FFFFFF')
+ wrapper.unmount()
+})
+it('uses dropdown selectors (no free-text inputs) for audio/subtitle language and system font',async()=>{
+ const wrapper=await render()
+ await navigate(wrapper,'audio')
+ const audioLang=wrapper.get('[data-testid="playback-audioLanguage"]')
+ expect(audioLang.element.tagName).toBe('SELECT')
+ await audioLang.setValue('ja-JP');await flushPromises()
+ expect(native.updateSettings).toHaveBeenLastCalledWith(0,{playbackPreferences:{audioLanguage:'ja-JP'}})
+ await navigate(wrapper,'subtitle')
+ const subLang=wrapper.get('[data-testid="playback-subtitleLanguage"]')
+ const subFont=wrapper.get('[data-testid="playback-subtitleFont"]')
+ expect(subLang.element.tagName).toBe('SELECT')
+ expect(subFont.element.tagName).toBe('SELECT')
+ expect(subFont.findAll('option').map(o=>o.attributes('value'))).toContain('PingFang SC')
+ await subLang.setValue('zh-CN');await flushPromises()
+ expect(native.updateSettings).toHaveBeenLastCalledWith(1,{playbackPreferences:{subtitleLanguage:'zh-CN'}})
+ wrapper.unmount()
+})
+it('retains confirmed playback values on save failure and rejects invalid input before persistence',async()=>{
+ const wrapper=await render();await navigate(wrapper,'player')
+ vi.mocked(native.updateSettings).mockRejectedValueOnce(new Error('Disk full'))
+ const input=wrapper.get<HTMLInputElement>('[data-testid="playback-seekForwardSeconds"]');await input.setValue(30);await flushPromises()
+ expect(wrapper.get('[role="alert"]').text()).toContain('Disk full');expect(input.element.value).toBe('5');expect(wrapper.find('[role="status"]').exists()).toBe(false)
+ vi.mocked(native.updateSettings).mockClear();await input.setValue(0);await flushPromises();expect(native.updateSettings).not.toHaveBeenCalled();expect(input.element.value).toBe('5')
+ wrapper.unmount()
+})
+it('reads server accounts once while moving between playback modes and reuses the actual server quality form',async()=>{
+ vi.mocked(accountsList).mockResolvedValue([{id:'fixture-emby',providerId:'emby',name:'Fixture Emby',baseUrl:'https://fixture.invalid',authOrigins:[]}])
+ const wrapper=await render();await navigate(wrapper,'player')
+ for(const panel of ['video','audio','subtitle','player'])await navigate(wrapper,panel)
+ expect(accountsList).toHaveBeenCalledOnce();expect(native.localSources).toHaveBeenCalledOnce()
+ await wrapper.get('[data-testid="playback-server-source"]').setValue('fixture-emby')
+ await wrapper.get('.playback-server-open').trigger('click');await flushPromises()
+ expect(wrapper.find('form.playback-settings').exists()).toBe(true);expect(wrapper.text()).not.toContain('复用现有')
+ wrapper.unmount()
+})
+it('opens the complete account and Trakt components and loads the catalog before applying sync progress',async()=>{
+ const wrapper=await render({BoxPlayerAccount:{name:'BoxPlayerAccount',template:'<div data-testid="account-component" />'},TraktAccount:{name:'TraktAccount',props:['visible'],emits:['close','progress'],template:'<div data-testid="trakt-component" />'}})
+ await navigate(wrapper,'account');await wrapper.get('[data-testid="settings-open-account"]').trigger('click');expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(true)
+ await navigate(wrapper,'sync');expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(false)
+ await wrapper.get('[data-testid="settings-open-trakt"]').trigger('click');expect(wrapper.getComponent({name:'TraktAccount'}).props('visible')).toBe(true)
+ const calls:string[]=[];catalogFixture.ensureLoaded.mockImplementation(async()=>{calls.push('load')});catalogFixture.update.mockImplementation(async()=>{calls.push('update')})
+ wrapper.getComponent({name:'TraktAccount'}).vm.$emit('progress',[]);await flushPromises();expect(calls).toEqual(['load','update'])
+ wrapper.unmount()
+})
+
+
+it('offers only working Show and Hidden title modes',async()=>{
+ const wrapper=await render();await navigate(wrapper,'player')
+ expect(wrapper.get('[data-testid="playback-playbackTitleMode"]').findAll('option').map(option=>option.attributes('value'))).toEqual(['Show','Hidden'])
+ expect(native.updateSettings).not.toHaveBeenCalled();wrapper.unmount()
+})
+it('preserves legacy Editable title mode on mount and unrelated saves without selecting a replacement',async()=>{
+ snapshot={...defaultSettings(),playbackPreferences:{...defaultPlaybackPreferences(),playbackTitleMode:'Editable'}}
+ vi.mocked(native.getSettings).mockResolvedValue(structuredClone(snapshot))
+ const wrapper=await render();await navigate(wrapper,'player')
+ const {useSettingsStore}=await import('@/stores/settings')
+ expect(useSettingsStore().value.playbackPreferences?.playbackTitleMode).toBe('Editable')
+ expect(native.updateSettings).not.toHaveBeenCalled()
+ const selector=wrapper.get<HTMLSelectElement>('[data-testid="playback-playbackTitleMode"]')
+ expect(selector.findAll('option').map(option=>option.attributes('value'))).toEqual(['Show','Hidden'])
+ expect(selector.element.selectedIndex).toBe(-1)
+ expect(wrapper.text()).toContain('已保存的可编辑标题模式保持不变')
+ await wrapper.get('[data-testid="playback-seekForwardSeconds"]').setValue(30);await flushPromises()
+ expect(native.updateSettings).toHaveBeenCalledWith(0,{playbackPreferences:{seekForwardSeconds:30}})
+ expect(useSettingsStore().value.playbackPreferences?.playbackTitleMode).toBe('Editable')
+ expect(selector.element.selectedIndex).toBe(-1);wrapper.unmount()
+})
+it.each(['Show','Hidden'] as const)('allows an explicit legacy Editable-to-%s choice',async mode=>{
+ snapshot={...defaultSettings(),playbackPreferences:{...defaultPlaybackPreferences(),playbackTitleMode:'Editable'}}
+ vi.mocked(native.getSettings).mockResolvedValue(structuredClone(snapshot))
+ const wrapper=await render();await navigate(wrapper,'player')
+ await wrapper.get('[data-testid="playback-playbackTitleMode"]').setValue(mode);await flushPromises()
+ expect(native.updateSettings).toHaveBeenCalledWith(0,{playbackPreferences:{playbackTitleMode:mode}})
+ const {useSettingsStore}=await import('@/stores/settings');expect(useSettingsStore().value.playbackPreferences?.playbackTitleMode).toBe(mode)
+ wrapper.unmount()
 })

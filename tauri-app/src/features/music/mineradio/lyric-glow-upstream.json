@@ -1,0 +1,27 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/14-stage-lyrics-rendering.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__14-stage-lyrics-rendering.js.txt",
+      "sha256": "eb1f2ea10fda8e557aad9aad53173685522eadc4b90028ec51116e4812f28a61"
+    },
+    {
+      "source": "public/js/modules/02-visual/07-lyrics-palette-text-utils.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__07-lyrics-palette-text-utils.js.txt",
+      "sha256": "51a4db8492da0b298be967e0e001a7a97635c8781c969e17a1623eca93ec4a3d"
+    }
+  ],
+  "generated": {
+    "path": "lyric-glow-upstream.js",
+    "sha256": "b8bd2d79879639ca19fb14aac68b5437c8822bd4a41164fa2b7ab6446e63a50b"
+  },
+  "scope": "Original sunlight/beat/camera glow response and text/glow/spark/sun layer easing, scale and follow. No lyric provider, layout/backing plane or audio runtime.",
+  "adaptations": [
+    "Caller supplies actual sustained sun energy, current camera kicks, preset and canonical glow colour palette.",
+    "Star-river update call is excluded; the lighting factory has no scene ownership.",
+    "Original per-layer jitter comes from the host motion runtime; optional spark follow offsets precede spark drift.",
+    "Shelf dim/caps and motion glow lift are host inputs; original numeric material updates are retained."
+  ]
+}

@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import {onMounted,onUnmounted,reactive,ref} from 'vue'
+import {useNativeTransfers} from './nativeTransfers'
+import {onMounted,onUnmounted,reactive,ref,markRaw} from 'vue'
 import {createPinia} from 'pinia'
 import OriginalUploading from './electron/down/DownUploading.vue'
 import useUploadingStore from './electron/down/UploadingStore'
 import {createTaskKeyboard,createTaskMouse,provideUploadTaskPane,createUploadingDAL,type UploadTaskController} from './taskPorts'
 import {onHideRightMenu} from './electron/utils/keyboardhelper'
 const props=defineProps<{controller?:UploadTaskController}>()
+const native=useNativeTransfers(),selectedController=props.controller??native?.uploading
+const controller=selectedController?markRaw(selectedController):undefined
 const root=ref<HTMLElement>(),store=useUploadingStore(createPinia()),keyboard=createTaskKeyboard(),mouse=createTaskMouse()
-let disposed=false,observer:ResizeObserver|undefined
-const pane=reactive({store,height:240,controller:props.controller,keyboard,mouse,check(){if(disposed)throw Error('上传任务页面已关闭');if(props.controller!==pane.controller)throw Error('任务数据来源已变化')}})
+let disposed=false,observer:ResizeObserver|undefined,timer:ReturnType<typeof setInterval>|undefined
+const pane=reactive({store,height:240,controller,keyboard,mouse,check(){if(disposed)throw Error('上传任务页面已关闭');if((props.controller??native?.uploading)!==pane.controller)throw Error('任务数据来源已变化')}})
 provideUploadTaskPane(pane)
 function keydown(event:KeyboardEvent){
  const target=event.target instanceof Element?event.target:null
@@ -19,8 +22,8 @@ function keydown(event:KeyboardEvent){
  }
 }
 function pointerdown(event:MouseEvent){mouse.MouseEvent={isTrusted:event.isTrusted,Ctrl:event.ctrlKey||event.metaKey,Shift:event.shiftKey,Alt:event.altKey,button:event.button,buttons:event.buttons,srcElement:event.target}}
-onMounted(()=>{observer=new ResizeObserver(()=>{const list=root.value?.querySelector('.toppanlist');if(root.value&&list)pane.height=Math.max(120,root.value.getBoundingClientRect().bottom-list.getBoundingClientRect().top)});if(root.value)observer.observe(root.value);void createUploadingDAL(pane).aReloadUploading()})
-onUnmounted(()=>{disposed=true;observer?.disconnect();onHideRightMenu();store.$dispose()})
+onMounted(()=>{observer=new ResizeObserver(()=>{const list=root.value?.querySelector('.toppanlist');if(root.value&&list)pane.height=Math.max(120,root.value.getBoundingClientRect().bottom-list.getBoundingClientRect().top)});if(root.value)observer.observe(root.value);void createUploadingDAL(pane).aReloadUploading();if(native)timer=setInterval(()=>{if(!pane.store.ListLoading)void createUploadingDAL(pane).aReloadUploading()},1000)})
+onUnmounted(()=>{disposed=true;if(timer)clearInterval(timer);observer?.disconnect();onHideRightMenu();store.$dispose()})
 </script>
 <template><section ref="root" class="source-drive-manager upload-task-pane" tabindex="0" aria-label="上传中" @keydown.capture="keydown" @pointerdown="pointerdown" @click="onHideRightMenu" @contextmenu.prevent><OriginalUploading/></section></template>
 <style scoped>

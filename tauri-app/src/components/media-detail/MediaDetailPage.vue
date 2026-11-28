@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import type { StyleValue } from 'vue'
 import IconFont from '@/features/files/electron/IconFont.vue'
+import { ChevronLeft } from 'lucide-vue-next'
+import { t } from '@/features/files/electron/i18n'
 
 const props = defineProps<{
   itemKey: string
@@ -20,10 +22,12 @@ watch(() => props.itemKey, () => { if (content.value) content.value.scrollTop = 
 <template>
   <div class="media-detail">
     <header class="detail-header">
-      <button type="button" class="detail-back" :title="title" @click="emit('back')">
-        <IconFont name="iconarrow-left-2-icon" />
-        <span class="detail-back-title">{{ title }}</span>
-      </button>
+      <div class="detail-header-left">
+        <button type="button" class="detail-back" :aria-label="t('unified.back')" :title="t('unified.back')" @click="emit('back')">
+          <ChevronLeft :size="20" aria-hidden="true" />
+        </button>
+        <h1 class="detail-back-title" :title="title">{{ title }}</h1>
+      </div>
       <div class="detail-header-actions"><slot name="header-actions" /></div>
     </header>
     <div ref="content" class="detail-content">

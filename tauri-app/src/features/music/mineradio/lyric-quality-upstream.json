@@ -1,0 +1,27 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/12-lyrics-row-layers.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__12-lyrics-row-layers.js.txt",
+      "sha256": "c440a842264b47483463d8cca1c2bdb03acfbbc65e2615000870a9aea99b0fb9"
+    },
+    {
+      "source": "public/js/modules/02-visual/03-lyrics-star-river.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__03-lyrics-star-river.js.txt",
+      "sha256": "54bf0c0a97c96e149da51681144eac73b0da8334573a010e962bebe165200544"
+    }
+  ],
+  "generated": {
+    "path": "lyric-quality-upstream.js",
+    "sha256": "1d2c57d752fbb541ea11ae981896074db7fe2ffd012682d5bf44977869b97760"
+  },
+  "scope": "Original byte/row pool selection, idle queue and generations, transition fallback, invalidation, disposal and atomic texture replacement.",
+  "adaptations": [
+    "Scheduling, time, input/preview, raster metrics and per-row font-aware builds are explicit host ports.",
+    "Original window diagnostic writes target an owner-local object rather than global window.",
+    "Atomic replacement requires host renderer upload confirmation before changing the material map; the host supplies the shared frame budget.",
+    "Bounded retiring rows retain an existing committed fallback through their exit interval; their private owner releases it afterward."
+  ]
+}

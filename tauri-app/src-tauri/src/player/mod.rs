@@ -1,10 +1,14 @@
+#[cfg(target_os = "linux")]
+mod soia_linux;
 #[cfg(debug_assertions)]
 mod audit;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod audit_macos;
 pub(crate) mod ffi;
 mod hdr;
+pub(crate) mod panel;
 pub(crate) mod quality;
+mod preferences;
 pub(crate) mod thumbnail;
 #[cfg(target_os = "macos")]
 mod native_output_macos;
@@ -81,7 +85,11 @@ pub struct Track {
     pub kind: String,
     pub title: String,
     pub language: String,
+    pub codec: String,
     pub selected: bool,
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    pub albumart: bool,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,18 +107,20 @@ pub struct Snapshot {
     pub title: String,
     pub display_path: String,
     pub state: String,
+    pub cloud_quality: Option<String>,
+    pub server_playback: Option<crate::server_playback::PlaybackContext>,
+    #[serde(skip)]
+    server_selection: Option<Arc<crate::server_playback::Selection>>,
     pub position: f64,
     pub duration: f64,
     pub buffered_position: f64,
     pub volume: f64,
     pub speed: f64,
     pub tracks: Vec<Track>,
+    pub(crate) chapters: Vec<panel::Chapter>,
+    pub(crate) captions: panel::Captions,
     pub video_width: u32,
     pub video_height: u32,
-    pub cloud_quality: Option<String>,
-    pub server_playback: Option<crate::server_playback::PlaybackContext>,
-    #[serde(skip)]
-    server_selection: Option<Arc<crate::server_playback::Selection>>,
     pub queue_index: usize,
     pub queue_length: usize,
     pub queue: Vec<QueueEntry>,
@@ -130,17 +140,19 @@ impl Default for Snapshot {
             title: String::new(),
             display_path: String::new(),
             state: "idle".into(),
+            cloud_quality: None,
+            server_playback: None,
+            server_selection: None,
             position: 0.0,
             duration: 0.0,
             buffered_position: 0.0,
             volume: 70.0,
             speed: 1.0,
             tracks: Vec::new(),
+            chapters: Vec::new(),
+            captions: panel::Captions::default(),
             video_width: 0,
             video_height: 0,
-            cloud_quality: None,
-            server_playback: None,
-            server_selection: None,
             queue_index: 0,
             queue_length: 0,
             queue: vec![],
@@ -162,7 +174,12 @@ pub struct Control {
 }
 enum Message {
     Control(Control),
+    Panel { session: String, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
+    #[cfg(target_os = "linux")]
+    Resize(u32, u32),
     Reconcile(mpsc::Sender<Result<(), AppError>>),
+    SubtitleFile{session:String,title:String,path:PathBuf,reply:mpsc::Sender<Result<(),AppError>>},
+    Appearance{session:String,key:String,value:String,reply:mpsc::Sender<Result<(),AppError>>},
     CloudQuality {
         session: String,
         item: String,
@@ -197,6 +214,14 @@ impl Player {
         *current = snapshot.clone();
         drop(current);
         let _ = app.emit("player:state", snapshot);
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn resize(&self, width: u32, height: u32) {
+        if let Ok(worker) = self.worker.try_lock() {
+            if let Some(worker) = worker.as_ref() {
+                let _ = worker.sender.send(Message::Resize(width, height));
+            }
+        }
     }
     pub fn stop(&self) {
         if let Some(worker) = self.worker.lock().unwrap().take() {
@@ -235,7 +260,7 @@ impl Player {
                     ));
                 }
             }
-            "audio" | "subtitle" => {
+            "audio" | "subtitle" | "subtitleSecondary" => {
                 let id = control.track_id.ok_or_else(|| {
                     AppError::new("CONTROL_INVALID", "Track ID is required", false)
                 })?;
@@ -252,7 +277,7 @@ impl Player {
                     ));
                 }
             }
-            "next" | "previous" => {}
+            "next" | "previous" | "seekForward" | "seekBackward" | "nextChapter" | "previousChapter" => {}
             _ => {
                 return Err(AppError::new(
                     "CONTROL_INVALID",
@@ -269,6 +294,24 @@ impl Player {
             .sender
             .send(Message::Control(control))
             .map_err(|_| AppError::new("PLAYER_CLOSED", "Player has closed", true))
+    }
+    pub fn add_subtitle(&self,session:String,title:String,path:PathBuf)->Result<(),AppError>{
+        if self.snapshot().session_id!=session{return Err(AppError::new("SESSION_STALE","播放会话已变化",true))}
+        let (reply,receive)=mpsc::channel();let guard=self.worker.lock().unwrap();let worker=guard.as_ref().ok_or_else(||AppError::new("PLAYER_IDLE","播放器未运行",false))?;worker.sender.send(Message::SubtitleFile{session,title,path,reply}).map_err(|_|AppError::new("PLAYER_CLOSED","播放器已关闭",true))?;drop(guard);receive.recv_timeout(Duration::from_secs(5)).map_err(|_|AppError::new("SUBTITLE_TIMEOUT","字幕添加未确认",true))?
+    }
+    pub fn subtitle_appearance(&self,session:String,key:String,value:String)->Result<(),AppError>{
+        if !valid_subtitle_appearance(&key,&value){return Err(AppError::new("SUBTITLE_STYLE","字幕外观参数无效",false))}
+        let (reply,receive)=mpsc::channel();let guard=self.worker.lock().unwrap();let worker=guard.as_ref().ok_or_else(||AppError::new("PLAYER_IDLE","播放器未运行",false))?;worker.sender.send(Message::Appearance{session,key,value,reply}).map_err(|_|AppError::new("PLAYER_CLOSED","播放器已关闭",true))?;drop(guard);receive.recv_timeout(Duration::from_secs(5)).map_err(|_|AppError::new("SUBTITLE_TIMEOUT","字幕设置未确认",true))?
+    }
+    fn apply_panel(&self, session: String, request: panel::Request) -> Result<(), AppError> {
+        let (reply, receive) = mpsc::channel();
+        let guard = self.worker.lock().unwrap();
+        let worker = guard.as_ref().ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
+        worker.sender.send(Message::Panel { session, request, reply })
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        drop(guard);
+        receive.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器设置未确认", true))?
     }
     async fn switch_cloud_quality(
         &self,
@@ -291,7 +334,7 @@ impl Player {
     pub fn start(
         self: &Arc<Self>,
         app: tauri::AppHandle,
-        host: usize,
+        host: VideoOutput,
         runtime: PathBuf,
         library: Library,
         gateway: Arc<Gateway>,
@@ -394,7 +437,9 @@ fn load(
     library: &Library,
     proxies: &mut Vec<String>,
     snapshot: &mut Snapshot,
-) -> Result<(), AppError> {
+    app: &tauri::AppHandle,
+) -> Result<crate::settings::PlaybackPreferences, AppError> {
+    let preferences=preferences::current(app)?;
     let mut current=item.clone();
     current.media=gateway.canonical_media(&current.media)?;
     for subtitle in &mut current.subtitles {subtitle.media=gateway.canonical_media(&subtitle.media)?;}
@@ -429,14 +474,10 @@ fn load(
     };
     let saved_position = if item.direct_file {
         library.direct_video_position(&original_media.source_id, &original_media.file_id)?
-            .map(|(position, duration)| Position { key: String::new(), position, duration })
     } else {
-        library.position(&item.media.key())?
+        library.position(&item.media.key())?.map(|position| (position.position, position.duration))
     };
-    let resume = saved_position
-        .filter(|p| p.duration > 0.0 && p.position < p.duration * 0.95)
-        .map(|p| p.position)
-        .unwrap_or(0.0);
+    let resume = preferences::start_position(&preferences, saved_position);
     snapshot.item_id = item.media.file_id.clone();
     snapshot.source_id = item.media.source_id.clone();
     snapshot.title = item.title.clone();
@@ -451,15 +492,21 @@ fn load(
     snapshot.cloud_quality = snapshot.server_selection.as_ref().map(|selection| selection.quality.clone());
     snapshot.server_playback = snapshot.server_selection.as_ref().and_then(|selection| selection.context.clone());
     snapshot.tracks.clear();
+    snapshot.chapters.clear();
+    snapshot.captions = panel::Captions::default();
+    mpv.set("sub-visibility", "yes")?;
+    mpv.set("secondary-sub-visibility", "yes")?;
+    mpv.set("secondary-sid", "no")?;
     snapshot.state = "loading".into();
     snapshot.error = None;
+    preferences::apply(&preferences,|key,value|mpv.set(key,value))?;
     mpv.set("pause", "yes")?;
     mpv.set("start", &resume.to_string())?;
     for property in ["vid", "aid", "sid"] {
         mpv.set(property, "auto")?;
     }
     mpv.command(&["loadfile", &url, "replace"])?;
-    Ok(())
+    Ok(preferences)
 }
 fn tracks(mpv: &ffi::Mpv) -> Vec<Track> {
     mpv.json("track-list")
@@ -472,7 +519,11 @@ fn tracks(mpv: &ffi::Mpv) -> Vec<Track> {
                 kind: v.get("type")?.as_str()?.into(),
                 title: v.get("title").and_then(|v| v.as_str()).unwrap_or("").into(),
                 language: v.get("lang").and_then(|v| v.as_str()).unwrap_or("").into(),
+                codec: v.get("codec").and_then(|v| v.as_str()).unwrap_or("").into(),
                 selected: v.get("selected").and_then(|v| v.as_bool()).unwrap_or(false),
+                width: v.get("demux-w").and_then(|value| value.as_u64()),
+                height: v.get("demux-h").and_then(|value| value.as_u64()),
+                albumart: v.get("albumart").and_then(|value| value.as_bool()).unwrap_or(false),
             })
         })
         .collect()
@@ -566,7 +617,7 @@ fn reconcile_queue(queue:&mut Vec<PlayItem>,remote_subtitles:&mut Vec<Subtitle>,
 fn run_worker(
     owner: &Player,
     app: &tauri::AppHandle,
-    host: usize,
+    host: VideoOutput,
     runtime: &std::path::Path,
     library: &Library,
     gateway: &Arc<Gateway>,
@@ -579,7 +630,14 @@ fn run_worker(
         gateway: gateway.clone(),
         urls: Vec::new(),
     };
-    let mut mpv = ffi::Mpv::new(runtime, Some(host))?;
+    let mut mpv = match host {
+        #[cfg(target_os = "macos")]
+        VideoOutput::Embedded(host) => ffi::Mpv::new(runtime, Some(host))?,
+        #[cfg(target_os = "linux")]
+        VideoOutput::Soia(target) => ffi::Mpv::soia(runtime, target)?,
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        _ => return Err(AppError::new("RENDER_PLATFORM", "Native video output is unavailable", false)),
+    };
     let mut hdr = hdr::HdrOutput::default();
     #[cfg(target_os = "macos")]
     let sdr_cleanup_done = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -587,17 +645,20 @@ fn run_worker(
     let mut audit = audit::Audit::new();
     state.engine_version = mpv.string("mpv-version").unwrap_or_default();
     log::info!("Player engine: {}", state.engine_version);
-    load(
+    let mut playback_defaults=load(
         &mut mpv,
         &queue[index],
         gateway,
         library,
         &mut proxies.urls,
         &mut state,
+        app,
     )?;
     let mut published = Instant::now();
     let mut persisted = Instant::now();
     let mut loaded = false;
+    let mut capture_captions = false;
+    let mut intro_pending = false;
     let mut want_paused = false;
     let mut stopping = false;
     let mut queue_loop = false;
@@ -611,14 +672,30 @@ fn run_worker(
     while !stopping {
         while let Ok(message) = receiver.try_recv() {
             match message {
+                Message::SubtitleFile{session,title,path,reply}=>{
+                    let result=if state.session_id!=session{Err(AppError::new("SESSION_STALE","播放会话已变化",true))}else if !loaded{Err(AppError::new("PLAYER_LOADING","视频加载中，请稍后添加字幕",true))}else{let path_text=path.to_string_lossy();mpv.command(&["sub-add",&path_text,"select",&title]).and_then(|_|{let mut media=queue[index].media.clone();media.file_id=crate::storage::identity(&path_text);media.url=url::Url::from_file_path(&path).map_err(|_|AppError::new("SUBTITLE_PATH","字幕路径无效",false))?.to_string();media.headers.clear();remote_subtitles.push(Subtitle{title,media});Ok(())})};let _=reply.send(result);
+                }
+                Message::Appearance{session,key,value,reply}=>{let result=if state.session_id!=session{Err(AppError::new("SESSION_STALE","播放会话已变化",true))}else{mpv.set(&key,&value)};let _=reply.send(result);}
                 Message::Reconcile(reply)=>{
                     let result=reconcile_queue(&mut queue,&mut remote_subtitles,&mut state,|media|gateway.canonical_media(media));
                     if result.is_ok(){owner.publish(app,state.clone());}
                     let _=reply.send(result);
                 }
+                #[cfg(target_os = "linux")]
+                Message::Resize(width, height) => mpv.resize_renderer(width, height),
                 Message::Stop => {
                     stopping = true;
                     break;
+                }
+                Message::Panel { session, request, reply } => {
+                    let result = if session != state.session_id {
+                        Err(AppError::new("SESSION_STALE", "播放会话已变化", true))
+                    } else if !loaded {
+                        Err(AppError::new("PLAYER_LOADING", "视频加载中，请稍后调整", true))
+                    } else {
+                        panel::apply(&mut mpv, &state, request, &mut capture_captions)
+                    };
+                    let _ = reply.send(result);
                 }
                 Message::CloudQuality { session, item, quality, proxy, context, reply } => {
                     if session != state.session_id || item != state.item_id {
@@ -666,6 +743,10 @@ fn run_worker(
                             &value.clamp(0.0, state.duration.max(0.0)).to_string(),
                             "absolute+exact",
                         ]),
+                        "seekForward" | "seekBackward" => preferences::current(app).and_then(|latest| {
+                            let target=preferences::seek_target(&latest,control.action=="seekForward",state.position,state.duration);
+                            mpv.command(&["seek",&target.to_string(),"absolute+exact"])
+                        }),
                         "volume" => mpv.set("volume", &value.clamp(0.0, 100.0).to_string()),
                         "speed" => mpv.set("speed", &value.clamp(0.25, 4.0).to_string()),
                         "zoom" => mpv.set("video-zoom", &value.clamp(-4.0, 2.0).to_string()),
@@ -688,13 +769,28 @@ fn run_worker(
                         "queueLoop" => { queue_loop = value != 0.0; Ok(()) },
                         "loop" => mpv.set("loop-file", if value != 0.0 { "inf" } else { "no" }),
                         "audio" => mpv.set("aid", &control.track_id.unwrap_or(-1).to_string()),
-                        "subtitle" => {
+                        "subtitle" | "subtitleSecondary" => {
                             let id = if control.track_id == Some(-1) {
                                 "no".to_string()
                             } else {
                                 control.track_id.unwrap_or(-1).to_string()
                             };
-                            mpv.set("sid", &id)
+                            mpv.set(if control.action=="subtitleSecondary"{"secondary-sid"}else{"sid"}, &id)
+                        }
+                        "nextChapter" | "previousChapter" => {
+                            let count = mpv.number("chapters").map(|n| n as i64).unwrap_or(0);
+                            if count <= 0 {
+                                Ok(())
+                            } else {
+                                let current = mpv.number("chapter").map(|n| n as i64).unwrap_or(0);
+                                let delta = if control.action == "nextChapter" { 1 } else { -1 };
+                                let target = (current + delta).clamp(0, count - 1);
+                                if target == current {
+                                    Ok(())
+                                } else {
+                                    mpv.set("chapter", &target.to_string())
+                                }
+                            }
                         }
                         "next" | "previous" | "queue" => {
                             let next = if control.action == "queue" {
@@ -718,13 +814,14 @@ fn run_worker(
                                 state.queue_index = index;
                                 state.session_id = uuid::Uuid::new_v4().to_string();
                                 loaded = false;
-                                load(
+                                playback_defaults=load(
                                     &mut mpv,
                                     &queue[index],
                                     gateway,
                                     library,
                                     &mut proxies.urls,
                                     &mut state,
+                                    app,
                                 )?;
                             }
                             Ok(())
@@ -740,12 +837,14 @@ fn run_worker(
         if stopping {
             break;
         }
+        #[cfg(target_os = "linux")]
+        mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
             let change = pending_quality.take().unwrap();
             let _ = change.reply.send(Err(quality_unavailable()));
             reload_hls_session(&mut mpv, &proxies.urls[0])?;
         }
-        let event = mpv.wait(0.04);
+        let event = mpv.wait(if cfg!(target_os = "linux") { 0.008 } else { 0.04 });
         if !event.is_null() {
             unsafe {
                 match (*event).id {
@@ -775,8 +874,9 @@ fn run_worker(
                         }
                         loaded = true;
                         if let Some(position) = recovery_position.take() {
+                            intro_pending=false; // Recovery restores the session, not per-file start defaults.
                             mpv.command(&["seek", &position.to_string(), "absolute+exact"])?;
-                        }
+                        } else { intro_pending=completed_quality.is_none(); }
                         let fresh = gateway.take_subtitles(&queue[index].media);
                         if !fresh.is_empty() {
                             remote_subtitles = fresh
@@ -911,6 +1011,15 @@ fn run_worker(
             if let Some(v) = mpv.number("duration") {
                 state.duration = v.max(0.0)
             }
+            if intro_pending {
+                if let Some(target)=preferences::loaded_start_position(&playback_defaults,state.position,state.duration) {
+                    intro_pending=false;
+                    if (target-state.position).abs()>0.05 {
+                        mpv.command(&["seek",&target.to_string(),"absolute+exact"])?;
+                        state.position=target;
+                    }
+                }
+            }
             state.buffered_position = mpv
                 .number("demuxer-cache-time")
                 .filter(|v| v.is_finite())
@@ -922,6 +1031,8 @@ fn run_worker(
             state.video_width = mpv.number("width").unwrap_or(0.0) as u32;
             state.video_height = mpv.number("height").unwrap_or(0.0) as u32;
             state.tracks = tracks(&mpv);
+            state.chapters = panel::chapters(&mpv);
+            state.captions = panel::captions(&mpv, capture_captions);
             if state.state != "error" {
                 last_tracks = Some(RecoveryTracks::capture(&mpv));
             }
@@ -934,6 +1045,13 @@ fn run_worker(
                     "playing"
                 }
                 .into();
+            }
+            if preferences::outro_reached(&playback_defaults,state.position,state.duration,state.state=="playing") {
+                // Use the existing ended/queue path and persisted completion semantics.
+                // Do not overwrite a user's paused state or skip very short clips in full.
+                mpv.set("pause","yes")?;
+                mpv.command(&["seek",&state.duration.to_string(),"absolute+exact"])?;
+                state.position=state.duration;state.state="ended".into();
             }
             #[cfg(target_os = "macos")]
             let was_hdr = hdr.enabled();
@@ -967,13 +1085,14 @@ fn run_worker(
                 remote_subtitles.clear();
                 recovery_tracks = None;
                 last_tracks = None;
-                load(
+                playback_defaults=load(
                     &mut mpv,
                     &queue[index],
                     gateway,
                     library,
                     &mut proxies.urls,
                     &mut state,
+                    app,
                 )?;
                 // Publish loading under the new identity before any new progress.
                 owner.publish(app, state.clone());
@@ -1057,7 +1176,16 @@ pub fn configure_vulkan() {
         }
     }
 }
-pub async fn render_host(window: tauri::WebviewWindow) -> Result<usize, AppError> {
+pub(crate) enum VideoOutput {
+    #[cfg(target_os = "macos")]
+    Embedded(usize),
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    Unsupported,
+    #[cfg(target_os = "linux")]
+    Soia(soia_linux::Target),
+}
+
+pub async fn render_host(window: tauri::WebviewWindow) -> Result<VideoOutput, AppError> {
     #[cfg(target_os = "macos")]
     {
         let (send, receive) = tokio::sync::oneshot::channel();
@@ -1085,8 +1213,20 @@ pub async fn render_host(window: tauri::WebviewWindow) -> Result<usize, AppError
         receive
             .await
             .map_err(|_| AppError::new("RENDER_HOST", "Native window closed", true))?
+            .map(VideoOutput::Embedded)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let target_window = window.clone();
+        window.run_on_main_thread(move || {
+            let _ = send.send(soia_linux::target(&target_window));
+        }).map_err(|_| AppError::new("RENDER_HOST", "无法读取 Linux 播放窗口", true))?;
+        receive.await
+            .map_err(|_| AppError::new("RENDER_HOST", "Linux 播放窗口已关闭", true))?
+            .map(VideoOutput::Soia)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = window;
         Err(AppError::new(
@@ -1132,5 +1272,19 @@ mod identity_tests {
         let player=Player::new();player.reconcile_identities().unwrap();let(send,receive)=mpsc::channel();
         let thread=std::thread::spawn(move||match receive.recv().unwrap(){Message::Reconcile(reply)=>reply.send(Ok(())).unwrap(),_=>panic!("wrong message")});
         *player.worker.lock().unwrap()=Some(Worker{sender:send,thread});player.reconcile_identities().unwrap();player.stop();
+    }
+}
+
+fn valid_subtitle_appearance(key:&str,value:&str)->bool{match key{"secondary-sub-delay"=>value.parse::<f64>().is_ok_and(|v|v.is_finite()&&(-300.0..=300.0).contains(&v)),"sub-font"=>value.len()<=128&&!value.chars().any(char::is_control),"sub-color"=>value.len()==7&&value.starts_with('#')&&value[1..].chars().all(|c|c.is_ascii_hexdigit()),"sub-font-size"=>value.parse::<f64>().is_ok_and(|v|v.is_finite()&&(8.0..=120.0).contains(&v)),"sub-pos"|"secondary-sub-pos"=>value.parse::<f64>().is_ok_and(|v|v.is_finite()&&(0.0..=100.0).contains(&v)),_=>false}}
+
+#[cfg(test)]
+mod playback_appearance_defaults_tests {
+    use super::valid_subtitle_appearance;
+    #[test]
+    fn empty_subtitle_font_can_restore_the_same_default_used_by_persisted_preferences(){
+        assert!(valid_subtitle_appearance("sub-font",""));
+        assert!(valid_subtitle_appearance("sub-font","Example Font"));
+        assert!(!valid_subtitle_appearance("sub-font","line\nbreak"));
+        assert!(!valid_subtitle_appearance("sub-font",&"x".repeat(129)));
     }
 }

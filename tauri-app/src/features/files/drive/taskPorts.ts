@@ -2,6 +2,7 @@
 import {inject,provide,reactive,watch,onScopeDispose,type InjectionKey} from 'vue'
 import type {KeyboardState,MouseState} from './ports'
 import {message} from './ports'
+import {asAppError} from '@/platform/native'
 import type useUploadingStore from './electron/down/UploadingStore'
 export interface UploadTaskSnapshot {taskId:number;name:string;rows:import('./electron/down/UploadingStore').IUploadingModel[];count:number}
 export interface UploadTaskController {
@@ -49,7 +50,7 @@ function makeUploadingDAL(pane:UploadTaskPane){
    const accepted=await pane.controller.command(command,taskId,selected,all);pane.check()
    if(accepted)await read(pane.store.showTaskID)
    return accepted
-  }catch(error){try{pane.check();message.error(error instanceof Error?error.message:'任务操作失败')}catch{}return false}
+  }catch(error){try{pane.check();const detail=asAppError(error).message;message.error(detail&&detail!=='[object Object]'?detail:'任务操作失败')}catch{}return false}
   finally{commandPending=false}
  }
  return {

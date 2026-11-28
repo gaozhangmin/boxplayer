@@ -29,18 +29,28 @@ impl Drop for Slot {
 /// Blocking API: call from a command's spawn_blocking, never the UI thread.
 /// The caller returns after 12s even if a native call stalls. Rust cannot safely
 /// kill native threads; a stalled worker keeps the single admission slot occupied.
+#[derive(serde::Serialize)]
+#[serde(rename_all="camelCase")]
+pub struct Preview { pub thumbnail:String, pub duration:f64, pub width:u32, pub height:u32, pub hdr:bool, pub dolby_vision:bool }
+struct Frame { bytes:Vec<u8>, duration:f64, width:u32, height:u32, hdr:bool, dolby_vision:bool }
+pub fn preview(runtime:&Path, video:&Path)->Result<Preview,AppError>{
+ if !video.is_absolute() || !video.is_file(){return Err(error("THUMBNAIL_LOCAL_FILE"))}
+ let frame=dispatch(runtime,video.to_str().ok_or_else(||error("THUMBNAIL_PATH"))?.to_owned(),false)?;
+ use base64::Engine;
+ Ok(Preview{thumbnail:format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(frame.bytes)),duration:frame.duration,width:frame.width,height:frame.height,hdr:frame.hdr,dolby_vision:frame.dolby_vision})
+}
 pub fn extract(runtime: &Path, video: &Path) -> Result<Vec<u8>, AppError> {
     if !video.is_absolute() || !video.is_file() {
         return Err(error("THUMBNAIL_LOCAL_FILE"));
     }
     let source = video.to_str().ok_or_else(|| error("THUMBNAIL_PATH"))?;
-    dispatch(runtime, source.to_owned(), false)
+    dispatch(runtime, source.to_owned(), false).map(|frame|frame.bytes)
 }
 
 /// Only accepts an account-authorized gateway proxy; caller owns registration/revocation.
 pub fn extract_remote(runtime: &Path, proxy: &str) -> Result<Vec<u8>, AppError> {
     validate_proxy(proxy)?;
-    dispatch(runtime, proxy.to_owned(), true)
+    dispatch(runtime, proxy.to_owned(), true).map(|frame|frame.bytes)
 }
 
 fn validate_proxy(proxy: &str) -> Result<(), AppError> {
@@ -68,7 +78,7 @@ fn validate_proxy(proxy: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Vec<u8>, AppError> {
+fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Frame, AppError> {
     if BUSY
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
@@ -92,7 +102,7 @@ fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Vec<u8>, App
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .map_err(|_| error("THUMBNAIL_TIMEOUT"))?
 }
-fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<Vec<u8>, AppError> {
+fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<Frame, AppError> {
     let directory = tempfile::tempdir().map_err(|_| error("THUMBNAIL_IO"))?;
     let output = directory.path().join("frame.png");
     let target = output.to_str().ok_or_else(|| error("THUMBNAIL_PATH"))?;
@@ -126,7 +136,11 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
                     .read_to_end(&mut bytes)
                     .map_err(|_| error("THUMBNAIL_IO"))?;
                 validate_png(&bytes)?;
-                return Ok(bytes);
+                let params=mpv.json("video-dec-params").or_else(||mpv.json("video-params")).unwrap_or_default();
+                let tracks=mpv.json("track-list").unwrap_or_default();
+                let dolby_vision=tracks.as_array().is_some_and(|tracks|tracks.iter().any(|track|track["type"]=="video"&&track["selected"]==true&&track["dolby-vision-profile"].as_i64().unwrap_or(0)>0)) || params["colormatrix"]=="dolbyvision";
+                let hdr=matches!(params["gamma"].as_str(),Some("pq"|"hlg"));
+                return Ok(Frame{bytes,duration:mpv.number("duration").filter(|n|n.is_finite()&&*n>0.0).unwrap_or(0.0),width:mpv.number("video-dec-params/w").or_else(||mpv.number("current-tracks/video/demux-w")).unwrap_or(0.0) as u32,height:mpv.number("video-dec-params/h").or_else(||mpv.number("current-tracks/video/demux-h")).unwrap_or(0.0) as u32,hdr,dolby_vision});
             }
         }
     }
@@ -152,6 +166,19 @@ fn validate_png(bytes: &[u8]) -> Result<(), AppError> {
 mod tests {
     use super::*;
     static REAL_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[test]
+    #[ignore="requires offline runtime and local video fixture"]
+    fn real_local_preview_metadata(){
+      let _guard=REAL_TEST.lock().unwrap();
+      let runtime=std::env::var_os("BOXPLAYER_THUMBNAIL_RUNTIME").expect("runtime");
+      let video=std::env::var_os("BOXPLAYER_THUMBNAIL_VIDEO").expect("fixture");
+      let result=preview(Path::new(&runtime),Path::new(&video)).expect("real preview");
+      assert!(result.duration>0.0);assert!(result.width>0&&result.height>0);
+      assert!(result.thumbnail.starts_with("data:image/png;base64,"));
+      eprintln!("preview: {}x{}, duration={}, HDR={}, DV={}",result.width,result.height,result.duration,result.hdr,result.dolby_vision);
+      if let Ok(hdr)=std::env::var("BOXPLAYER_PREVIEW_HDR"){assert_eq!(result.hdr,hdr=="true")}
+      if let Ok(dv)=std::env::var("BOXPLAYER_PREVIEW_DV"){assert_eq!(result.dolby_vision,dv=="true")}
+    }
     #[test]
     fn rejects_fake_png_and_nonlocal_input() {
         assert!(validate_png(b"not a PNG").is_err());

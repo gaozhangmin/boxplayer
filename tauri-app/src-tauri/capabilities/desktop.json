@@ -5,11 +5,19 @@
   "windows": [
     "main",
     "settings",
-    "player"
+    "player",
+    "sources",
+    "music",
+    "reader",
+    "preview",
+    "lyrics"
   ],
   "permissions": [
     "core:event:default",
     "core:window:allow-start-dragging",
+    "core:window:allow-set-position",
+    "core:window:allow-outer-position",
+    "core:window:allow-scale-factor",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",

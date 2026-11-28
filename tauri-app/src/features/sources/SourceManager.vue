@@ -217,9 +217,9 @@ async function save() {
           <SavedSourceEditor v-if="editingAccount" :key="editingAccount.id" :account="editingAccount" @saved="sources.refresh()" @removed="editingAccountId=''"/>
           <SavedSourceBrowser v-else-if="browsing" :key="browsing" :device="browsing==='device'" :source-id="browsing==='device'?undefined:browsing" :folder-catalog="folderCatalog"/>
           <div v-else-if="!provider" class="source-catalog">
-            <section><h3>本地共享</h3><div class="provider-group"><button class="provider-row" type="button" @click="chooseProvider('local')"><Folder :size="25" /><span>添加本地文件夹</span><ChevronRight :size="17" /></button></div></section>
+            <section><h3>本地共享</h3><div class="provider-group"><button class="provider-row" data-glass-control="off" type="button" @click="chooseProvider('local')"><Folder :size="25" /><span>添加本地文件夹</span><ChevronRight :size="17" /></button></div></section>
             <section v-for="group in groups" :key="group.title"><h3>{{ group.title }}</h3><div class="provider-group">
-              <button v-for="option in group.ids.flatMap(id=>options.filter(item=>item[0]===id))" :key="option[0]" class="provider-row" type="button" @click="chooseProvider(option[0])"><img v-if="providerIcon(option[0])" class="provider-icon" :src="providerIcon(option[0])" alt="" /><component v-else :is="group.title === '媒体服务器' ? Server : group.title === '网络共享' ? Network : Cloud" :size="25" /><span>{{ option[1] }}</span><ChevronRight :size="17" /></button>
+              <button v-for="option in group.ids.flatMap(id=>options.filter(item=>item[0]===id))" :key="option[0]" class="provider-row" data-glass-control="off" type="button" @click="chooseProvider(option[0])"><img v-if="providerIcon(option[0])" class="provider-icon" :src="providerIcon(option[0])" alt="" /><component v-else :is="group.title === '媒体服务器' ? Server : group.title === '网络共享' ? Network : Cloud" :size="25" /><span>{{ option[1] }}</span><ChevronRight :size="17" /></button>
             </div></section>
           </div>
           <form v-else-if="plexDiscovery" class="plex-modal" @submit.prevent="savePlex"><p v-if="!plexDiscovery.resources.length" class="plex-empty">没有可用的 Plex 资源</p><div class="plex-resource-list"><button v-for="resource in plexDiscovery.resources" :key="resource.id" type="button" class="plex-resource-row" :class="{selected:plexSelected.includes(resource.id)}" :aria-pressed="plexSelected.includes(resource.id)" @click="plexSelected=plexSelected.includes(resource.id)?plexSelected.filter(id=>id!==resource.id):[...plexSelected,resource.id]"><Server :size="20"/><span><strong>{{resource.name}}</strong><small>{{resource.connections}} 个可用连接</small></span><input type="checkbox" :checked="plexSelected.includes(resource.id)" tabindex="-1" aria-hidden="true"/></button></div><p v-if="error" role="alert">{{error}}</p><footer class="plex-actions"><button type="button" :disabled="busy" @click="back">取消</button><Button type="submit" :disabled="busy||!plexSelected.length">保存</Button></footer></form>
@@ -265,7 +265,7 @@ async function save() {
 .source-catalog { padding: 0 22px 24px; background: var(--secondary); flex: 1; }
 .source-catalog h3 { margin: 20px 20px 8px; color: var(--muted-text); font-size: 13px; font-weight: 500; }
 .provider-group { border-radius: 13px; background: var(--background); padding: 0 20px; }
-.provider-row { border: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; background: transparent; color: inherit; width: 100%; min-height: 48px; text-align: left; font-size: 14px; cursor: pointer; }
+.provider-row { border-radius: 0; box-shadow: none; background-image: none; backdrop-filter: none; -webkit-backdrop-filter: none; border: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 12px; background: transparent; color: inherit; width: 100%; min-height: 48px; text-align: left; font-size: 14px; cursor: pointer; }
 .provider-icon { width: 28px; height: 28px; object-fit: contain; flex: none; }
 .provider-row:last-child { border-bottom: 0; }
 .provider-row:hover { color: var(--primary); }

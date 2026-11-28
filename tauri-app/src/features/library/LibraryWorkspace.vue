@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
+import {useErrorNotice} from '@/lib/useErrorNotice'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {cachedArtwork} from './artworkCache'
 import {computed,onMounted,onUnmounted,onActivated,onDeactivated,ref,watch,toRaw,nextTick} from 'vue'
-import {Film,Folder,Play,Library,Star,Eye,EyeOff,Grid2X2,List,RefreshCw,MoreHorizontal,ChevronLeft,ChevronDown,ArrowDown,ArrowUp,Search,Plus,X} from 'lucide-vue-next'
+import {Film,Folder,Play,Library,Star,Eye,EyeOff,Grid2X2,List,RefreshCw,MoreHorizontal,ChevronLeft,ChevronDown,ArrowDown,ArrowUp,Search,Sparkles,Plus,X} from 'lucide-vue-next'
+import { useAgentStore } from '@/features/netdisk-agent/state/useAgentStore'
 import UnifiedMediaRow from './electron/UnifiedMediaRow.vue'
 import type {UnifiedLibraryRow,UnifiedLibraryCard} from './electron/types'
 import FavoriteArtwork from './FavoriteArtwork.vue'
@@ -30,7 +32,7 @@ import {movieVersionItems} from './electron/seriesVersionPreferences'
 import {loadCustomSeries} from './adapters/customSeries'
 type Card=UnifiedLibraryCard
 type Row=UnifiedLibraryRow
-import {t} from '@/features/files/electron/i18n'
+import {t,useLocale} from '@/features/files/electron/i18n'
 import UnifiedFilesPage from '@/features/files/electron/UnifiedFilesPage.vue'
 import NativeFilesDialogs from '@/features/files/adapters/NativeFilesDialogs.vue'
 import traktLogo from './trakt-logo.svg'
@@ -79,7 +81,37 @@ const props=defineProps<{route:string;query?:string;toolbarTarget?:string;origin
 const toolbarReady=ref(false)
 onMounted(()=>{toolbarReady.value=true})
 const emit=defineEmits<{navigate:[route:string,origin?:'home'|'library'];source:[id:string];folder:[value:{sourceId:string;path:string;local:boolean;favoriteId:string}];server:[id:string,route:BrowseRoute];title:[title:string];detailActive:[active:boolean]}>()
-const catalog=useVideoCatalog(),sources=useFileSourcesStore(),placement=usePlacement(),home=useHome(),bookmarks=useBookmarks()
+const catalog=useVideoCatalog(),sources=useFileSourcesStore(),placement=usePlacement(),home=useHome(),bookmarks=useBookmarks(),agentStore=useAgentStore()
+function handoffMediaDetailToAgent(){
+ const item=current.value
+ if(!item)return
+ const mediaTitle=item.seriesName||item.name
+ const seed={
+  tmdbId:item.tmdbId??null,
+  mediaType:(item.type==='tv'?'tv':'movie') as 'movie'|'tv',
+  title:mediaTitle,
+  seasonNumber:item.seasonNumber??null,
+  sourceId:item.sourceId,
+  folderPath:item.folderPath??null
+ }
+ const ctx={
+  kind:'media_detail' as const,
+  sourceId:item.sourceId,
+  providerId:null,
+  sourceName:sourceName(item.sourceId),
+  folderId:item.folderPath??null,
+  folderName:mediaTitle,
+  selectedItems:[{fileId:item.fileId,name:item.fileName,isDir:false,sizeBytes:item.size}],
+  mediaSeed:seed,
+  updatedAt:new Date().toISOString()
+ }
+ void agentStore.handoffToMainAgent({
+  title:`影视补全：${mediaTitle}`,
+  prompt:`请针对《${mediaTitle}》${item.tmdbId?`（TMDB:${item.tmdbId}）`:''}帮我检查当前缺失剧集、搜源补全或提交换源替换工单。`,
+  preferredMode:'workspace',
+  boundContextJson:JSON.stringify(ctx)
+ })
+}
 const mode=ref<'grid'|'list'>('grid'),explicitSort=ref(false),selectionMode=ref(false),detail=ref<string>(),selected=ref<string[]>([]),error=ref(''),busy=ref(false),menu=ref(false),manageHome=ref(false),scanPicker=ref(false)
 try{mode.value=localStorage.getItem('MediaLibrary_BrowseMode')==='list'?'list':'grid'}catch{}
 watch(mode,value=>{try{if(localStorage.getItem('MediaLibrary_BrowseMode')!==value){localStorage.setItem('MediaLibrary_BrowseMode',value);window.dispatchEvent(new Event('boxplayer:browse-mode-changed'))}}catch{}})
@@ -96,6 +128,7 @@ function preferenceStorage(event:StorageEvent){if(event.key===null||event.key.st
 onMounted(()=>{window.addEventListener('boxplayer:server-home-changed',refreshServerPreferences);window.addEventListener('storage',preferenceStorage)})
 onUnmounted(()=>{window.removeEventListener('boxplayer:server-home-changed',refreshServerPreferences);window.removeEventListener('storage',preferenceStorage)})
 const serverStatistics=ref<{id:string;movies?:number;tv?:number;error?:string}[]>([]),statisticsLoading=ref(false)
+useErrorNotice(()=>[error.value,catalog.error,...serverStatistics.value.map(row=>row.error)].filter(Boolean).join('\n'),{title:'媒体库操作未完成',retry:()=>run(async()=>{await refreshWorkspace();if(serverStatistics.value.some(row=>row.error))await loadStatistics()})})
 let statisticsGeneration=0
 async function loadStatistics(){const generation=++statisticsGeneration;statisticsLoading.value=true;const accounts=sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId)&&readPreferences(a.id).libraryMode!==false);serverStatistics.value=serverStatistics.value.filter(stat=>accounts.some(a=>a.id===stat.id));const results=await Promise.all(accounts.map(async account=>{try{return {id:account.id,...await serverLibraryStatistics(account)}}catch(cause){return {id:account.id,error:sourceName(account.id)+': '+(cause as Error).message}}}));if(generation===statisticsGeneration){serverStatistics.value=results;statisticsLoading.value=false}}
 watch(()=>[props.route,sources.accounts.map(a=>[a.id,a.baseUrl,a.userId].join(':')).join('|')],()=>{if(props.route==='library')void loadStatistics();else{statisticsGeneration++;statisticsLoading.value=false}},{immediate:true})
@@ -154,7 +187,7 @@ function collectionAddress(route:string){const [root,...parts]=route.split('/');
 function cover(route:string){const posters=[...new Set(filter(route).map(i=>i.poster).filter((v):v is string=>!!v))];return posters[(coverOffsets.value[route]||0)%posters.length]}
 function cycleCover(route:string){if(new Set(filter(route).map(i=>i.poster).filter(Boolean)).size<2)throw new Error('至少需要两张可用海报才能轮换封面');coverOffsets.value={...coverOffsets.value,[route]:(coverOffsets.value[route]||0)+1};localStorage.setItem('video-library-cover-offsets',JSON.stringify(coverOffsets.value))}
 function placeRoute(route:string,action:CategoryPlacementAction){if(action==='remove'||action==='removeFavorite')void run(()=>placement.change(route,action));else prompt.value={kind:action==='rename'?'rename':action,value:routeLabel(route),route}}
-async function refreshMetadata(items:VideoItem[]){for(const target of items){if(isServer(target)){const account=sources.accounts.find(a=>a.id===target.sourceId)!;await catalog.patch(target.id,{...await serverMetadata(account,target.fileId),metadataSource:'server'});continue}if(target.metadataSource==='manual')continue;const response=await nativeCall<Record<string,any>>('catalog_metadata',{kind:target.type==='tv'?'tv':'movie',query:target.name,year:target.year||null,tmdbId:target.tmdbId?String(target.tmdbId):null,page:null});const metadata=response.data??response;if(!metadata.id)throw new Error('未找到元数据：'+target.name);const item={...target};applyMetadata(item,metadata,target.type==='tv');await catalog.patch(item.id,item)}}
+async function refreshMetadata(items:VideoItem[]){for(const target of items){if(isServer(target)){const account=sources.accounts.find(a=>a.id===target.sourceId)!;await catalog.patch(target.id,{...await serverMetadata(account,target.fileId),metadataSource:'server'});continue}if(target.metadataSource==='manual')continue;const tv=target.type==='tv';const response=await nativeCall<Record<string,any>>('catalog_metadata',{kind:tv?'tv':'movie',query:target.name,year:target.year||null,tmdbId:target.tmdbId?String(target.tmdbId):null,page:null,season:tv?(target.seasonNumber??null):null});const result=response.data??response;const metadata=result?.tv||result;if(!metadata?.id)throw new Error('未找到元数据：'+target.name);const item={...target};applyMetadata(item,metadata,tv);await catalog.patch(item.id,item)}}
 async function refreshLibrary(){
  const failures:string[]=[],roots=new Map<string,Set<string>>()
  for(const source of sources.snapshot.localFolders)if(!sources.preferences.hiddenLocalRoots[source.id])roots.set(source.id,new Set(['']))
@@ -190,8 +223,8 @@ async function menuAction(action:string){const target=context.value;if(!target)r
 function reorder(id:string,offset:number){const {kind,name}=collectionAddress(reorderRoute.value);void run(()=>catalog.update(draft=>{draft[kind][name]=moveMember(draft[kind][name]||[],id,offset)}))}
 
 const matching=ref<VideoItem>(),matchQuery=ref(''),matchResults=ref<Record<string,any>[]>([])
-async function findMatches(){if(!matchQuery.value.trim())return;await run(async()=>{const result=await nativeCall<Record<string,any>>('catalog_metadata',{kind:'search',query:matchQuery.value.trim(),year:null,tmdbId:null,page:null});const payload=result.data??result;matchResults.value=Array.isArray(payload)?payload:payload.results||[]})}
-async function chooseMatch(result:Record<string,any>){const target=matching.value;if(!target)return;await run(async()=>{const tv=result.media_type==='tv'||!!result.first_air_date;const response=await nativeCall<Record<string,any>>('catalog_metadata',{kind:tv?'tv':'movie',query:'',year:null,tmdbId:String(result.id),page:null});const metadata=response.data??response;if(!metadata.id)throw new Error('元数据响应缺少标识');const item=structuredClone(toRaw(target));applyMetadata(item,metadata,tv);await catalog.patch(item.id,item);matching.value=undefined})}
+async function findMatches(){if(!matchQuery.value.trim())return;await run(async()=>{const result=await nativeCall<Record<string,any>>('catalog_metadata',{kind:'search',query:matchQuery.value.trim(),year:null,tmdbId:null,page:null});const payload=result.data??result;matchResults.value=Array.isArray(payload)?payload:[...(Array.isArray(payload?.tv)?payload.tv.map((entry:any)=>({...entry,media_type:entry.media_type||'tv'})):[]),...(Array.isArray(payload?.movies)?payload.movies.map((entry:any)=>({...entry,media_type:entry.media_type||'movie'})):[]),...(Array.isArray(payload?.results)?payload.results:[])]})}
+async function chooseMatch(result:Record<string,any>){const target=matching.value;if(!target)return;await run(async()=>{const tv=result.media_type==='tv'||!!result.first_air_date;const response=await nativeCall<Record<string,any>>('catalog_metadata',{kind:tv?'tv':'movie',query:'',year:null,tmdbId:String(result.id),page:null,season:tv?(target.seasonNumber??1):null});const raw=response.data??response;const metadata=raw?.tv||raw;if(!metadata?.id)throw new Error('元数据响应缺少标识');const item=structuredClone(toRaw(target));applyMetadata(item,metadata,tv);await catalog.patch(item.id,item);matching.value=undefined})}
 
 const libraryIndexRoutes=[['playlist','播放列表'],['series','系列'],['recent','最近添加'],['unwatched','未观看的'],['daily','每日精选'],['movies','电影'],['tv','电视剧'],['other','其他']] as const
 const current=computed(()=>catalog.items.find(item=>item.id===detail.value))
@@ -234,7 +267,7 @@ function filter(route:string){const [root,category,value='']=route.split('/'),gr
  return items
 }
 const rows=computed(()=>filter(props.route).sort((a,b)=>!explicitSort.value&&['daily','playlist','series','custom-series','recent','continue'].includes(props.route.split('/')[0]!)?0:compareMediaBrowseValues({...a,title:a.name,premiereDate:a.releaseDate},{...b,title:b.name,premiereDate:b.releaseDate},sort.value,descending.value)))
-const inlineSeries=computed(()=>{const root=props.route.split('/')[0];if(!props.route.endsWith('/all')||!(root==='movies'?seriesPreferences.showMovies:root==='tv'&&seriesPreferences.showTV))return [];const allowed=new Set(rows.value.map(item=>item.id));const custom=seriesPreferences.useCustom?Object.entries(catalog.data.series).map(([title,ids])=>({route:'custom-series/'+encodeURIComponent(title),title,members:ids.flatMap(id=>rows.value.find(item=>item.id===id)||[])})).filter(group=>group.members.length):[];const customIds=new Set(custom.flatMap(g=>g.members.map(i=>i.id)));const automatic=root==='movies'&&seriesPreferences.useTMDB?movieCollections(rows.value).map(group=>({route:'series/'+group.id,title:group.title,members:group.members.filter(i=>allowed.has(i.id)&&!customIds.has(i.id))})).filter(g=>g.members.length):[];return [...custom,...automatic]})
+const inlineSeries=computed(()=>{const [root,category='all']=props.route.split('/');const showMovies=(root==='movies'&&['all','unwatched','recent'].includes(category))||['unwatched','recent'].includes(root);const showTV=root==='tv'&&category==='all';if(!((showMovies&&seriesPreferences.showMovies)||(showTV&&seriesPreferences.showTV)))return [];const allowed=new Set(rows.value.map(item=>item.id));const isUnwatchedRoute=root==='unwatched'||category==='unwatched';const custom=seriesPreferences.useCustom?Object.entries(catalog.data.series).map(([title,ids])=>({route:'custom-series/'+encodeURIComponent(title),title,members:ids.flatMap(id=>rows.value.find(item=>item.id===id)||[])})).filter(group=>group.members.length):[];const customIds=new Set(custom.flatMap(g=>g.members.map(i=>i.id)));const automatic=showMovies&&seriesPreferences.useTMDB?movieCollections(rows.value).map(group=>({route:'series/'+group.id,title:group.title,members:group.members.filter(i=>(!isUnwatchedRoute||allowed.has(i.id))&&!customIds.has(i.id))})).filter(g=>g.members.length):[];return [...custom,...automatic]})
 const displayRows=computed(()=>{const hidden=new Set(inlineSeries.value.flatMap(group=>group.members.map(item=>item.id)));const values=rows.value.filter(item=>!hidden.has(item.id));return seriesPreferences.mergeVersions?videoGroups(values).map(group=>({...group,item:group.item.type==='movie'?orderedWorkspaceVersions(group.files,seriesPreferences.defaultVersion)[0]!:group.item})):orderedWorkspaceVersions(values,seriesPreferences.defaultVersion).map(item=>({key:item.id,item,files:[item]}))})
 const nativePreviews=ref<Record<string,string|null>>({}),pendingPreviews=new Set<string>()
 let previewGeneration=0
@@ -265,7 +298,7 @@ const homeFavoriteCards=computed(()=>favoriteCards.value.filter(card=>card.route
 function navigateHome(route:string){emit('navigate',route,['recent','unwatched','daily','other','favorites','continue'].includes(route)?'home':'library')}
 function openFavorite(card:FavoriteCard){if(card.account&&card.serverFavorite)emit('server',card.account.id,card.source?.serverRoute||card.serverFavorite.route);else if(card.source){if(card.source.server)emit('server',card.source.sourceId,{kind:'root',title:'媒体库'});else if(card.source.favorite)emit('folder',{sourceId:card.source.sourceId,path:card.source.path,local:card.source.local,favoriteId:card.source.id});else emit('source',card.source.sourceId)}else if(card.route)emit('navigate',card.route==='library'?'library-shortcuts':card.route)}
 function favoriteContext(event:MouseEvent,card:FavoriteCard){event.preventDefault();context.value=undefined;sourceContext.value=undefined;serverFavoriteContext.value=undefined;if(card.account&&card.serverFavorite)serverFavoriteContext.value={account:card.account,favorite:card.serverFavorite,x:event.clientX,y:event.clientY};else if(card.source)sourceContext.value={sourceId:card.source.sourceId,favoriteId:card.source.favorite?card.source.id:undefined,x:event.clientX,y:event.clientY};else if(card.route)openContext(event,card.route)}
-async function addSourceFolder(){showSourceManager.value=false;await run(async()=>{const source=await addLocalSource();if(source){await sources.refresh();emit('source',source.id)}})}
+async function addSourceFolder(){showSourceManager.value=false;await run(async()=>{const source=await addLocalSource();if(source){await sources.refresh();emit('source',source.id);await catalog.scan(source.id)}})}
 function sourceReorder(){favoriteReordering.value=true;if(props.route!=='favorites')navigateHome('favorites')}
 function syncSourceOrder(keys:string[]){const byKey=new Map(favoriteCards.value.filter(card=>card.source).map(card=>[card.key,card.source!.id]));sources.reorder([...keys.flatMap(key=>byKey.get(key)||[]),...sources.cards.filter(card=>!byKey.has(sourceCardKey(card))).map(card=>card.id)])}
 function moveFavorite(key:string,offset:number){const keys=moveMember(favoriteCards.value.map(c=>c.key),key,offset);void run(async()=>{await placement.reorderFavorites(keys);syncSourceOrder(keys)})}
@@ -335,7 +368,7 @@ const isGenreIndexPage=computed(()=>props.origin==='home'&&props.route==='movies
 const activeHomeMenuId=computed(()=>libraryHomeId(props.route))
 const videoView={playBrowse(mode:'play'|'loop'|'shuffle'){void run(()=>playItems(rows.value,mode))}}
 function selectBrowseSort(value:MediaBrowseSort){selectSort(value)}
-function refresh(){void run(refreshWorkspace)}
+function refresh(){if(catalog.scanning)return;void run(refreshWorkspace)}
 function hideFavoritesShelf(){context.value={x:0,y:0,route:'favorites'};void menuAction('hideFavorites')}
 function renameCurrentHomeMenu(){context.value={x:0,y:0,route:'favorites'};void menuAction('renameFavorites')}
 const collectionMode=mode,browseSort=sort,browseSortDescending=descending,browseSelection=selectionMode
@@ -347,8 +380,25 @@ const isLibrarySettingsPage=computed(()=>props.route==='library')
 const selectedObjectItems=selected
 const selectedObjectKeys=computed(()=>selected.value.map(id=>'local:'+id))
 const homeServerLoading=ref(false), homeServerContent=ref(false)
-const refreshing=computed(()=>busy.value||catalog.loading||homeServerLoading.value)
+const refreshing=computed(()=>busy.value||catalog.loading||homeServerLoading.value||catalog.scanning)
 const libraryScanning=computed(()=>catalog.scanning),metadataRefreshing=busy
+const scanLocale=useLocale()
+// scanCount counts processed videos, including unmatched/retryable metadata results.
+const scanProcessedLabel=computed(()=>{
+ const {music,book}=catalog.scanMediaCounts
+ if(!music&&!book)return scanLocale.value==='zh-CN'?`已处理 ${catalog.scanCount} 个视频`:`${catalog.scanCount} videos processed`
+ return scanLocale.value==='zh-CN'
+  ?`已发现 ${catalog.scanCount} 个视频、${music} 首歌曲、${book} 本书`
+  :`${catalog.scanCount} videos, ${music} tracks, ${book} books found`
+})
+const scanSourceLabel=computed(()=>sourceName(catalog.scanSource))
+const scanStatusLabel=computed(()=>`${t('scan.scanning')} ${scanSourceLabel.value} · ${scanProcessedLabel.value}`)
+const detailView=ref<InstanceType<typeof MediaDetail>>()
+const detailToolbarTarget=ref<HTMLElement|null>(null)
+watch(detailView,view=>{
+ const root=view?.$el
+ detailToolbarTarget.value=root instanceof HTMLElement?root.querySelector<HTMLElement>('.detail-header-actions'):null
+},{flush:'post'})
 const libraryBrowser=ref<InstanceType<typeof UnifiedLibraryBrowser>>()
 const catalogTitle=ref('')
 const recommendationLoading=computed(()=>false)
@@ -391,13 +441,16 @@ const homeLibrary=computed(()=>videoGroups(homeItemsFor('all')).map(group=>origi
 const customSeriesGroups=computed(()=>loadCustomSeries())
 function openVideo(item:MediaLibraryItem){const native=nativeItem(item);if(native)detail.value=native.id}
 function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (item: MediaLibraryItem) => Card = localCard): Row {
-  const movieList = row.key === libraryHomeId('movies/all')
+  const movieList = [libraryHomeId('movies/all'), libraryHomeId('movies/unwatched'), libraryHomeId('movies/recent'), libraryHomeId('unwatched'), libraryHomeId('recent'), 'local:unwatched'].includes(row.key)
   const tvList = row.key === libraryHomeId('tv/all')
+  const allowAllTypes = [libraryHomeId('unwatched'), libraryHomeId('recent'), 'local:unwatched'].includes(row.key)
+  const unwatchedFiltered = row.key.includes('unwatched')
+  const allowedIds = new Set(items.map(item => item.id))
   const groups: { id: string; title: string; members: MediaLibraryItem[] }[] = []
   if ((movieList && seriesPreferences.showMovies) || (tvList && seriesPreferences.showTV)) {
     if (seriesPreferences.useCustom) for (const group of customSeriesGroups.value) {
       const members = libraryPlaylistMembers(homeLibrary.value, group.members.filter(member => !member.serverId).map(member => member.id))
-        .filter(item => item.type === (tvList ? 'tv' : 'movie'))
+        .filter(item => (allowAllTypes ? (item.type === 'movie' || item.type === 'tv') : item.type === (tvList ? 'tv' : 'movie')) && (!unwatchedFiltered || allowedIds.has(item.id)))
       if (members.length) groups.push({ id: 'custom:' + group.id, title: group.title, members })
     }
     const customIDs = new Set(groups.flatMap(group => group.members.map(item => item.id)))
@@ -521,14 +574,17 @@ function finishFavoritePointer(event: PointerEvent) {
 
 </script>
 <template>
- <section class="video-workspace" :class="{'library-settings-page':route==='library'}" :aria-label="title" @keydown.esc="context=undefined;menu=false">
+ <section id="xbybody" class="video-workspace" :class="{'library-settings-page':route==='library'}" :aria-label="title" @keydown.esc="context=undefined;menu=false">
   <UnifiedFilesPage ref="fileMenu" menus-only @select-source="id=>emit('source',id)" @open-folder="folder=>emit('folder',folder)" @server-route="(id,route)=>emit('server',id,route)" @reorder-favorites="startFavoriteReordering"/><MediaMetadataEditorModal :visible="!!editing" :item="metadataTarget" @close="editing=undefined" @save="saveOriginalMetadata"/><MediaPersonalRatingModal/><CustomMediaSeriesModal/><MediaShareModal/><TraktAccount v-if="traktVisible" :visible="traktVisible" @close="traktVisible=false" @progress="importTrakt"/>
   <Teleport to="body"><div v-if="context&&!context.item" class="source-context-dismiss" @pointerdown="context=undefined" @contextmenu.prevent="context=undefined"><div class="source-context-menu" role="menu" :style="{left:context.x+'px',top:context.y+'px'}" @pointerdown.stop><LibraryObjectActions :route="context.route==='library-shortcuts'?'library':context.route" @action="context=undefined"/></div></div></Teleport>
-  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools"><div v-if="isSearchPage" class="source-scope search-scopes" role="group" :aria-label="t('unified.sourceScope')"><button :class="{active:!localOnly}" @click="localOnly=false">媒体库</button><button :class="{active:localOnly}" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
+  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><div v-if="libraryScanning" class="library-scan-status" role="status" aria-live="polite" aria-atomic="true" :title="scanStatusLabel" data-testid="library-scan-status">
+          <span class="library-scan-copy"><span class="library-scan-source">{{ t('scan.scanning') }} {{ scanSourceLabel }}</span><span class="library-scan-count">{{ scanProcessedLabel }}</span></span>
+          <button type="button" class="library-scan-stop" :aria-label="t('scan.stop')" @click="catalog.cancelScan">{{ t('scan.stop') }}</button>
+        </div><div v-if="isSearchPage" class="source-scope search-scopes" role="group" :aria-label="t('unified.sourceScope')"><button :class="{active:!localOnly}" @click="localOnly=false">媒体库</button><button :class="{active:localOnly}" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
           <button :class="{ active: !localOnly }" :aria-pressed="!localOnly" @click="localOnly = false">{{ t('unified.allSources') }}</button>
           <button :class="{ active: localOnly }" :aria-pressed="localOnly" @click="localOnly = true">{{ t('unified.localFiles') }}</button>
         </div>
-        <button v-if="section === 'home'" class="round-button" :disabled="refreshing" :aria-label="t('common.refresh')" :aria-busy="refreshing" @click="refresh()"><MediaLoadingIndicator v-if="refreshing" :size="18" /><RefreshCw v-else :size="18" /></button>
+        <button v-if="section === 'home' || libraryScanning" class="round-button" :disabled="refreshing" :aria-label="t('common.refresh')" :aria-busy="refreshing" @click="refresh()"><MediaLoadingIndicator v-if="refreshing" :size="18" /><RefreshCw v-else :size="18" /></button>
         <button v-if="section === 'home'" class="round-button" data-testid="unified-manage-home" :aria-label="t('media.manager')" @click="showHomeManagement = true"><List :size="18" /></button>
         <button v-if="section === 'home'" class="round-button" aria-label="Trakt" title="Trakt" @click="showTraktAccount = true"><TraktAvatar v-if="traktStatus.connected" :src="traktAccount?.avatar" :size="32" /><img v-else :src="traktLogo" alt="Trakt" width="26" height="26" /></button>
         <button v-if="(isCategoryPage || isServerRootPage || isFolderPage || section === 'files') && !isGenreIndexPage && !isLibrarySettingsPage && !isSearchPage" class="round-button" :aria-label="collectionMode === 'grid' ? t('mediaServer.listView') : t('mediaServer.gridView')" @click="collectionMode = collectionMode === 'grid' ? 'list' : 'grid'"><Grid2X2 v-if="collectionMode === 'grid'" :size="18" /><List v-else :size="18" /></button>
@@ -565,13 +621,29 @@ function finishFavoritePointer(event: PointerEvent) {
             </template>
 </template></a-dropdown></div></Teleport>
   <a-modal v-model:visible="showHomeManagement" modal-class="unified-home-management-modal" :width="660" :footer="false" :closable="false" :hide-title="true" unmount-on-close :body-style="{padding:'0'}"><HomeManagement :items="managedRoutes" :groups="managementGroups" :settings="managementSettings" :placement-state="id=>placement.state(categoryRouteForHomeId(id))" @save="saveHomeSettings" @reset="placement.restoreOrder" @rename="placement.renameHome" @remove-placement="id=>placement.change(categoryRouteForHomeId(id),'remove')" @close="showHomeManagement=false"/></a-modal>
-  <ContentLoading v-if="statisticsLoading" label="正在读取服务器统计"/><p v-for="stat in serverStatistics.filter(stat=>stat.error)" :key="stat.id" role="alert">{{stat.error}}（统计未完整汇总）<button @click="loadStatistics">重试统计</button></p><p v-if="error||catalog.error" role="alert">{{error||catalog.error}}</p>
-  <div v-if="catalog.scanning" class="scan-status" role="status">正在扫描 {{sourceName(catalog.scanSource)}} · {{catalog.scanCount}} 个视频 <Button variant="ghost" @click="catalog.cancelScan">停止</Button></div>
+  <ContentLoading v-if="statisticsLoading" label="正在读取服务器统计"/>
+  <div v-if="libraryScanning && !toolbarTarget && !current" class="library-scan-toolbar" role="toolbar" :aria-label="t('footer.scanningMedia')"><div v-if="libraryScanning" class="library-scan-status" role="status" aria-live="polite" aria-atomic="true" :title="scanStatusLabel" data-testid="library-scan-status">
+          <span class="library-scan-copy"><span class="library-scan-source">{{ t('scan.scanning') }} {{ scanSourceLabel }}</span><span class="library-scan-count">{{ scanProcessedLabel }}</span></span>
+          <button type="button" class="library-scan-stop" :aria-label="t('scan.stop')" @click="catalog.cancelScan">{{ t('scan.stop') }}</button>
+        </div>
+    <button type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
+  </div>
 <div v-if="route==='search'&&!toolbarTarget" class="scope" aria-label="搜索范围"><button :aria-pressed="!localOnly" @click="localOnly=false">媒体库</button><button :aria-pressed="localOnly" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div>
-  <MediaDetail v-if="current" :media-item="originalItem(current,currentFiles)" :active-playlist-name="route.startsWith('playlist/')?decode(route.slice(9)):undefined" :playlist-items="rows.map(item=>originalItem(item))" @back="detail=undefined" @metadata-updated="()=>catalog.load()" @open-playlist-item="item=>{const native=nativeItem(item);if(native)detail=native.id}" @tag-click="detailTag" @ai-rescrape="item=>{const native=nativeItem(item);if(native)edit(native)}"/>
+  <Teleport v-if="toolbarReady && current && detailToolbarTarget" :to="detailToolbarTarget">
+    <div class="library-detail-tools">
+      <div v-if="libraryScanning" class="library-scan-status" role="status" aria-live="polite" aria-atomic="true" :title="scanStatusLabel" data-testid="library-scan-status">
+          <span class="library-scan-copy"><span class="library-scan-source">{{ t('scan.scanning') }} {{ scanSourceLabel }}</span><span class="library-scan-count">{{ scanProcessedLabel }}</span></span>
+          <button type="button" class="library-scan-stop" :aria-label="t('scan.stop')" @click="catalog.cancelScan">{{ t('scan.stop') }}</button>
+        </div>
+      <button v-if="libraryScanning" type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
+      <button type="button" class="detail-agent-handoff" aria-label="让助手搜源补全 / 修复" title="让助手搜源补全 / 修复" data-testid="media-detail-agent-handoff" @click="handoffMediaDetailToAgent">
+        <Sparkles :size="13" /><span>让助手搜源补全 / 修复</span>
+      </button>
+    </div>
+  </Teleport>
+  <MediaDetail v-if="current" ref="detailView" :media-item="originalItem(current,currentFiles)" :active-playlist-name="route.startsWith('playlist/')?decode(route.slice(9)):undefined" :playlist-items="rows.map(item=>originalItem(item))" @back="detail=undefined" @metadata-updated="()=>catalog.load()" @open-playlist-item="item=>{const native=nativeItem(item);if(native)detail=native.id}" @tag-click="detailTag" @ai-rescrape="item=>{const native=nativeItem(item);if(native)edit(native)}"/>
   <template v-else>
         <section v-if="selectedHomeRowKey === 'library-index'" class="library-settings" data-testid="library-settings">
-          <button class="library-settings-option" @click="showTraktAccount = true">Trakt · {{ t('trakt.account') }}</button>
           <div class="library-statistics"><div v-for="stat in libraryStatisticsOriginal" :key="stat.label"><strong>{{ stat.count }}</strong><span>{{ stat.label }}</span></div></div>
           <div v-for="group in librarySourceGroupsOriginal" :key="group.key" class="library-source-group"><h2>{{ group.title }}</h2><label v-for="source in group.sources" :key="source.key" class="library-settings-option"><input type="checkbox" :checked="!homePreferences.hidden.includes(source.key)" @change="toggleLibrarySource(source.key, ($event.target as HTMLInputElement).checked)" /><span>{{ source.title }}</span></label></div>
           <label class="library-settings-option library-visibility"><input type="checkbox" :checked="!homePreferences.hidden.includes('library')" @change="toggleLibrarySource('library', ($event.target as HTMLInputElement).checked)" /><span>{{ t('librarySettings.showLibrary') }}</span></label>
@@ -658,7 +730,21 @@ button{font:inherit;color:inherit;cursor:pointer}
 .group-heading,.nav-children button{display:flex;align-items:center;gap:12px;border:0;background:transparent;width:100%;border-radius:9px;text-align:left;min-height:39px;padding:8px 12px}
 .group-heading{font-weight:600;margin:12px 0 4px}.group-heading span{flex:1}.group-header{display:flex;align-items:center}.group-header .group-heading{flex:1}.group-toggle{background:transparent;border:0;border-radius:50%;padding:8px}.unified-sidebar svg{color:#ff8b25;flex-shrink:0}.nav-children{padding-left:14px}.nav-children span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .unified-sidebar button:hover,.unified-sidebar .selected{background:var(--color-fill-3)}
-.library-scan-status{display:flex;align-items:center;gap:10px;flex-shrink:0;padding:10px 20px;border-bottom:1px solid var(--color-border-2);background:var(--color-bg-2);color:var(--color-text-1);font-size:13px}.library-scan-status>svg{color:#ff8800}.library-scan-count{color:var(--color-text-3)}
+.library-scan-status{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--foreground)}
+.library-scan-copy{display:flex;flex-direction:column;min-width:0;max-width:180px;line-height:1.35}
+.library-scan-source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-scan-count{color:var(--muted-text);white-space:nowrap}
+.library-scan-stop{flex-shrink:0;white-space:nowrap;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--secondary);color:var(--foreground);font-size:12px;cursor:pointer}
+.library-scan-toolbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--background)}
+.library-tools.is-scanning{min-width:0;max-width:100%;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+:global(#library-toolbar-actions:has(.library-tools.is-scanning)){min-width:0;max-width:100%}
+:global(.unified-toolbar:has(> #library-toolbar-actions .library-tools.is-scanning)){height:auto;min-height:56px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
+.library-tools.is-scanning .source-scope{position:static;transform:none;flex-shrink:0}
+.library-detail-tools{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;flex-wrap:wrap}
+.library-detail-tools .detail-agent-handoff,.library-detail-tools .round-button,.library-detail-tools .library-scan-stop{height:40px}
+.library-detail-tools .round-button{width:40px}
+@container library-scan-workspace (max-width:760px){.library-detail-tools .detail-agent-handoff{width:40px;padding:0;justify-content:center}.library-detail-tools .detail-agent-handoff span{display:none}.library-scan-copy{max-width:140px}}
+
 .unified-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.unified-toolbar{height:56px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--color-border-2)}
 .unified-toolbar h1{font-size:15px;font-weight:600;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.unified-toolbar{gap:12px}.round-button{display:grid;place-items:center;border:1px solid var(--color-border-2);background:var(--color-fill-1);border-radius:50%;width:36px;height:36px;flex-shrink:0}.round-button:disabled{cursor:wait;opacity:.6}.add-source{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:20px;padding:10px 16px;background:#ff8b25;color:#fff}button:focus-visible{outline:2px solid #ff8b25;outline-offset:2px}
 .unified-home{flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;padding:24px 28px}.home-row{margin-bottom:26px}h2{font-size:19px;font-weight:600;margin:0 0 14px}
@@ -684,8 +770,8 @@ button{font:inherit;color:inherit;cursor:pointer}
 .favorite-folder .favorite-shortcut-art{background:linear-gradient(90deg,#ff8500,#ffc326)}
 .favorite-shortcut strong{display:block;margin-top:8px;font-size:14px;line-height:20px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .source-shortcuts .horizontal-row{gap:24px}
-:global(#xbybody .unified-home.library-settings-page){background:#1e1e1e!important;}
-.library-settings-page{background:#1e1e1e;min-height:calc(100% - 60px)}.library-settings-page .library-settings-option,.library-settings-page .library-statistics>div{background:#2c2c2c;color:#ddd}.library-settings{width:min(660px,calc(100% - 48px));margin:18px auto 60px;padding:0;color:var(--color-text-1)}.library-statistics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:26px}.library-statistics>div{display:flex;flex-direction:column;gap:5px;border-radius:10px;background:var(--color-fill-2);padding:13px}.library-statistics strong{color:#ff8b25;font-size:18px}.library-statistics span,.library-source-group h2{color:var(--color-text-3);font-size:13px}.library-source-group{margin-bottom:26px}.library-source-group h2{font-weight:500;margin:0 0 9px}.library-settings-option{display:flex;align-items:center;gap:16px;background:var(--color-fill-2);padding:17px 18px;border-radius:10px;font-size:14px;margin-top:8px;cursor:pointer}.library-settings-option input{accent-color:#0099ff;width:13px;height:13px}.library-visibility{margin-top:46px}.library-refresh-actions{display:flex;gap:28px;margin-top:18px}.library-refresh-actions button{display:flex;align-items:center;gap:8px;color:var(--color-text-2);border:0;background:transparent;font-size:13px;cursor:pointer}.library-refresh-actions button:disabled{opacity:.4}:global(body[arco-theme="dark"]) .library-settings{color:#ddd}:global(body[arco-theme="dark"]) .library-settings-option,:global(body[arco-theme="dark"]) .library-statistics>div{background:#2c2c2c}
+:global(#xbybody .unified-home.library-settings-page){background:var(--background)!important;}
+.library-settings-page{background:var(--background);min-height:calc(100% - 60px)}.library-settings-page .library-settings-option,.library-settings-page .library-statistics>div{background:var(--secondary);color:var(--foreground)}.library-settings{width:min(820px,calc(100% - 48px));margin:24px 24px 60px;padding:0;color:var(--color-text-1)}.library-statistics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:26px}.library-statistics>div{display:flex;flex-direction:column;gap:5px;border-radius:10px;background:var(--color-fill-2);padding:13px}.library-statistics strong{color:var(--primary);font-size:18px}.library-statistics span,.library-source-group h2{color:var(--color-text-3);font-size:13px}.library-source-group{margin-bottom:26px}.library-source-group h2{font-weight:500;margin:0 0 9px}.library-settings-option{display:flex;align-items:center;gap:16px;background:var(--color-fill-2);padding:17px 18px;border-radius:10px;font-size:14px;margin-top:8px;cursor:pointer}.library-settings-option input{accent-color:var(--primary);width:13px;height:13px}.library-visibility{margin-top:46px}.library-refresh-actions{display:flex;gap:28px;margin-top:18px}.library-refresh-actions button{display:flex;align-items:center;gap:8px;color:var(--color-text-2);border:0;background:transparent;font-size:13px;cursor:pointer}.library-refresh-actions button:disabled{opacity:.4}
 .library-index{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:24px 22px;padding:8px 16px}
 .library-index-card{min-width:0;padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left}
 .library-index-art{aspect-ratio:2/3;border-radius:14px;background:var(--color-fill-2);display:flex;align-items:center;justify-content:center;color:#ff8b25}
@@ -730,5 +816,5 @@ body[arco-theme='dark'] .source-context-menu{background: var(--app-overlay-bg);c
 </style>
 
 <style scoped>
-.video-workspace{padding:0;display:flex;flex-direction:column;height:100%}.unified-home{flex:1}.library-browser{padding:20px 30px}.library-tools{display:flex;align-items:center;gap:12px}.unified-home .source-shortcuts{margin-bottom:32px}
+.video-workspace{container:library-scan-workspace / inline-size;padding:0;display:flex;flex-direction:column;height:100%;position:relative}.detail-agent-handoff{flex-shrink:0;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--border);border-radius:999px;background:var(--background);color:var(--foreground);font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.15);cursor:pointer}.detail-agent-handoff:hover{border-color:var(--primary);color:var(--primary)}.unified-home{flex:1}.library-browser{padding:20px 30px}.library-tools{display:flex;align-items:center;gap:12px}.unified-home .source-shortcuts{margin-bottom:32px}
 </style>

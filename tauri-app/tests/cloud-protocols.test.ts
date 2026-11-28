@@ -38,6 +38,12 @@ describe('ported cloud protocol contracts',()=>{
   vi.mocked(json).mockResolvedValueOnce({code:0,data:{fileList:[{fileId:4,filename:'dir',type:1,size:0}],lastFileId:4}}).mockResolvedValueOnce({code:401,message:'expired'})
   expect((await cloud123.list(account('123'),'')).nextCursor).toBe('4')
   await expect(cloud123.resolve(account('123'),item)).rejects.toThrow('401')
+  expect(vi.mocked(json).mock.calls[1]?.[5]).toEqual({Platform:'open_platform'})
+ })
+ it('123 identifies the failed request stage without exposing the response message',async()=>{
+  vi.mocked(json).mockResolvedValue({code:5113,message:'private provider detail'})
+  await expect(cloud123.list(account('123'),'')).rejects.toThrow('123 目录列表请求失败（5113）')
+  await expect(cloud123.resolve(account('123'),item)).rejects.toThrow('123 下载地址请求失败（5113）')
  })
  it('115 preserves original category and continues without a provider total',async()=>{
   setActivePinia(createPinia());useFileSourcesStore().accounts=[account('115')]
@@ -74,4 +80,20 @@ describe('ported cloud protocol contracts',()=>{
  })
 
 
+})
+
+it('searches Google, Dropbox and OneDrive through their native search endpoints',async()=>{
+ const signal=new AbortController().signal
+ vi.mocked(json).mockResolvedValueOnce({files:[{id:'g',name:'Folder',mimeType:'application/vnd.google-apps.folder',parents:['p']}],nextPageToken:'next'})
+ expect((await google.search!(account('google'),"a\\b'c",undefined,signal)).nextCursor).toBe('next')
+ const url=new URL(vi.mocked(json).mock.calls[0][2]);expect(url.searchParams.get('q')).toBe("fullText contains 'a\\\\b\\'c' and trashed = false")
+ vi.mocked(json).mockResolvedValueOnce({matches:[{metadata:{metadata:{'.tag':'folder',id:'d',name:'Folder',path_lower:'/folder'}}}],has_more:true,cursor:'opaque'})
+ expect((await dropbox.search!(account('dropbox'),'fixture',undefined,signal)).entries[0].id).toBe('d')
+ vi.mocked(json).mockResolvedValueOnce({matches:[],has_more:false})
+ await dropbox.search!(account('dropbox'),'fixture','opaque',signal);expect(vi.mocked(json).mock.calls[2].slice(2,4)).toEqual(['https://api.dropboxapi.com/2/files/search/continue_v2',{cursor:'opaque'}])
+ vi.mocked(json).mockResolvedValueOnce({value:[{id:'o',name:'Folder',folder:{},parentReference:{id:'parent'}}]})
+ expect((await onedrive.search!(account('onedrive'),"a'b",undefined,signal)).entries[0].id).toBe('o')
+ expect(decodeURIComponent(vi.mocked(json).mock.calls[3][2])).toContain("search(q='a''b')")
+ await expect(onedrive.search!(account('onedrive'),'fixture','https://evil.invalid/',signal)).rejects.toThrow()
+ expect(vi.mocked(json).mock.calls.every(call=>call[6]===signal)).toBe(true)
 })

@@ -36,3 +36,15 @@ it('rejects business failures, invalid cursors, provider mismatches and credenti
   vi.mocked(json).mockResolvedValueOnce({ data: { url: 'https://user:password@cdn.test/video' } })
   await expect(guangya.resolve(account, { id: 'video', name: 'video.mp4', isDirectory: false, size: 0, playable: true })).rejects.toThrow('地址无效')
 })
+it('falls back to VOD streaming URL when web non-VIP size limit (code=254) triggers', async () => {
+  const entry = { id: 'big-movie', name: 'matrix.mkv', size: 69691501113, isDirectory: false, playable: true }
+  vi.mocked(json)
+    .mockResolvedValueOnce({ code: 254, msg: '网页端非会员下载文件大小超过限制' })
+    .mockResolvedValueOnce({ code: 0, data: { fileInfo: { gcid: 'GCID123' } } })
+    .mockResolvedValueOnce({ code: 0, data: { signedURL: 'https://vod.test/stream.m3u8' } })
+  const vod = await guangya.resolve(account, entry)
+  expect(vod.url).toBe('https://vod.test/stream.m3u8')
+  expect(vi.mocked(json).mock.calls[1]?.[2]).toBe('https://api.guangyapan.com/userres/v1/file/get_file_detail')
+  expect(vi.mocked(json).mock.calls[2]?.[2]).toBe('https://api.guangyapan.com/userres/v1/file/get_vod_download_url')
+  expect(vi.mocked(json).mock.calls[2]?.[3]).toEqual({ fileId: 'big-movie', gcid: 'GCID123' })
+})

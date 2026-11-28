@@ -30,7 +30,7 @@ it('opens watching through the original root dropdown and all albums through the
  const {wrapper}=await browser()
  try{
   const body=new DOMWrapper(document.body)
-  await wrapper.get('.toppannavitem span').trigger('mouseenter')
+  await wrapper.get('.pan-root-nav-button').trigger('click')
   await vi.waitFor(()=>expect(body.findAll('.arco-dropdown-option').some(row=>row.text()==='正在观看')).toBe(true))
   await body.findAll('.arco-dropdown-option').find(row=>row.text()==='正在观看')!.trigger('click');await flushPromises()
   expect(getDrivePane().store.DirName).toBe('正在观看');expect(wrapper.findAll('button').some(row=>row.text()==='全部专辑'&&row.isVisible())).toBe(true)

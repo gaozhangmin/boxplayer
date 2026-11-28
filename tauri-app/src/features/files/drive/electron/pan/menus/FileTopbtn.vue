@@ -110,7 +110,6 @@ function openDocumentAI(initialPrompt = '') {
   const sources = selected.map(file => toDocumentInsightSource(file, panTreeStore.user_id || '')).filter(Boolean) as any[]
   const availableSources = panFileStore.ListDataShow.map(file => toDocumentInsightSource(file, panTreeStore.user_id || '')).filter(Boolean) as any[]
   openDocumentInsight({ sources, availableSources, scopeName: String(panTreeStore.selectDir?.name || ''), initialPrompt })
-  appStore.toggleTab('ai-workspace')
 }
 </script>
 
@@ -120,7 +119,13 @@ function openDocumentAI(initialPrompt = '') {
               @click='() => menuDownload(istree)'>
       <IconFont name="icondownload" />{{ t('file.download') }}
     </a-button>
-    
+    <a-dropdown v-if='isDocumentAIAvailable' trigger='hover' class='rightmenu' position='bl'>
+      <a-button type='text' size='small' tabindex='-1' title='BoxPlayer AI'><IconFont name="iconscan" />{{ t('file.analyzeWithAi') }} <span class='ai-pro-badge'>Pro</span><IconFont name='icondown' /></a-button>
+      <template #content>
+        <a-doption @click="openDocumentAI()">AI 问答</a-doption>
+        <a-doption @click="openDocumentAI('总结这些来源')">AI 摘要</a-doption>
+      </template>
+    </a-dropdown>
     <a-button v-if='(!isPic && dirtype != "video" && isBoxZipDownload) && supportsDownload()' type='text' size='small' tabindex='-1' title='Ctrl+D'
               @click='() => menuDownload(istree)'>
       <IconFont name="iconfile-zip" />ZIP {{ t('file.download') }}
@@ -222,4 +227,5 @@ function openDocumentAI(initialPrompt = '') {
     </a-dropdown>
   </div>
 </template>
+
 <style></style>

@@ -414,7 +414,7 @@ mod tests {
             .iter()
             .filter_map(|v| v.as_str())
             .collect();
-        assert_eq!(labels, vec!["main", "settings", "player"]);
+        assert_eq!(labels, vec!["main", "settings", "player", "sources", "music", "reader", "preview", "lyrics"]);
         assert!(capability.get("remote").is_none());
     }
     #[test]

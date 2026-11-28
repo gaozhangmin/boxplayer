@@ -1,0 +1,65 @@
+{
+  "purpose": "Original provider protocol functions only; no CLI entrypoint, auth store or user token files",
+  "files": [
+    {
+      "source": "clouddrive-cli/providers/aliyun.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/aliyun.mjs",
+      "sha256": "5a263d14f42cc8ec72486794bebff64200f11d3038ea95f7c1e5ad1ab1f063cf"
+    },
+    {
+      "source": "clouddrive-cli/providers/aliyunHttp.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/aliyunHttp.mjs",
+      "sha256": "ca87d83e1cafa141784e8984b25d0a5cdd68ddc5a7cda66c58f01acdcf497a99"
+    },
+    {
+      "source": "clouddrive-cli/providers/aliyunFiles.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/aliyunFiles.mjs",
+      "sha256": "854dfd42a2340b5263d1b81977389248ab32ce3871574b87d58df191e58bb3ec"
+    },
+    {
+      "source": "clouddrive-cli/providers/uploadUtils.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/uploadUtils.mjs",
+      "sha256": "d0e12635da6d22f1732852ccec45248bc3a97382889fe331f79ec7a9aa897184"
+    },
+    {
+      "source": "clouddrive-cli/core/downloadFile.mjs",
+      "target": "tauri-app/native/boxplayer/providers/core/downloadFile.mjs",
+      "sha256": "0fb6eddd3550cdc920642310ec17c3fb80f177e4f38dc29c84d768e18b3342c8"
+    },
+    {
+      "source": "clouddrive-cli/providers/pikpakProvider.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/pikpakProvider.mjs",
+      "sha256": "834cfa17fbd7f2d6ffd73fadd80fe774dc919d5e8466638140062eaeea48bf19"
+    },
+    {
+      "source": "clouddrive-cli/providers/pikpak.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/pikpak.mjs",
+      "sha256": "984a45f4d40994aac7569b0ba128da88469609c0333518329efcf8bca5f9924c"
+    },
+    {
+      "source": "clouddrive-cli/providers/cloud123Provider.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/cloud123Provider.mjs",
+      "sha256": "475567b375f468b568a20a2ff74895fda8e25bdc5751ce105f36786a79559c2a"
+    },
+    {
+      "source": "clouddrive-cli/providers/cloud123.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/cloud123.mjs",
+      "sha256": "649d3da82f148bd1a033dc45bb117d2403c0ffcf68cb5d0532f534068bb192c1"
+    },
+    {
+      "source": "clouddrive-cli/providers/drive115Provider.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/drive115Provider.mjs",
+      "sha256": "4ae053ce5b109ee6a23a4d33b332681077c94a340e1b8c4b43f8038d545d0fa1"
+    },
+    {
+      "source": "clouddrive-cli/providers/drive115.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/drive115.mjs",
+      "sha256": "56914fc291e6535fe0c7dbfadcbbf7757cf9ca770145b8ffe4d0bebdf0e0c393"
+    },
+    {
+      "source": "clouddrive-cli/providers/ossUpload.mjs",
+      "target": "tauri-app/native/boxplayer/providers/providers/ossUpload.mjs",
+      "sha256": "c4f6bf39a5e2269e5dac0a814db29267dedf90d336cd627d32a10440953bfabc"
+    }
+  ]
+}

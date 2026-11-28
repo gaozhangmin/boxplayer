@@ -1,0 +1,31 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/10-lyrics-mask-textures.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__10-lyrics-mask-textures.js.txt",
+      "sha256": "2e834e6f09651f0d498f5d3502191871b6bb1cdb742cbd0f3b46f2e1549644b0"
+    },
+    {
+      "source": "public/js/modules/02-visual/12-lyrics-row-layers.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__12-lyrics-row-layers.js.txt",
+      "sha256": "c440a842264b47483463d8cca1c2bdb03acfbbc65e2615000870a9aea99b0fb9"
+    },
+    {
+      "source": "public/js/modules/02-visual/09-lyrics-payloads.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__09-lyrics-payloads.js.txt",
+      "sha256": "cd3d4311ec209640766d16936272007a203bdce32cac6829208e198c2065b761"
+    }
+  ],
+  "generated": {
+    "path": "lyric-textures-upstream.js",
+    "sha256": "016b67f574af55e2b990a0c587a0d61172ad706cbe30bdfc1d07048f2b196589"
+  },
+  "scope": "Original four-phase readability, twelve-phase glow, raster/width budgets, sampling, backface-readable shader and row glow geometry. Includes original base-raster compaction and bounded high-resolution glyph raster generation. The quality pool and provider runtime are outside this factory.",
+  "adaptations": [
+    "Canvas creation and font measurement/drawing are host injected; builders otherwise retain original drawing operations.",
+    "Actual renderer and optional hardware profile provide sampling/width limits. Host retains material/texture ownership and cancellation. Original stone seed/erosion helpers are supplied through the existing font runtime.",
+    "Resolved canonical per-row glow color is supplied by the host, which owns linked/detached palette settings."
+  ]
+}

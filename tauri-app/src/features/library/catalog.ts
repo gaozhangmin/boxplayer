@@ -1,3 +1,6 @@
+import {acquisitionDescriptor,type AcquisitionMetadata} from './acquisitionMetadata'
+import {createSourceMediaIndex,removeSourceMedia,sourceMediaKind,type DiscoveredMediaFile} from '@/features/media/sourceMediaIndex'
+import {catalogQueueEntries} from '@/features/player/catalogQueue'
 import { computed,ref } from 'vue'
 import {defineStore} from 'pinia'
 import {nativeCall,isNative,localList} from '@/platform/native'
@@ -8,23 +11,46 @@ import type {PlayerSnapshot} from '@/platform/contracts'
 import {mediaFileNormalizer} from './mediaFileNormalizer'
 import {tmdbCertification} from './tmdbCertification'
 import type {TmdbRankedEntry} from './recommendations'
-export interface VideoItem {tracks?:import('@/features/servers/workspace').StreamSelection;originalMetadata?:import('@/features/files/electron/mediaTypes').MediaLibraryItem;id:string;sourceId:string;fileId:string;fileName:string;name:string;type:'movie'|'tv'|'unmatched';local:boolean;addedAt:string;year?:string;releaseDate?:string;rating?:number;genres:string[];certification?:string;overview?:string;poster?:string;backdrop?:string;duration?:number;mediaSubtype?:string;isMiniseries?:boolean;networks?:string[];watched?:boolean;favorite?:boolean;progress?:number;lastWatched?:string;size:number;height?:number;tmdbId?:number;collectionMovies?:VideoItem[];seriesId?:string;seriesName?:string;seasonNumber?:number;episodeNumber?:number;folderPath?:string;folderAncestors?:string[];catalogRoots?:string[];personalRating?:number;continueHidden?:boolean;continueAdded?:boolean;collectionId?:number;collectionName?:string;metadataSource?:'tmdb'|'manual'|'filename'|'server';scrapeRetrying?:boolean}
+import {cachedLocalArtworkUrl} from './artworkCache'
+import {rawRequest} from '@/features/sources/transport'
+import {
+  ARTWORK_MAX_BYTES,
+  NFO_MAX_BYTES,
+  buildDirectorySidecarIndex,
+  isArtworkFileName,
+  isNfoFileName,
+  isSeasonDirectoryName,
+  matchDirectorySidecars,
+  mergeShowAndEpisodeNfo,
+  parseNfoXml,
+  stableNfoSyntheticId,
+  type DirectorySidecarIndex,
+  type MatchedVideoSidecars,
+  type ParsedNfoMetadata
+} from './nfoParser'
+export interface VideoItem {tracks?:import('@/features/servers/workspace').StreamSelection;originalMetadata?:import('@/features/files/electron/mediaTypes').MediaLibraryItem;id:string;sourceId:string;fileId:string;fileName:string;name:string;type:'movie'|'tv'|'unmatched';local:boolean;addedAt:string;year?:string;releaseDate?:string;rating?:number;genres:string[];certification?:string;overview?:string;poster?:string;backdrop?:string;duration?:number;mediaSubtype?:string;isMiniseries?:boolean;networks?:string[];watched?:boolean;favorite?:boolean;progress?:number;lastWatched?:string;size:number;height?:number;tmdbId?:number;collectionMovies?:VideoItem[];seriesId?:string;seriesName?:string;seasonNumber?:number;episodeNumber?:number;folderPath?:string;folderAncestors?:string[];catalogRoots?:string[];personalRating?:number;continueHidden?:boolean;continueAdded?:boolean;collectionId?:number;collectionName?:string;metadataSource?:'tmdb'|'manual'|'filename'|'nfo'|'server';scrapeRetrying?:boolean}
 interface Snapshot{schemaVersion:1;revision:number;items:VideoItem[];playlists:Record<string,string[]>;series:Record<string,string[]>}
 const blank=():Snapshot=>({schemaVersion:1,revision:0,items:[],playlists:{},series:{}})
 export const useVideoCatalog=defineStore('video-catalog',()=>{
- const data=ref<Snapshot>(blank()),loading=ref(false),error=ref(''),scanning=ref(false),scanCount=ref(0),scanSource=ref('')
+ const data=ref<Snapshot>(blank()),loading=ref(false),error=ref(''),scanning=ref(false),scanCount=ref(0),scanMediaCounts=ref({music:0,book:0}),scanSource=ref('')
  const sources=useFileSourcesStore();let generation=0,scanGeneration=0;let writes=Promise.resolve();let loaded=false,initialLoad:Promise<void>|undefined
+ type CancelReceipt={phase:'cancelled'|'committed'}
+ type NativeScan={token:Promise<string>;closing?:Promise<CancelReceipt>}
+ let activeScan:NativeScan|undefined;let scanStopNotice=''
+ const closeScan=(run:NativeScan)=>run.closing??(run.closing=run.token.then(token=>nativeCall<CancelReceipt>('catalog_scan_cancel',{token})))
  const dailyRanking=ref<TmdbRankedEntry[]>([]);let rankingDay=''
  async function loadRanking(){const day=new Date().toISOString().slice(0,10);if(!isNative()||rankingDay===day)return;try{const values=await Promise.all(['daily-movies','daily-tv'].map(async(kind)=>{const rows:TmdbRankedEntry[]=[];for(let page=1;page<=5;page++){const result=await nativeCall<Record<string,any>>('catalog_metadata',{kind,query:'',year:null,tmdbId:null,page});const payload=result.data??result;if(!Array.isArray(payload.results))throw new Error('每日精选响应无效');for(const row of payload.results)if(Number.isSafeInteger(row.id)&&row.id>0)rows.push({id:row.id,type:kind==='daily-movies'?'movie':'tv'});if(page>=Number(payload.total_pages||1)||!payload.results.length)break}return rows}));dailyRanking.value=values.flat();rankingDay=day}catch{/* Electron daily picks can rotate matched catalog entries while ranking is offline. */}}
- async function load(){if(!isNative())return;const current=++generation;loading.value=true;try{const result=await nativeCall<Snapshot>('catalog_load');if(current===generation){data.value=result;loaded=true;error.value=''}}catch(e){if(current===generation)error.value=(e as Error).message}finally{if(current===generation)loading.value=false}}
+ async function load(){if(!isNative())return;const current=++generation;loading.value=true;try{const result=await nativeCall<Snapshot>('catalog_load');if(current===generation){data.value=result;loaded=true;error.value=scanStopNotice}}catch(e){if(current===generation)error.value=(e as Error).message}finally{if(current===generation)loading.value=false}}
  async function ensureLoaded(){if(loaded)return;if(!initialLoad)initialLoad=load().finally(()=>{initialLoad=undefined});await initialLoad}
- function update(action:(draft:Snapshot)=>void,stillCurrent:()=>boolean=()=>true){
+ function update(action:(draft:Snapshot)=>void,stillCurrent:()=>boolean=()=>true):Promise<void>{return enqueueUpdate(action,stillCurrent)}
+ function enqueueUpdate(action:(draft:Snapshot)=>void,stillCurrent:()=>boolean,beforeWrite?:()=>Promise<void>,save?:(fresh:Snapshot,draft:Snapshot)=>Promise<Snapshot>):Promise<void>{
   const work=writes.then(async()=>{
    if(!stillCurrent())return
    if(!isNative())throw new Error('请在Tauri应用中操作媒体库')
    for(let attempt=0;attempt<3;attempt++){
+    if(beforeWrite)await beforeWrite();if(!stillCurrent())return
     const fresh=await nativeCall<Snapshot>('catalog_load');if(!stillCurrent())return;const draft=structuredClone(fresh);action(draft)
-    try{const saved=await nativeCall<Snapshot>('catalog_save',{expectedRevision:fresh.revision,catalog:draft});generation++;data.value=saved;loaded=true;error.value='';return}
+    try{const saved=await (save?save(fresh,draft):nativeCall<Snapshot>('catalog_save',{expectedRevision:fresh.revision,catalog:draft}));if(stillCurrent()&&saved.revision>=data.value.revision){generation++;data.value=saved;loaded=true;error.value=scanStopNotice}return}
     catch(cause){if((cause as {code?:string}).code!=='CATALOG_CONFLICT'||attempt===2)throw cause}
    }
   });writes=work.catch(()=>{});return work
@@ -33,57 +59,275 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
  function patch(id:string,patch:Partial<VideoItem>){return update(draft=>{const item=draft.items.find(item=>item.id===id);if(!item)throw new Error('媒体条目已移除');Object.assign(item,patch)})}
  function remove(id:string){return update(draft=>{draft.items=draft.items.filter(item=>item.id!==id);for(const group of [draft.playlists,draft.series])for(const name of Object.keys(group))group[name]=group[name]!.filter(member=>member!==id)})}
  function collection(kind:'playlists'|'series',name:string,ids:string[]){name=name.trim();if(!name)return Promise.reject(new Error('请输入名称'));return update(draft=>{const known=new Set(draft.items.map(item=>item.id));draft[kind][name]=[...new Set([...(draft[kind][name]||[]),...ids.filter(id=>known.has(id))])]})}
- function cancelScan(){scanGeneration++;scanning.value=false}
- async function scan(sourceId:string,rootPath=''){
-  if(scanning.value)throw new Error('已有扫描任务');const current=++scanGeneration;scanning.value=true;scanSource.value=sourceId;scanCount.value=0;error.value=''
+ function cancelScan(){
+  const run=activeScan,current=++scanGeneration;scanning.value=false
+  if(run){scanStopNotice='停止请求处理中，尚未获得原生确认';error.value=scanStopNotice}
+  if(run)void closeScan(run).then(async receipt=>{
+   if(current!==scanGeneration)return
+   if(receipt.phase==='committed'){await load();if(current===scanGeneration){scanStopNotice='停止过迟：扫描已进入最终提交，已提交的清理未撤回';error.value=scanStopNotice}}
+   else{scanStopNotice='';error.value=''}
+  }).catch(()=>{if(current===scanGeneration){scanStopNotice='停止请求未获原生确认，不能保证后续提交已阻止';error.value=scanStopNotice}})
+ }
+ async function scan(sourceId:string,rootPath='',metadata?:AcquisitionMetadata){
+  if(scanning.value)throw new Error('已有扫描任务');const current=++scanGeneration;scanning.value=true;scanSource.value=sourceId;scanCount.value=0;scanMediaCounts.value={music:0,book:0};scanStopNotice='';error.value='';let run:NativeScan|undefined
   try{await sources.refresh();const local=sources.snapshot.localFolders.some(source=>source.id===sourceId);const account=sources.accounts.find(account=>account.id===sourceId);if(!local&&!account)throw new Error('来源已移除')
-   await load();if(current!==scanGeneration)return;const previousFiles=new Map(data.value.items.map(item=>[item.id,item]));
-   const pending=[rootPath],parents=new Map<string,string[]>([[rootPath,[]]]),visited=new Set<string>(),found:VideoItem[]=[];const seen=new Set<string>();const addedAt=new Date().toISOString()
+   if(current!==scanGeneration)return
+   const sourceIdentity=()=>local?(sources.snapshot.localFolders.some(source=>source.id===sourceId)?'local':undefined):(()=>{const live=sources.accounts.find(value=>value.id===sourceId);return live?JSON.stringify([live.providerId,live.userId,live.baseUrl,live.deviceId]):undefined})()
+   const identity=sourceIdentity(),stillCurrent=()=>current===scanGeneration&&sourceIdentity()===identity
+   const validateSource=async()=>{if(current!==scanGeneration)return;await sources.refresh();if(current===scanGeneration&&sourceIdentity()!==identity)throw new Error('扫描期间来源已移除或账号已变化')}
+   run={token:nativeCall<string>('catalog_scan_begin',{sourceId,expectedAccount:account?JSON.parse(JSON.stringify(account)):null})};activeScan=run
+   const token=await run.token;if(current!==scanGeneration)return
+   await load();if(current!==scanGeneration)return;if(error.value)throw new Error(error.value)
+   const previousFiles=new Map<string,VideoItem>(JSON.parse(JSON.stringify(data.value.items)).map((item:VideoItem)=>[item.id,item]));
+   const metadataCache=new Map<string,Record<string,any>>();
+   const metadataInFlight=new Map<string,Promise<Record<string,any>>>();
+   const cachedMetadata=async(args:{kind:string;query:string;year:string|null;tmdbId:string|null;page:null;season?:number|null}):Promise<Record<string,any>>=>{
+    const key=`${args.kind}|${args.tmdbId?`id:${args.tmdbId}`:`q:${args.query.trim().toLowerCase()}`}|y:${args.year||''}|s:${args.season??''}`;
+    const hit=metadataCache.get(key);if(hit)return hit;
+    const active=metadataInFlight.get(key);if(active)return active;
+    const promise=(async()=>{
+     const res=await nativeCall<Record<string,any>>('catalog_metadata',args);
+     if(res&&res.code!==undefined&&res.code!==0&&res.code!==404)throw new Error('元数据服务暂不可用');
+     if(res){if(metadataCache.size>=256)metadataCache.delete(metadataCache.keys().next().value!);metadataCache.set(key,res);}
+     return res;
+    })().finally(()=>metadataInFlight.delete(key));
+    metadataInFlight.set(key,promise);
+    return promise;
+   };
+   type SidecarRef={id:string;name:string;size:number;rawRow:any}
+   const showSidecarParents=new Map<string,DirectorySidecarIndex<SidecarRef>>()
+   const nfoCache=new Map<string,Promise<ParsedNfoMetadata|null>>()
+   const artworkKeyCache=new Map<string,Promise<string|undefined>>()
+   const readSidecarBytes=async(ref:SidecarRef,maxBytes:number):Promise<number[]|undefined>=>{
+    if(ref.size>maxBytes)return undefined
+    if(account&&account.providerId==='webdav'){
+     const response=await rawRequest(account,'GET',ref.id,undefined,{},15000)
+     if(response.status<200||response.status>=300||response.body.length>maxBytes)return undefined
+     return response.body
+    }
+    if(account&&account.providerId==='alist'){
+     const resolved=await driver(account).resolve(account,ref.rawRow)
+     const res=await fetch(resolved.url,{headers:resolved.headers,signal:AbortSignal.timeout(15000)})
+     if(!res.ok)return undefined
+     const len=Number(res.headers.get('content-length')||'0')
+     if(len>maxBytes)return undefined
+     const buf=new Uint8Array(await res.arrayBuffer())
+     if(buf.byteLength>maxBytes)return undefined
+     return Array.from(buf)
+    }
+    return undefined
+   }
+   const readParsedNfo=(ref:SidecarRef|undefined):Promise<ParsedNfoMetadata|null>=>{
+    if(!ref)return Promise.resolve(null)
+    const hit=nfoCache.get(ref.id);if(hit)return hit
+    const task=(async()=>{
+     try{
+      if(ref.size>NFO_MAX_BYTES)return null
+      let xml=''
+      if(local){
+       xml=await nativeCall<string>('local_read_text',{sourceId,relativePath:ref.id,maxBytes:NFO_MAX_BYTES})
+      }else if(account&&['smb','nfs','ftp'].includes(account.providerId)){
+       xml=await nativeCall<string>('network_share_read_text',{accountId:account.id,fileId:ref.id,maxBytes:NFO_MAX_BYTES})
+      }else if(account&&['webdav','alist'].includes(account.providerId)){
+       const bytes=await readSidecarBytes(ref,NFO_MAX_BYTES)
+       if(bytes?.length)xml=new TextDecoder('utf-8').decode(new Uint8Array(bytes))
+      }
+      return xml?parseNfoXml(xml):null
+     }catch{return null}
+    })()
+    nfoCache.set(ref.id,task);return task
+   }
+   const resolveLocalArtwork=(ref:SidecarRef|undefined):Promise<string|undefined>=>{
+    if(!ref)return Promise.resolve(undefined)
+    const hit=artworkKeyCache.get(ref.id);if(hit)return hit
+    const task=(async()=>{
+     try{
+      if(ref.size>ARTWORK_MAX_BYTES)return undefined
+      let key:string|undefined
+      if(local){
+       key=await nativeCall<string>('local_cache_artwork',{sourceId,relativePath:ref.id})
+      }else if(account&&['smb','nfs','ftp'].includes(account.providerId)){
+       key=await nativeCall<string>('network_share_cache_artwork',{accountId:account.id,fileId:ref.id})
+      }else if(account&&['webdav','alist'].includes(account.providerId)){
+       const bytes=await readSidecarBytes(ref,ARTWORK_MAX_BYTES)
+       if(bytes?.length)key=await nativeCall<string>('catalog_cache_artwork_bytes',{bytes})
+      }
+      return key?cachedLocalArtworkUrl(key):undefined
+     }catch{return undefined}
+    })()
+    artworkKeyCache.set(ref.id,task);return task
+   }
+   const mediaIndex=account&&['jellyfin','emby','plex'].includes(account.providerId)?undefined:createSourceMediaIndex(sourceId,account?.name||sources.snapshot.localFolders.find(folder=>folder.id===sourceId)?.name||'',rootPath,stillCurrent)
+   let pendingMediaFiles:DiscoveredMediaFile[]=[]
+   let lastMediaCommit=0
+   const seenMedia=new Set<string>()
+   const flushMedia=async()=>{
+    if(!mediaIndex||!pendingMediaFiles.length)return
+    await validateSource();if(!stillCurrent())return
+    const batch=pendingMediaFiles;pendingMediaFiles=[]
+    await mediaIndex.append(batch)
+    lastMediaCommit=Date.now()
+   }
+   const pending=[rootPath],parents=new Map<string,string[]>([[rootPath,[]]]),visited=new Set<string>();let batch:VideoItem[]=[];let committed=false,lastCommit=Date.now();const seen=new Set<string>();const addedAt=new Date().toISOString()
+   const flush=async(complete=false)=>{
+    if(current!==scanGeneration||!batch.length&&!complete)return
+    if(sourceIdentity()!==identity)throw new Error('扫描期间来源已移除或账号已变化')
+    const pendingItems=batch
+    await enqueueUpdate(draft=>{
+     const existing=new Map(draft.items.map(item=>[item.id,item]))
+     for(const item of pendingItems){const merged=mergeScanItem(item,existing.get(item.id),previousFiles.get(item.id),rootPath);if(merged)existing.set(item.id,merged)}
+     const removed=new Set<string>()
+     // Only a complete traversal can remove an unchanged membership that existed at scan start.
+     // Concurrent additions/edits and all other roots remain outside this cleanup set.
+     if(complete)for(const [id,before]of previousFiles){const item=existing.get(id);if(before.sourceId!==sourceId||seen.has(id)||!item||!(before.catalogRoots||['']).includes(rootPath)||JSON.stringify(item)!==JSON.stringify(before))continue
+      const roots=(item.catalogRoots||['']).filter(root=>root!==rootPath);if(roots.length)existing.set(id,{...item,catalogRoots:roots});else{existing.delete(id);removed.add(id)}
+     }
+     draft.items=[...existing.values()];for(const groups of [draft.playlists,draft.series])for(const name of Object.keys(groups))groups[name]=groups[name]!.filter(id=>!removed.has(id))
+    },stillCurrent,validateSource,(fresh,draft)=>nativeCall<Snapshot>('catalog_scan_commit',{token,expectedRevision:fresh.revision,catalog:draft,complete}))
+    if(current===scanGeneration&&sourceIdentity()!==identity)throw new Error('扫描期间来源已移除或账号已变化')
+    if(stillCurrent()){batch=[];committed=true;lastCommit=Date.now()}
+   }
    while(pending.length){if(current!==scanGeneration)return;const parent=pending.shift()!;if(visited.has(parent))continue;visited.add(parent);if(visited.size>10000)throw new Error('目录超过扫描上限，请选择更小的来源')
+    const dirSidecarRefs:SidecarRef[]=[];const parentShowIndex=showSidecarParents.get(parent);const seasonChildren:string[]=[]
     let cursor:string|undefined;const cursors=new Set<string>();do{
      if(current!==scanGeneration)return
      const page=local?await localList(sourceId,parent):await driver(account!).list(account!,parent,cursor)
-     for(const row of page.entries){if(current!==scanGeneration)return;if(row.isDirectory){const child='relativePath'in row?row.relativePath:row.id;pending.push(child);if(!parents.has(child))parents.set(child,[...(parents.get(parent)||[]),parent]);continue}if(!row.playable)continue
+     if(current!==scanGeneration)return
+     for(const row of page.entries){
+      if(row.isDirectory)continue
+      const refId='relativePath'in row?row.relativePath:row.id
+      const kind=mediaIndex&&sourceMediaKind(row.name)
+      if(kind&&!seenMedia.has(refId)){
+       seenMedia.add(refId)
+       if(seenMedia.size>100000)throw new Error('音乐和书籍数量超过上限，请缩小扫描范围')
+       scanMediaCounts.value[kind]++
+       pendingMediaFiles.push({id:refId,name:row.name,parent,size:row.size,thumbnail:'thumbnail'in row?row.thumbnail:undefined})
+      }
+      if(isNfoFileName(row.name)||isArtworkFileName(row.name))dirSidecarRefs.push({id:refId,name:row.name,size:row.size||0,rawRow:row})
+     }
+     if(Date.now()-lastMediaCommit>=500||pendingMediaFiles.length>=128)await flushMedia()
+     const dirIndex=buildDirectorySidecarIndex(dirSidecarRefs)
+     for(const row of page.entries){if(current!==scanGeneration)return;if(row.isDirectory){const child='relativePath'in row?row.relativePath:row.id;pending.push(child);if(!parents.has(child))parents.set(child,[...(parents.get(parent)||[]),parent]);if(isSeasonDirectoryName(row.name))seasonChildren.push(child);continue}if(!row.playable||mediaIndex&&sourceMediaKind(row.name))continue
       const fileId='relativePath'in row?row.relativePath:row.id;const id=JSON.stringify([sourceId,row.id]);if(seen.has(id))continue;seen.add(id)
       const item:VideoItem={id,sourceId,fileId,fileName:row.name,name:row.name,type:'unmatched',local,addedAt,genres:[],size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]}
       const previous=previousFiles.get(id)
-      if(previous&&previous.size===row.size&&!previous.scrapeRetrying){Object.assign(item,structuredClone(JSON.parse(JSON.stringify(previous))),{fileName:row.name,fileId,size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]})}
+      if(previous&&previous.size===row.size&&((previous.fileName===row.name&&previous.type!=='unmatched')||previous.metadataSource==='manual')&&!previous.scrapeRetrying){Object.assign(item,structuredClone(JSON.parse(JSON.stringify(previous))),{fileName:row.name,fileId,size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]})}
       else if(account&&['jellyfin','emby','plex'].includes(account.providerId)){
        const info=await serverMetadata(account,row.id);Object.assign(item,info);item.metadataSource='server'
       }else{
-       const normalized=mediaFileNormalizer.normalize(row.name,parent);item.seasonNumber=normalized.seasonNumber;item.episodeNumber=normalized.episodeNumber
-       if(normalized.searchTitle){try{const payload=await nativeCall<Record<string,any>>('catalog_metadata',{kind:normalized.episodeNumber!==undefined?'tv':'movie',query:normalized.searchTitle,year:normalized.releaseYear?String(normalized.releaseYear):null,tmdbId:null});const result=payload.data??payload;const info=result.tv||result;if(payload.code!==undefined&&payload.code!==0){if(payload.code!==404)throw new Error('元数据服务暂不可用')}else if(info?.id){applyMetadata(item,info,normalized.episodeNumber!==undefined);if(item.type==='tv'&&item.seasonNumber!==undefined){const seasonResponse=await nativeCall<Record<string,any>>('catalog_metadata',{kind:'tv',query:'',year:null,tmdbId:String(item.tmdbId),season:item.seasonNumber});if(seasonResponse.code!==undefined&&seasonResponse.code!==0)throw new Error('季集元数据暂不可用');const seasonData=seasonResponse.data??seasonResponse;const details=seasonData.current_season||seasonData;const episode=(details.episodes||[]).find((entry:any)=>entry.episode_number===item.episodeNumber);item.originalMetadata={...item.originalMetadata!,seasons:[{id:Number(details.id||item.seasonNumber),seasonNumber:item.seasonNumber,name:details.name||'Season '+item.seasonNumber,episodeCount:details.episode_count||details.episodes?.length||0,overview:details.overview,posterPath:details.poster_path,airDate:details.air_date,credits:details.credits,episodes:episode?[{id:episode.id,seasonNumber:item.seasonNumber,episodeNumber:episode.episode_number,name:episode.name,overview:episode.overview,stillPath:episode.still_path,airDate:episode.air_date,runtime:episode.runtime,crew:episode.crew,driveFiles:[]}]:[]}]};if(episode?.runtime)item.duration=episode.runtime*60}}}catch{item.scrapeRetrying=true}}
+       const {normalized,hint}=acquisitionDescriptor(row.name,parent,rootPath,metadata);item.seasonNumber=normalized.seasonNumber;item.episodeNumber=normalized.episodeNumber
+       const sidecars:MatchedVideoSidecars<SidecarRef>|undefined=(dirSidecarRefs.length||parentShowIndex)?matchDirectorySidecars(dirIndex,row.name,parentShowIndex):undefined
+       let nfo:ParsedNfoMetadata|null=null
+       if(sidecars&&(sidecars.videoNfo||sidecars.movieNfo||sidecars.tvshowNfo)){
+        const epOrMovieNfo=await readParsedNfo(sidecars.videoNfo)
+        const isTvHint=Boolean(hint?hint.mediaType==='tv':normalized.episodeNumber!==undefined)||epOrMovieNfo?.kind==='episodedetails'||(!epOrMovieNfo&&Boolean(sidecars.tvshowNfo)&&!sidecars.movieNfo)
+        nfo=isTvHint?mergeShowAndEpisodeNfo(await readParsedNfo(sidecars.tvshowNfo),epOrMovieNfo):(epOrMovieNfo||await readParsedNfo(sidecars.movieNfo))
+       }
+       if(nfo&&item.episodeNumber===undefined&&nfo.episode&&nfo.episode>0){item.seasonNumber=nfo.season??1;item.episodeNumber=nfo.episode}
+       const lookupQuery=normalized.searchTitle||nfo?.title||nfo?.originalTitle||''
+       const effectiveTmdbId=hint?String(hint.tmdbId):(nfo?.tmdbId?String(nfo.tmdbId):null)
+       const effectiveYear=hint?null:(normalized.releaseYear?String(normalized.releaseYear):(nfo?.year||null))
+       if(lookupQuery||hint||effectiveTmdbId){
+        let matchedViaTmdb=false,transientFailure=false
+        try{
+         const isTv=hint?hint.mediaType==='tv':(item.episodeNumber!==undefined||nfo?.kind==='tvshow'||nfo?.kind==='episodedetails'&&Boolean(item.episodeNumber))
+         const kind=hint?.mediaType||(isTv?'tv':'movie')
+         const requestedSeason=hint?.mediaType==='tv'?hint.seasonNumber:(isTv?item.seasonNumber:undefined)
+         const payload=await cachedMetadata({kind,query:effectiveTmdbId?'':lookupQuery,year:effectiveTmdbId?null:effectiveYear,tmdbId:effectiveTmdbId,page:null,...(requestedSeason!==undefined?{season:requestedSeason}:{})})
+         const result=payload.data??payload;const info=result.tv||result
+         if(payload.code===404){/* confirmed miss */}else if(info?.id){
+          if(hint&&Number(info.id)!==hint.tmdbId)throw new Error('获取元数据身份不一致')
+          let inlineSeason=result.current_season||(result.season_number!==undefined&&Array.isArray(result.episodes)?result:undefined)
+          if(hint?.mediaType==='tv'){
+           if(!inlineSeason){
+            const hintedSeasonResponse=await cachedMetadata({kind:'tv',query:'',year:null,tmdbId:String(hint.tmdbId),page:null,season:hint.seasonNumber})
+            const seasonData=hintedSeasonResponse.data??hintedSeasonResponse
+            inlineSeason=seasonData.current_season||seasonData
+           }
+           if(!inlineSeason||inlineSeason.season_number!==hint.seasonNumber||!(inlineSeason.episodes||[]).some((ep:any)=>ep.episode_number===normalized.episodeNumber))throw new Error('获取季集元数据不一致')
+          }
+          applyMetadata(item,info,isTv);matchedViaTmdb=true
+          if(!item.poster&&sidecars){item.poster=(await resolveLocalArtwork(sidecars.posterFile))||nfo?.thumbUrl}
+          if(!item.backdrop&&sidecars){item.backdrop=(await resolveLocalArtwork(sidecars.fanartFile))||nfo?.fanartUrl}
+          if(item.type==='tv'&&item.seasonNumber!==undefined){
+           let details=inlineSeason
+           if(!details){
+            const seasonResponse=await cachedMetadata({kind:'tv',query:'',year:null,tmdbId:String(item.tmdbId),page:null,season:item.seasonNumber})
+            if(seasonResponse.code!==404){const seasonData=seasonResponse.data??seasonResponse;details=seasonData.current_season||seasonData}
+           }
+           if(details){
+            const episode=(details.episodes||[]).find((entry:any)=>entry.episode_number===item.episodeNumber)
+            const fallbackStill=!episode?.still_path&&sidecars?((await resolveLocalArtwork(sidecars.thumbFile))||item.backdrop||item.poster):undefined
+            item.originalMetadata={...item.originalMetadata!,seasons:[{id:Number(details.id||item.seasonNumber),seasonNumber:item.seasonNumber,name:details.name||'Season '+item.seasonNumber,episodeCount:details.episode_count||details.episodes?.length||0,overview:details.overview,posterPath:details.poster_path,airDate:details.air_date,credits:details.credits,episodes:episode?[{id:episode.id,seasonNumber:item.seasonNumber,episodeNumber:episode.episode_number,name:episode.name,overview:episode.overview,stillPath:episode.still_path||fallbackStill,airDate:episode.air_date,runtime:episode.runtime,crew:episode.crew,driveFiles:[]}]:[]}]}
+            if(episode?.runtime)item.duration=episode.runtime*60
+           }
+          }
+         }
+        }catch{transientFailure=true}
+        if(!matchedViaTmdb){
+         if(nfo?.title){
+          const isTv=nfo.kind==='tvshow'||nfo.kind==='episodedetails'||item.episodeNumber!==undefined
+          const resolvedId=nfo.tmdbId||stableNfoSyntheticId(`${sourceId}|${isTv?'tv':'movie'}|${isTv?nfo.title:id}|${nfo.year||''}`)
+          const posterUrl=sidecars?((await resolveLocalArtwork(sidecars.posterFile))||nfo.thumbUrl):nfo.thumbUrl
+          const backdropUrl=sidecars?((await resolveLocalArtwork(sidecars.fanartFile))||nfo.fanartUrl):nfo.fanartUrl
+          const thumbUrl=sidecars?((await resolveLocalArtwork(sidecars.thumbFile))||backdropUrl||posterUrl):(backdropUrl||posterUrl)
+          item.type=isTv?'tv':'movie'
+          item.metadataSource='nfo'
+          item.scrapeRetrying=false
+          item.tmdbId=resolvedId
+          item.name=nfo.title
+          item.seriesName=isTv?nfo.title:undefined
+          item.overview=nfo.overview
+          item.year=nfo.year
+          item.releaseDate=nfo.releaseDate
+          item.rating=nfo.rating
+          item.genres=nfo.genres
+          item.certification=nfo.mpaa
+          if(nfo.runtime)item.duration=nfo.runtime*60
+          item.poster=posterUrl
+          item.backdrop=backdropUrl
+          item.originalMetadata={id:item.id,parentId:'',type:item.type,name:item.name,genres:item.genres,overview:item.overview,posterUrl:item.poster,backdropUrl:item.backdrop,year:item.year,releaseDate:item.releaseDate,rating:item.rating,certification:item.certification,tmdbId:item.tmdbId,imdbId:nfo.imdbId,metadataSource:'nfo',addedAt:new Date(item.addedAt),driveFiles:[],...(isTv&&item.seasonNumber!==undefined?{seasons:[{id:resolvedId*100-item.seasonNumber,seasonNumber:item.seasonNumber,name:'第 '+item.seasonNumber+' 季',episodeCount:1,episodes:item.episodeNumber!==undefined?[{id:stableNfoSyntheticId(`${resolvedId}|S${item.seasonNumber}E${item.episodeNumber}`),seasonNumber:item.seasonNumber,episodeNumber:item.episodeNumber,name:nfo.episodeTitle||`第 ${item.episodeNumber} 集`,overview:nfo.overview,stillPath:thumbUrl,airDate:nfo.releaseDate,runtime:nfo.runtime,driveFiles:[]}]:[]}]}:{})}
+         }else if(transientFailure){item.scrapeRetrying=true}
+        }
+       }
       }
       if(current!==scanGeneration)return
-      found.push(item);scanCount.value=found.length;if(found.length>100000)throw new Error('媒体数量超过上限，请缩小扫描范围')
+      batch.push(item);scanCount.value=seen.size;if(seen.size>100000)throw new Error('媒体数量超过上限，请缩小扫描范围')
+      if(!committed||batch.length>=32||Date.now()-lastCommit>=500)await flush()
      }
+     await flush();if(current!==scanGeneration)return
      cursor='nextCursor'in page?page.nextCursor:undefined;if(cursor){if(cursors.has(cursor))throw new Error('来源分页重复，扫描已停止');cursors.add(cursor)}
     }while(cursor)
+    if(seasonChildren.length){
+     const completedIndex=buildDirectorySidecarIndex(dirSidecarRefs)
+     for(const child of seasonChildren)showSidecarParents.set(child,completedIndex)
+    }
    }
    if(current!==scanGeneration)return
-   await sources.refresh();if(current!==scanGeneration)return;if(!sources.snapshot.localFolders.some(source=>source.id===sourceId)&&!sources.accounts.some(account=>account.id===sourceId))throw new Error('扫描期间来源已移除')
-   await update(draft=>{const existing=new Map(draft.items.map(item=>[item.id,item]));for(const item of found){const previous=existing.get(item.id);if(previous){item.addedAt=previous.addedAt;item.watched=previous.watched??item.watched;item.favorite=previous.favorite??item.favorite;item.progress=previous.progress;item.lastWatched=previous.lastWatched;item.personalRating=previous.personalRating;item.continueHidden=previous.continueHidden;item.continueAdded=previous.continueAdded;item.catalogRoots=[...new Set([...(previous.catalogRoots||['']),rootPath])];if(previous.metadataSource==='manual'||previous.type!=='unmatched'&&item.type==='unmatched')Object.assign(item,{...previous,size:item.size,catalogRoots:item.catalogRoots,folderPath:item.folderPath,folderAncestors:item.folderAncestors})}existing.set(item.id,item)}const foundIds=new Set(found.map(item=>item.id));const removed=new Set<string>();
-    for(const [id,item]of existing){if(item.sourceId!==sourceId||foundIds.has(id))continue;const roots=item.catalogRoots||[''];if(!roots.includes(rootPath))continue;item.catalogRoots=roots.filter(root=>root!==rootPath);if(!item.catalogRoots.length){existing.delete(id);removed.add(id)}}
-    draft.items=[...existing.values()];for(const groups of [draft.playlists,draft.series])for(const name of Object.keys(groups))groups[name]=groups[name]!.filter(id=>!removed.has(id))
-   },()=>current===scanGeneration)
-   return current===scanGeneration
-  }catch(e){if(current===scanGeneration){error.value=(e as Error).message;throw e}}finally{if(current===scanGeneration)scanning.value=false}
+   await validateSource();if(!stillCurrent())return
+   await flushMedia()
+   if(stillCurrent())await mediaIndex?.finish()
+   await flush(true)
+   return stillCurrent()
+  }catch(e){if(current===scanGeneration){error.value=(e as Error).message;throw e}}finally{
+   if(run)try{await closeScan(run)}catch{if(current===scanGeneration&&!error.value)error.value='关闭扫描提交令牌失败，请刷新后重试'}
+   if(activeScan===run)activeScan=undefined
+   if(current===scanGeneration)scanning.value=false
+  }
  }
- async function scanFolder(sourceId:string,path:string){
+ async function scanFolder(sourceId:string,path:string,metadata?:AcquisitionMetadata){
   const account=sources.accounts.find(account=>account.id===sourceId);if(account&&['jellyfin','emby','plex'].includes(account.providerId))throw new Error('媒体服务器使用服务端元数据，不执行目录刮削')
-  const covered=data.value.items.filter(item=>item.sourceId===sourceId&&(item.folderPath===path||item.folderAncestors?.includes(path)||path===''))
-  if(covered.length&&covered.some(item=>(item.catalogRoots||['']).some(root=>root===path||root===''||item.folderAncestors?.includes(root))))return update(draft=>{for(const item of draft.items)if(covered.some(value=>value.id===item.id))item.catalogRoots=[...new Set([...(item.catalogRoots||['']),path])]})
-  return scan(sourceId,path)
+  return scan(sourceId,path,metadata)
  }
- function removeFolder(sourceId:string,path:string){return update(draft=>{
+ async function removeFolder(sourceId:string,path:string){if(scanning.value&&scanSource.value===sourceId)cancelScan();await update(draft=>{
   const removed=new Set<string>();draft.items=draft.items.filter(item=>{if(item.sourceId!==sourceId)return true;const roots=item.catalogRoots||[''];item.catalogRoots=roots.filter(root=>root!==path);const belongs=item.folderPath===path||item.folderAncestors?.includes(path)||path==='';if(belongs&&!item.catalogRoots.length){removed.add(item.id);return false}return true})
   for(const groups of [draft.playlists,draft.series])for(const name of Object.keys(groups))groups[name]=groups[name]!.filter(id=>!removed.has(id))
- })}
- async function play(item:VideoItem,siblings:VideoItem[]=[item]){const rows=siblings.some(value=>value.id===item.id)?siblings:[item];await nativeCall('player_open_catalog_queue',{entries:rows.map(value=>({sourceId:value.sourceId,fileId:value.fileId,title:value.seriesName?`${value.seriesName} · ${value.name}`:value.name,local:value.local})),index:rows.findIndex(value=>value.id===item.id),loopPlayback:false})}
+ });await removeSourceMedia(sourceId,path)}
+ async function play(item:VideoItem,siblings:VideoItem[]=[item]){const rows=siblings.some(value=>value.id===item.id)?siblings:[item];await nativeCall('player_open_catalog_queue',{entries:await catalogQueueEntries(rows),index:rows.findIndex(value=>value.id===item.id),loopPlayback:false})}
  async function playMany(items:VideoItem[],mode:'play'|'loop'|'shuffle'='play'){
   const rows=[...items];if(!rows.length)throw new Error('没有可播放的视频');if(rows.length>1000)throw new Error('播放列表超过1000项，请缩小范围')
   if(mode==='shuffle')for(let index=rows.length-1;index>0;index--){const target=Math.floor(Math.random()*(index+1));[rows[index],rows[target]]=[rows[target]!,rows[index]!]}
-  await nativeCall('player_open_catalog_queue',{entries:rows.map(item=>({sourceId:item.sourceId,fileId:item.fileId,title:item.seriesName?`${item.seriesName} · ${item.name}`:item.name,local:item.local,tracks:item.tracks})),index:0,loopPlayback:mode==='loop'})
+  await nativeCall('player_open_catalog_queue',{entries:await catalogQueueEntries(rows),index:0,loopPlayback:mode==='loop'})
  }
  let lastProgressKey='',lastProgressTime=0
  async function recordProgress(snapshot:PlayerSnapshot){
@@ -96,8 +340,24 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
   await patch(item.id,{progress,lastWatched:new Date().toISOString(),watched:snapshot.state==='ended'||progress>=90?true:item.watched})
  }
  const items=computed(()=>data.value.items)
- return{data,items,loading,error,scanning,scanCount,scanSource,dailyRanking,loadRanking,load,ensureLoaded,update,patch,remove,collection,scan,scanFolder,removeFolder,cancelScan,play,playMany,recordProgress}
+ return{data,items,loading,error,scanning,scanCount,scanMediaCounts,scanSource,dailyRanking,loadRanking,load,ensureLoaded,update,patch,remove,collection,scan,scanFolder,removeFolder,cancelScan,play,playMany,recordProgress}
 })
+/** Merge a scan candidate against the latest persisted item, never its captured mutable snapshot. */
+function mergeScanItem(candidate:VideoItem,latest:VideoItem|undefined,before:VideoItem|undefined,root:string):VideoItem|undefined {
+ if(!latest)return before?undefined:{...candidate,catalogRoots:[root]} // Respect a concurrent user deletion.
+ const physical=['fileId','fileName','size','folderPath','folderAncestors'] as const
+ if(before&&physical.some(key=>JSON.stringify(latest[key])!==JSON.stringify(before[key])))return latest
+ if(before&&(before.catalogRoots||['']).includes(root)&&!(latest.catalogRoots||['']).includes(root))return latest
+ const preserveMetadata=!before||latest.metadataSource==='manual'||latest.type!=='unmatched'&&candidate.type==='unmatched'
+ const merged:VideoItem=preserveMetadata?{...candidate,...latest}:{...candidate}
+ // User choices belong to the latest snapshot, including explicit clearing to undefined.
+ for(const key of ['addedAt','watched','favorite','progress','lastWatched','personalRating','continueHidden','continueAdded','tracks'] as const)(merged as any)[key]=latest[key]
+ if(before)for(const key of new Set([...Object.keys(before),...Object.keys(latest)]))if(JSON.stringify((latest as any)[key])!==JSON.stringify((before as any)[key]))(merged as any)[key]=(latest as any)[key]
+ for(const key of physical)(merged as any)[key]=candidate[key]
+ merged.catalogRoots=[...new Set([...(latest.catalogRoots||['']),root])]
+ return merged
+}
+
 export function applyMetadata(item:VideoItem,info:Record<string,any>,tv:boolean){
  item.backdrop=info.backdrop_path?'https://api.boxplayer.cc/api/tmdb/image/w780/'+String(info.backdrop_path).replace(/^\//,''):undefined;item.duration=Number(info.runtime||info.episode_run_time?.[0]||0)*60||item.duration;item.tmdbId=Number(info.id);item.name=info.title||info.name||item.name;item.type=tv?'tv':'movie';item.metadataSource='tmdb';item.year=String(info.release_date||info.first_air_date||'').slice(0,4)||item.year;item.releaseDate=info.release_date||info.first_air_date;item.rating=typeof info.vote_average==='number'?info.vote_average:undefined;item.overview=info.overview;item.genres=(info.genres||[]).map((genre:any)=>typeof genre==='string'?genre:genre.name).filter(Boolean);item.poster=info.poster_path?'https://api.boxplayer.cc/api/tmdb/image/w500/'+String(info.poster_path).replace(/^\//,''):undefined;item.certification=tmdbCertification(info,tv);item.networks=(info.networks||[]).map((network:any)=>network.name);item.isMiniseries=info.type==='Miniseries';item.collectionId=info.belongs_to_collection?.id;item.collectionName=info.belongs_to_collection?.name;item.scrapeRetrying=false;item.originalMetadata={...(item.originalMetadata||{}),id:item.id,parentId:'',type:item.type,name:item.name,genres:item.genres,addedAt:new Date(item.addedAt),driveFiles:[],credits:info.credits,productionCountries:(info.production_countries||[]).map((country:any)=>country.name||country.iso_3166_1).filter(Boolean),logoUrl:info.logo_path?'https://api.boxplayer.cc/api/tmdb/image/w500/'+String(info.logo_path).replace(/^\//,''):item.originalMetadata?.logoUrl,expectedSeasons:tv?(info.seasons||[]).filter((season:any)=>season.season_number>0).map((season:any)=>({seasonNumber:season.season_number,episodeCount:season.episode_count||0,airDate:season.air_date})):undefined}
 }

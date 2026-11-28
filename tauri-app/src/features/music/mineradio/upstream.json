@@ -1,0 +1,46 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "scope": "Home presentation only; no provider API, song URL, download, fallback, account, wallpaper or clock runtime imported.",
+  "files": [
+    {
+      "source": "public/index.html",
+      "snapshot": "source-audit/public__index.html.txt",
+      "sha256": "2b3769cdb3f56ce560045a3617ef3e3de72d087ddfe41b41e55741087d87591f"
+    },
+    {
+      "source": "public/css/index.css",
+      "snapshot": "source-audit/public__css__index.css.txt",
+      "sha256": "b0e6c57627573971f02de8039836827acc85da8557f3526ee01b7ecc0d154521"
+    },
+    {
+      "source": "public/js/modules/05-playback/03a-home-dashboard.js",
+      "snapshot": "source-audit/public__js__modules__05-playback__03a-home-dashboard.js.txt",
+      "sha256": "899d0d1148bea7663857417ef4bb83fcade550c6bb837cecc5dc0f34bd7ea758"
+    },
+    {
+      "source": "public/js/modules/05-playback/02-listen-stats.js",
+      "snapshot": "source-audit/public__js__modules__05-playback__02-listen-stats.js.txt",
+      "sha256": "05324941496068f0f7ea74c1c07c8cbd789c0fac0133ee63960c72c311e71b8d"
+    },
+    {
+      "source": "LICENSE",
+      "snapshot": "source-audit/LICENSE.txt",
+      "sha256": "c4d8bfbb3a560aebaa544ad5e7b34513f9f3322d15d8860622f8065702b48c58"
+    },
+    {
+      "source": "NOTICE.md",
+      "snapshot": "source-audit/NOTICE.md.txt",
+      "sha256": "a45d07bcb985513bf59389708e13910f9ea80d57af402c9b8d6c30368d664e60"
+    }
+  ],
+  "generated": {
+    "path": "home-upstream.css",
+    "sha256": "8977fcd3fb89f27f14f486d05ff27dc19c979edd3ea298a6d5ec1aee3083addb"
+  },
+  "adaptations": [
+    "Original home markup is ported to Vue with BoxPlayer data and actions.",
+    "Hero wallpaper/date/clock and third-party source/recommendation cards are excluded.",
+    "Original card styles are scoped; theme/layout overrides live in the Vue component."
+  ]
+}

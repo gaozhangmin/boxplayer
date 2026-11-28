@@ -26,7 +26,7 @@ export interface MediaLibraryItem {
   aiScrape?: { provider: string; confidence: number; reason: string; updatedAt: number }
   // TMDB / AI 暂时不可用时仍显示该文件，并在后续增量扫描中优先重试。
   scrapeRetrying?: boolean
-  metadataSource?: 'tmdb' | 'ai-tmdb' | 'filename' | 'manual'
+  metadataSource?: 'tmdb' | 'ai-tmdb' | 'filename' | 'nfo' | 'manual'
   metadataUpdatedAt?: number
   seasons?: MediaSeason[]
   expectedSeasons?: MediaExpectedSeason[]
@@ -64,7 +64,7 @@ export interface MediaCollectionMovie {
   tmdbId?: number
   imdbId?: string
   tvdbId?: string
-  metadataSource?: 'tmdb' | 'ai-tmdb' | 'filename' | 'manual'
+  metadataSource?: 'tmdb' | 'ai-tmdb' | 'filename' | 'nfo' | 'manual'
   metadataUpdatedAt?: number
   credits?: Credits
   addedAt: Date

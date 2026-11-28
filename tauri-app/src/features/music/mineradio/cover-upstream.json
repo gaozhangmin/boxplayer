@@ -1,0 +1,83 @@
+{
+  "project": "Mineradio-paused",
+  "revision": "649c787d22fd283b5431899eca3ee6a509319247",
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/00-pointer-cover-particles.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__00-pointer-cover-particles.js.txt",
+      "sha256": "4a33b2209f0455dfccf13cb70abc8e85430edb9ea0db864341aa41a59a77c04a"
+    },
+    {
+      "source": "public/js/modules/02-visual/04-visual-settings-persistence.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__04-visual-settings-persistence.js.txt",
+      "sha256": "c8453a164f96fef2582fca86ded0dcdc9fa1275ab5cd712d02a93e3b000fddb1"
+    },
+    {
+      "source": "public/js/modules/02-visual/01-float-skull-backcover.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__01-float-skull-backcover.js.txt",
+      "sha256": "b7f28a6013ae26be1b7eb8bf5e131330e4eeb152ea5a454d521939e5b7bfdbdb"
+    },
+    {
+      "source": "public/js/modules/07-fx/04-preset-grid-uniforms.js",
+      "snapshot": "source-audit/public__js__modules__07-fx__04-preset-grid-uniforms.js.txt",
+      "sha256": "959d2f79f8e91fd0802fc357b27eb44e8b6bb7571664d12680e7cc465b1a6f3e"
+    },
+    {
+      "source": "public/js/modules/02-visual/15-ripples-cover-depth.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__15-ripples-cover-depth.js.txt",
+      "sha256": "58862e8d906ff7a33a9e9a58552992449ddf798f4a326216f87dce749acac5e9"
+    },
+    {
+      "source": "public/js/modules/01-scene/01-orbit-free-camera.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__01-orbit-free-camera.js.txt",
+      "sha256": "83bb1ced884b068b3c2d92b3b86aab2800ca9830ff6c29bf128f1b1c59754714"
+    },
+    {
+      "source": "public/js/modules/01-scene/03-focus-cinema-camera.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__03-focus-cinema-camera.js.txt",
+      "sha256": "7cd994887229623df325f687cb7a6da193465dd9f748de1db553eee703420d92"
+    },
+    {
+      "source": "public/js/modules/10-shell/02-peek-panels-upload.js",
+      "snapshot": "source-audit/public__js__modules__10-shell__02-peek-panels-upload.js.txt",
+      "sha256": "2604668c65a3e4676871e4576fd614862d3739bf5b69e6a741378a4c80d0e4f6"
+    },
+    {
+      "source": "public/js/modules/01-scene/02-beat-camera-runtime.js",
+      "snapshot": "source-audit/public__js__modules__01-scene__02-beat-camera-runtime.js.txt",
+      "sha256": "ff573a026361239d90a403ddbf094f6a0e519c3474c8f50014fdada495a2fb7b"
+    },
+    {
+      "source": "public/js/modules/00-state/03-beat-dj-state.js",
+      "snapshot": "source-audit/public__js__modules__00-state__03-beat-dj-state.js.txt",
+      "sha256": "fee8fd4e0b3ee129eaf158d5754f4ecf8094feef107140bc25601b0cc711fcfc"
+    },
+    {
+      "source": "public/js/modules/03-beat/04-beat-map-runtime.js",
+      "snapshot": "source-audit/public__js__modules__03-beat__04-beat-map-runtime.js.txt",
+      "sha256": "664488172770aa6d7a37f6bc6a53400c86768864f9245b06fb9cab15ef1aa43a"
+    }
+  ],
+  "assets": [
+    {
+      "source": "public/assets/skull-decimation-points.bin",
+      "target": "public/assets/@mineradio/skull-decimation-points.bin",
+      "sha256": "4dfc716a5b8d51c250e39fd9e26d975deb0e1492e18f225691e3d516f822d8f0"
+    }
+  ],
+  "generated": {
+    "path": "cover-upstream.js",
+    "sha256": "14d28845996f12e7858bf36994969540323250dc120b8cb88a7f3243597ecd43"
+  },
+  "scope": "Original cover shader, geometry, skull motion, MR/DJ camera, scheduled map pulse and realtime beat detector; host-provided live signal inputs only. No pointer hooks, player/provider calls or wallpaper runtime.",
+  "adaptations": [
+    "Shelf focus extracts activateFocusZone and the target/interpolation block of updateCamera. Host frame time replaces source timers, and source portrait threshold is retained. Host SceneOrbit owns free 360-degree input; source recenter and wallpaper lyric-snap hooks are excluded. Queue hover uses the original immediate focus and PEEK_HIDE_DELAY exit; Existing maps use the original MR/DJ camera scheduling, envelopes and cinema drift with an audio-clock-only host context. Realtime detection directly extracts the original process/reset/band functions. The host supplies actual decoder PCM RMS or WebAudio RMS in place of the source waveform-to-RMS loop; no synthetic waveform is used. Analysis, provider audio and full-file reads are excluded.",
+    "Shared globals are factory parameters. Geometry scratch arrays remain local.",
+    "Bloom shader uses the exact two original string replacements.",
+    "Textures and live uniforms are supplied by the Tauri music stage.",
+    "Original preset pulse and bass ripples run in a presentation-only factory; DOM card animation is excluded. External trigger marks ripple activity so idle preset ripples upload on the next tick. Camera pulse, roll and FOV easing use the original updateCamera lens statements; the host supplies explicit beat/visual state.",
+    "Original map pulse ticks/trigger gates share the camera profile, dynamics and detector lock; the audio-sample hook returns the pulse before original time-based decay. Visual-only ticks advance camera scheduling without creating extra pulses.",
+    "Host seek isolation resets both mapped cursors/pulse and the realtime detector on a backward timestamp jump over 50ms, including jumps smaller than the existing 550ms discontinuity threshold.",
+    "Skull asset loading is host-owned; extracted model runtime receives validated points only. Camera/shelf state is passed as explicit values."
+  ]
+}

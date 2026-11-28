@@ -37,6 +37,7 @@ const emit = defineEmits<{ inspect: [card: Card]; select: [card: Card] }>()
         v-for="card in cards"
         :key="card.id"
         class="detail-media-card"
+        data-glass-control="off"
         :class="[{ selected: card.selected }, `detail-media-card-${card.kind}`]"
         :data-media-kind="card.kind"
         :aria-pressed="selectable ? !!card.selected : undefined"
@@ -66,3 +67,27 @@ const emit = defineEmits<{ inspect: [card: Card]; select: [card: Card] }>()
     </div>
   </section>
 </template>
+
+<style scoped>
+/* Interactive information cards keep a content surface, including when selected. */
+.scraped-media-info-section .detail-media-card[data-glass-control='off'] {
+  border-radius: 20px;
+  box-shadow: none !important;
+  background: #222 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.scraped-media-info-section .detail-media-card[data-glass-control='off'].selected {
+  background: #252936 !important;
+  border-color: rgba(69, 119, 255, 0.42) !important;
+}
+body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off'] {
+  background: #f1f2f4 !important;
+  border-color: #dfe2e6 !important;
+}
+body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off'].selected {
+  background: #edf1ff !important;
+  border-color: #a5b8f5 !important;
+}
+</style>

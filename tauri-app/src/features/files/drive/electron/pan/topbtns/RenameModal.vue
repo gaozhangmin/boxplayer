@@ -7,10 +7,9 @@ import { CheckFileName, ClearFileName } from '@/features/files/drive/creationPor
 import { nextTick, reactive, ref, onUnmounted } from 'vue'
 import { IAliGetFileModel } from '../../aliapi/alimodels'
 import AliFileCmd from '@/features/files/drive/fileCommands'
-import {AliAlbum,getEncType,EncodeEncName,apiCloud123Rename} from '@/features/files/drive/renamePorts'
+import {AliAlbum,getEncType,EncodeEncName} from '@/features/files/drive/renamePorts'
 import {PanDAL} from '@/features/files/drive/ports'
 
-import {isCloud123User} from '@/features/files/drive/ports'
 
 
 const props = defineProps({
@@ -187,12 +186,7 @@ const handleRename = (newName: string, encType: string = '', inputpassword: stri
     if (encType) {
       encName = EncodeEncName(pantreeStore.user_id, newName, form.isDir, encType, inputpassword)
     }
-    const renamePromise = isCloud123User(pantreeStore.user_id || '')
-      ? apiCloud123Rename(pantreeStore.user_id, form.file_id, encName).then((res) => {
-        if (!res.success) return []
-        return [{ file_id: form.file_id, parent_file_id: '', name: encType ? newName : encName, isDir: form.isDir }]
-      })
-      : AliFileCmd.ApiRenameBatch(pantreeStore.user_id, pantreeStore.drive_id, [form.file_id], [encName])
+    const renamePromise = AliFileCmd.ApiRenameBatch(pantreeStore.user_id, pantreeStore.drive_id, [form.file_id], [encName])
 
     let succeeded=false
     renamePromise

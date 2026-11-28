@@ -1,0 +1,29 @@
+{
+  "files": [
+    {
+      "source": "public/js/modules/02-visual/04-visual-settings-persistence.js",
+      "snapshot": "source-audit/public__js__modules__02-visual__04-visual-settings-persistence.js.txt",
+      "sha256": "c8453a164f96fef2582fca86ded0dcdc9fa1275ab5cd712d02a93e3b000fddb1"
+    },
+    {
+      "source": "public/js/modules/00-state/04-fx-defaults.js",
+      "snapshot": "source-audit/public__js__modules__00-state__04-fx-defaults.js.txt",
+      "sha256": "c842b07cc5fb10c77e86b3cb48d838beed8e1072fc08fefdd3ed688040735546"
+    },
+    {
+      "source": "public/js/modules/07-fx/00-preset-archive-data.js",
+      "snapshot": "source-audit/public__js__modules__07-fx__00-preset-archive-data.js.txt",
+      "sha256": "70714c76a40e76e6c0b6d56a152faa3dcaa84d56f33481e9599c6ae02e1563c6"
+    },
+    {
+      "source": "public/index.html",
+      "snapshot": "source-audit/public__index.html.txt",
+      "sha256": "2b3769cdb3f56ce560045a3617ef3e3de72d087ddfe41b41e55741087d87591f"
+    }
+  ],
+  "generated": {
+    "path": "shelf-upstream.js",
+    "sha256": "556dbacbdd04ef48cc09d4a9c0c6356d786f580b3843a770e7c0341c6fb30197"
+  },
+  "scope": "Pure original detail/summon settings, defaults and easing only. No provider or audio runtime."
+}

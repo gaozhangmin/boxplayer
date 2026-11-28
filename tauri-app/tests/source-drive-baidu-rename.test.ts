@@ -1,3 +1,5 @@
+import {toast} from 'vue-sonner'
+vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn(),success:vi.fn()}}))
 import {beforeEach,it,expect,vi} from 'vitest'
 import {createPinia} from 'pinia'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
@@ -43,7 +45,7 @@ it('updates legacy folder bookmarks, cover/order and descendant catalog paths af
 it('repairs failed catalog synchronization on retry without posting the confirmed rename again',async()=>{
  const {wrapper,pinia}=await browser(),snapshot:any={items:[{id:'video',sourceId:account.id,fileId:'101',fileName:'Old.mkv',name:'Manual title',metadataSource:'manual',type:'movie'}]}
  const update=vi.spyOn(useVideoCatalog(pinia),'update').mockRejectedValueOnce(Error('fixture sync denied')).mockImplementation(async mutate=>mutate(snapshot))
- try{await rename(wrapper,'New.mkv');expect(wrapper.text()).toContain('同步失败');expect(posts()).toHaveLength(1);await wrapper.get('.fileitem').trigger('click');await getDrivePane().action('rename',[false,false,false]);await flushPromises();expect(new DOMWrapper(document.body).get('#RenameInput').element).toHaveProperty('value','New.mkv');expect(snapshot.items[0]).toMatchObject({fileName:'New.mkv',name:'Manual title'});expect(posts()).toHaveLength(1);expect(update).toHaveBeenCalledTimes(2)}finally{wrapper.unmount();update.mockRestore()}
+ try{await rename(wrapper,'New.mkv');expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('同步失败'),position:'bottom-right'}));expect(posts()).toHaveLength(1);await wrapper.get('.fileitem').trigger('click');await getDrivePane().action('rename',[false,false,false]);await flushPromises();expect(new DOMWrapper(document.body).get('#RenameInput').element).toHaveProperty('value','New.mkv');expect(snapshot.items[0]).toMatchObject({fileName:'New.mkv',name:'Manual title'});expect(posts()).toHaveLength(1);expect(update).toHaveBeenCalledTimes(2)}finally{wrapper.unmount();update.mockRestore()}
 })
 it('preserves confirmed items and reports individual failures from the original batch rename action',async()=>{
  const rows:Record<string,any>={'101':{...actual},'102':{...actual,fs_id:'102',path:'/Other.mkv',filename:'Other.mkv'}}
@@ -55,5 +57,5 @@ it('preserves confirmed items and reports individual failures from the original 
  })
  const {wrapper,pinia}=await browser(2),snapshot:any={items:[{id:'first',sourceId:account.id,fileId:'101',fileName:'Old.mkv',name:'Manual first',type:'movie',metadataSource:'manual'},{id:'second',sourceId:account.id,fileId:'102',fileName:'Other.mkv',name:'Manual second',type:'movie',metadataSource:'manual'}]}
  const update=vi.spyOn(useVideoCatalog(pinia),'update').mockImplementation(async mutate=>mutate(snapshot))
- try{const result=await getDrivePane().action('renameBatch',[account.id,account.id,['101','102'],['New.mkv','Another.mkv']]);expect(result.map((row:any)=>row.file_id)).toEqual(['101']);expect(snapshot.items[0]).toMatchObject({fileName:'New.mkv',name:'Manual first'});expect(snapshot.items[1]).toMatchObject({fileName:'Other.mkv',name:'Manual second'});expect(wrapper.text()).toContain('拒绝单项重命名');expect(posts()).toHaveLength(2)}finally{wrapper.unmount();update.mockRestore()}
+ try{const result=await getDrivePane().action('renameBatch',[account.id,account.id,['101','102'],['New.mkv','Another.mkv']]);expect(result.map((row:any)=>row.file_id)).toEqual(['101']);expect(snapshot.items[0]).toMatchObject({fileName:'New.mkv',name:'Manual first'});expect(snapshot.items[1]).toMatchObject({fileName:'Other.mkv',name:'Manual second'});expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('拒绝单项重命名'),position:'bottom-right'}));expect(posts()).toHaveLength(2)}finally{wrapper.unmount();update.mockRestore()}
 })
