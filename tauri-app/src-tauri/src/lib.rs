@@ -634,6 +634,7 @@ pub fn run() {
             commands::account_update_metadata,
             commands::server_login,
             commands::oauth_login,
+            commands::oauth_reopen,
             commands::auth_cancel,
             commands::drive115_begin,
             commands::drive115_poll,
@@ -730,8 +731,9 @@ pub fn run() {
             }
             if matches!(window.label(),"main"|"sources"){if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop{paths,..})=event{if let Some(backend)=window.app_handle().try_state::<commands::Backend>(){for path in paths{backend.transfers.uploads.grant(path.clone());}}}}
 
-            if let tauri::WindowEvent::Destroyed = event {if matches!(window.label(),"main"|"settings"){let app=window.app_handle().clone();let owner=window.label().to_string();tauri::async_runtime::spawn(async move{if let Some(backend)=app.try_state::<commands::Backend>(){backend.ai_auth.close_owner(&owner).await;}});}pdf_tools::close(window.label());media_assets::close(window.app_handle(),window.label());if window.label()=="player"{player_mini::reset();}let stop_music=(window.label()=="music"&&media_windows::music_closed(window.app_handle()))||(window.label()=="main"&&!media_windows::music_is_detached());if stop_music{music_audio::stop();media_hotkeys::clear(window.app_handle());}}
+            if let tauri::WindowEvent::Destroyed = event {oauth::close_browser_attempts(window.label());if matches!(window.label(),"main"|"settings"){let app=window.app_handle().clone();let owner=window.label().to_string();tauri::async_runtime::spawn(async move{if let Some(backend)=app.try_state::<commands::Backend>(){backend.ai_auth.close_owner(&owner).await;}});}pdf_tools::close(window.label());media_assets::close(window.app_handle(),window.label());if window.label()=="player"{player_mini::reset();}let stop_music=(window.label()=="music"&&media_windows::music_closed(window.app_handle()))||(window.label()=="main"&&!media_windows::music_is_detached());if stop_music{music_audio::stop();media_hotkeys::clear(window.app_handle());}}
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                oauth::close_browser_attempts(window.label());
                 if window.label() == "player" {
                     api.prevent_close();
                     let app = window.app_handle().clone();

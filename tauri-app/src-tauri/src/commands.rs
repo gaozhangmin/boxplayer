@@ -1212,6 +1212,7 @@ pub fn auth_cancel(state: State<'_, Backend>, request_id: String) -> bool {
 #[tauri::command]
 pub async fn oauth_login(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     state: State<'_, Backend>,
     request_id: String,
     provider_id: String,
@@ -1220,8 +1221,12 @@ pub async fn oauth_login(
     name: String,
     callback_port: u16,
 ) -> Result<crate::accounts::Account, AppError> {
-    let job = AuthJob::start(&state, request_id)?;
-    tokio::select! {result=crate::oauth::login(&app,&state.accounts,&state.gateway,provider_id,client_id,client_secret,name,callback_port)=>result,_=job.cancel.cancelled()=>Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))}
+    let job = AuthJob::start(&state, request_id.clone())?;
+    tokio::select! {biased; _=job.cancel.cancelled()=>Err(AppError::new("LOGIN_CANCELLED","登录已取消",false)), result=crate::oauth::login(&app,&state.accounts,&state.gateway,provider_id,client_id,client_secret,name,callback_port,window.label(),&request_id,job.cancel.clone())=>result}
+}
+#[tauri::command]
+pub fn oauth_reopen(app: tauri::AppHandle, window: tauri::WebviewWindow, request_id: String) -> Result<(), AppError> {
+    crate::oauth::reopen_browser(&app, window.label(), &request_id)
 }
 #[tauri::command]
 pub async fn plex_login(app:tauri::AppHandle,state:State<'_,Backend>,request_id:String)->Result<crate::plex_auth::Discovery,AppError>{

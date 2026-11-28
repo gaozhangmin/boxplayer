@@ -266,6 +266,35 @@ pub(crate) fn credentials(
         expires_at: expires,
     })
 }
+// Keep authorization URLs native and scoped to their initiating window and request.
+struct BrowserAttempt {
+    owner: String,
+    url: Option<url::Url>,
+    cancel: tokio_util::sync::CancellationToken,
+}
+static BROWSER_ATTEMPTS: OnceLock<Mutex<HashMap<String, BrowserAttempt>>> = OnceLock::new();
+fn browser_attempts() -> &'static Mutex<HashMap<String, BrowserAttempt>> {
+    BROWSER_ATTEMPTS.get_or_init(Default::default)
+}
+struct BrowserAttemptGuard<'a>(&'a str);
+impl Drop for BrowserAttemptGuard<'_> {
+    fn drop(&mut self) {
+        browser_attempts().lock().unwrap().remove(self.0);
+    }
+}
+pub(crate) fn reopen_browser(app: &tauri::AppHandle, owner: &str, request_id: &str) -> Result<(), AppError> {
+    let url = browser_attempts().lock().unwrap().get(request_id)
+        .filter(|attempt| attempt.owner == owner && !attempt.cancel.is_cancelled())
+        .and_then(|attempt| attempt.url.clone())
+        .ok_or_else(|| error("OAUTH_INACTIVE", "没有等待浏览器授权的登录，请重新连接"))?;
+    app.opener().open_url(url.as_str(), None::<&str>)
+        .map_err(|_| error("OAUTH_BROWSER", "无法打开系统浏览器"))
+}
+pub(crate) fn close_browser_attempts(owner: &str) {
+    for attempt in browser_attempts().lock().unwrap().values().filter(|attempt| attempt.owner == owner) {
+        attempt.cancel.cancel();
+    }
+}
 pub async fn login(
     app: &tauri::AppHandle,
     accounts: &Accounts,
@@ -275,6 +304,9 @@ pub async fn login(
     client_secret: Option<String>,
     name: String,
     callback_port: u16,
+    owner: &str,
+    request_id: &str,
+    cancel: tokio_util::sync::CancellationToken,
 ) -> Result<Account, AppError> {
     let (client_id, client_secret) =
         crate::provider_config::client(&provider_id, client_id, client_secret);
@@ -288,6 +320,10 @@ pub async fn login(
             "此开发包缺少网盘登录配置，请更新应用或联系开发者",
         ));
     }
+    browser_attempts().lock().unwrap().insert(request_id.to_owned(), BrowserAttempt {
+        owner: owner.to_owned(), url: None, cancel,
+    });
+    let _browser_guard = BrowserAttemptGuard(request_id);
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, if registered_redirect(&provider_id).is_some(){0}else{callback_port}))
         .await
         .map_err(|_| error("OAUTH_LISTENER", "无法监听本机 OAuth 回调端口"))?;
@@ -347,13 +383,17 @@ pub async fn login(
             q.append_pair("token_access_type", "offline");
         }
     }
-    app.opener()
-        .open_url(auth.as_str(), None::<&str>)
-        .map_err(|_| error("OAUTH_BROWSER", "无法打开系统浏览器"))?;
+    if let Some(attempt) = browser_attempts().lock().unwrap().get_mut(request_id) {
+        attempt.url = Some(auth);
+    }
+    reopen_browser(app, owner, request_id)?;
     let code = tokio::time::timeout(Duration::from_secs(300), receive)
         .await
         .map_err(|_| error("OAUTH_TIMEOUT", "登录超时，请重试"))?
         .map_err(|_| error("OAUTH_CANCELLED", "登录回调已关闭"))??;
+    if let Some(attempt) = browser_attempts().lock().unwrap().get_mut(request_id) {
+        attempt.url = None;
+    }
     if let Some(window)=app.get_webview_window("main") {
         let _=window.show();let _=window.unminimize();let _=window.set_focus();
     }

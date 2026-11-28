@@ -212,7 +212,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
             <div class="browser-login-hint">
               <p style="margin: 32px 0 8px; font-size: 15px;">{{ t('login.browserOpenedPrefix') }} Dropbox {{ t('login.authPageSuffix') }}</p>
               <p style="color: var(--color-text-3); font-size: 13px;">{{ t('login.browserContinue') }}</p>
-              <a-button style="margin-top: 16px;" :loading="dropboxLoading" @click="handleReopenDropbox">{{ t('login.reopenBrowser') }}</a-button>
+              <a-button style="margin-top: 16px;" @click="handleReopenDropbox">{{ t('login.reopenBrowser') }}</a-button>
             </div>
           </div>
         </div>
@@ -224,7 +224,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
             <div class="browser-login-hint">
               <p style="margin: 32px 0 8px; font-size: 15px;">{{ t('login.browserOpenedPrefix') }} OneDrive {{ t('login.authPageSuffix') }}</p>
               <p style="color: var(--color-text-3); font-size: 13px;">{{ t('login.browserContinue') }}</p>
-              <a-button style="margin-top: 16px;" :loading="onedriveLoading" @click="handleReopenOneDrive">{{ t('login.reopenBrowser') }}</a-button>
+              <a-button style="margin-top: 16px;" @click="handleReopenOneDrive">{{ t('login.reopenBrowser') }}</a-button>
             </div>
           </div>
         </div>
@@ -236,7 +236,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
             <div class="browser-login-hint">
               <p style="margin: 32px 0 8px; font-size: 15px;">{{ t('login.browserOpenedPrefix') }} Box {{ t('login.authPageSuffix') }}</p>
               <p style="color: var(--color-text-3); font-size: 13px;">{{ t('login.browserContinue') }}</p>
-              <a-button style="margin-top: 16px;" :loading="boxLoading" @click="handleReopenBox">{{ t('login.reopenBrowser') }}</a-button>
+              <a-button style="margin-top: 16px;" @click="handleReopenBox">{{ t('login.reopenBrowser') }}</a-button>
             </div>
           </div>
         </div>
@@ -246,7 +246,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
         <div id='logindiv'><div class='logincontent'><div class="browser-login-hint">
           <p style="margin: 32px 0 8px; font-size: 15px;">{{ t('login.browserOpenedPrefix') }} Google Drive {{ t('login.authPageSuffix') }}</p>
           <p style="color: var(--color-text-3); font-size: 13px;">{{ t('login.browserContinue') }}</p>
-          <a-button style="margin-top: 16px;" :loading="googleLoading" @click="handleReopenGoogle">{{ t('login.reopenBrowser') }}</a-button>
+          <a-button style="margin-top: 16px;" @click="handleReopenGoogle">{{ t('login.reopenBrowser') }}</a-button>
         </div></div></div>
       </div>
 
@@ -269,6 +269,9 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
       </section>
     </div>
     <OperationProgressDialog v-if="remoteDriveLoading&&['smb','nfs','ftp','webdav','alist'].includes(loginProvider)" kind="connection" cancelable @close="cancelRemoteConnection"/><ConnectionFailureDialog v-if="connectionFailure" :message="connectionFailure" @close="connectionFailure=''"/>
+    <div v-if="embedded && ['cloud123','baidu','dropbox','onedrive','box','google'].includes(loginProvider)" style="text-align: center; margin-top: 12px;">
+      <a-button @click="handleClose(); emit('cancel')">{{ t('common.cancel') }}</a-button>
+    </div>
   </SourceFormSurface>
 </template>
 <style lang="less" scoped>
