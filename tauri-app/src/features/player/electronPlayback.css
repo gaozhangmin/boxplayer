@@ -32,7 +32,7 @@
   width: min(600px, calc(100% - 32px));
   padding: 10px 16px;
   border-radius: 12px;
-  background: rgb(100 89 99 / 72%);
+  background: rgb(40 40 40 / 82%);
   backdrop-filter: blur(28px) saturate(115%);
   box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
   pointer-events: auto;
