@@ -1,6 +1,7 @@
 // Native render target selection and ABI follow Soia baec808 (GPL-3.0-only).
 use crate::settings::AppError;
 use libloading::Library;
+#[cfg(target_os = "linux")]
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 #[cfg(target_os = "windows")]
 pub(super) const LIBRARY_NAME: &str = "libsoia_utils.dll";
@@ -16,11 +17,20 @@ pub(super) struct Target {
     pub(super) size: (u32, u32),
 }
 
+#[cfg(target_os = "windows")]
+pub(super) fn target(window: &tauri::WebviewWindow) -> Result<Target, AppError> {
+    let hwnd = window.hwnd().map_err(|_| unavailable())?;
+    if hwnd.0.is_null() {
+        return Err(unavailable());
+    }
+    let size = window.inner_size().map_err(|_| unavailable())?;
+    Ok(Target { window: hwnd.0 as usize, display: 0, mode: 1, size: (size.width, size.height) })
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn target(window: &tauri::WebviewWindow) -> Result<Target, AppError> {
     let handle = window.window_handle().map_err(|_| unavailable())?;
     let (window_id, display, mode) = match handle.as_raw() {
-        #[cfg(target_os = "windows")]
-        RawWindowHandle::Win32(raw) => (raw.hwnd.get() as usize, 0, 1),
         RawWindowHandle::Wayland(raw) => {
             let display = window.display_handle().map_err(|_| unavailable())?;
             let RawDisplayHandle::Wayland(display) = display.as_raw() else { return Err(unavailable()) };
