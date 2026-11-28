@@ -4,17 +4,17 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
-import { browseServer, normalizeItem, collectPlayable, serverDetail, similarServerItems, serverFacets, setWatched } from '@/features/servers/workspace'
+import { browseServer, normalizeItem, collectPlayable, collectEpisodeQueue, serverDetail, similarServerItems, serverFacets, setWatched } from '@/features/servers/workspace'
 import { serverArtwork } from '@/features/sources/serverMetadata'
 import { nativeCall } from '@/platform/native'
 import { preferenceKey, readPreferences } from '@/features/servers/preferences'
-const { playMany } = vi.hoisted(() => ({ playMany: vi.fn(async () => {}) }))
-vi.mock('@/features/library/catalog', () => ({ useVideoCatalog: () => ({ playMany }) }))
+const { play, playMany } = vi.hoisted(() => ({ play: vi.fn(async () => {}), playMany: vi.fn(async () => {}) }))
+vi.mock('@/features/library/catalog', () => ({ useVideoCatalog: () => ({ play, playMany }) }))
 vi.mock('@/platform/native', () => ({ nativeCall: vi.fn() }))
 vi.mock('@/features/sources/serverMetadata', () => ({ serverArtwork: vi.fn() }))
 vi.mock('@/features/sources/mediaServer', () => ({ serverFavorite: vi.fn() }))
 vi.mock('@/features/sources/playlists', () => ({ createServerPlaylist: vi.fn(), deleteServerPlaylist: vi.fn(), deleteServerMedia: vi.fn(), listServerPlaylists: vi.fn(), serverPlaylistMembership: vi.fn(), setServerPlaylistMembership: vi.fn() }))
-vi.mock('@/features/servers/workspace', async original => ({ ...await original<typeof import('@/features/servers/workspace')>(), browseServer: vi.fn(), collectPlayable: vi.fn(), serverDetail: vi.fn(), similarServerItems: vi.fn(), serverFacets: vi.fn(), setWatched: vi.fn() }))
+vi.mock('@/features/servers/workspace', async original => ({ ...await original<typeof import('@/features/servers/workspace')>(), browseServer: vi.fn(), collectPlayable: vi.fn(), collectEpisodeQueue: vi.fn(), serverDetail: vi.fn(), similarServerItems: vi.fn(), serverFacets: vi.fn(), setWatched: vi.fn() }))
 const account = { id: 'synthetic-a', providerId: 'jellyfin' as const, userId: 'u', name: 'Synthetic', baseUrl: 'https://synthetic.test', authOrigins: ['https://synthetic.test'] }
 const film = normalizeItem({ Id: 'film', Name: 'Film', Type: 'Movie' }, false), library = normalizeItem({ Id: 'lib', Name: 'Films', Type: 'CollectionFolder' }, false, true)
 const button = (wrapper: ReturnType<typeof mount>, label: string) => { const value = wrapper.findAll('button').find(b => b.text() === label); if (!value) throw new Error('Missing button: '+label); return value }
@@ -301,4 +301,17 @@ it('opens the TV download dialog and downloads only unwatched episodes when requ
  const view=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'detail',id:show.id,title:'Show'}},global:{stubs}});await flushPromises();view.getComponent({name:'ServerDetail'}).vm.$emit('action','download',episode);await flushPromises()
  const dialog=view.get('[role=dialog]');expect(dialog.findAll('button').map(button=>button.text())).toEqual(['下载单个剧集','下载未观看剧集','下载全部剧集','取消']);expect(nativeCall).not.toHaveBeenCalledWith('server_download_collection',expect.anything())
  await dialog.findAll('button')[1]!.trigger('click');await flushPromises();expect(nativeCall).toHaveBeenCalledWith('server_download_collection',{accountId:account.id,files:[{fileId:'e1',name:'Episode.mkv'}]});view.unmount()
+})
+
+it('starts the selected server episode with earlier and later entries available', async () => {
+ const episodes = ['first', 'second', 'third'].map(Id => normalizeItem({ Id, Name: Id, Type: 'Episode', SeasonId: 'season' }, false))
+ const selected = episodes[1]!
+ vi.mocked(serverDetail).mockResolvedValue(selected)
+ vi.mocked(collectEpisodeQueue).mockResolvedValue(episodes)
+ const wrapper = mount(ServerWorkspace, { props: { account, initialRoute: { kind: 'detail', id: selected.id, title: selected.name } }, global: { stubs } })
+ await flushPromises()
+ await button(wrapper, '播放').trigger('click')
+ await flushPromises()
+ expect(play).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'second' }), episodes.map(episode => expect.objectContaining({ fileId: episode.id })))
+ wrapper.unmount()
 })

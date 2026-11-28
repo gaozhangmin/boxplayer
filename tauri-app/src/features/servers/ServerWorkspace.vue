@@ -26,7 +26,7 @@ import { serverFavorite } from '../sources/mediaServer'
 import { nativeCall } from '@/platform/native'
 import { useVideoCatalog, type VideoItem } from '../library/catalog'
 import { createServerPlaylist, deleteServerPlaylist, deleteServerMedia, listServerPlaylists, serverPlaylistMembership, setServerPlaylistMembership, type ServerPlaylist } from '../sources/playlists'
-import { browseServer, serverHomeStatistics, serverDetail, setWatched, collectPlayable, categories, favoriteTypes, sortFields, facetNames, serverFacets, similarServerItems, needsLocalSort, compareItems, allServerItems, type BrowseRoute, type BrowseOptions, type ServerItem, type Category, type FacetEntry, type ServerPerson } from './workspace'
+import { browseServer, serverHomeStatistics, serverDetail, setWatched, collectPlayable, collectEpisodeQueue, categories, favoriteTypes, sortFields, facetNames, serverFacets, similarServerItems, needsLocalSort, compareItems, allServerItems, type BrowseRoute, type BrowseOptions, type ServerItem, type Category, type FacetEntry, type ServerPerson } from './workspace'
 import { readPreferences, writePreferences, putFavorite, routeKey, type ServerPreferences, type Favorite } from './preferences'
 import { isLocalCoverData, validServerCover } from './cover'
 import ServerArtwork from './ServerArtwork.vue'
@@ -173,14 +173,18 @@ function toVideo(item: ServerItem, account: Account): VideoItem { return { id: J
 async function play(target: BrowseRoute, mode: 'play' | 'loop' | 'shuffle' = 'play', item?: ServerItem, tracks?: import('./workspace').StreamSelection) {
   const account = { ...props.account }, scope = generation
   await safely(async () => {
-    let queue = item?.playable ? [item] : await collectPlayable(account, item?.isDirectory ? { kind: 'children', id: item.id, title: item.name } : target.kind === 'detail' ? { ...target, kind: 'children' } : target.kind === 'person' ? { ...target, kind: 'category', category: 'all', id: target.libraryId } : target, options.value)
-    if (item?.kind === 'episode' && item.parentId) {
-      const siblings = await collectPlayable(account, { kind: 'children', id: item.parentId, title: item.name }, { sort: 'sortName' })
-      const index = siblings.findIndex(row => row.id === item.id)
-      if (index >= 0) queue = mode === 'play' ? siblings.slice(index) : [...siblings.slice(index), ...siblings.slice(0,index)]
-    }
+    const episode = item?.kind === 'episode' && item.playable ? item : undefined
+    const seasonId = seasonEpisodes.value?.some(row => row.id === episode?.id) ? selectedSeasonId.value : undefined
+    const queue = episode ? await collectEpisodeQueue(account, episode, seasonId)
+      : item?.playable ? [item]
+      : await collectPlayable(account, item?.isDirectory ? { kind: 'children', id: item.id, title: item.name } : target.kind === 'detail' ? { ...target, kind: 'children' } : target.kind === 'person' ? { ...target, kind: 'category', category: 'all', id: target.libraryId } : target, options.value)
     if (scope !== generation || !isCurrentAccount(account)) return
-    await useVideoCatalog().playMany(queue.map(row => ({ ...toVideo(row, account), tracks: row.id === item?.id ? tracks : undefined })), mode)
+    const rows = queue.map(row => ({ ...toVideo(row, account), tracks: row.id === item?.id ? tracks : undefined }))
+    const index = episode ? queue.findIndex(row => row.id === episode.id) : -1
+    const selected = rows[index]
+    const catalog = useVideoCatalog()
+    if (selected && mode === 'play') await catalog.play(selected, rows)
+    else await catalog.playMany(selected && mode === 'loop' ? [...rows.slice(index), ...rows.slice(0, index)] : rows, mode)
   })
 }
 async function playServerCategory(accountId: string, category: string, mode: 'play' | 'loop' | 'shuffle' = 'play') { if (accountId !== props.account.id) throw new Error('请先切换到所属服务器'); const match = categories.find(c => c.id === category); if (!match) throw new Error('未知服务器分类'); await play(categoryRoute(match.id, match.title), mode) }

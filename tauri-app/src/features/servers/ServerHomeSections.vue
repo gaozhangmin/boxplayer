@@ -3,7 +3,7 @@ import {useErrorNotice} from '@/lib/useErrorNotice'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
-import {browseServer,categories,collectPlayable,setWatched,type BrowseRoute,type ServerItem} from './workspace'
+import {browseServer,categories,collectPlayable,collectEpisodeQueue,setWatched,type BrowseRoute,type ServerItem} from './workspace'
 import {useVideoCatalog,type VideoItem} from '../library/catalog'
 import {serverFavorite} from '../sources/mediaServer'
 import {serverArtwork} from '../sources/serverMetadata'
@@ -44,7 +44,21 @@ function openMenu(event:MouseEvent,server:ServerHome,route:BrowseRoute,item?:Ser
 const menuEntries=computed<MenuEntry[]>(()=>{const target=context.value;if(!target)return[];const base=[{id:'play',label:'播放'},{id:'loop',label:'循环播放'},{id:'shuffle',label:'随机播放'}];if(target.item){const item=target.item,tv=['series','show','season'].includes(item.kind),ids=tv?['play','loop','shuffle','rating','favorite','refresh','watched','playlist','delete']:['play','loop','rating','share','download','refresh','watched','favorite','playlist','delete'];const labels:Record<string,string>={play:'播放',loop:'循环播放',shuffle:'随机播放',rating:'个人评分',favorite:item.favorite?'取消收藏':'收藏',refresh:'刷新',watched:item.watched?'标记为未观看':'标记为已观看',playlist:'播放列表',share:'分享',download:'下载',delete:'删除'};return ids.filter(id=>id!=='delete'||generalPreferences.fileManagement).map(id=>({id,label:labels[id]!,disabled:id==='playlist'||id==='rating'&&item.kind==='season'||id==='download'&&!item.playable}))};if(target.favorite?.content)return [...base,{id:'favorite',label:'收藏'},{id:'cover',label:'选择封面'}];return [...base,...(target.favorite?[{id:'removeFavorite',label:'从收藏夹移除'},{id:'rename',label:'重命名收藏夹'},{id:'hide',label:target.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'},{id:'cover',label:'选择封面'}]:[{id:'addFavorite',label:'添加到收藏夹'}])]})
 function playResume(server:ServerHome,route:BrowseRoute,item:ServerItem){context.value={server,route,item,x:0,y:0};void action('play')}
 async function action(id:string){const target=context.value;if(!target)return;context.value=undefined;error.value='';busy.value=true;try{
- if(['play','loop','shuffle'].includes(id)){const rows=target.item?.playable?[target.item]:await collectPlayable(target.server.account,target.route);const items=rows.map(item=>({id:JSON.stringify([target.server.account.id,item.id]),sourceId:target.server.account.id,fileId:item.id,fileName:item.name,name:item.name,type:item.kind==='movie'?'movie':'tv',local:false,addedAt:'',genres:item.genres||[],size:0} as VideoItem));await catalog.playMany(items,id as 'play'|'loop'|'shuffle')}
+ if (id === 'play' || id === 'loop' || id === 'shuffle') {
+  const { account } = target.server
+  const episode = target.item?.kind === 'episode' && target.item.playable ? target.item : undefined
+  const rows = episode ? await collectEpisodeQueue(account, episode)
+    : target.item?.playable ? [target.item] : await collectPlayable(account, target.route)
+  const items: VideoItem[] = rows.map(item => ({
+    id: JSON.stringify([account.id, item.id]), sourceId: account.id, fileId: item.id,
+    fileName: item.name, name: item.name, type: item.kind === 'movie' ? 'movie' : 'tv',
+    local: false, addedAt: '', genres: item.genres || [], size: 0,
+  }))
+  const index = episode ? rows.findIndex(row => row.id === episode.id) : -1
+  const selected = items[index]
+  if (selected && id === 'play') await catalog.play(selected, items)
+  else await catalog.playMany(selected && id === 'loop' ? [...items.slice(index), ...items.slice(0, index)] : items, id)
+ }
  else if(id==='delete'&&target.item)deleting.value={account:target.server.account,item:target.item}
  else if(id==='rating'&&target.item){ratingAccount.value=target.server.account.id;ratingItem.value=target.item}
  else if(id==='share'&&target.item)shareItem.value=target.item

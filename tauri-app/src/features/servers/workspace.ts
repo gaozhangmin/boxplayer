@@ -101,7 +101,7 @@ export function normalizeItem(row: Record<string, any>, plex: boolean, root = fa
   const id = root && plex ? `section:${rawId}` : kind === 'playlist' ? `playlist:${rawId}` : rawId
   const primaryTag = row.ImageTags?.Primary || row.PrimaryImageTag
   const thumbTag = root && row.ImageTags?.Thumb
-  return { id, ...serverIdentity(row, plex), parentId: plex ? row.parentRatingKey : row.ParentId || row.SeasonId, libraryType: root ? String(plex ? row.type : row.CollectionType || '') : undefined, people: (plex ? [...(row.Role || []), ...(row.Director || []), ...(row.Writer || [])] : row.People || []).filter((p: any) => plex ? p.id != null || p.key : p.Id).map((p: any) => ({ id: String(plex ? p.id ?? p.key : p.Id), name: String(plex ? p.tag : p.Name), role: plex ? p.role : p.Role || p.Type, imagePath: plex ? p.thumb : p.PrimaryImageTag ? `Items/${enc(p.Id)}/Images/Primary?maxWidth=180&tag=${enc(p.PrimaryImageTag)}` : undefined })), name: String(plex ? row.title : row.Name), kind, serverType: kind, size: Number(plex?row.Media?.[0]?.Part?.[0]?.size||0:row.MediaSources?.[0]?.Size||row.Size||0),
+  return { id, ...serverIdentity(row, plex), parentId: (plex ? row.parentRatingKey : row.SeasonId || row.ParentId)?.toString(), libraryType: root ? String(plex ? row.type : row.CollectionType || '') : undefined, people: (plex ? [...(row.Role || []), ...(row.Director || []), ...(row.Writer || [])] : row.People || []).filter((p: any) => plex ? p.id != null || p.key : p.Id).map((p: any) => ({ id: String(plex ? p.id ?? p.key : p.Id), name: String(plex ? p.tag : p.Name), role: plex ? p.role : p.Role || p.Type, imagePath: plex ? p.thumb : p.PrimaryImageTag ? `Items/${enc(p.Id)}/Images/Primary?maxWidth=180&tag=${enc(p.PrimaryImageTag)}` : undefined })), name: String(plex ? row.title : row.Name), kind, serverType: kind, size: Number(plex?row.Media?.[0]?.Part?.[0]?.size||0:row.MediaSources?.[0]?.Size||row.Size||0),
     isDirectory: root || ['show', 'series', 'season', 'folder', 'collectionfolder', 'userview', 'boxset', 'collection', 'playlist'].includes(kind),
     playable: ['movie', 'episode', 'video', 'clip', 'musicvideo'].includes(kind),
     overview: String((plex ? row.summary : row.Overview) || ''), year: String((plex ? row.year : row.ProductionYear) || '') || undefined,
@@ -247,6 +247,13 @@ export async function collectPlayable(account: Account, route: BrowseRoute, opti
     offset = result.nextOffset
   }
   throw new Error('服务器分页过多，请缩小范围')
+}
+
+export async function collectEpisodeQueue(account: Account, episode: ServerItem, seasonId?: string): Promise<ServerItem[]> {
+  const parentId = seasonId || episode.parentId || (await serverDetail(account, episode.id)).parentId
+  if (!parentId) return [episode]
+  const episodes = await collectPlayable(account, { kind: 'children', id: parentId, title: episode.name }, { sort: 'sortName' })
+  return episodes.some(item => item.id === episode.id) ? episodes : [episode]
 }
 
 export function needsLocalSort(account: Account, sort?: keyof typeof sortFields) { return sort === 'random' || account.providerId === 'plex' && ['videoBitrate', 'airTime', 'artist', 'seriesTitle', 'airOrder'].includes(sort || '') }

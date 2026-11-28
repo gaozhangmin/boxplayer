@@ -22,6 +22,7 @@ const props = defineProps<{
     isUrlModified: boolean;
     isFileLoaded: boolean;
     playbackActionsInFooter?: boolean;
+    hidePlaylist?: boolean;
     isInfoOpen: boolean;
     isPlaylistOpen: boolean;
     isLoading: boolean;
@@ -905,7 +906,7 @@ watch(
                     </svg>
                 </button>
                 <button
-                    v-if="!props.playbackActionsInFooter"
+                    v-if="!props.playbackActionsInFooter && !props.hidePlaylist"
                     class="icon-button top-bar__playlist"
                     :class="{ 'top-bar__playlist--active': props.isPlaylistOpen }"
                     type="button"

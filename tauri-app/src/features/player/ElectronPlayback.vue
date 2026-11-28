@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { usePlaybackQuality } from './usePlaybackQuality'
 import { computed, ref, watch, type CSSProperties } from 'vue'
-import { Captions, Check, ChevronLeft, ChevronRight, Flag, Gauge, ListVideo, Maximize2, MessageSquare, Minimize2, Monitor, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
+import { Captions, Check, ChevronLeft, ChevronRight, Flag, Gauge, ListVideo, ListEnd, Maximize2, MessageSquare, Minimize2, Monitor, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
 import { toSimplified, toTraditional } from 'chinese-simple2traditional'
 import { asAppError, nativeCall, playerControl } from '@/platform/native'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
@@ -49,9 +49,8 @@ const emit = defineEmits<{
 }>()
 
 const tuning = ref(defaultTuning())
-const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | null>(null)
-const panel = ref<PlaybackTab | 'queue' | null>(null)
-const queueTab = ref<'playlist' | 'chapters'>('playlist')
+const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | 'queue' | null>(null)
+const panel = ref<PlaybackTab | 'chapters' | null>(null)
 const skipOpen = ref(false)
 const introEnabled = ref(false)
 const outroEnabled = ref(false)
@@ -83,7 +82,7 @@ function switchPanel(next: typeof panel.value) {
   menu.value = null
   panel.value = panel.value === next ? null : next
 }
-function toggleMenu(next: 'more' | 'volume' | 'quality') {
+function toggleMenu(next: 'more' | 'volume' | 'quality' | 'queue') {
   panel.value = null
   menu.value = menu.value === next ? null : next
   emit('activity')
@@ -311,12 +310,18 @@ function closeLayer(event: KeyboardEvent) {
             <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="act('next')"><SkipForward :size="21" fill="currentColor" /></button>
           </div>
           <div class="electron-window-actions">
+            <button class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
             <button class="electron-icon" title="画质" aria-label="画质" type="button" :aria-expanded="menu === 'quality'" @click="toggleMenu('quality')"><Monitor :size="21" /></button>
             <button class="electron-icon" title="播放选项" aria-label="播放选项" type="button" :aria-expanded="menu === 'more' || menu === 'speed' || menu === 'aspect'" @click="toggleMenu('more')"><Settings :size="21" /></button>
             <button class="electron-icon" title="画中画" aria-label="画中画" type="button" :aria-pressed="Boolean(mini)" @click="emit('mini')"><PictureInPicture2 :size="23" /></button>
             <button class="electron-icon" :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" type="button" @click="emit('fullscreen')"><Minimize2 v-if="fullscreen" :size="23" /><Maximize2 v-else :size="23" /></button>
           </div>
-          <div v-if="menu && menu !== 'volume'" class="electron-options-menu" :aria-label="menu === 'quality' ? '画质选项' : '播放选项'">
+          <section v-if="menu === 'queue'" class="electron-queue-popover" aria-label="播放队列">
+            <h2>播放队列</h2>
+            <button v-for="(item, index) in snapshot.queue" :key="index" type="button" class="electron-queue-option" :aria-current="index === snapshot.queueIndex" :title="item.title" @click="act('queue', index)">{{ item.title }}</button>
+            <p v-if="!snapshot.queue?.length" class="electron-playback-empty">暂无播放列表</p>
+          </section>
+          <div v-else-if="menu && menu !== 'volume'" class="electron-options-menu" :aria-label="menu === 'quality' ? '画质选项' : '播放选项'">
             <template v-if="menu === 'quality'">
               <p class="electron-quality-resolution">{{ currentResolution ? `当前画质 · ${currentResolution}` : '等待视频信息' }}</p>
               <p v-if="qualityLoading || qualityChanging" class="electron-quality-resolution" role="status">{{ qualityChanging ? '正在切换画质' : '正在获取画质' }}</p>
@@ -337,7 +342,7 @@ function closeLayer(event: KeyboardEvent) {
               <button type="button" @click="menu = 'speed'"><Gauge :size="17" /><span>播放速度</span><ChevronRight :size="17" /></button>
               <button type="button" @click="menu = 'aspect'"><RectangleHorizontal :size="17" /><span>画面比例</span><ChevronRight :size="17" /></button>
               <button type="button" @click="openSkip"><Flag :size="17" /><span>跳过片头片尾</span></button>
-              <button type="button" @click="switchPanel('queue')"><ListVideo :size="17" /><span>播放列表与章节</span><ChevronRight :size="17" /></button>
+              <button type="button" @click="switchPanel('chapters')"><ListVideo :size="17" /><span>章节</span><ChevronRight :size="17" /></button>
             </template>
             <template v-else>
               <button type="button" @click="menu = 'more'"><ChevronLeft :size="17" /><span>{{ menu === 'speed' ? '播放速度' : '画面比例' }}</span></button>
@@ -362,14 +367,9 @@ function closeLayer(event: KeyboardEvent) {
       </div>
     </div>
 
-    <aside v-if="panel === 'queue'" class="electron-playback-panel" aria-label="播放列表与章节">
-      <header class="electron-playback-panel-header"><strong>播放列表与章节</strong><button type="button" aria-label="关闭播放列表" @click="panel = null"><X :size="18" /></button></header>
-      <nav class="electron-playback-tabs"><button type="button" :aria-pressed="queueTab === 'playlist'" @click="queueTab = 'playlist'">播放列表</button><button type="button" :aria-pressed="queueTab === 'chapters'" @click="queueTab = 'chapters'">章节</button></nav>
-      <div v-if="queueTab === 'playlist'" class="electron-playback-sections">
-        <button v-for="(item, index) in snapshot.queue" :key="item.itemId" type="button" class="electron-queue-item" :aria-current="index === snapshot.queueIndex" @click="act('queue', index)"><span>{{ index === snapshot.queueIndex ? '▶' : String(index + 1).padStart(2, '0') }}</span><strong>{{ item.title }}</strong></button>
-        <p v-if="!snapshot.queue?.length" class="electron-playback-empty">暂无播放列表</p>
-      </div>
-      <div v-else class="electron-playback-sections">
+    <aside v-if="panel === 'chapters'" class="electron-playback-panel" aria-label="章节">
+      <header class="electron-playback-panel-header"><strong>章节</strong><button type="button" aria-label="关闭章节" @click="panel = null"><X :size="18" /></button></header>
+      <div class="electron-playback-sections">
         <button v-for="(chapter, index) in chapters" :key="chapter.start + ':' + index" type="button" class="electron-queue-item" :aria-current="index === selectedChapter" @click="seek(chapter.start)"><span>{{ formatTime(chapter.start) }}</span><strong>{{ chapter.title || '章节 ' + (index + 1) }}</strong></button>
         <p v-if="!chapters.length" class="electron-playback-empty">此媒体没有章节信息</p>
       </div>

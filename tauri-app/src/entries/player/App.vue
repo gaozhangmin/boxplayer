@@ -10,7 +10,6 @@ import AppFrame from '@/components/AppFrame.vue'
 import PlayerHeader from '@/vendor/soia/components/PlayerHeader.vue'
 import ElectronPlayback from '@/features/player/ElectronPlayback.vue'
 import { defaultDanmakuPresentation, type DanmakuPresentation } from '@/features/player/electronPlaybackModel'
-import PlaylistDrawer from '@/vendor/soia/components/PlaylistDrawer.vue'
 import { formatTime } from '@/features/player/formatTime'
 import { usePlayer } from '@/features/player/usePlayer'
 import { usePlaybackPreferences } from '@/features/player/usePlaybackPreferences'
@@ -33,7 +32,6 @@ const paused = computed(() => snapshot.value?.state !== 'playing')
 const tracks = computed<BoxPlayer[]>(() => snapshot.value?.tracks.map(track => ({ ...track, track_type: track.kind, lang: track.language })) ?? [])
 const audio = computed(() => tracks.value.filter(track => track.track_type === 'audio'))
 const subtitles = computed(() => [{ id: 0, track_type: 'sub', title: 'Off', selected: !tracks.value.some(track => track.track_type === 'sub' && track.selected) }, ...tracks.value.filter(track => track.track_type === 'sub')])
-const queueEntries = computed(() => snapshot.value?.queue?.map(item => ({ coreEntryId: item.itemId, path: item.title, title: item.title, addedAt: 0 })) ?? [])
 const video = computed<BoxPlayer[]>(() => [{ id: 1, track_type: 'video', title: '', selected: true, w: snapshot.value?.videoWidth, h: snapshot.value?.videoHeight }])
 const info = computed<MediaInfo | null>(() => snapshot.value ? { title: snapshot.value.title, path: snapshot.value.title, container: '', size: '', duration: formatTime(snapshot.value.duration), badges: [], video: { codec: '', resolution: `${snapshot.value.videoWidth} × ${snapshot.value.videoHeight}`, fps: '', bitRate: '', color: '', aspect: '' }, audio: { codec: '', channels: '', sampleRate: '', language: '' }, subtitles: subtitles.value.map(track => track.title) } : null)
 const isMac = /mac|darwin/i.test(navigator.userAgent)
@@ -50,17 +48,12 @@ function showOsd(message: string) {
   osdTimer = setTimeout(() => { osdMessage.value = '' }, 1400)
 }
 const infoOpen = ref(false)
-const playlistOpen = ref(false)
 const castOpen = ref(false)
 const playbackPinned = ref(false)
 const settingsRequest = ref(0)
 const danmakuPresentation = ref(defaultDanmakuPresentation())
 function setDanmakuPresentation(key: keyof DanmakuPresentation, value: number) {
   danmakuPresentation.value = { ...danmakuPresentation.value, [key]: value }
-}
-function togglePlaylist() {
-  playlistOpen.value = !playlistOpen.value
-  wake()
 }
 function toggleCast(open: boolean) {
   castOpen.value = open
@@ -129,9 +122,8 @@ const { preferences: playbackPreferences, markEdited: markPlaybackEdited } = use
 })
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let unresize: (() => void) | undefined
-function wake() { controlsVisible.value = true; if (hideTimer) clearTimeout(hideTimer); if (playbackPreferences.value.autoHideSeconds === 0) return; hideTimer = setTimeout(() => { if (!paused.value && !infoOpen.value && !playlistOpen.value && !castOpen.value && !subtitleTools.value && !playbackPinned.value) controlsVisible.value = false }, playbackPreferences.value.autoHideSeconds * 1000) }
+function wake() { controlsVisible.value = true; if (hideTimer) clearTimeout(hideTimer); if (playbackPreferences.value.autoHideSeconds === 0) return; hideTimer = setTimeout(() => { if (!paused.value && !infoOpen.value && !castOpen.value && !subtitleTools.value && !playbackPinned.value) controlsVisible.value = false }, playbackPreferences.value.autoHideSeconds * 1000) }
 watch(() => playbackPreferences.value.autoHideSeconds, wake)
-function unsupported(feature: string) { error.value = `${feature} 尚未接入；当前操作未执行。` }
 async function choose() { try { const path = await openFile(); if (path) await playFile(path) } catch (e) { error.value = asAppError(e).message } }
 async function toggleFullscreen() { try { const win = getCurrentWindow(); await win.setFullscreen(!await win.isFullscreen()); fullscreen.value = await win.isFullscreen() } catch (e) { error.value = asAppError(e).message } }
 async function toggleMiniMode() {
@@ -231,7 +223,7 @@ function key(event: KeyboardEvent) {
     return
   }
   if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable="true"]')) return
-  if (event.code === 'Escape') { playlistOpen.value = false; infoOpen.value = false; error.value = '' }
+  if (event.code === 'Escape') { infoOpen.value = false; error.value = '' }
   if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button,[role="button"]')) return
   const action = resolvePlayerShortcut(event)
   if (action) {
@@ -276,12 +268,11 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
     <div class="soia-container" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'electron-playing': active, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @click.self="wake">
       <DanmakuOverlay :comments="danmaku" :position="snapshot?.position||0" :playing="!paused" :speed="snapshot?.speed||1" :enabled="danmakuEnabled" :filter="danmakuFilter" :presentation="danmakuPresentation"/>
       <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
-      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" :is-playlist-open="playlistOpen" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="0" hwdec-current="" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @toggle-playlist="togglePlaylist" @cast-popover-toggle="toggleCast" />
+      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" hide-playlist :is-playlist-open="false" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="0" hwdec-current="" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" />
       <ContentLoading v-if="snapshot?.state === 'loading'" class="soia-loading" :label="t('loadingVideo')" />
       <p v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
       <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
       <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
-      <PlaylistDrawer :open="playlistOpen" :playlists="[]" active-playlist-id="current" active-playlist-name="当前播放队列" :width-ratio="null" :scroll-state="{ list: 0, playlists: {} }" :entries="queueEntries" :current-url="snapshot?.title || ''" :is-ready="!!snapshot" loop-mode="list" sort-mode="name" :is-loop-one="loopOne" @close="playlistOpen = false" @play="control('queue', queueEntries.findIndex(entry => entry.coreEntryId === $event.coreEntryId))" @add="choose" @toggle-loop="unsupported('队列循环方式')" @back="unsupported('播放列表管理')" @toggle-sort="unsupported('队列排序')" @clear="unsupported('清空队列')" @remove="unsupported('移除队列项目')" @rename-playlist="unsupported('重命名播放列表')" @delete-playlist="unsupported('删除播放列表')" @move-playlist="unsupported('移动播放列表')" />
       <ElectronPlayback v-if="active && snapshot?.sessionId" :snapshot="snapshot" :visible="controlsVisible"
         :fullscreen="fullscreen" :mini="miniMode" :danmaku="danmakuPresentation" :danmaku-enabled="danmakuEnabled"
         :hardware-decode="playbackPreferences.hardwareDecode" :default-audio-delay="adjustments.audioDelay"

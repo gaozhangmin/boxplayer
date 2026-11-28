@@ -161,7 +161,18 @@ async function copyShare(){await run(async()=>{await navigator.clipboard.writeTe
 const navigation=useLibraryNavigation()
 const { homeScrollTop, browseSort: sort, browseDescending: descending, localOnly } = storeToRefs(navigation)
 function playItems(items:VideoItem[],mode:'play'|'loop'|'shuffle'){const preference=seriesPreferences.playbackVersion==='auto'?seriesPreferences.defaultVersion:seriesPreferences.playbackVersion;return catalog.playMany(playbackItems(items,preference),mode)}
-async function playFrom(item:VideoItem[],selected:VideoItem){const preference=seriesPreferences.playbackVersion==='auto'?seriesPreferences.defaultVersion:seriesPreferences.playbackVersion;const rows=playbackItems(item,preference),chosen=rows.find(value=>value.id===selected.id||value.type==='movie'&&!!selected.tmdbId&&value.tmdbId===selected.tmdbId||value.type==='tv'&&!!selected.tmdbId&&value.tmdbId===selected.tmdbId&&value.seasonNumber===selected.seasonNumber&&value.episodeNumber===selected.episodeNumber)||selected;return catalog.play(chosen,rows)}
+function playFrom(items: VideoItem[], selected: VideoItem, loop: boolean) {
+  const preference = seriesPreferences.playbackVersion === 'auto' ? seriesPreferences.defaultVersion : seriesPreferences.playbackVersion
+  const rows = playbackItems(items, preference)
+  const index = rows.findIndex(item => item.id === selected.id ||
+    Boolean(selected.tmdbId && item.tmdbId === selected.tmdbId && item.type === selected.type &&
+      (item.type === 'movie' || item.type === 'tv' && item.seasonNumber === selected.seasonNumber && item.episodeNumber === selected.episodeNumber)))
+  const chosen = rows[index] || selected
+  if (index < 0) rows.unshift(chosen)
+  if (!loop) return catalog.play(chosen, rows)
+  const start = Math.max(index, 0)
+  return catalog.playMany([...rows.slice(start), ...rows.slice(0, start)], 'loop')
+}
 async function importTrakt(records:PlaybackProgress[]){await run(()=>catalog.update(draft=>{for(const {id,patch} of playbackPatches(draft.items,records,traktStatus.value.settings.range)){const item=draft.items.find(i=>i.id===id);if(item)Object.assign(item,patch)}}))}
 async function syncPersonal(items:VideoItem[],action:'watchlist-add'|'watchlist-remove'|'rating'|'rating-remove',rating?:number){await loadTraktStatus();if(!traktStatus.value.connected||!traktStatus.value.settings.enabled)return;for(const item of [...new Map(items.map(item=>[item.type+':'+item.tmdbId,item])).values()])await syncTrakt({type:item.type==='tv'?'tv':'movie',tmdbId:item.tmdbId},action,rating)}
 const context=ref<{x:number;y:number;route:string;item?:VideoItem;toolbar?:boolean;detailMenu?:boolean}>()
@@ -199,7 +210,12 @@ async function refreshLibrary(){
 function showSource(id:string,visible:boolean){void run(()=>placement.applyHome({...home.$state,hidden:visible?home.hidden.filter(v=>v!==id):[...new Set([...home.hidden,id])]}))}
 async function menuAction(action:string){const target=context.value;if(!target)return;context.value=undefined;const item=target.item,items=item?(videoGroups(catalog.items).find(g=>g.files.some(i=>i.id===item.id))?.files||[item]):filter(target.route);
  if(action==='favoriteTitle'){chooseFavoriteTitleSort();return}if(action==='hideFavorites'){void run(()=>placement.applyHome({...home.$state,hidden:[...new Set([...home.hidden,'sources'])]}));return}if(action==='renameFavorites'){prompt.value={kind:'homeTitle',value:home.titles.sources||'收藏夹',route:'sources'};return}if(action==='nextSort'){selectSort(sort.value);return}if(action==='favoriteOrder'){setFavoriteTitleSort(false);favoriteReordering.value=true;return}
- if(['play','loop','shuffle'].includes(action)){void run(()=>playItems(items,action as 'play'|'loop'|'shuffle'));return}
+ if (action === 'play' || action === 'loop' || action === 'shuffle') {
+  const fromCollection = item && isPlaybackCollection(target.route)
+  const queue = fromCollection ? filter(target.route) : items
+  void run(() => fromCollection && action !== 'shuffle' ? playFrom(queue, item, action === 'loop') : playItems(queue, action))
+  return
+ }
  if(action==='select'&&target.toolbar){selectionMode.value=true;selected.value=[];return}
  if(action==='select'){selectionMode.value=true;const destination=item&&props.route==='home'?(item.type==='tv'?'tv/all':'movies/all'):target.route;if(props.route!==destination){pendingSelection.value=items.map(i=>i.id);emit('navigate',destination)}else selected.value=items.map(i=>i.id);return}
  if(item){if(action==='rating'){window.dispatchEvent(new CustomEvent('boxplayer:personal-rating',{detail:{...item,type:item.type==='tv'?'tv':'movie'}}));return}
@@ -273,7 +289,19 @@ const nativePreviews=ref<Record<string,string|null>>({}),pendingPreviews=new Set
 let previewGeneration=0
 onUnmounted(()=>{previewGeneration++;pendingPreviews.clear()})
 function artworkFor(item:VideoItem,landscape=false){const poster=landscape?item.backdrop||item.poster:item.poster;if(poster)return cachedArtwork(poster);const key=JSON.stringify([item.sourceId,item.fileId,item.local]);if(isNative()&&!(key in nativePreviews.value)&&!pendingPreviews.has(key)){pendingPreviews.add(key);const generation=previewGeneration;void fileThumbnail(item.sourceId,item.fileId,item.local,()=>generation===previewGeneration).then(image=>{if(generation===previewGeneration)nativePreviews.value={...nativePreviews.value,[key]:image}}).finally(()=>pendingPreviews.delete(key))}return nativePreviews.value[key]||undefined}
-function mediaCard(item:VideoItem,route:string,landscape=false):UnifiedLibraryCard{return {key:item.id,title:generalPreferences.showFileNames?item.fileName:item.seriesName||item.name,image:artworkFor(item,landscape),file:{sourceId:item.sourceId,fileId:item.fileId,local:!!item.local},rating:item.rating,overview:generalPreferences.hideSpoilers&&!item.watched?'简介已隐藏':item.overview,certification:item.certification,subtitle:[item.duration?Math.max(1,Math.round(item.duration/60))+'分钟':'',item.year,item.height?item.height+'p':''].filter(Boolean).join('  '),progress:item.progress,action:()=>{if(selected.value.length||selectionMode.value)toggle(item.id);else detail.value=item.id},posterMenu:{server:isServer(item),tv:item.type==='tv',watched:!!item.watched,favorite:!!item.favorite,continuing:!item.continueHidden&&(!!item.continueAdded||Number(item.progress)>0),homePlaylistItem:route.startsWith('playlist/'),seriesItem:route.startsWith('custom-series/'),disabled:item.local?['download']:[],action:action=>{context.value={x:0,y:0,route,item};void menuAction(({removePlaylistItem:'removeMember',removeSeriesItem:'removeMember',reorderPlaylistItem:'reorderMember',reorderSeriesItem:'reorderMember'} as Record<string,string>)[action]||action)}}}}
+const detailCollectionRoute = ref('')
+const detailCollectionName = computed(() => decode(detailCollectionRoute.value.split('/')[1] || ''))
+const detailCollectionItems = computed(() => detailCollectionRoute.value
+  ? filter(detailCollectionRoute.value).map(item => originalItem(item))
+  : [])
+function isPlaybackCollection(route: string) {
+  return /^(playlist|custom-series)\/.+/.test(route)
+}
+function openItemDetail(id: string, route: string) {
+  detailCollectionRoute.value = isPlaybackCollection(route) ? route : ''
+  detail.value = id
+}
+function mediaCard(item:VideoItem,route:string,landscape=false):UnifiedLibraryCard{return {key:item.id,title:generalPreferences.showFileNames?item.fileName:item.seriesName||item.name,image:artworkFor(item,landscape),file:{sourceId:item.sourceId,fileId:item.fileId,local:!!item.local},rating:item.rating,overview:generalPreferences.hideSpoilers&&!item.watched?'简介已隐藏':item.overview,certification:item.certification,subtitle:[item.duration?Math.max(1,Math.round(item.duration/60))+'分钟':'',item.year,item.height?item.height+'p':''].filter(Boolean).join('  '),progress:item.progress,action:()=>{if(selected.value.length||selectionMode.value)toggle(item.id);else openItemDetail(item.id,route)},posterMenu:{server:isServer(item),tv:item.type==='tv',watched:!!item.watched,favorite:!!item.favorite,continuing:!item.continueHidden&&(!!item.continueAdded||Number(item.progress)>0),homePlaylistItem:route.startsWith('playlist/'),seriesItem:route.startsWith('custom-series/'),disabled:item.local?['download']:[],action:action=>{context.value={x:0,y:0,route,item};void menuAction(({removePlaylistItem:'removeMember',removeSeriesItem:'removeMember',reorderPlaylistItem:'reorderMember',reorderSeriesItem:'reorderMember'} as Record<string,string>)[action]||action)}}}}
 const catalogRow=computed<UnifiedLibraryRow>(()=>({key:props.route,title:title.value,cards:displayRows.value.map(group=>mediaCard(group.item,props.route)),more:()=>{}}))
 function shelfRow(route:string,title:string,items:VideoItem[],landscape=false):UnifiedLibraryRow{return {key:landscape?'resume':route,title,cards:items.map(item=>mediaCard(item,route,landscape)),landscape,more:()=>navigateHome(route)}}
 
@@ -439,7 +467,7 @@ onActivated(async()=>{toolbarReady.value=true;emit('title',title.value);emit('de
 onDeactivated(()=>{toolbarReady.value=false;menu.value=false;context.value=undefined;sourceContext.value=undefined;serverFavoriteContext.value=undefined})
 const homeLibrary=computed(()=>videoGroups(homeItemsFor('all')).map(group=>originalItem(group.item,group.files)))
 const customSeriesGroups=computed(()=>loadCustomSeries())
-function openVideo(item:MediaLibraryItem){const native=nativeItem(item);if(native)detail.value=native.id}
+function openVideo(item:MediaLibraryItem){const native=nativeItem(item);if(native)openItemDetail(native.id,props.route)}
 function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (item: MediaLibraryItem) => Card = localCard): Row {
   const movieList = [libraryHomeId('movies/all'), libraryHomeId('movies/unwatched'), libraryHomeId('movies/recent'), libraryHomeId('unwatched'), libraryHomeId('recent'), 'local:unwatched'].includes(row.key)
   const tvList = row.key === libraryHomeId('tv/all')
@@ -641,7 +669,7 @@ function finishFavoritePointer(event: PointerEvent) {
       </button>
     </div>
   </Teleport>
-  <MediaDetail v-if="current" ref="detailView" :media-item="originalItem(current,currentFiles)" :active-playlist-name="route.startsWith('playlist/')?decode(route.slice(9)):undefined" :playlist-items="rows.map(item=>originalItem(item))" @back="detail=undefined" @metadata-updated="()=>catalog.load()" @open-playlist-item="item=>{const native=nativeItem(item);if(native)detail=native.id}" @tag-click="detailTag" @ai-rescrape="item=>{const native=nativeItem(item);if(native)edit(native)}"/>
+  <MediaDetail v-if="current" ref="detailView" :media-item="originalItem(current,currentFiles)" :active-playlist-name="detailCollectionName" :playlist-items="detailCollectionItems" @back="detail=undefined" @metadata-updated="()=>catalog.load()" @open-playlist-item="item=>{const native=nativeItem(item);if(native)detail=native.id}" @tag-click="detailTag" @ai-rescrape="item=>{const native=nativeItem(item);if(native)edit(native)}"/>
   <template v-else>
         <section v-if="selectedHomeRowKey === 'library-index'" class="library-settings" data-testid="library-settings">
           <div class="library-statistics"><div v-for="stat in libraryStatisticsOriginal" :key="stat.label"><strong>{{ stat.count }}</strong><span>{{ stat.label }}</span></div></div>

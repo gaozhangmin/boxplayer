@@ -387,3 +387,20 @@ it('keeps global scan errors outside page content and dismisses them after a suc
  expect(toast.error).toHaveBeenCalledWith('媒体库操作未完成',expect.objectContaining({description:'光鸭文件列表响应无效',position:'bottom-right'}))
  fixture.catalog.error='';await flushPromises();expect(toast.dismiss).toHaveBeenCalled()
 })
+
+it.each(['playlist/Mix', 'custom-series/Saga'])('opens %s detail with the complete ordered queue', async route => {
+ fixture.catalog.data.playlists.Mix = ['One', 'Two']
+ fixture.catalog.data.series.Saga = ['One', 'Two']
+ const wrapper = page(route)
+ await flushPromises()
+ const cards = wrapper.findAll('.media-card')
+ await cards.find(card => card.text().includes('Two'))!.trigger('click')
+ await vi.waitFor(() => expect(wrapper.find('.play-button').exists()).toBe(true))
+ expect(wrapper.get('.play-button').attributes('disabled')).toBeUndefined()
+ await wrapper.get('.play-button').trigger('click')
+ expect(wrapper.getComponent(MediaDetailPage).emitted('play')).toBeTruthy()
+ await flushPromises()
+ expect(fixture.catalog.play).toHaveBeenCalledWith(expect.objectContaining({ id: 'Two' }), [
+  expect.objectContaining({ id: 'One' }), expect.objectContaining({ id: 'Two' })
+ ])
+})

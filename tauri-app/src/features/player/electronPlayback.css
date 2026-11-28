@@ -189,3 +189,46 @@
   .electron-playback-buttons, .electron-transport, .electron-window-actions { gap: 3px; }
   .electron-icon { width: 25px; }
 }
+
+.electron-queue-toggle[aria-expanded="true"] {
+  color: #c1e8f8;
+  background: rgb(255 255 255 / 18%);
+}
+.electron-queue-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 20px);
+  width: min(320px, calc(100vw - 32px));
+  max-height: min(320px, 46vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid rgb(255 255 255 / 17%);
+  border-radius: 10px;
+  background: rgb(20 22 28 / 94%);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 26%);
+}
+.electron-queue-popover h2 {
+  margin: 4px 8px 8px;
+  color: #c0c4cd;
+  font-size: 12px;
+  font-weight: 500;
+}
+.electron-queue-option {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding: 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #fff;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.electron-queue-option:hover,
+.electron-queue-option[aria-current="true"] { background: rgb(255 255 255 / 12%); }
+.electron-queue-option[aria-current="true"] { color: #c1e8f8; font-weight: 600; }
