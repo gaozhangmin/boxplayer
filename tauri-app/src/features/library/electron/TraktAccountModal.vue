@@ -3,14 +3,14 @@ import { ref, watch } from 'vue'
 import { t } from '@/features/files/electron/i18n'
 import MediaLoadingIndicator from '@/features/files/electron/MediaLoadingIndicator.vue'
 import { traktStatus, traktAccount, loadTraktStatus, loadTraktAccount, traktSyncEnabled, setTraktSyncEnabled, traktSyncRange, setTraktSyncRange, syncTraktPlaybackProgress, openTraktVip, logoutTrakt, traktError } from '../adapters/traktClient'
-import { useTraktDeviceLogin } from '@/features/trakt/useTraktDeviceLogin'
+import { useTraktWebLogin } from '@/features/trakt/useTraktWebLogin'
 import TraktAvatar from './TraktAvatar.vue'
 import { IconExport, IconClose } from '@arco-design/web-vue/es/icon'
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const busy = ref(false)
 const error = ref('')
-const { device, starting, start, cancel, openVerification } = useTraktDeviceLogin(async () => {
+const { authorization, starting, start, cancel, openVerification } = useTraktWebLogin(async () => {
   error.value = ''
   await refreshAccount()
   await setTraktSyncEnabled(true)
@@ -41,9 +41,8 @@ watch(() => props.visible, async visible => {
         <label class="profile-sync"><span>{{ t('trakt.syncRange') }}</span><select :value="traktSyncRange" @change="setTraktSyncRange(Number(($event.target as HTMLSelectElement).value))"><option :value="-1">{{ t('trakt.rangeAll') }}</option><option :value="7">{{ t('trakt.rangeWeek') }}</option><option :value="30">{{ t('trakt.rangeMonth') }}</option><option :value="180">{{ t('trakt.rangeHalfYear') }}</option><option :value="365">{{ t('trakt.rangeYear') }}</option></select></label>
         <div class="profile-footer"><a-button size="small" :loading="busy" @click="disconnect"><IconExport />{{ t('trakt.disconnect') }}</a-button></div>
       </template>
-      <template v-else-if="device">
-        <p>{{ t('trakt.enterCode') }}</p>
-        <strong class="device-code">{{ device.userCode }}</strong>
+      <template v-else-if="authorization">
+        <p>{{ t('trakt.browserAuthorization') }}</p>
         <div class="trakt-wait" role="status"><MediaLoadingIndicator :size="24" /><span>{{ t('trakt.waiting') }}</span></div>
         <a-button type="primary" @click="error = ''; openVerification()">{{ t('trakt.openBrowser') }}</a-button>
         <a-button @click="close">{{ t('common.cancel') }}</a-button>
@@ -58,7 +57,7 @@ watch(() => props.visible, async visible => {
   </a-modal>
 </template>
 <style scoped>
-.trakt-account{display:flex;flex-direction:column;gap:16px}.trakt-account p{margin:0;color:var(--color-text-2);line-height:1.6}.trakt-account .device-code{text-align:center;font-size:30px;letter-spacing:4px;padding:15px;border-radius:12px;background:var(--color-fill-2)}.trakt-wait{display:flex;align-items:center;justify-content:center;gap:12px}.trakt-account .trakt-error{color:var(--color-danger-light-4)}
+.trakt-account{display:flex;flex-direction:column;gap:16px}.trakt-account p{margin:0;color:var(--color-text-2);line-height:1.6}.trakt-wait{display:flex;align-items:center;justify-content:center;gap:12px}.trakt-account .trakt-error{color:var(--color-danger-light-4)}
 .profile-avatar{position:relative;align-self:center;margin-top:-76px;margin-bottom:12px}.vip-badge{position:absolute;bottom:-12px;left:50%;transform:translateX(-50%);border-radius:16px;background:#eee;color:#333;padding:5px 9px;white-space:nowrap;font-size:12px;font-weight:600}.trakt-account h2{margin:0;text-align:center;font-size:36px;line-height:1.2;font-weight:700;overflow-wrap:anywhere}.profile-stats{display:grid;grid-template-columns:repeat(3,1fr);margin-top:5px;text-align:center}.profile-stats div{display:flex;flex-direction:column;gap:6px}.profile-stats strong{font-size:21px}.profile-stats span{font-size:15px}.profile-sync{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ffffff12;padding-bottom:8px;font-size:18px;cursor:pointer}.profile-sync input{width:17px;height:17px;accent-color:#1684ff}.profile-footer{margin-top:-8px}.profile-footer .arco-btn{background:#ffffff12;color:#eee;border-radius:6px}.profile-loading{position:absolute;right:18px;top:18px}.trakt-error button{margin-left:8px;cursor:pointer}
 </style>
 <style>

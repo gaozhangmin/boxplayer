@@ -24,7 +24,7 @@ beforeEach(() => {
   call.mockImplementation(async command => {
     switch (command) {
       case 'trakt_status': return disconnected
-      case 'trakt_connect_device_auth': return { userCode: 'ABCD1234', expiresAt, interval: 5 }
+      case 'trakt_web_start': return { expiresAt, interval: 5 }
       case 'trakt_account': return profile
       case 'trakt_settings': return connected
       case 'trakt_playback_progress': return []
@@ -51,7 +51,7 @@ describe.each([['library', LibraryAccount], ['settings', SettingsAccount]] as co
     return wrapper
   }
 
-  it('shows a device code and opens Trakt activation, then waits at the server interval', async () => {
+  it('starts browser PKCE authorization, then waits at the server interval', async () => {
     let polls = 0
     const current = call.getMockImplementation()!
     call.mockImplementation(async (command, args) => {
@@ -62,10 +62,11 @@ describe.each([['library', LibraryAccount], ['settings', SettingsAccount]] as co
     const wrapper = await render()
     await button(wrapper, '连接 Trakt').trigger('click')
     await flushPromises()
-    expect(wrapper.get('.device-code').text()).toBe('ABCD1234')
-    expect(call).toHaveBeenCalledWith('trakt_connect_device_auth')
+    expect(wrapper.find('[role="status"]').exists()).toBe(true)
+    expect(call).toHaveBeenCalledWith('trakt_web_start')
+    await button(wrapper, '打开授权网页').trigger('click')
     expect(call).toHaveBeenCalledWith('trakt_open', { target: 'verification' })
-    expect(call.mock.calls.map(([command]) => command)).not.toContain('trakt_web_start')
+    expect(call.mock.calls.map(([command]) => command)).not.toContain('trakt_connect_device_auth')
 
     await vi.advanceTimersByTimeAsync(5_000)
     expect(polls).toBe(1)
@@ -73,16 +74,16 @@ describe.each([['library', LibraryAccount], ['settings', SettingsAccount]] as co
     expect(polls).toBe(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(wrapper.text()).toContain('Test Viewer')
-    expect(wrapper.find('.device-code').exists()).toBe(false)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
-  it('expires the displayed code before the next poll and lets the user retry', async () => {
+  it('expires the authorization before the next poll and lets the user retry', async () => {
     expiresAt = Date.now() + 3_000
     const wrapper = await render()
     await button(wrapper, '连接 Trakt').trigger('click')
     await flushPromises()
     await vi.advanceTimersByTimeAsync(3_000)
-    expect(wrapper.get('[role="alert"]').text()).toContain('授权码已失效')
+    expect(wrapper.get('[role="alert"]').text()).toContain('授权已过期')
     expect(call).toHaveBeenCalledWith('trakt_cancel')
     expect(call.mock.calls.map(([command]) => command)).not.toContain('trakt_poll')
     expect(button(wrapper, '连接 Trakt').attributes('disabled')).toBeUndefined()

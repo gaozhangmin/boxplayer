@@ -128,7 +128,7 @@ fn accept_open(app: &tauri::AppHandle, values: impl IntoIterator<Item = String>)
     };
     let public_values = values.into_iter().filter_map(|value| {
         if oauth::accept_custom_callback(&value){show_main(app);return None}
-        let trakt_callback = url::Url::parse(&value).ok().is_some_and(|url| url.scheme()=="boxplayer-migration-dev" && url.host_str()==Some("trakt"));
+        let trakt_callback = url::Url::parse(&value).ok().is_some_and(|url| trakt::is_web_callback(&url) || (url.scheme()=="boxplayer-migration-dev" && url.host_str()==Some("trakt")));
         if trakt_callback {
             // Authorization callbacks stay native even if malformed or no login is pending.
             let handle=app.clone();

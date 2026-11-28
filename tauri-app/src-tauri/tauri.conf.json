@@ -32,7 +32,8 @@
         "schemes": [
           "boxplayer-migration-dev",
           "xbyboxplayer-oauth",
-          "boxplayer-onedriveoauth"
+          "boxplayer-onedriveoauth",
+          "boxplayer-traktoauth"
         ]
       }
     }

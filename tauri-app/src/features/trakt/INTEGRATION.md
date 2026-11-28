@@ -7,12 +7,12 @@ Initialize ONE managed `Trakt::new(data_dir, backend.gateway.clone(), provider_c
 
 Register these commands from `trakt.rs`:
 
-- Main and Settings account dialogs use `trakt_status`, `trakt_account`, `trakt_connect_device_auth`, `trakt_poll`, `trakt_open`, `trakt_cancel`, `trakt_disconnect`, `trakt_settings` and `trakt_playback_progress`.
-- `trakt_sync`, `trakt_public_rating`, `trakt_personal_ratings` and the legacy development command `trakt_web_start` require the main window.
+- Main and Settings account dialogs use `trakt_status`, `trakt_account`, `trakt_web_start`, `trakt_poll`, `trakt_open`, `trakt_cancel`, `trakt_disconnect`, `trakt_settings` and `trakt_playback_progress`.
+- `trakt_sync`, `trakt_public_rating`, `trakt_personal_ratings` require the main window.
 
-Both dialogs start Trakt device authorization and show the user code. Native code opens the activation URL supplied by Trakt and polls at its interval. A new attempt replaces the previous attempt. Only the initiating window can reopen, poll or cancel the current attempt. The device code and the tokens stay native.
+Both desktop dialogs open Trakt in the system browser using OAuth authorization code with S256 PKCE and the same registered redirect URI as Electron, `boxplayer-traktoauth://callback`. The OS routes this scheme to the registered desktop handler. A new attempt replaces the previous attempt. Only the initiating window can reopen, poll or cancel the attempt.
 
-The legacy web command uses `boxplayer-migration-dev://trakt/callback`. That address is for an explicitly registered Trakt development client. Product dialogs use device authorization. In native `accept_open`, intercept legacy Trakt callbacks before generic routing so they stay out of renderer events and logs. Native code validates the URI and state before exchanging a legacy authorization code.
+Native `accept_open` intercepts Trakt callbacks before generic routing. Native code validates the URI and state before exchanging the authorization code. The state, verifier, authorization code and tokens stay native.
 
 ## Vue host
 
@@ -20,7 +20,7 @@ The legacy web command uses `boxplayer-migration-dev://trakt/callback`. That add
 <TraktAccount :visible="showTrakt" @close="showTrakt=false" @progress="importProgress" />
 ```
 
-`TraktAccount.vue` is the Settings overlay. The main library uses `TraktAccountModal.vue`. Both share `useTraktDeviceLogin` for starting, timing and cancelling authorization. Settings exposes `refresh()` and `sync()`.
+`TraktAccount.vue` is the Settings overlay. The main library uses `TraktAccountModal.vue`. Both share `useTraktWebLogin` for starting, timing and cancelling authorization. Settings exposes `refresh()` and `sync()`.
 
 `progress.ts` exports `playbackPatches(catalog.items, records, range)`; the parent persists `{id,patch}` through catalog update/patch. Exact external IDs only, episode season/number exact, newest remote record wins, newer local playback survives, all matching file versions are updated. Progress uses the Tauri catalog's 0–100 scale. No watched-completion inference is made from paused progress.
 
@@ -30,11 +30,11 @@ The legacy web command uses `boxplayer-migration-dev://trakt/callback`. That add
 
 The shared Gateway calls `https://auth.trakt.tv/oauth/*` for OAuth and `https://api.trakt.tv` for account and media operations. The original BoxPlayer proxy path returned HTML in live checks. The renderer supplies neither the origin nor a client secret.
 
-- Device code generation sends `client_id`. Polling sends `client_id` and the private device code.
+- Browser login exchanges the authorization code with the native PKCE verifier. Renderer polling checks native session state and makes no device-code request.
 - Refresh and revocation use the Trakt OAuth origin. Access tokens for account and media operations use the Authorization header on the Trakt API origin.
 - The Gateway response must resolve to the requested URL. Treat malformed success responses as errors, and honor the polling interval and applicable Retry-After headers.
 
-The official device endpoint issued a code and returned HTTP 400 while awaiting authorization using the existing app registration. Successful token exchange with a real account requires interactive approval.
+Successful browser authorization and token exchange with a real account require interactive approval.
 
 ## Verification
 

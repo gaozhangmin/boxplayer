@@ -1440,8 +1440,11 @@ mod protocol_tests {
     }
 }
 
-/// Dev-only URI. Must be explicitly allowlisted for this Trakt application.
-pub const WEB_REDIRECT_URI: &str = "boxplayer-migration-dev://trakt/callback";
+/// Registered Trakt desktop callback, shared with BoxPlayer Electron.
+pub const WEB_REDIRECT_URI: &str = "boxplayer-traktoauth://callback";
+pub(crate) fn is_web_callback(url: &url::Url) -> bool {
+    url.scheme() == "boxplayer-traktoauth"
+}
 struct WebSession {
     state: String,
     verifier: String,
@@ -1487,9 +1490,9 @@ fn web_callback(target: &str, expected_state: &str) -> Result<Option<String>, Ap
         Ok(u) => u,
         Err(_) => return Ok(None),
     };
-    if u.scheme() != "boxplayer-migration-dev"
-        || u.host_str() != Some("trakt")
-        || u.path() != "/callback"
+    if !is_web_callback(&u)
+        || u.host_str() != Some("callback")
+        || !matches!(u.path(), "" | "/")
         || u.port().is_some()
         || !u.username().is_empty()
         || u.password().is_some()
@@ -1512,9 +1515,9 @@ fn web_callback(target: &str, expected_state: &str) -> Result<Option<String>, Ap
     Ok(Some(codes[0].1.to_string()))
 }
 impl Trakt {
-    async fn prepare_web(&self) -> Result<(String, WebLogin), AppError> {
+    async fn prepare_web(&self, window: &'static str) -> Result<(String, WebLogin), AppError> {
         self.configured()?;
-        let generation = self.begin_login("main");
+        let generation = self.begin_login(window);
         let mut s = self.inner.lock().await;
         self.load(&mut s)?;
         if generation != self.generation.load(Ordering::SeqCst) {
@@ -1537,11 +1540,11 @@ impl Trakt {
         s.web = Some(web);
         Ok((authorization, login))
     }
-    pub async fn start_web(&self, app: &tauri::AppHandle) -> Result<WebLogin, AppError> {
+    pub async fn start_web(&self, app: &tauri::AppHandle, window: &'static str) -> Result<WebLogin, AppError> {
         use tauri_plugin_opener::OpenerExt;
-        let (url, login) = self.prepare_web().await?;
+        let (url, login) = self.prepare_web(window).await?;
         if app.opener().open_url(url, None::<&str>).is_err() {
-            self.cancel(Some("main"));
+            self.cancel(Some(window));
             return Err(err("TRAKT_NETWORK"));
         }
         Ok(login)
@@ -1603,8 +1606,8 @@ pub async fn trakt_web_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, Trakt>,
 ) -> Result<WebLogin, AppError> {
-    main_window(&window)?;
-    state.start_web(&app).await
+    let label = account_window(window.label())?;
+    state.start_web(&app, label).await
 }
 
 #[cfg(test)]
@@ -1612,7 +1615,7 @@ mod web_tests {
     use super::state_tests::{client, queue, tokens, MemoryVault};
     use super::*;
     #[test]
-    fn pkce_and_callback_are_dev_only_and_state_bound() {
+    fn pkce_and_callback_are_state_bound() {
         let web = WebSession {
             state: "synthetic-state".into(),
             verifier: "synthetic-verifier".into(),
@@ -1627,22 +1630,22 @@ mod web_tests {
         assert_eq!(q["redirect_uri"], WEB_REDIRECT_URI);
         assert_eq!(q["code_challenge_method"], "S256");
         assert!(!u.as_str().contains("synthetic-verifier"));
-        for target in ["boxplayer-traktoauth://callback?state=synthetic-state&code=abc","boxplayer-migration-dev://trakt/wrong?state=synthetic-state&code=abc","boxplayer-migration-dev://trakt/callback?state=wrong&code=abc","boxplayer-migration-dev://trakt/callback?state=synthetic-state&state=synthetic-state&code=abc","boxplayer-migration-dev://trakt/callback?state=synthetic-state&code=abc#fragment"]{assert!(web_callback(target,&web.state).unwrap().is_none())}
+        for target in ["boxplayer-migration-dev://trakt/callback?state=synthetic-state&code=abc","boxplayer-traktoauth://callback/wrong?state=synthetic-state&code=abc","boxplayer-traktoauth://callback?state=wrong&code=abc","boxplayer-traktoauth://callback?state=synthetic-state&state=synthetic-state&code=abc","boxplayer-traktoauth://callback?state=synthetic-state&code=abc#fragment"]{assert!(web_callback(target,&web.state).unwrap().is_none())}
         assert_eq!(
             web_callback(
-                "boxplayer-migration-dev://trakt/callback?state=synthetic-state&code=abc",
+                "boxplayer-traktoauth://callback?state=synthetic-state&code=abc",
                 &web.state
             )
             .unwrap(),
             Some("abc".into())
         );
         assert!(web_callback(
-            "boxplayer-migration-dev://trakt/callback?state=synthetic-state&code=abc&code=def",
+            "boxplayer-traktoauth://callback?state=synthetic-state&code=abc&code=def",
             &web.state
         )
         .is_err());
         assert!(web_callback(
-            "boxplayer-migration-dev://trakt/callback?state=synthetic-state&error=access_denied",
+            "boxplayer-traktoauth://callback?state=synthetic-state&error=access_denied",
             &web.state
         )
         .is_err());
@@ -1651,11 +1654,11 @@ mod web_tests {
     async fn web_callback_persists_only_after_validated_exchange_and_profile() {
         let d = tempfile::tempdir().unwrap();
         let c = client(d.path(), MemoryVault::default());
-        let (_, login) = c.prepare_web().await.unwrap();
+        let (_, login) = c.prepare_web("settings").await.unwrap();
         assert!(!serde_json::to_string(&login).unwrap().contains("state"));
         let state = c.inner.lock().await.web.as_ref().unwrap().state.clone();
         assert!(!c
-            .callback("boxplayer-migration-dev://trakt/callback?state=wrong&code=abc")
+            .callback("boxplayer-traktoauth://callback?state=wrong&code=abc")
             .await
             .unwrap());
         queue(&c, 200, tokens());
@@ -1666,7 +1669,8 @@ mod web_tests {
             ))
             .await
             .unwrap());
-        assert!(matches!(c.poll("main").await.unwrap(), Poll::Connected { .. }));
+        assert!(c.poll("main").await.is_err());
+        assert!(matches!(c.poll("settings").await.unwrap(), Poll::Connected { .. }));
         let requests = c.requests.lock().unwrap();
         let body: Value = serde_json::from_slice(requests[0].body.as_ref().unwrap()).unwrap();
         assert_eq!(body["redirect_uri"], WEB_REDIRECT_URI);
@@ -1678,7 +1682,7 @@ mod web_tests {
     async fn cancellation_and_denied_callback_never_connect() {
         let d = tempfile::tempdir().unwrap();
         let c = client(d.path(), MemoryVault::default());
-        c.prepare_web().await.unwrap();
+        c.prepare_web("main").await.unwrap();
         let state = c.inner.lock().await.web.as_ref().unwrap().state.clone();
         c.cancel(Some("main"));
         assert!(!c
@@ -1687,7 +1691,7 @@ mod web_tests {
             .unwrap());
         assert_eq!(c.poll("main").await.err().unwrap().code, "TRAKT_CANCELLED");
         assert!(!c.status().await.unwrap().connected);
-        c.prepare_web().await.unwrap();
+        c.prepare_web("main").await.unwrap();
         let state = c.inner.lock().await.web.as_ref().unwrap().state.clone();
         assert_eq!(
             c.callback(&format!(

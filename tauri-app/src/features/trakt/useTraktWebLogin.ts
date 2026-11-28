@@ -1,10 +1,10 @@
 import { onUnmounted, ref } from 'vue'
 import {
-  cancelTraktLogin, connectDeviceAuth, openTraktPage, pollDeviceAuth, traktStatus, type DeviceLogin,
+  cancelTraktLogin, startTraktWebLogin, openTraktPage, pollTraktLogin, traktStatus, type WebLogin,
 } from './client'
 
-export function useTraktDeviceLogin(onConnected: () => Promise<void>, onError: (cause: unknown) => void) {
-  const device = ref<DeviceLogin>()
+export function useTraktWebLogin(onConnected: () => Promise<void>, onError: (cause: unknown) => void) {
+  const authorization = ref<WebLogin>()
   const starting = ref(false)
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -12,12 +12,12 @@ export function useTraktDeviceLogin(onConnected: () => Promise<void>, onError: (
   function reset() {
     generation++
     clearTimeout(timer)
-    device.value = undefined
+    authorization.value = undefined
     starting.value = false
   }
 
   async function cancel() {
-    const active = starting.value || !!device.value
+    const active = starting.value || !!authorization.value
     reset()
     if (active) await cancelTraktLogin().catch(() => undefined)
   }
@@ -30,14 +30,14 @@ export function useTraktDeviceLogin(onConnected: () => Promise<void>, onError: (
   async function poll(attempt: number, expiresAt: number) {
     if (attempt !== generation) return
     try {
-      if (Date.now() >= expiresAt) throw { code: 'TRAKT_EXPIRED', message: 'Authorization code expired' }
-      const result = await pollDeviceAuth()
+      if (Date.now() >= expiresAt) throw { code: 'TRAKT_EXPIRED', message: 'Authorization expired' }
+      const result = await pollTraktLogin()
       if (attempt !== generation) return
       if (result.state === 'pending') {
         schedule(attempt, result.interval, expiresAt)
         return
       }
-      device.value = undefined
+      authorization.value = undefined
       starting.value = false
       traktStatus.value = result.status
       await onConnected()
@@ -58,15 +58,14 @@ export function useTraktDeviceLogin(onConnected: () => Promise<void>, onError: (
   }
 
   async function start() {
-    if (starting.value || device.value) return
+    if (starting.value || authorization.value) return
     const attempt = ++generation
     starting.value = true
     try {
-      const result = await connectDeviceAuth()
+      const result = await startTraktWebLogin()
       if (attempt !== generation) return
-      device.value = result
+      authorization.value = result
       schedule(attempt, result.interval, result.expiresAt)
-      await openVerification()
     } catch (cause) {
       if (attempt === generation) onError(cause)
     } finally {
@@ -75,5 +74,5 @@ export function useTraktDeviceLogin(onConnected: () => Promise<void>, onError: (
   }
 
   onUnmounted(() => { void cancel() })
-  return { device, starting, start, cancel, openVerification }
+  return { authorization, starting, start, cancel, openVerification }
 }
