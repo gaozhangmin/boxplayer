@@ -398,7 +398,7 @@ describe('real media detail actor image fallbacks',()=>{
   await profile().get('.person-nav button').trigger('click')
   expect(wrapper.get('.detail-back-title').text()).toBe('Two')
   await wrapper.get('.detail-back').trigger('click')
-  expect(profile().exists()).toBe(true)
+  expect(wrapper.find('.catalog-person-page').exists()).toBe(true)
   await profile().get('.person-nav button').trigger('click')
   expect(wrapper.get('.detail-back-title').text()).toBe('One')
   expect(wrapper.get('.media-detail').isVisible()).toBe(true)
