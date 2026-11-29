@@ -89,5 +89,50 @@ export interface PlayerSnapshot {
   captions?: { primary: string; secondary: string; secondaryId: number }
   error: string | null; runtime: string; engineVersion?: string; embedded: boolean; sequence: number
 }
+
+export interface AccountSyncStatus {
+  signedIn: boolean
+  email: string
+  userId: string | null
+  hasLocalDek: boolean
+  localSourceCount: number
+  localMediaCount: number
+  cloudExists: boolean
+  revision: number
+  hasRollback: boolean
+  cloudSourceCount: number
+  cloudMediaCount: number
+  devicePlatform: string | null
+  committedAt: string | null
+  usedBytes: number
+  maxSnapshotBytes: number
+  hasPassphrase: boolean
+  hasRecoveryEnvelope: boolean
+}
+
+export interface AccountSyncUnlockResult {
+  keyVersion: number
+}
+
+export interface AccountSyncUploadResult {
+  snapshotId: string
+  revision: number
+  sourceCount: number
+  mediaWorkCount: number
+  recoveryKeyCreated: string | null
+}
+
+export interface AccountSyncRestoreResult {
+  snapshotId: string
+  revision: number
+  sourceCount: number
+  mediaWorkCount: number
+}
+
+export interface AccountSyncRollbackResult {
+  snapshotId: string
+  revision: number
+  hasRollback: boolean
+}
 export interface MigrationReport { applied: boolean; sourceCount: number; positionCount: number; mediaCount?: number; backupId?: string|null; preferences?:Record<string,string> }
 export interface RefreshRequest { requestId: string; sourceId: string; accountId: string; fileId: string }

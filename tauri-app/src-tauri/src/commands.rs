@@ -2109,6 +2109,66 @@ pub async fn server_download_collection(app:tauri::AppHandle,account_id:String,f
 #[tauri::command]
 pub fn open_media_link(app:tauri::AppHandle,url:String)->Result<(),AppError>{use tauri_plugin_opener::OpenerExt;let parsed=url::Url::parse(&url).map_err(|_|AppError::new("LINK_INVALID","链接无效",false))?;if !matches!(parsed.scheme(),"http"|"https")||!parsed.username().is_empty()||parsed.password().is_some(){return Err(AppError::new("LINK_INVALID","仅支持 HTTP 或 HTTPS 媒体链接",false))}app.opener().open_url(parsed.as_str(),None::<&str>).map_err(|_|AppError::new("LINK_OPEN","无法打开链接",true))}
 
+#[tauri::command]
+pub async fn account_sync_status(
+    state: State<'_, Backend>,
+) -> Result<crate::account_sync::AccountSyncStatus, AppError> {
+    let site = crate::provider_config::site_url()?;
+    crate::account_sync::status(&state.gateway, &state.accounts, &state.library, &site).await
+}
+
+#[tauri::command]
+pub async fn account_sync_unlock(
+    state: State<'_, Backend>,
+    secret: String,
+    is_passphrase: bool,
+) -> Result<crate::account_sync::AccountSyncUnlockResult, AppError> {
+    let site = crate::provider_config::site_url()?;
+    crate::account_sync::unlock(&state.gateway, &state.accounts, &site, &secret, is_passphrase).await
+}
+
+#[tauri::command]
+pub async fn account_sync_overwrite_cloud(
+    state: State<'_, Backend>,
+    passphrase: Option<String>,
+) -> Result<crate::account_sync::AccountSyncUploadResult, AppError> {
+    let site = crate::provider_config::site_url()?;
+    crate::account_sync::overwrite_cloud(
+        &state.gateway,
+        &state.accounts,
+        &state.library,
+        &site,
+        passphrase.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn account_sync_overwrite_device(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+) -> Result<crate::account_sync::AccountSyncRestoreResult, AppError> {
+    let site = crate::provider_config::site_url()?;
+    let result = crate::account_sync::overwrite_device(
+        &state.gateway,
+        &state.accounts,
+        &state.library,
+        &site,
+    )
+    .await?;
+    let _ = app.emit("library:changed", ());
+    let _ = app.emit("catalog:changed", ());
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn account_sync_rollback_cloud(
+    state: State<'_, Backend>,
+) -> Result<crate::account_sync::AccountSyncRollbackResult, AppError> {
+    let site = crate::provider_config::site_url()?;
+    crate::account_sync::rollback_cloud(&state.gateway, &state.accounts, &site).await
+}
+
 #[cfg(test)]
 mod preview_artwork_tests{
  use super::*;

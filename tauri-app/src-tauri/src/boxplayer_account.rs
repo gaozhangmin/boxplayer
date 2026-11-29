@@ -101,6 +101,7 @@ fn identity(site: &str, value: &Value) -> Result<(Account, Credentials), AppErro
         .map_err(|_| error("账号服务配置无效"))?
         .origin()
         .ascii_serialization();
+    let sync_user_id = text(value, "userId").trim();
     Ok((
         Account {
             id: String::new(),
@@ -117,7 +118,11 @@ fn identity(site: &str, value: &Value) -> Result<(Account, Credentials), AppErro
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned),
-            provider_data: json!({"expiresAt":value["expiresAt"],"refreshExpiresAt":value["refreshExpiresAt"]}),
+            provider_data: json!({
+                "expiresAt": value["expiresAt"],
+                "refreshExpiresAt": value["refreshExpiresAt"],
+                "syncUserId": if sync_user_id.is_empty() { Value::Null } else { json!(sync_user_id) },
+            }),
             ..Default::default()
         },
     ))
@@ -140,6 +145,90 @@ pub async fn subscription(
 ) -> Result<Subscription, AppError> {
     subscription_at(gateway, accounts, id, &crate::provider_config::site_url()?).await
 }
+fn bearer_token(credentials: &Credentials) -> Option<String> {
+    credentials
+        .headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, v)| v.strip_prefix("Bearer "))
+        .map(str::to_owned)
+}
+
+pub(crate) fn current_session_at(
+    accounts: &Accounts,
+    site: &str,
+) -> Result<Option<(Account, String, Option<String>)>, AppError> {
+    let Some(account) = accounts
+        .list()?
+        .into_iter()
+        .find(|a| a.provider_id == "boxplayer" && a.base_url == site)
+    else {
+        return Ok(None);
+    };
+    let credentials = accounts.credentials(&account.id)?;
+    let token = bearer_token(&credentials).ok_or_else(|| error("登录已失效，请重新登录"))?;
+    let sync_user_id = credentials.provider_data["syncUserId"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned);
+    Ok(Some((account, token, sync_user_id)))
+}
+
+pub(crate) async fn refresh_session_at(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    id: &str,
+    site: &str,
+) -> Result<(Account, String, Option<String>), AppError> {
+    let account = accounts
+        .list()?
+        .into_iter()
+        .find(|a| a.id == id && a.provider_id == "boxplayer" && a.base_url == site)
+        .ok_or_else(|| error("请先登录 BoxPlayer 账号"))?;
+    let mut credentials = accounts.credentials(id)?;
+    let existing_sync_user_id = credentials.provider_data["syncUserId"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned);
+    let refresh = credentials
+        .refresh_token
+        .as_ref()
+        .ok_or_else(|| error("登录已失效，请重新登录"))?;
+    let (refresh_status, mut refreshed) = api(
+        gateway,
+        site,
+        "/api/app/auth/refresh",
+        Some(json!({"refreshToken": refresh})),
+        None,
+    )
+    .await?;
+    if refresh_status != 200 {
+        return Err(error("登录已失效，请重新登录"));
+    }
+    if text(&refreshed, "email").is_empty() {
+        refreshed["email"] = json!(account.name);
+    }
+    let (identity, mut secret) = identity(site, &refreshed)?;
+    if identity.user_id != account.user_id {
+        return Err(error("刷新返回了其他账号，请重新登录"));
+    }
+    if secret.refresh_token.is_none() {
+        secret.refresh_token = credentials.refresh_token.take();
+    }
+    let sync_user_id = secret.provider_data["syncUserId"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .or(existing_sync_user_id);
+    if let Some(uid) = &sync_user_id {
+        secret.provider_data["syncUserId"] = json!(uid);
+    }
+    accounts.save(account.clone(), secret)?;
+    let fresh_creds = accounts.credentials(id)?;
+    let token = bearer_token(&fresh_creds).ok_or_else(|| error("登录已失效，请重新登录"))?;
+    Ok((account, token, sync_user_id))
+}
+
 async fn subscription_at(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,
@@ -151,58 +240,23 @@ async fn subscription_at(
         .into_iter()
         .find(|a| a.id == id && a.provider_id == "boxplayer" && a.base_url == site)
         .ok_or_else(|| error("请先登录 BoxPlayer 账号"))?;
-    let mut credentials = accounts.credentials(id)?;
-    let bearer = |credentials: &Credentials| {
-        credentials
-            .headers
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case("authorization"))
-            .and_then(|(_, v)| v.strip_prefix("Bearer "))
-            .map(str::to_owned)
-    };
+    let credentials = accounts.credentials(id)?;
     let (mut status, mut data) = api(
         gateway,
         site,
         "/api/me/subscription",
         None,
-        bearer(&credentials),
+        bearer_token(&credentials),
     )
     .await?;
     if status == 401 {
-        let refresh = credentials
-            .refresh_token
-            .as_ref()
-            .ok_or_else(|| error("登录已失效，请重新登录"))?;
-        let (refresh_status, mut refreshed) = api(
-            gateway,
-            site,
-            "/api/app/auth/refresh",
-            Some(json!({"refreshToken":refresh})),
-            None,
-        )
-        .await?;
-        if refresh_status != 200 {
-            return Err(error("登录已失效，请重新登录"));
-        }
-        if text(&refreshed, "email").is_empty() {
-            refreshed["email"] = json!(account.name)
-        }
-        let (identity, mut secret) = identity(site, &refreshed)?;
-        if identity.user_id != account.user_id {
-            return Err(error("刷新返回了其他账号，请重新登录"));
-        }
-        if secret.refresh_token.is_none() {
-            secret.refresh_token = credentials.refresh_token.take()
-        }
-        // save(existing) refuses a removed account: refresh cannot resurrect logout.
-        accounts.save(account, secret)?;
-        credentials = accounts.credentials(id)?;
+        let (_, token, _) = refresh_session_at(gateway, accounts, &account.id, site).await?;
         (status, data) = api(
             gateway,
             site,
             "/api/me/subscription",
             None,
-            bearer(&credentials),
+            Some(token),
         )
         .await?;
     }

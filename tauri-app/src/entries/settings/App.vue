@@ -16,6 +16,7 @@ import LanguagePreferences from '@/features/settings/LanguagePreferences.vue'
 import DanmakuPreferences from '@/features/settings/DanmakuPreferences.vue'
 import ShortcutsPreferences from '@/features/settings/ShortcutsPreferences.vue'
 import BoxPlayerAccount from '@/features/sources/BoxPlayerAccount.vue'
+import AccountSyncSection from '@/features/settings/AccountSyncSection.vue'
 import TraktAccount from '@/features/trakt/TraktAccount.vue'
 import { playbackPatches } from '@/features/trakt/progress'
 import { traktStatus, type PlaybackProgress } from '@/features/trakt/client'
@@ -107,7 +108,7 @@ const initialPanel = new URL(window.location.href).searchParams.get('panel')
 const selectedPanel = ref<PanelId>(isPanelId(initialPanel) ? initialPanel : 'general')
 function panelLabel(panel: PanelItem) { return 'label' in panel ? t(panel.label) : en.value ? panel.en : panel.zh }
 const playbackMode = computed(() => ['player','video','audio','subtitle'].includes(selectedPanel.value) ? selectedPanel.value as 'player'|'video'|'audio'|'subtitle' : undefined)
-const accountOpen = ref(false), traktOpen = ref(false), syncError = ref(''), syncBusy = ref(false)
+const accountOpen = ref(false), traktOpen = ref(false), syncError = ref(''), syncBusy = ref(false), accountSyncRefreshTick = ref(0)
 watch(selectedPanel, () => { accountOpen.value = false; traktOpen.value = false; syncError.value = '' })
 async function importTraktProgress(records: PlaybackProgress[]) {
   if(syncBusy.value)return
@@ -242,7 +243,10 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
             <DanmakuPreferences v-if="selectedPanel==='danmaku'" />
             <ShortcutsPreferences v-if="selectedPanel==='shortcuts'" />
             <section v-if="selectedPanel==='account'" class="settings-section"><h2>BoxPlayer</h2><div class="settings-card"><div class="setting-row"><span>{{en?'Sign in, manage accounts and membership':'登录、账号与会员管理'}}</span><Button data-testid="settings-open-account" @click="accountOpen=true">{{en?'Open account':'打开账号'}}</Button></div></div></section>
-            <section v-if="selectedPanel==='sync'" class="settings-section"><h2>Trakt</h2><div class="settings-card"><div class="setting-row"><span>{{en?'Watch progress, watchlist and personal ratings':'观看进度、待看列表与个人评分'}}</span><Button data-testid="settings-open-trakt" @click="traktOpen=true">{{en?'Open Trakt sync':'打开 Trakt 同步'}}</Button></div></div><p v-if="syncError" role="alert">{{syncError}}</p><p v-if="syncBusy" role="status">{{en?'Importing matched playback progress…':'正在导入匹配的观看进度…'}}</p></section>
+            <template v-if="selectedPanel==='sync'">
+              <AccountSyncSection :refresh-trigger="accountSyncRefreshTick" @open-account="accountOpen=true" />
+              <section class="settings-section"><h2>Trakt</h2><div class="settings-card"><div class="setting-row"><span>{{en?'Watch progress, watchlist and personal ratings':'观看进度、待看列表与个人评分'}}</span><Button data-testid="settings-open-trakt" @click="traktOpen=true">{{en?'Open Trakt sync':'打开 Trakt 同步'}}</Button></div></div><p v-if="syncError" role="alert">{{syncError}}</p><p v-if="syncBusy" role="status">{{en?'Importing matched playback progress…':'正在导入匹配的观看进度…'}}</p></section>
+            </template>
             <IntelligenceSettings v-if="selectedPanel==='ai'" /><NetworkProxySettings v-if="selectedPanel==='network'" /><TransferSettings v-if="selectedPanel==='transfers'" />
             <section v-if="selectedPanel==='launch'" class="settings-section"><h2>{{t('launch')}}</h2><div class="settings-card">
               <label class="setting-row"><span>{{t('launchAtLogin')}}</span><SwitchRoot class="settings-switch" :model-value="settings.value.launchAtLogin" @update:model-value="save({launchAtLogin:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>
@@ -344,7 +348,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
           </section>
         </div></div>
       </main>
-      <BoxPlayerAccount v-if="accountOpen" @close="accountOpen=false" />
+      <BoxPlayerAccount v-if="accountOpen" @close="accountOpen=false; accountSyncRefreshTick++" />
       <TraktAccount v-if="traktOpen" :visible="traktOpen" @close="traktOpen=false" @progress="importTraktProgress" />
     </div>
   </AppFrame>

@@ -1197,6 +1197,34 @@ pub async fn upload_full_overwrite_at(
     recovery_key: &[u8; 32],
     passphrase_envelope: Option<WrappedPassphraseEnvelope>,
 ) -> Result<Value, AppError> {
+    upload_full_overwrite_with_wrapped_at(
+        gateway,
+        accounts,
+        library,
+        site,
+        bearer_token,
+        user_id,
+        expected_revision,
+        recovery_key,
+        None,
+        passphrase_envelope.and_then(|v| serde_json::to_value(v).ok()),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn upload_full_overwrite_with_wrapped_at(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    library: &Library,
+    site: &str,
+    bearer_token: &str,
+    user_id: &str,
+    expected_revision: u64,
+    recovery_key: &[u8; 32],
+    existing_wrapped_recovery: Option<Value>,
+    passphrase_envelope: Option<Value>,
+) -> Result<Value, AppError> {
     let dek_record = match load_local_dek(accounts)? {
         Some(existing) => existing,
         None => {
@@ -1318,21 +1346,24 @@ pub async fn upload_full_overwrite_at(
         }
     }
 
-    let wrapped_rec = wrap_dek_with_recovery_key(
-        recovery_key,
-        &dek_record.dek,
-        user_id,
-        dek_record.key_version,
-    )?;
+    let wrapped_rec = match existing_wrapped_recovery {
+        Some(existing) if existing.is_object() => existing,
+        _ => serde_json::to_value(wrap_dek_with_recovery_key(
+            recovery_key,
+            &dek_record.dek,
+            user_id,
+            dek_record.key_version,
+        )?)
+        .map_err(|_| sync_err("SYNC_SERIALIZE", "无法编码恢复密钥信封", false))?,
+    };
     let mut manifest = json!({
         "schemaVersion": SYNC_SCHEMA_VERSION,
         "keyVersion": dek_record.key_version,
         "wrappedDekByRecoveryKey": wrapped_rec,
         "chunks": prep_chunks
     });
-    if let Some(pass_env) = passphrase_envelope {
-        manifest["wrappedDekByPassphrase"] = serde_json::to_value(pass_env)
-            .map_err(|_| sync_err("SYNC_SERIALIZE", "无法编码同步密码信封", false))?;
+    if let Some(pass_env) = passphrase_envelope.filter(|v| v.is_object()) {
+        manifest["wrappedDekByPassphrase"] = pass_env;
     }
 
     let (commit_status, commit_data) = site_api(
@@ -1498,6 +1529,362 @@ async fn site_api(
     let parsed = serde_json::from_slice(&response.body)
         .map_err(|_| sync_err("SYNC_HTTP", "同步服务响应无效", true))?;
     Ok((response.status, parsed))
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncStatus {
+    pub signed_in: bool,
+    pub email: String,
+    pub user_id: Option<String>,
+    pub has_local_dek: bool,
+    pub local_source_count: usize,
+    pub local_media_count: usize,
+    pub cloud_exists: bool,
+    pub revision: u64,
+    pub has_rollback: bool,
+    pub cloud_source_count: usize,
+    pub cloud_media_count: usize,
+    pub device_platform: Option<String>,
+    pub committed_at: Option<String>,
+    pub used_bytes: u64,
+    pub max_snapshot_bytes: u64,
+    pub has_passphrase: bool,
+    pub has_recovery_envelope: bool,
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncUnlockResult {
+    pub key_version: u32,
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncUploadResult {
+    pub snapshot_id: String,
+    pub revision: u64,
+    pub source_count: usize,
+    pub media_work_count: usize,
+    pub recovery_key_created: Option<String>,
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncRestoreResult {
+    pub snapshot_id: String,
+    pub revision: u64,
+    pub source_count: usize,
+    pub media_work_count: usize,
+}
+
+#[derive(Clone, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncRollbackResult {
+    pub snapshot_id: String,
+    pub revision: u64,
+    pub has_rollback: bool,
+}
+
+fn count_local_syncable_state(accounts: &Accounts, library: &Library) -> Result<(usize, usize), AppError> {
+    let sources = export_sources_snapshot(accounts)?;
+    let source_count =
+        sources.cloud_drives.len() + sources.media_servers.len() + sources.network_shares.len();
+    let catalog_data = catalog::load(library)?;
+    let media_count = catalog_data
+        .items
+        .iter()
+        .filter(|item| !is_local_catalog_item(item))
+        .count();
+    Ok((source_count, media_count))
+}
+
+fn resolve_sync_user_id(latest: &Value, cached: Option<&str>) -> Option<String> {
+    latest["userId"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .or(cached.filter(|v| !v.is_empty()))
+        .map(str::to_owned)
+}
+
+async fn session_and_latest(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    site: &str,
+) -> Result<(Account, String, Option<String>, Value), AppError> {
+    let (mut account, mut token, mut cached_uid) =
+        crate::boxplayer_account::current_session_at(accounts, site)?
+            .ok_or_else(|| sync_err("ACCOUNT_REQUIRED", "请先登录 BoxPlayer 账号", false))?;
+    let (mut status, mut latest) =
+        site_api(gateway, site, "/api/app/sync/snapshots/latest", "GET", None, &token).await?;
+    if status == 401 {
+        let refreshed =
+            crate::boxplayer_account::refresh_session_at(gateway, accounts, &account.id, site)
+                .await?;
+        account = refreshed.0;
+        token = refreshed.1;
+        cached_uid = refreshed.2;
+        (status, latest) =
+            site_api(gateway, site, "/api/app/sync/snapshots/latest", "GET", None, &token).await?;
+    }
+    if status != 200 {
+        return Err(sync_err(
+            if status == 401 { "ACCOUNT_EXPIRED" } else { "SYNC_LATEST" },
+            if status == 401 {
+                "登录已失效，请重新登录"
+            } else {
+                "获取账号云端快照失败"
+            },
+            status != 401,
+        ));
+    }
+    Ok((account, token, cached_uid, latest))
+}
+
+pub async fn status(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    library: &Library,
+    site: &str,
+) -> Result<AccountSyncStatus, AppError> {
+    let (local_source_count, local_media_count) = count_local_syncable_state(accounts, library)?;
+    let has_local_dek = load_local_dek(accounts)?.is_some();
+    let Some(_) = crate::boxplayer_account::current_session_at(accounts, site)? else {
+        return Ok(AccountSyncStatus {
+            signed_in: false,
+            email: String::new(),
+            user_id: None,
+            has_local_dek,
+            local_source_count,
+            local_media_count,
+            cloud_exists: false,
+            revision: 0,
+            has_rollback: false,
+            cloud_source_count: 0,
+            cloud_media_count: 0,
+            device_platform: None,
+            committed_at: None,
+            used_bytes: 0,
+            max_snapshot_bytes: MAX_SNAPSHOT_BYTES as u64,
+            has_passphrase: false,
+            has_recovery_envelope: false,
+        });
+    };
+    let (account, _token, cached_uid, latest) = session_and_latest(gateway, accounts, site).await?;
+    let cloud_exists = latest["exists"].as_bool().unwrap_or(false);
+    Ok(AccountSyncStatus {
+        signed_in: true,
+        email: account.name,
+        user_id: resolve_sync_user_id(&latest, cached_uid.as_deref()),
+        has_local_dek,
+        local_source_count,
+        local_media_count,
+        cloud_exists,
+        revision: latest["revision"].as_u64().unwrap_or(0),
+        has_rollback: latest["hasRollback"].as_bool().unwrap_or(false),
+        cloud_source_count: latest["sourceCount"].as_u64().unwrap_or(0) as usize,
+        cloud_media_count: latest["mediaWorkCount"].as_u64().unwrap_or(0) as usize,
+        device_platform: latest["devicePlatform"].as_str().map(str::to_owned),
+        committed_at: latest["committedAt"].as_str().map(str::to_owned),
+        used_bytes: latest["quota"]["usedBytes"]
+            .as_u64()
+            .or_else(|| latest["totalBytes"].as_u64())
+            .unwrap_or(0),
+        max_snapshot_bytes: latest["quota"]["maxSnapshotBytes"]
+            .as_u64()
+            .unwrap_or(MAX_SNAPSHOT_BYTES as u64),
+        has_passphrase: latest["manifest"]["wrappedDekByPassphrase"].is_object(),
+        has_recovery_envelope: latest["manifest"]["wrappedDekByRecoveryKey"].is_object(),
+    })
+}
+
+pub async fn unlock(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    site: &str,
+    secret: &str,
+    is_passphrase: bool,
+) -> Result<AccountSyncUnlockResult, AppError> {
+    let trimmed = secret.trim();
+    if trimmed.is_empty() {
+        return Err(sync_err("SYNC_INPUT", "请输入恢复密钥或同步密码", false));
+    }
+    let (_account, _token, cached_uid, latest) = session_and_latest(gateway, accounts, site).await?;
+    if !latest["exists"].as_bool().unwrap_or(false) {
+        return Err(sync_err("SYNC_EMPTY", "云端尚未保存可解锁的同步快照", false));
+    }
+    let user_id = resolve_sync_user_id(&latest, cached_uid.as_deref())
+        .ok_or_else(|| sync_err("SYNC_USER_ID", "无法获取账号同步标识，请重新登录", true))?;
+    let key_version = latest["keyVersion"]
+        .as_u64()
+        .or_else(|| latest["manifest"]["keyVersion"].as_u64())
+        .unwrap_or(1) as u32;
+
+    let dek = if is_passphrase {
+        let env_val = latest["manifest"]["wrappedDekByPassphrase"].clone();
+        let envelope: WrappedPassphraseEnvelope = serde_json::from_value(env_val)
+            .map_err(|_| sync_err("SYNC_NO_PASSPHRASE", "云端快照未设置同步密码，请使用恢复密钥或旧设备扫码解锁", false))?;
+        unwrap_dek_with_passphrase(trimmed, &user_id, key_version, &envelope)?
+    } else {
+        let env_val = latest["manifest"]["wrappedDekByRecoveryKey"].clone();
+        let envelope: WrappedDekEnvelope = serde_json::from_value(env_val)
+            .map_err(|_| sync_err("SYNC_MANIFEST", "云端快照缺少恢复密钥信息", false))?;
+        let recovery_key = parse_recovery_key(trimmed)?;
+        unwrap_dek_with_recovery_key(&recovery_key, &user_id, key_version, &envelope)?
+    };
+    save_local_dek(accounts, &dek, key_version)?;
+    Ok(AccountSyncUnlockResult { key_version })
+}
+
+pub async fn overwrite_cloud(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    library: &Library,
+    site: &str,
+    optional_passphrase: Option<&str>,
+) -> Result<AccountSyncUploadResult, AppError> {
+    let (_account, token, cached_uid, latest) = session_and_latest(gateway, accounts, site).await?;
+    let user_id = resolve_sync_user_id(&latest, cached_uid.as_deref())
+        .ok_or_else(|| sync_err("SYNC_USER_ID", "无法获取账号同步标识，请重新登录", true))?;
+    let cloud_exists = latest["exists"].as_bool().unwrap_or(false);
+    let expected_revision = latest["revision"].as_u64().unwrap_or(0);
+    let cloud_key_version = latest["keyVersion"].as_u64().unwrap_or(1) as u32;
+
+    let existing_dek = load_local_dek(accounts)?;
+    if existing_dek.is_none() && cloud_exists {
+        return Err(sync_err(
+            "SYNC_KEY_REQUIRED",
+            "检测到云端已有加密同步数据，请先使用恢复密钥或同步密码解锁此设备",
+            false,
+        ));
+    }
+
+    let dek_record = match existing_dek {
+        Some(record) => record,
+        None => {
+            let fresh = generate_dek()?;
+            save_local_dek(accounts, &fresh, 1)?;
+            UnwrappedDek {
+                dek: fresh,
+                key_version: 1,
+            }
+        }
+    };
+
+    let existing_recovery_env = if cloud_exists
+        && cloud_key_version == dek_record.key_version
+        && latest["manifest"]["wrappedDekByRecoveryKey"].is_object()
+    {
+        Some(latest["manifest"]["wrappedDekByRecoveryKey"].clone())
+    } else {
+        None
+    };
+
+    let mut created_recovery_key = [0u8; 32];
+    let recovery_key_created = if existing_recovery_env.is_none() {
+        created_recovery_key = generate_dek()?;
+        Some(format_recovery_key(&created_recovery_key))
+    } else {
+        None
+    };
+
+    let passphrase_value = if let Some(raw_pass) = optional_passphrase.map(str::trim).filter(|s| !s.is_empty()) {
+        let env = wrap_dek_with_passphrase(
+            raw_pass,
+            &dek_record.dek,
+            &user_id,
+            dek_record.key_version,
+            DEFAULT_PASSPHRASE_ITERATIONS,
+        )?;
+        Some(
+            serde_json::to_value(env)
+                .map_err(|_| sync_err("SYNC_SERIALIZE", "无法编码同步密码信封", false))?,
+        )
+    } else if cloud_exists
+        && cloud_key_version == dek_record.key_version
+        && latest["manifest"]["wrappedDekByPassphrase"].is_object()
+    {
+        Some(latest["manifest"]["wrappedDekByPassphrase"].clone())
+    } else {
+        None
+    };
+
+    let committed = upload_full_overwrite_with_wrapped_at(
+        gateway,
+        accounts,
+        library,
+        site,
+        &token,
+        &user_id,
+        expected_revision,
+        &created_recovery_key,
+        existing_recovery_env,
+        passphrase_value,
+    )
+    .await?;
+
+    let (source_count, media_work_count) = count_local_syncable_state(accounts, library)?;
+    Ok(AccountSyncUploadResult {
+        snapshot_id: committed["snapshotId"].as_str().unwrap_or("").to_owned(),
+        revision: committed["revision"].as_u64().unwrap_or(expected_revision + 1),
+        source_count,
+        media_work_count,
+        recovery_key_created,
+    })
+}
+
+pub async fn overwrite_device(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    library: &Library,
+    site: &str,
+) -> Result<AccountSyncRestoreResult, AppError> {
+    let (_account, _token, cached_uid, latest) = session_and_latest(gateway, accounts, site).await?;
+    if !latest["exists"].as_bool().unwrap_or(false) {
+        return Err(sync_err("SYNC_EMPTY", "账号云端还没有同步快照", false));
+    }
+    let Some(dek_record) = load_local_dek(accounts)? else {
+        return Err(sync_err(
+            "SYNC_KEY_REQUIRED",
+            "请先输入恢复密钥或同步密码解锁此设备",
+            false,
+        ));
+    };
+    let user_id = resolve_sync_user_id(&latest, cached_uid.as_deref())
+        .ok_or_else(|| sync_err("SYNC_USER_ID", "无法获取账号同步标识，请重新登录", true))?;
+    let (sources, scraped_chunks) =
+        download_and_decrypt_chunks(&latest, &user_id, &dek_record.dek).await?;
+    let aggregate = merge_scraped_media_chunks(&scraped_chunks)?;
+    let source_count = import_sources_snapshot(accounts, &sources)?;
+    let media_work_count = import_scraped_media_to_catalog(library, &aggregate)?;
+    Ok(AccountSyncRestoreResult {
+        snapshot_id: latest["snapshotId"].as_str().unwrap_or("").to_owned(),
+        revision: latest["revision"].as_u64().unwrap_or(0),
+        source_count,
+        media_work_count,
+    })
+}
+
+pub async fn rollback_cloud(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    site: &str,
+) -> Result<AccountSyncRollbackResult, AppError> {
+    let (_account, token, _cached_uid, latest) = session_and_latest(gateway, accounts, site).await?;
+    if !latest["hasRollback"].as_bool().unwrap_or(false) {
+        return Err(sync_err(
+            "NO_ROLLBACK_SNAPSHOT",
+            "云端暂无可恢复的上一版本快照",
+            false,
+        ));
+    }
+    let expected_revision = latest["revision"].as_u64().unwrap_or(0);
+    let res = rollback_cloud_snapshot_at(gateway, site, &token, expected_revision).await?;
+    Ok(AccountSyncRollbackResult {
+        snapshot_id: res["snapshotId"].as_str().unwrap_or("").to_owned(),
+        revision: res["revision"].as_u64().unwrap_or(expected_revision + 1),
+        has_rollback: res["hasRollback"].as_bool().unwrap_or(false),
+    })
 }
 
 fn decode_fixed_32(b64u: &str) -> Result<[u8; 32], AppError> {
@@ -1961,6 +2348,18 @@ mod tests {
         assert!(list.iter().any(|a| a.provider_id == "boxplayer" && a.name == "target@example.com"));
         save_local_dek(&target_accounts, &dek, 1).unwrap();
         assert_eq!(load_local_dek(&target_accounts).unwrap().unwrap().dek, dek);
+    }
+
+    #[test]
+    fn resolves_canonical_sync_user_id_preferring_cloud_response() {
+        let empty = json!({ "exists": false });
+        assert_eq!(resolve_sync_user_id(&empty, Some("cached-uuid")), Some("cached-uuid".into()));
+        let from_latest = json!({ "exists": true, "userId": "auth-uuid-123" });
+        assert_eq!(
+            resolve_sync_user_id(&from_latest, Some("cached-uuid")),
+            Some("auth-uuid-123".into())
+        );
+        assert_eq!(resolve_sync_user_id(&empty, None), None);
     }
 
     mod hex {
