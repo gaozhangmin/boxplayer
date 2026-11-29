@@ -284,20 +284,21 @@ Function PageReinstall
     ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
 
     StrCpy $BoxSetupFramePage $R4
-    Call BoxSetupFrame
-    !insertmacro BoxLabel 12u 97u -24u 22u "$(alreadyInstalled)" ${BOX_FG} $BoxSetupTitleFont
-    !insertmacro BoxLabel 16u 121u -32u 24u "$R1" ${BOX_MUTED} $BoxSetupBodyFont
+    SetCtlColors $R4 "" "${BOX_BG}"
+    Call BoxSetupMaintenanceChrome
+    !insertmacro BoxLabel 20u 118u -40u 22u "$(alreadyInstalled)" ${BOX_FG} ${BOX_BG} $BoxSetupTitleFont
+    !insertmacro BoxLabel 20u 141u -40u 22u "$R1" ${BOX_MUTED} ${BOX_BG} $BoxSetupBodyFont
 
-    ${NSD_CreateRadioButton} 22u 148u -44u 14u $R2
+    ${NSD_CreateRadioButton} 32u 166u -64u 14u $R2
     Pop $R2
-    System::Call 'uxtheme::SetWindowTheme(p $R2, w " ", w " ")'
     SetCtlColors $R2 "${BOX_FG}" "${BOX_BG}"
+    SendMessage $R2 ${WM_SETFONT} $BoxSetupBodyFont 1
     ${NSD_OnClick} $R2 PageReinstallUpdateSelection
 
-    ${NSD_CreateRadioButton} 22u 165u -44u 14u $R3
+    ${NSD_CreateRadioButton} 32u 183u -64u 14u $R3
     Pop $R3
-    System::Call 'uxtheme::SetWindowTheme(p $R3, w " ", w " ")'
     SetCtlColors $R3 "${BOX_FG}" "${BOX_BG}"
+    SendMessage $R3 ${WM_SETFONT} $BoxSetupBodyFont 1
     ; Disable this radio button if downgrading and downgrades are disabled
     !if "${ALLOWDOWNGRADES}" == "false"
       ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
@@ -313,13 +314,16 @@ Function PageReinstall
       SendMessage $R3 ${BM_SETCHECK} ${BST_CHECKED} 0
     ${EndIf}
 
-    ${NSD_CreateLink} 22u 182u 60u 13u "$(BoxSetupBack)"
+    ${NSD_CreateLink} 20u 206u 54u 13u "$(BoxSetupBack)"
     Pop $0
     SetCtlColors $0 "${BOX_MUTED}" "${BOX_BG}"
+    SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
     ${NSD_OnClick} $0 BoxSetupMaintenanceBack
-    ${NSD_CreateLink} -112u 182u 90u 13u "$(BoxSetupContinue)"
+    ${NSD_CreateLink} 306u 206u 54u 13u "$(BoxSetupContinue)"
     Pop $0
+    ${NSD_AddStyle} $0 ${SS_RIGHT}
     SetCtlColors $0 "${BOX_ACCENT}" "${BOX_BG}"
+    SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
     ${NSD_OnClick} $0 BoxSetupMaintenanceNext
     ${NSD_SetFocus} $R2
     nsDialogs::Show
@@ -422,9 +426,8 @@ Function PageLeaveReinstall
     ${EndIf}
 FunctionEnd
 
-; 5. Choose install directory page
-!define MUI_PAGE_CUSTOMFUNCTION_PRE BoxSetupDirectory
-!insertmacro MUI_PAGE_DIRECTORY
+; 5. Custom installation page (directory + options)
+Page custom BoxSetupCustomPage BoxSetupCustomLeave
 
 ; 6. Start menu shortcut page
 Var AppStartMenuFolder
@@ -445,11 +448,7 @@ Var AppStartMenuFolder
 ;
 ; Keep native log details on the progress page, then show the branded success page.
 !define MUI_FINISHPAGE_CANCEL_ENABLED
-; Use show readme button in the finish page as a button create a desktop shortcut
-!define MUI_FINISHPAGE_SHOWREADME
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
-!define MUI_FINISHPAGE_SHOWREADME_FUNCTION CreateOrUpdateDesktopShortcut
-; Show run app after installation.
+; Show run app after installation (triggered by primary Launch CTA unless user clicks Close).
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
@@ -525,6 +524,8 @@ LangString choowHowToInstall 0 ""
 !insertmacro BoxSetupFunctions
 
 Function .onInit
+  Call BoxSetupInitDefaults
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -785,11 +786,17 @@ Section Install
     Call CreateOrUpdateStartMenuShortcut
   !insertmacro MUI_STARTMENU_WRITE_END
 
-  ; Create desktop shortcut for silent and passive installers
-  ; because finish page will be skipped
+  ; Create desktop shortcut for silent/passive installers or when enabled in Express/Custom setup
   ${If} $PassiveMode = 1
   ${OrIf} ${Silent}
+  ${OrIf} $BoxSetupDesktopShortcut = 1
     Call CreateOrUpdateDesktopShortcut
+  ${EndIf}
+
+  ; Configure optional HKCU Run autostart when enabled in Custom setup (never altered during passive/in-place updates)
+  ${If} $UpdateMode <> 1
+  ${AndIf} $BoxSetupAutoStart = 1
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL
