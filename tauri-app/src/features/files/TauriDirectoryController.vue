@@ -90,12 +90,10 @@ const downloading=ref<string>()
 async function download(entry:SourceEntry){const account=remoteAccount.value;if(!account||downloading.value)return;downloading.value=entry.id;try{await nativeCall<boolean>('source_download',{accountId:account.id,fileId:entry.id,name:entry.name})}catch(cause){error.value=asAppError(cause).message}finally{downloading.value=undefined}}
 const bookmarkBusy = ref(false)
 const favoritePrompt = ref<{ sourceId: string; path: string; name: string; local: boolean }>()
-const favoriteError = ref('')
 
 async function changeBookmark(sourceId: string, path: string, name: string, local: boolean) {
   if (bookmarkBusy.value) return
   if (!isBookmarked(path)) {
-    favoriteError.value = ''
     favoritePrompt.value = { sourceId, path, name, local }
     return
   }
@@ -113,15 +111,14 @@ async function saveFavorite() {
   const target = favoritePrompt.value
   const name = target?.name.trim()
   if (!target || !name || bookmarkBusy.value || target.sourceId !== props.source?.sourceId) return
+  favoritePrompt.value = undefined
   bookmarkBusy.value = true
-  favoriteError.value = ''
   try {
     if (!isBookmarked(target.path)) {
       await toggleFolderFavorite(sources, props.folderCatalog || catalog, target.sourceId, target.path, name, target.local)
     }
-    if (favoritePrompt.value === target) favoritePrompt.value = undefined
   } catch (cause) {
-    if (favoritePrompt.value === target) favoriteError.value = asAppError(cause).message
+    message.error(asAppError(cause).message)
   } finally {
     bookmarkBusy.value = false
   }
@@ -330,15 +327,13 @@ watch(
       ok-text="保存"
       cancel-text="取消"
       :width="400"
-      :confirm-loading="bookmarkBusy"
       :ok-button-props="{ disabled: !favoritePrompt?.name.trim() }"
       @ok="saveFavorite"
-      @cancel="!bookmarkBusy && (favoritePrompt = undefined)"
+      @cancel="favoritePrompt = undefined"
     >
       <a-form-item v-if="favoritePrompt" label="名称">
-        <a-input v-model="favoritePrompt.name" aria-label="名称" autofocus :disabled="bookmarkBusy" @press-enter="saveFavorite" />
+        <a-input v-model="favoritePrompt.name" aria-label="名称" autofocus @press-enter="saveFavorite" />
       </a-form-item>
-      <p v-if="favoriteError" role="alert">{{ favoriteError }}</p>
     </a-modal>
     <NativeFilesDialogs :ports="filePorts"/><MediaCollectionPicker :visible="!!assignment" :heading="assignment?.kind==='series'?'系列':'播放列表'" item-title="添加到集合" :rows="collectionRows" :editing="collectionEditing" v-model:name="collectionName" :renamable="false" :removable="false" @toggle="toggleCollection" @create="collectionEditing='new'" @cancel-name="collectionEditing=null" @confirm-name="createCollection" @done="saveAssignmentSelection(true)" @close="assignment=undefined"/><MediaMetadataEditorModal :visible="!!editingMetadata" :item="metadataTarget" @close="editingMetadata=undefined" @save="saveMetadata"/><MediaPersonalRatingModal/><MediaShareModal/>  </section>
 </template>

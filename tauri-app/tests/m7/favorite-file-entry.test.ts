@@ -32,3 +32,46 @@ it('reports browse failure inline with retry without a global toast or a false e
  const view=mount(Controller,{props:{source:{id:'local',sourceId:'local',kind:'localFolder',title:'Mixed'} as any},global:{plugins:[pinia],stubs:{NativeFilesDialogs:true,MediaMetadataEditorModal:true,MediaPersonalRatingModal:true,MediaShareModal:true,MediaCollectionPicker:true}}})
  try{await flushPromises();expect(toast.error).not.toHaveBeenCalled();expect(view.get('[role=alert]').text()).toContain('Fixture browse failure');expect(view.get('[role=alert] button').text()).toBeTruthy();expect(view.findComponent({name:'MediaEmptyFolder'}).exists()).toBe(false)}finally{view.unmount()}
 })
+
+it('dismisses the favorite prompt while its scan is still pending', async () => {
+ const pinia = createPinia()
+ setActivePinia(pinia)
+ const sources = useFileSourcesStore()
+ sources.replaceSnapshot({ localFolders: [{ id: 'local', name: 'Mixed' }], drives: [], mediaServers: [], hasDirectURLs: false })
+ vi.mocked(localList).mockResolvedValueOnce({
+  sourceId: 'local', relativePath: '', parentPath: null,
+  entries: [{ id: 'folder', relativePath: 'folder', name: 'Folder', isDirectory: true, playable: false, size: 0, modified: 0 }],
+ })
+ let finishScan!: () => void
+ const scanFolder = vi.fn(() => new Promise<void>(resolve => { finishScan = resolve }))
+ const view = mount(Controller, {
+  props: { source: { id: 'local', sourceId: 'local', kind: 'localFolder', title: 'Mixed' }, folderCatalog: { scanFolder, removeFolder: vi.fn() } },
+  global: { plugins: [pinia], stubs: { NativeFilesDialogs: true, MediaMetadataEditorModal: true, MediaPersonalRatingModal: true, MediaShareModal: true, MediaCollectionPicker: true } },
+ })
+ try {
+  await flushPromises()
+  const browser = view.getComponent(Browser)
+  const folder = browser.props('files')[0]!
+  const prompt = view.findAllComponents({ name: 'Modal' }).find(modal => modal.props('title') === '添加到收藏夹')!
+
+  browser.vm.$emit('fileAction', 'favorite', folder)
+  await view.vm.$nextTick()
+  expect(prompt.props('visible')).toBe(true)
+  prompt.vm.$emit('cancel')
+  await view.vm.$nextTick()
+  expect(prompt.props('visible')).toBe(false)
+  expect(scanFolder).not.toHaveBeenCalled()
+
+  browser.vm.$emit('fileAction', 'favorite', folder)
+  await view.vm.$nextTick()
+  prompt.vm.$emit('ok')
+  await view.vm.$nextTick()
+  expect(scanFolder).toHaveBeenCalledWith('local', 'folder')
+  expect(prompt.props('visible')).toBe(false)
+  finishScan()
+  await flushPromises()
+  expect(sources.preferences.favorites.some(favorite => favorite.path === 'folder')).toBe(true)
+ } finally {
+  view.unmount()
+ }
+})
