@@ -301,7 +301,10 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 </script>
 <template>
   <AppFrame>
-    <div class="main-layout" :class="{ collapsed }">
+    <WindowBar v-if="hasWindowsControls" standalone-title-bar>
+      <span class="main-window-title">BoxPlayer</span>
+    </WindowBar>
+    <div class="main-layout" :class="{ collapsed, 'with-window-title-bar': hasWindowsControls }">
       <aside class="sidebar">
         <form class="search-box" role="search" @submit.prevent="search">
           <Search :size="16" /><input v-if="!collapsed" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" /><button v-else type="submit" :aria-label="t('search')"><Search :size="17" /></button>
@@ -318,7 +321,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
         </footer>
       </aside>
       <main class="main-content">
-        <WindowBar v-show="(!mediaRoute || (mediaRoute === 'music' && hasWindowsControls)) && !libraryDetail && !(selectedServer && serverDetailActive)" :class="{'electron-files-window-bar':!selectedServer}">
+        <WindowBar v-show="!mediaRoute && !libraryDetail && !(selectedServer && serverDetailActive)" :controls="!hasWindowsControls" :class="{'electron-files-window-bar':!selectedServer}">
           <FilesHeader v-if="selected.key==='files'&&!selectedServer" :title="selectionTitle" @back="selected.source||history.length||fileCanBack?back():select('home')"><button type="button" class="files-agent-toggle" :class="{ active: agentStore.drawerOpen }" title="展开/收起网盘助手 (⌘I / Ctrl+I)" data-testid="files-agent-toggle" @click="agentStore.drawerOpen = !agentStore.drawerOpen"><Sparkles :size="14" /><span>AI 助手</span></button><div id="file-toolbar-actions"/></FilesHeader><LibraryHeader v-else-if="selected.key!=='files'" v-show="!(selected.key==='library'&&!selected.route)" :title="selectionTitle" :home="(selected.route||selected.key)==='home'" @back="back"><div id="library-toolbar-actions"/></LibraryHeader><div v-else class="toolbar"><Button v-if="(selected.route||selected.key)!=='home'&&(history.length||(selected.key==='files'&&(selectedServer?serverCanBack:fileCanBack)))" class="toolbar-back" variant="outline" size="icon" :aria-label="t('back')" @click="back"><ChevronLeft :size="20" /></Button><span class="toolbar-title">{{ selectionTitle }}</span><div class="toolbar-spacer" /><div v-if="selected.key === 'files'" id="file-toolbar-actions" /><div v-else id="library-toolbar-actions"/></div>
         </WindowBar>
         <div ref="contentBody" class="content-body" :class="{'files-content':selected.key==='files'&&!selectedServer,'server-content':selected.key==='files'&&!!selectedServer,'media-content':!!mediaRoute,'library-detail-content':libraryDetail,'assistant-content':selected.key==='assistant'||!!selected.route?.startsWith('acquisition:')}">
@@ -349,6 +352,8 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 <style scoped>.media-content{padding:0!important;overflow:hidden!important}.media-content>.media-workspace-frame{height:100%;min-height:0}</style>
 <style scoped>.library-detail-content,.assistant-content{padding:0!important;overflow:hidden!important}</style>
 <style scoped>
+.with-window-title-bar .sidebar { padding-top: 10px; }
+.main-window-title { font-size: 13px; font-weight: 600; }
 .files-agent-toggle{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--secondary);color:var(--foreground);font-size:12px;font-weight:600;cursor:pointer}
 .files-agent-toggle.active,.files-agent-toggle:hover{border-color:var(--primary);color:var(--primary)}
 .files-with-agent-shell{display:flex;flex:1;min-width:0;min-height:0;height:100%;overflow:hidden;position:relative}

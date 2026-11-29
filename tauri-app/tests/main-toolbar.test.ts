@@ -2,10 +2,16 @@ import { beforeEach, afterEach,expect,it,vi } from 'vitest'
 import { mount,flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import Main from '@/entries/main/App.vue'
-vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>false}))
-vi.mock('vue-sonner',()=>({Toaster:{template:'<div />'},toast:{info:vi.fn(),error:vi.fn()}}))
+const host = vi.hoisted(() => ({ native: false, minimize: vi.fn(), toggleMaximize: vi.fn(), close: vi.fn() }))
+vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>host.native,nativeCall: vi.fn(async (command: string) => {
+ if (['player_direct_video_history', 'agent_session_list'].includes(command)) return []
+ throw new Error(`No native fixture for ${command}`)
+})}))
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => new Promise(() => {})) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => host }))
+vi.mock('vue-sonner',()=>({Toaster:{template:'<div />'},toast:{info:vi.fn(),error:vi.fn(),dismiss:vi.fn()}}))
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)})})
-afterEach(()=>{document.body.innerHTML='';vi.clearAllMocks()})
+afterEach(()=>{host.native=false;document.body.innerHTML='';vi.unstubAllGlobals();vi.clearAllMocks()})
 it('keeps file actions mounted in the header across root navigation',async()=>{
  const wrapper=mount(Main,{attachTo:document.body,global:{plugins:[createPinia()]}})
  await wrapper.findAll('button').find(b=>b.text()==='文件')!.trigger('click');await flushPromises()
@@ -15,4 +21,32 @@ it('keeps file actions mounted in the header across root navigation',async()=>{
  await wrapper.findAll('button').find(b=>b.text()==='文件')!.trigger('click');await flushPromises()
  expect(document.querySelectorAll('#file-toolbar-actions .file-source-add')).toHaveLength(1)
  wrapper.unmount()
+})
+
+
+it('keeps Windows caption controls outside the Home and Files toolbars', async () => {
+ const platform = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32')
+ host.native = true
+ const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [createPinia()] } })
+ try {
+  const titleBar = wrapper.get('.standalone-title-bar')
+  const buttons = titleBar.findAll('.window-controls button')
+  expect(buttons).toHaveLength(3)
+  expect(wrapper.find('.main-content .window-controls').exists()).toBe(false)
+  expect(wrapper.find('#library-toolbar-actions').exists()).toBe(true)
+  await buttons[0].trigger('click')
+  await buttons[1].trigger('click')
+  await buttons[2].trigger('click')
+  expect(host.minimize).toHaveBeenCalledOnce()
+  expect(host.toggleMaximize).toHaveBeenCalledOnce()
+  expect(host.close).toHaveBeenCalledOnce()
+  await wrapper.findAll('button').find(button => button.text() === '文件')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.standalone-title-bar').element).toBe(titleBar.element)
+  expect(wrapper.find('#file-toolbar-actions').exists()).toBe(true)
+  expect(wrapper.find('.main-content .window-controls').exists()).toBe(false)
+ } finally {
+  wrapper.unmount()
+  platform.mockRestore()
+ }
 })
