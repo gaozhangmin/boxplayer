@@ -152,6 +152,8 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
     mpv.command(&["loadfile", source, "replace"])?;
     let mut loaded = false;
     let mut metadata = None;
+    let mut decoded_meta_refreshed = false;
+    let mut screenshot_attempts = 0u8;
     while Instant::now() < deadline {
         let event = mpv.wait(0.05);
         // Pointer valid until next wait() on this private client.
@@ -177,19 +179,30 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
             }
         }
         // A paused first frame avoids seeking past the end of very short clips.
-        if metadata.is_some() && mpv.number("video-out-params/w").is_some()
-            && mpv.command(&["screenshot-to-file", target, "video"]).is_ok()
-        {
-            let decoded = read_metadata(&mpv);
-            let mut bytes = Vec::new();
-            if std::fs::File::open(&output)
-                .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
-                .is_ok() && validate_png(&bytes).is_ok()
-            {
-                return Ok(Frame { bytes, preview: decoded });
+        if metadata.is_some() && mpv.number("video-out-params/w").is_some() {
+            if !decoded_meta_refreshed {
+                metadata = Some(read_metadata(&mpv));
+                decoded_meta_refreshed = true;
             }
-            metadata = Some(decoded);
-            break;
+            if mpv.command(&["screenshot-to-file", target, "video"]).is_ok() {
+                let decoded = read_metadata(&mpv);
+                let mut bytes = Vec::new();
+                if std::fs::File::open(&output)
+                    .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
+                    .is_ok()
+                    && validate_png(&bytes).is_ok()
+                {
+                    return Ok(Frame {
+                        bytes,
+                        preview: decoded,
+                    });
+                }
+                metadata = Some(decoded);
+            }
+            screenshot_attempts = screenshot_attempts.saturating_add(1);
+            if screenshot_attempts >= 5 {
+                break;
+            }
         }
     }
     if metadata.is_some() {
@@ -205,20 +218,83 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
 }
 
 fn read_metadata(mpv: &Mpv) -> Preview {
-    let params = mpv.json("video-dec-params").or_else(|| mpv.json("video-params")).unwrap_or_default();
+    let dec_params = mpv.json("video-dec-params").unwrap_or_default();
+    let video_params = mpv.json("video-params").unwrap_or_default();
+    let out_params = mpv.json("video-out-params").unwrap_or_default();
     let tracks = mpv.json("track-list").unwrap_or_default();
-    let dolby_vision = tracks.as_array().is_some_and(|tracks| {
+    parse_metadata_values(
+        &dec_params,
+        &video_params,
+        &out_params,
+        &tracks,
+        mpv.number("duration").unwrap_or(0.0),
+        mpv.number("video-dec-params/w").unwrap_or(0.0),
+        mpv.number("current-tracks/video/demux-w").unwrap_or(0.0),
+        mpv.number("video-params/w").unwrap_or(0.0),
+        mpv.number("video-dec-params/h").unwrap_or(0.0),
+        mpv.number("current-tracks/video/demux-h").unwrap_or(0.0),
+        mpv.number("video-params/h").unwrap_or(0.0),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn parse_metadata_values(
+    dec_params: &serde_json::Value,
+    video_params: &serde_json::Value,
+    out_params: &serde_json::Value,
+    tracks: &serde_json::Value,
+    duration: f64,
+    dec_w: f64,
+    demux_w: f64,
+    video_w: f64,
+    dec_h: f64,
+    demux_h: f64,
+    video_h: f64,
+) -> Preview {
+    let pick_pos = |a: f64, b: f64, c: f64| -> u32 {
+        [a, b, c]
+            .into_iter()
+            .find(|n| n.is_finite() && *n > 0.0)
+            .unwrap_or(0.0) as u32
+    };
+    let params_list = [dec_params, video_params, out_params];
+    let has_dolby_track = tracks.as_array().is_some_and(|tracks| {
         tracks.iter().any(|track| {
-            track["type"] == "video" && track["selected"] == true
-                && track["dolby-vision-profile"].as_i64().unwrap_or(0) > 0
+            track["type"] == "video"
+                && track["selected"] == true
+                && (track["dolby-vision-profile"].as_i64().unwrap_or(0) > 0
+                    || ["codec", "decoder-desc"].iter().any(|field| {
+                        track[*field]
+                            .as_str()
+                            .map(|v| {
+                                let lower = v.to_ascii_lowercase();
+                                lower.contains("dovi") || lower.contains("dolby")
+                            })
+                            .unwrap_or(false)
+                    }))
         })
-    }) || params["colormatrix"] == "dolbyvision";
+    });
+    let has_dolby_matrix = params_list.iter().any(|params| {
+        params["colormatrix"]
+            .as_str()
+            .map(|v| v.eq_ignore_ascii_case("dolbyvision"))
+            .unwrap_or(false)
+    });
+    let dolby_vision = has_dolby_track || has_dolby_matrix;
+    let is_hdr_transfer = params_list.iter().any(|params| {
+        matches!(params["gamma"].as_str(), Some("pq" | "hlg"))
+            || params["sig-peak"].as_f64().unwrap_or(0.0) > 1.0
+    });
     Preview {
         thumbnail: String::new(),
-        duration: mpv.number("duration").filter(|n| n.is_finite() && *n > 0.0).unwrap_or(0.0),
-        width: mpv.number("video-dec-params/w").or_else(|| mpv.number("current-tracks/video/demux-w")).or_else(|| mpv.number("video-params/w")).unwrap_or(0.0) as u32,
-        height: mpv.number("video-dec-params/h").or_else(|| mpv.number("current-tracks/video/demux-h")).or_else(|| mpv.number("video-params/h")).unwrap_or(0.0) as u32,
-        hdr: matches!(params["gamma"].as_str(), Some("pq" | "hlg")),
+        duration: if duration.is_finite() && duration > 0.0 {
+            duration
+        } else {
+            0.0
+        },
+        width: pick_pos(dec_w, demux_w, video_w),
+        height: pick_pos(dec_h, demux_h, video_h),
+        hdr: is_hdr_transfer || dolby_vision,
         dolby_vision,
     }
 }
@@ -374,5 +450,98 @@ mod tests {
         if let Some(output) = std::env::var_os("BOXPLAYER_THUMBNAIL_OUTPUT") {
             std::fs::write(output, bytes).unwrap();
         }
+    }
+
+    #[test]
+    fn parse_metadata_values_detects_dv_p5_p8_hdr10_hlg_and_sdr() {
+        let empty = serde_json::json!({});
+        let no_tracks = serde_json::json!([]);
+
+        // DV P5: colormatrix=dolbyvision without PQ/HLG gamma
+        let p5 = parse_metadata_values(
+            &serde_json::json!({ "colormatrix": "dolbyvision", "gamma": "unspecified" }),
+            &empty,
+            &empty,
+            &no_tracks,
+            60.0,
+            1920.0,
+            0.0,
+            0.0,
+            1080.0,
+            0.0,
+            0.0,
+        );
+        assert!(p5.dolby_vision);
+        assert!(p5.hdr);
+        assert_eq!((p5.width, p5.height), (1920, 1080));
+
+        // DV P8.1: track dolby-vision-profile=8 + PQ gamma in video-out-params
+        let p8 = parse_metadata_values(
+            &empty,
+            &empty,
+            &serde_json::json!({ "gamma": "pq" }),
+            &serde_json::json!([{ "type": "video", "selected": true, "dolby-vision-profile": 8 }]),
+            60.0,
+            0.0,
+            1920.0,
+            0.0,
+            0.0,
+            1080.0,
+            0.0,
+        );
+        assert!(p8.dolby_vision);
+        assert!(p8.hdr);
+        assert_eq!((p8.width, p8.height), (1920, 1080));
+
+        // HDR10
+        let hdr10 = parse_metadata_values(
+            &serde_json::json!({ "gamma": "pq" }),
+            &empty,
+            &empty,
+            &no_tracks,
+            60.0,
+            0.0,
+            0.0,
+            1920.0,
+            0.0,
+            0.0,
+            1080.0,
+        );
+        assert!(!hdr10.dolby_vision);
+        assert!(hdr10.hdr);
+
+        // HLG
+        let hlg = parse_metadata_values(
+            &empty,
+            &serde_json::json!({ "gamma": "hlg" }),
+            &empty,
+            &no_tracks,
+            60.0,
+            1920.0,
+            0.0,
+            0.0,
+            1080.0,
+            0.0,
+            0.0,
+        );
+        assert!(!hlg.dolby_vision);
+        assert!(hlg.hdr);
+
+        // SDR
+        let sdr = parse_metadata_values(
+            &serde_json::json!({ "gamma": "bt.1886" }),
+            &empty,
+            &empty,
+            &no_tracks,
+            60.0,
+            1920.0,
+            0.0,
+            0.0,
+            1080.0,
+            0.0,
+            0.0,
+        );
+        assert!(!sdr.dolby_vision);
+        assert!(!sdr.hdr);
     }
 }
