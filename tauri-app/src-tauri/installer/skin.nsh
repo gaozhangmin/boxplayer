@@ -92,6 +92,11 @@ LangString BoxSetupTermsURL ${LANG_SIMPCHINESE} "https://www.xbyvideohub.com/ter
 LangString BoxSetupPrivacyURL ${LANG_ENGLISH} "https://www.xbyvideohub.com/en/privacy/"
 LangString BoxSetupPrivacyURL ${LANG_SIMPCHINESE} "https://www.xbyvideohub.com/privacy/"
 
+LangString BoxSetupContinue ${LANG_ENGLISH} "Continue"
+LangString BoxSetupContinue ${LANG_SIMPCHINESE} "继续"
+LangString BoxSetupBack ${LANG_ENGLISH} "Back"
+LangString BoxSetupBack ${LANG_SIMPCHINESE} "返回"
+
 Function BoxSetupLoadCover
   InitPluginsDir
   Push $OUTDIR
@@ -102,7 +107,7 @@ Function BoxSetupLoadCover
 FunctionEnd
 
 Function BoxSetupEnterFrame
-  ; Remove the system caption and size border for the three branded pages only.
+  ; Remove the system caption and size border for branded pages.
   System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -16) i .r7'
   StrCpy $BoxSetupOriginalStyle $7
   System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -20) i .r8'
@@ -145,6 +150,15 @@ Function BoxSetupEnterFrame
   ShowWindow $mui.Button.Next ${SW_HIDE}
   ShowWindow $mui.Button.Back ${SW_HIDE}
   ShowWindow $mui.Button.Cancel ${SW_HIDE}
+  ; MUI draws these as siblings of the page, above its custom caption.
+  ShowWindow $mui.Header.Background ${SW_HIDE}
+  ShowWindow $mui.Header.Text ${SW_HIDE}
+  ShowWindow $mui.Header.SubText ${SW_HIDE}
+  ShowWindow $mui.Header.Image ${SW_HIDE}
+  ShowWindow $mui.Line.Standard ${SW_HIDE}
+  ShowWindow $mui.Line.FullWindow ${SW_HIDE}
+  ShowWindow $mui.Branding.Background ${SW_HIDE}
+  ShowWindow $mui.Branding.Text ${SW_HIDE}
 FunctionEnd
 
 Function BoxSetupRestoreFrame
@@ -158,11 +172,19 @@ Function BoxSetupRestoreFrame
   ShowWindow $mui.Button.Next ${SW_SHOW}
   ShowWindow $mui.Button.Back ${SW_SHOW}
   ShowWindow $mui.Button.Cancel ${SW_SHOW}
+  ShowWindow $mui.Header.Background ${SW_SHOW}
+  ShowWindow $mui.Header.Text ${SW_SHOW}
+  ShowWindow $mui.Header.SubText ${SW_SHOW}
+  ShowWindow $mui.Header.Image ${SW_SHOW}
+  ShowWindow $mui.Line.Standard ${SW_SHOW}
+  ShowWindow $mui.Branding.Background ${SW_SHOW}
+  ShowWindow $mui.Branding.Text ${SW_SHOW}
 FunctionEnd
 
 Function BoxSetupFrame
   Call BoxSetupEnterFrame
   Call BoxSetupLoadCover
+  SetCtlColors $BoxSetupFramePage "" "${BOX_BG}"
   CreateFont $BoxSetupTitleFont "$(^Font)" 19 700
   CreateFont $BoxSetupBodyFont "$(^Font)" 10
   ${NSD_CreateIcon} 8u 5u 16u 15u ""
@@ -245,6 +267,17 @@ FunctionEnd
 Function BoxSetupOpenPrivacy
   Pop $0
   ExecShell "open" "$(BoxSetupPrivacyURL)"
+FunctionEnd
+
+Function BoxSetupMaintenanceNext
+  Pop $0
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 1, p 0)'
+FunctionEnd
+
+Function BoxSetupMaintenanceBack
+  Pop $0
+  Call BoxSetupLeave
+  System::Call 'user32::PostMessageW(p $HWNDPARENT, i ${WM_COMMAND}, p 3, p 0)'
 FunctionEnd
 
 Function BoxSetupInstallNow

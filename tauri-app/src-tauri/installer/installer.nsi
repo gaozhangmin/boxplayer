@@ -247,24 +247,16 @@ Function PageReinstall
   nsis_tauri_utils::SemverCompare "${VERSION}" $R0
   Pop $R0
 
-  ; Read the install choice header through $R5 so a custom language file that only
-  ; defines the misspelled `choowHowToInstall` still shows its own text
-  ; TODO: remove the `choowHowToInstall` fallback in a future major version
-  StrCpy $R5 "$(chooseHowToInstall)"
-  ${IfThen} $R5 == "" ${|} StrCpy $R5 "$(choowHowToInstall)" ${|}
-
   ; Reinstalling the same version
   ${If} $R0 = 0
     StrCpy $R1 "$(alreadyInstalledLong)"
     StrCpy $R2 "$(addOrReinstall)"
     StrCpy $R3 "$(uninstallApp)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
   ; Upgrading
   ${ElseIf} $R0 = 1
     StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
     StrCpy $R2 "$(uninstallBeforeInstalling)"
     StrCpy $R3 "$(dontUninstall)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$R5"
   ; Downgrading
   ${ElseIf} $R0 = -1
     StrCpy $R1 "$(newerVersionInstalled)"
@@ -274,7 +266,6 @@ Function PageReinstall
     !else
       StrCpy $R3 "$(dontUninstallDowngrade)"
     !endif
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$R5"
   ${Else}
     Abort
   ${EndIf}
@@ -292,15 +283,21 @@ Function PageReinstall
     Pop $R4
     ${IfThen} $(^RTL) = 1 ${|} nsDialogs::SetRTL $(^RTL) ${|}
 
-    ${NSD_CreateLabel} 0 0 100% 24u $R1
-    Pop $R1
+    StrCpy $BoxSetupFramePage $R4
+    Call BoxSetupFrame
+    !insertmacro BoxLabel 12u 97u -24u 22u "$(alreadyInstalled)" ${BOX_FG} $BoxSetupTitleFont
+    !insertmacro BoxLabel 16u 121u -32u 24u "$R1" ${BOX_MUTED} $BoxSetupBodyFont
 
-    ${NSD_CreateRadioButton} 30u 50u -30u 8u $R2
+    ${NSD_CreateRadioButton} 22u 148u -44u 14u $R2
     Pop $R2
+    System::Call 'uxtheme::SetWindowTheme(p $R2, w " ", w " ")'
+    SetCtlColors $R2 "${BOX_FG}" "${BOX_BG}"
     ${NSD_OnClick} $R2 PageReinstallUpdateSelection
 
-    ${NSD_CreateRadioButton} 30u 70u -30u 8u $R3
+    ${NSD_CreateRadioButton} 22u 165u -44u 14u $R3
     Pop $R3
+    System::Call 'uxtheme::SetWindowTheme(p $R3, w " ", w " ")'
+    SetCtlColors $R3 "${BOX_FG}" "${BOX_BG}"
     ; Disable this radio button if downgrading and downgrades are disabled
     !if "${ALLOWDOWNGRADES}" == "false"
       ${IfThen} $R0 = -1 ${|} EnableWindow $R3 0 ${|}
@@ -316,6 +313,14 @@ Function PageReinstall
       SendMessage $R3 ${BM_SETCHECK} ${BST_CHECKED} 0
     ${EndIf}
 
+    ${NSD_CreateLink} 22u 182u 60u 13u "$(BoxSetupBack)"
+    Pop $0
+    SetCtlColors $0 "${BOX_MUTED}" "${BOX_BG}"
+    ${NSD_OnClick} $0 BoxSetupMaintenanceBack
+    ${NSD_CreateLink} -112u 182u 90u 13u "$(BoxSetupContinue)"
+    Pop $0
+    SetCtlColors $0 "${BOX_ACCENT}" "${BOX_BG}"
+    ${NSD_OnClick} $0 BoxSetupMaintenanceNext
     ${NSD_SetFocus} $R2
     nsDialogs::Show
   ${EndIf}
@@ -412,6 +417,9 @@ Function PageLeaveReinstall
       RMDir "$4"
     ${EndIf}
   reinst_done:
+    ${If} $PassiveMode != 1
+      Call BoxSetupLeave
+    ${EndIf}
 FunctionEnd
 
 ; 5. Choose install directory page
