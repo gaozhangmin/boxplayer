@@ -14,6 +14,9 @@ it('reads only the own-account membership and preserves the platform scope',asyn
  vi.mocked(nativeCall).mockResolvedValue({accountId:'own',isPro:true,entitlementScope:'android',plan:'android_lifetime'})
  wrapper=mount(Profile,{attachTo:document.body,global:{plugins:[createPinia()]}});await flushPromises()
  const view=new DOMWrapper(document.body);expect(view.text()).toContain('BoxPlayer Pro · Android');expect(nativeCall).toHaveBeenCalledWith('boxplayer_subscription',{accountId:'own'})
+ expect(view.find('.member-pass').text()).toContain('终身会员')
+ expect(view.text()).not.toContain('登录以查看会员权益')
+ expect(view.find('.member-account').text()).toContain('person@example.test')
  await view.findAll('button').find(b=>b.text()==='在官网查看会员方案')!.trigger('click');expect(nativeCall).toHaveBeenCalledWith('open_website',{target:'pro'})
 })
 it('does not start login until requested and cancels a late QR result on unmount',async()=>{
