@@ -41,7 +41,7 @@ vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key)??null,setItem
 let wrappers:ReturnType<typeof mount>[]=[]
 function page(route:string,toolbarTarget?:string){const wrapper=mount(Workspace,{props:{route,toolbarTarget},attachTo:document.body});wrappers.push(wrapper);return wrapper}
 function menuButton(label:string){const button=[...document.querySelectorAll<HTMLButtonElement>('[role=menuitem],.media-poster-menu button,.arco-dropdown-option')].find(b=>b.textContent?.trim()===(({个人评分:'评分',添加到继续观看:'加入正在观看列表',从继续观看移除:'从正在观看列表移除',添加到播放列表:'播放列表'} as Record<string,string>)[label]||label));expect(button,label+': '+[...document.querySelectorAll('.home-poster-popup button,.arco-dropdown-option')].map(b=>b.textContent?.trim()).join('|')).toBeTruthy();button!.click()}
-beforeEach(()=>{for(const w of wrappers)w.unmount();wrappers=[];document.body.innerHTML='';localStorage.clear();generalPreferences.fileManagement=true;seriesPreferences.mergeVersions=true;seriesPreferences.defaultVersion='auto';seriesPreferences.playbackVersion='auto';seriesPreferences.showMovies=false;seriesPreferences.useCustom=true;seriesPreferences.useTMDB=true;setActivePinia(createPinia());fixture.browse.mockReset();fixture.list.mockReset();fixture.native.mockReset();fixture.native.mockImplementation(async command=>command==='player_direct_video_history'?[]:command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined);const data=reactive({revision:1,items:[item('One'),item('Two')],playlists:{Mix:['One']} as Record<string,string[]>,series:{Saga:['Two']} as Record<string,string[]>});useFileSourcesStore().accounts.push({id:'cloud',providerId:'webdav',name:'Cloud',baseUrl:'https://example.org',authOrigins:[]});fixture.catalog=reactive({data,get items(){return data.items},dailyRanking:[],ensureLoaded:vi.fn(()=>fixture.catalog.load()),load:vi.fn(),loadRanking:vi.fn(),cancelScan:vi.fn(),play:vi.fn(),playMany:vi.fn(),patch:vi.fn(async(id:string,patch:Partial<VideoItem>)=>{Object.assign(data.items.find(i=>i.id===id)!,patch);data.revision++}),update:vi.fn(async(action:any)=>{action(data);data.revision++}),scan:vi.fn(),remove:vi.fn()})})
+beforeEach(()=>{for(const w of wrappers)w.unmount();wrappers=[];document.body.innerHTML='';localStorage.clear();generalPreferences.fileManagement=true;seriesPreferences.mergeVersions=true;seriesPreferences.defaultVersion='auto';seriesPreferences.playbackVersion='auto';seriesPreferences.showMovies=false;seriesPreferences.useCustom=true;seriesPreferences.useTMDB=true;setActivePinia(createPinia());fixture.browse.mockReset();fixture.list.mockReset();fixture.native.mockReset();fixture.native.mockImplementation(async command=>command==='player_direct_video_history'?[]:command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined);const data=reactive({revision:1,items:[item('One'),item('Two')],playlists:{Mix:['One']} as Record<string,string[]>,series:{Saga:['Two']} as Record<string,string[]>});useFileSourcesStore().accounts.push({id:'cloud',providerId:'webdav',name:'Cloud',baseUrl:'https://example.org',authOrigins:[]});fixture.catalog=reactive({data,scanMediaCounts:{music:0,book:0},get items(){return data.items},dailyRanking:[],ensureLoaded:vi.fn(()=>fixture.catalog.load()),load:vi.fn(),loadRanking:vi.fn(),cancelScan:vi.fn(),play:vi.fn(),playMany:vi.fn(),patch:vi.fn(async(id:string,patch:Partial<VideoItem>)=>{Object.assign(data.items.find(i=>i.id===id)!,patch);data.revision++}),update:vi.fn(async(action:any)=>{action(data);data.revision++}),scan:vi.fn(),remove:vi.fn()})})
 afterEach(()=>{for(const w of wrappers)w.unmount();wrappers=[]})
 describe('workspace targeted actions',()=>{
  it('opens scraped movies in the shared detail page and returns to the library',async()=>{
@@ -372,6 +372,38 @@ it('keeps scan controls in the mounted header across home, browse and detail, in
 })
 
 describe('real media detail actor image fallbacks',()=>{
+ it('opens the shared actor page from a scraped film and a TV season, and restores the detail history',async()=>{
+  const actor={id:101,name:'Actor',profile_path:'/actor.jpg'}
+  fixture.catalog.items[0].originalMetadata={cast:[actor]}
+  Object.assign(fixture.catalog.items[1],{type:'tv',seriesName:'Two',seasonNumber:1,episodeNumber:1,
+   originalMetadata:{seasons:[{seasonNumber:1,credits:{cast:[actor]},episodes:[]}]}})
+  fixture.native.mockImplementation(async (command,args)=>command==='catalog_metadata' && args?.kind==='person'
+    ? {code:0,data:{id:101,biography:'Actor biography'}} : undefined)
+  const wrapper=page('movies/all');await flushPromises()
+  await wrapper.get('.media-card').trigger('click')
+  await vi.waitFor(()=>expect(wrapper.find('.cast-avatar img').exists()).toBe(true))
+  await wrapper.get('.cast-avatar img').trigger('click');await flushPromises()
+  const profile=()=>wrapper.get('.catalog-person-page')
+  expect(profile().get('h1').text()).toBe('Actor')
+  expect(profile().text()).toContain('Actor biography')
+  expect(profile().get('.person-hero-poster img').attributes('src')).toContain('/actor.jpg')
+  expect(wrapper.get('.media-detail').isVisible()).toBe(false)
+  const works=profile().findAll('.poster-tile-portrait')
+  expect(works.map(work=>work.get('h5').text())).toEqual(['One','Two'])
+  await works[1]!.trigger('click');await flushPromises()
+  expect(wrapper.get('.media-detail').isVisible()).toBe(true)
+  expect(wrapper.get('.detail-back-title').text()).toBe('Two')
+  await wrapper.get('.cast-card').trigger('click');await flushPromises()
+  expect(profile().get('h1').text()).toBe('Actor')
+  await profile().get('.person-nav button').trigger('click')
+  expect(wrapper.get('.detail-back-title').text()).toBe('Two')
+  await wrapper.get('.detail-back').trigger('click')
+  expect(profile().exists()).toBe(true)
+  await profile().get('.person-nav button').trigger('click')
+  expect(wrapper.get('.detail-back-title').text()).toBe('One')
+  expect(wrapper.get('.media-detail').isVisible()).toBe(true)
+  expect(wrapper.emitted('navigate')).toBeUndefined()
+ })
  it('centres UserRound for missing/error images, retains names outside the avatar and accepts a replacement source',async()=>{
   fixture.catalog.items[0].originalMetadata={cast:[
    {id:101,name:'Missing actor',character:'Missing role'},

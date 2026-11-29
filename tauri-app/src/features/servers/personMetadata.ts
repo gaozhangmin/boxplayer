@@ -2,6 +2,7 @@ import { nativeCall } from '@/platform/native'
 import type { ServerItem } from './workspace'
 
 export type PersonMetadata = Pick<ServerItem, 'birthday' | 'birthPlace' | 'deathDate'> & { overview?: string }
+export type PersonProfile = PersonMetadata & Pick<ServerItem, 'id' | 'name' | 'tmdbId' | 'favorite' | 'imagePath' | 'backdropPath'>
 interface Credit { id: number; name?: string; original_name?: string }
 interface PersonResult {
   code: number
@@ -39,7 +40,7 @@ async function identifyFromCredits(name: string, works: CreditWork[]) {
   if (lastError) throw lastError
 }
 
-export async function loadPersonMetadata(person: ServerItem, works: CreditWork[] = []): Promise<PersonMetadata> {
+export async function loadPersonMetadata(person: PersonProfile, works: CreditWork[] = []): Promise<PersonMetadata> {
   if (person.birthday && person.birthPlace && person.deathDate && person.overview?.trim()) return {}
   const name = normalizeName(person.name)
   const id = person.tmdbId || (name && await identifyFromCredits(name, works))

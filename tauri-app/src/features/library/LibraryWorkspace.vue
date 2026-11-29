@@ -12,6 +12,9 @@ import FavoriteArtwork from './FavoriteArtwork.vue'
 import HomeManagement from './electron/UnifiedHomeManagement.vue'
 import UnifiedLibraryBrowser from './electron/UnifiedLibraryBrowser.vue'
 import MediaDetail from './electron/MediaDetail.vue'
+import PersonPage from '@/features/servers/electron/ServerPerson.vue'
+import type { PersonProfile } from '@/features/servers/personMetadata'
+import { catalogPerson, catalogPersonWorks } from './catalogPerson'
 import MediaMetadataEditorModal from '@/features/files/electron/MediaMetadataEditorModal.vue'
 import MediaPersonalRatingModal from '@/features/files/electron/MediaPersonalRatingModal.vue'
 import MediaShareModal from '@/features/files/electron/MediaShareModal.vue'
@@ -26,7 +29,7 @@ import SourceEmptyState from '@/features/files/electron/SourceEmptyState.vue'
 import MediaLoadingIndicator from '@/features/files/electron/MediaLoadingIndicator.vue'
 import LibraryObjectActions from './electron/LibraryObjectActions.vue'
 import {originalItem,originalLibrary,nativeItem,nativeItems,updateOriginal} from './adapters/libraryData'
-import type {MediaLibraryItem} from '@/features/files/electron/mediaTypes'
+import type {CastMember,MediaLibraryItem} from '@/features/files/electron/mediaTypes'
 import {libraryPlaylistMembers,libraryMovieSeries} from './electron/unifiedLibraryCategories'
 import {movieVersionItems} from './electron/seriesVersionPreferences'
 import {loadCustomSeries} from './adapters/customSeries'
@@ -245,7 +248,14 @@ async function chooseMatch(result:Record<string,any>){const target=matching.valu
 
 const libraryIndexRoutes=[['playlist','播放列表'],['series','系列'],['recent','最近添加'],['unwatched','未观看的'],['daily','每日精选'],['movies','电影'],['tv','电视剧'],['other','其他']] as const
 const current=computed(()=>catalog.items.find(item=>item.id===detail.value))
-watch(()=>!!current.value,active=>emit('detailActive',active),{immediate:true})
+const personVisits = ref<{ person: PersonProfile; fromId: string; collection: string; showing: boolean }[]>([])
+const lastVisit = computed(() => personVisits.value.at(-1))
+const activePerson = computed(() => current.value && lastVisit.value?.showing ? lastVisit.value.person : undefined)
+const personWorks = computed(() => activePerson.value ? catalogPersonWorks(catalog.items, activePerson.value) : [])
+watch(()=>!!current.value,active=>{
+ if (!active) personVisits.value = []
+ emit('detailActive',active)
+},{immediate:true})
 onUnmounted(()=>emit('detailActive',false))
 const routes=computed(()=>{
  const base=[...videoLibraryRoutes].sort(([a],[b])=>a==='series'?-1:b==='series'?1:0).map(([route,title])=>({route,title:homeRouteTitle(route),id:libraryHomeId(route),sourceId:'local',available:true,optIn:libraryHomeId(route).startsWith('catalog:')}))
@@ -255,10 +265,11 @@ const routes=computed(()=>{
  const available=[...base,...roots,...children,...collections];const known=new Set(available.map(item=>item.id));return [...available,...home.order.filter(id=>!known.has(id)&&id!=='sources'&&!id.startsWith('source:')&&!['music','books'].includes(id)).map(id=>({id,route:categoryRouteForHomeId(id),title:home.titles[id]||libraryTitle(categoryRouteForHomeId(id)),sourceId:'local',available:true,child:id.includes(':group:')||id.startsWith('custom-series:'),optIn:true}))]
 })
 watch(routes,value=>{placement.setCatalog(value);navigation.setItems(value)},{immediate:true});placement.ensureLoaded()
-const title=computed(()=>current.value?.name||home.titles[libraryHomeId(props.route)]||(props.route.startsWith('series/')?movieCollections(catalog.items).find(g=>g.id===props.route.slice(7))?.title:undefined)||(props.origin==='home'?homeRouteTitle(props.route):routeLabel(props.route)))
+const title=computed(()=>activePerson.value?.name||current.value?.name||home.titles[libraryHomeId(props.route)]||(props.route.startsWith('series/')?movieCollections(catalog.items).find(g=>g.id===props.route.slice(7))?.title:undefined)||(props.origin==='home'?homeRouteTitle(props.route):routeLabel(props.route)))
 watch(title,value=>emit('title',value),{immediate:true})
 const detailTagReturn = ref<{ route: string; origin?: 'home' | 'library'; tagRoute: string; itemId: string }>()
 watch([() => props.route, () => props.origin], ([route, origin], [previousRoute]) => {
+ personVisits.value = []
  const target = detailTagReturn.value
  detail.value = target && previousRoute === target.tagRoute && route === target.route && origin === target.origin ? target.itemId : undefined
  if (target && route !== target.tagRoute) detailTagReturn.value = undefined
@@ -364,6 +375,23 @@ function homeGroups(route:string) {
 }
 function setShelf(id:string,enabled:boolean){void run(()=>placement.applyHome({...home.$state,order:enabled?[...new Set([...home.order,id])]:home.order,hidden:enabled?home.hidden.filter(value=>value!==id):[...new Set([...home.hidden,id])]}))}
 function moveShelf(id:string,offset:number){const ids=shelves.value.map(item=>libraryHomeId(item.route)),destination=ids[ids.indexOf(id)+offset];if(destination)void run(()=>placement.applyHome(moveHomeItem(home.$state,ids,id,destination)))}
+function openCatalogPerson(member: CastMember) {
+ if (!current.value) return
+ personVisits.value.push({ person: catalogPerson(member), fromId: current.value.id, collection: detailCollectionRoute.value, showing: true })
+}
+function selectPersonWork(item: { id: string }) {
+ if (!lastVisit.value) return
+ lastVisit.value.showing = false
+ openItemDetail(item.id, '')
+}
+function backFromPerson() {
+ const visit = personVisits.value.pop()
+ if (visit) openItemDetail(visit.fromId, visit.collection)
+}
+function backFromMedia() {
+ if (lastVisit.value) lastVisit.value.showing = true
+ else detail.value = undefined
+}
 function detailTag(kind:string,value:string,personId?:number) {
  if (!current.value) return
  const root = current.value.type === 'tv' ? 'tv' : 'movies'
@@ -670,7 +698,8 @@ function finishFavoritePointer(event: PointerEvent) {
       </button>
     </div>
   </Teleport>
-  <MediaDetail v-if="current" ref="detailView" :media-item="originalItem(current,currentFiles)" :active-playlist-name="detailCollectionName" :playlist-items="detailCollectionItems" @back="detail=undefined" @metadata-updated="()=>catalog.load()" @open-playlist-item="item=>{const native=nativeItem(item);if(native)detail=native.id}" @tag-click="detailTag" @ai-rescrape="item=>{const native=nativeItem(item);if(native)edit(native)}"/>
+  <PersonPage v-if="activePerson" class="catalog-person-page" :person="activePerson" :items="personWorks" @back="backFromPerson" @select="selectPersonWork"/>
+  <MediaDetail v-if="current" v-show="!activePerson" ref="detailView" :media-item="originalItem(current,currentFiles)" :active-playlist-name="detailCollectionName" :playlist-items="detailCollectionItems" @person="openCatalogPerson" @back="backFromMedia" @metadata-updated="()=>catalog.load()" @open-playlist-item="item=>{const native=nativeItem(item);if(native)detail=native.id}" @tag-click="detailTag" @ai-rescrape="item=>{const native=nativeItem(item);if(native)edit(native)}"/>
   <template v-else>
         <section v-if="selectedHomeRowKey === 'library-index'" class="library-settings" data-testid="library-settings">
           <div class="library-statistics"><div v-for="stat in libraryStatisticsOriginal" :key="stat.label"><strong>{{ stat.count }}</strong><span>{{ stat.label }}</span></div></div>
@@ -769,6 +798,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 :global(#library-toolbar-actions:has(.library-tools.is-scanning)){min-width:0;max-width:100%}
 :global(.unified-toolbar:has(> #library-toolbar-actions .library-tools.is-scanning)){height:auto;min-height:56px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
 .library-tools.is-scanning .source-scope{position:static;transform:none;flex-shrink:0}
+.video-workspace > .catalog-person-page{flex:1;min-height:0;overflow-y:auto}
 .library-detail-tools{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;flex-wrap:wrap}
 .library-detail-tools .detail-agent-handoff,.library-detail-tools .round-button,.library-detail-tools .library-scan-stop{height:40px}
 .library-detail-tools .round-button{width:40px}

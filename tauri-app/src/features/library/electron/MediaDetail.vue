@@ -60,6 +60,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   back: []
   tagClick: [tagType: string, tagValue: string, personId?: number]
+  person: [member: CastMember]
   aiRescrape: [item: MediaLibraryItem]
   metadataUpdated: [item: MediaLibraryItem]
   openPlaylistItem: [item: MediaLibraryItem]
@@ -582,7 +583,7 @@ const handleSeasonChange = (seasonNumber: number) => {
 }
 
 const handleCastClick = (cast: CastMember) => {
-  emit('tagClick', 'cast', cast.name, cast.id)
+  emit('person', cast)
 }
 
 const handleEpisodeSelect = (episode: MediaEpisode) => {
@@ -1081,7 +1082,7 @@ function castAvatarFailed(path: string) {
       </div>
 
       <div class="cast-list">
-        <div v-for="cast in castList" :key="cast.id" class="cast-card" @click="handleCastClick(cast)">
+        <button type="button" v-for="cast in castList" :key="cast.id" class="cast-card" @click="handleCastClick(cast)">
           <div class="cast-avatar">
             <img
               v-if="cast.profile_path && !failedCastAvatars.has(cast.profile_path)"
@@ -1099,7 +1100,7 @@ function castAvatarFailed(path: string) {
             <div class="cast-name">{{ cast.name }}</div>
             <div v-if="cast.character" class="cast-role">饰 {{ cast.character }}</div>
           </div>
-        </div>
+        </button>
       </div>
     </div>
 

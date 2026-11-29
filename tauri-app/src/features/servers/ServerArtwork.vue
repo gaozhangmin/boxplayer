@@ -5,15 +5,17 @@ import { ref, watch, onBeforeUnmount } from 'vue'
 import type { Account } from '../sources/contracts'
 import { isLocalCoverData } from './cover'
 import { serverArtwork } from '../sources/serverMetadata'
-const props = defineProps<{ account: Account; path?: string; alt?: string; folderFallback?: boolean }>()
+const props = defineProps<{ account?: Account; path?: string; alt?: string; folderFallback?: boolean }>()
 const url = ref(''); let revision = 0
-function clear() { if (url.value.startsWith('blob:')) URL.revokeObjectURL(url.value); url.value = '' }
-watch(() => [props.account.id, props.account.baseUrl, props.path], async () => {
+let ownsBlob = false
+function clear() { if (ownsBlob && url.value.startsWith('blob:')) URL.revokeObjectURL(url.value); url.value = ''; ownsBlob = false }
+watch(() => [props.account?.id, props.account?.baseUrl, props.path], async () => {
   const current = ++revision; clear()
+  if (!props.account) { url.value = props.path || ''; return }
   if (props.path && isLocalCoverData(props.path)) { url.value = props.path; return }
   if (props.path?.startsWith('data:')) return
   if (!props.path || /(?:[?&])(?:api_key|token|x-plex-token|authorization)=/i.test(props.path)) return
-  try { const value = await serverArtwork(props.account, props.path); if (current !== revision) URL.revokeObjectURL(value); else url.value = value } catch { /* Keep the accessible fallback; one missing poster must not fail a page. */ }
+  try { const value = await serverArtwork(props.account, props.path); if (current !== revision) URL.revokeObjectURL(value); else { url.value = value; ownsBlob = true } } catch { /* Keep the accessible fallback; one missing poster must not fail a page. */ }
 }, { immediate: true })
 onBeforeUnmount(() => { revision++; clear() })
 </script>

@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import {computed, ref, watch} from 'vue'
-import { loadPersonMetadata, personCreditWorks, type PersonMetadata } from '../personMetadata'
+import { loadPersonMetadata, personCreditWorks, type PersonProfile, type PersonMetadata } from '../personMetadata'
 import {ArrowLeft,Heart} from 'lucide-vue-next'
 import type {ServerItem} from '../workspace'
 import type {Account} from '../../sources/contracts'
 import ServerArtwork from '../ServerArtwork.vue'
 import ServerPosterRow from './ServerPosterRow.vue'
-const props=defineProps<{person:ServerItem;account:Account;items:ServerItem[]}>(),emit=defineEmits<{back:[];select:[item:ServerItem];favorite:[];more:[kind:string]}>()
+const props=defineProps<{person:PersonProfile;account?:Account;items:ServerItem[]}>(),emit=defineEmits<{back:[];select:[item:ServerItem];favorite:[];more:[kind:string]}>()
 const sections=computed(()=>[{key:'movie',title:'电影',items:props.items.filter(i=>i.kind==='movie')},{key:'series',title:'电视剧',items:props.items.filter(i=>['series','show'].includes(i.kind))},{key:'episode',title:'剧集',items:props.items.filter(i=>i.kind==='episode')},{key:'other',title:'其他',items:props.items.filter(i=>!['movie','series','show','episode'].includes(i.kind))}].filter(s=>s.items.length))
 const extra = ref<PersonMetadata>({})
 const lookupState = ref<'loading' | 'done' | 'error'>('done')
 const creditWorks = computed(() => props.person.tmdbId ? [] : personCreditWorks(props.items))
-watch([() => props.account.id, () => props.person.id, () => props.person.tmdbId,
+watch([() => props.account?.id, () => props.person.id, () => props.person.tmdbId,
   () => creditWorks.value.map(work => work.kind + '/' + work.tmdbId).join(',')], async (_, __, cleanup) => {
   let active = true
   cleanup(() => { active = false })
@@ -50,7 +50,7 @@ const bio = computed(() => ({
           <div class="person-info">
             <div class="person-heading">
               <h1>{{ person.name }}</h1>
-              <button type="button" :aria-pressed="!!person.favorite" :aria-label="person.favorite ? '取消收藏' : '收藏'" @click="emit('favorite')">
+              <button v-if="account" type="button" :aria-pressed="!!person.favorite" :aria-label="person.favorite ? '取消收藏' : '收藏'" @click="emit('favorite')">
                 <Heart :size="19" :fill="person.favorite ? 'currentColor' : 'none'" />
               </button>
             </div>
@@ -66,7 +66,7 @@ const bio = computed(() => ({
       </div>
       <div class="person-content">
         <section v-for="section in sections" :key="section.key" class="detail-section person-section">
-          <ServerPosterRow :title="section.title" :items="section.items" :account="account" :landscape="section.key === 'episode'" more @more="emit('more', section.key)" @select="emit('select', $event)" />
+          <ServerPosterRow :title="section.title" :items="section.items" :account="account" :landscape="section.key === 'episode'" :more="!!account" @more="emit('more', section.key)" @select="emit('select', $event)" />
         </section>
       </div>
     </div>
