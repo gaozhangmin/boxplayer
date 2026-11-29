@@ -286,17 +286,19 @@ Function PageReinstall
     StrCpy $BoxSetupFramePage $R4
     SetCtlColors $R4 "" "${BOX_BG}"
     Call BoxSetupMaintenanceChrome
-    !insertmacro BoxLabel 20u 118u -40u 22u "$(alreadyInstalled)" ${BOX_FG} ${BOX_BG} $BoxSetupTitleFont
-    !insertmacro BoxLabel 20u 141u -40u 22u "$R1" ${BOX_MUTED} ${BOX_BG} $BoxSetupBodyFont
+    !insertmacro BoxLabel 36 196 568 28 "$(alreadyInstalled)" ${BOX_FG} ${BOX_BG} $BoxSetupTitleFont
+    !insertmacro BoxLabel 36 228 568 36 "$R1" ${BOX_MUTED} ${BOX_BG} $BoxSetupBodyFont
 
-    ${NSD_CreateRadioButton} 32u 166u -64u 14u $R2
+    ${NSD_CreateRadioButton} 0 0 1 1 $R2
     Pop $R2
+    !insertmacro BoxMovePx $R2 48 270 544 24
     SetCtlColors $R2 "${BOX_FG}" "${BOX_BG}"
     SendMessage $R2 ${WM_SETFONT} $BoxSetupBodyFont 1
     ${NSD_OnClick} $R2 PageReinstallUpdateSelection
 
-    ${NSD_CreateRadioButton} 32u 183u -64u 14u $R3
+    ${NSD_CreateRadioButton} 0 0 1 1 $R3
     Pop $R3
+    !insertmacro BoxMovePx $R3 48 298 544 24
     SetCtlColors $R3 "${BOX_FG}" "${BOX_BG}"
     SendMessage $R3 ${WM_SETFONT} $BoxSetupBodyFont 1
     ; Disable this radio button if downgrading and downgrades are disabled
@@ -314,16 +316,18 @@ Function PageReinstall
       SendMessage $R3 ${BM_SETCHECK} ${BST_CHECKED} 0
     ${EndIf}
 
-    ${NSD_CreateLink} 20u 206u 54u 13u "$(BoxSetupBack)"
+    ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupBack)"
     Pop $0
+    !insertmacro BoxMovePx $0 36 344 96 28
     SetCtlColors $0 "${BOX_MUTED}" "${BOX_BG}"
-    SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
+    SendMessage $0 ${WM_SETFONT} $BoxSetupActionFont 1
     ${NSD_OnClick} $0 BoxSetupMaintenanceBack
-    ${NSD_CreateLink} 306u 206u 54u 13u "$(BoxSetupContinue)"
+    ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupContinue)"
     Pop $0
+    !insertmacro BoxMovePx $0 508 344 96 28
     ${NSD_AddStyle} $0 ${SS_RIGHT}
     SetCtlColors $0 "${BOX_ACCENT}" "${BOX_BG}"
-    SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
+    SendMessage $0 ${WM_SETFONT} $BoxSetupActionFont 1
     ${NSD_OnClick} $0 BoxSetupMaintenanceNext
     ${NSD_SetFocus} $R2
     nsDialogs::Show

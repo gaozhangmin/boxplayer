@@ -19,6 +19,8 @@ Var BoxSetupButtonImage
 Var BoxSetupFolderImage
 Var BoxSetupTitleFont
 Var BoxSetupBodyFont
+Var BoxSetupActionFont
+Var BoxSetupDpi
 Var BoxSetupProgressPage
 Var BoxSetupProgressCover
 Var BoxSetupFramePage
@@ -34,17 +36,35 @@ Var BoxSetupAutoStartCheck
 Var BoxSetupDirEdit
 Var BoxSetupCustomDialog
 
-!macro BoxMove hwnd x y width height
-  System::Call '* (i ${x}, i ${y}, i ${width}, i ${height}) p .r8'
-  System::Call 'user32::MapDialogRect(p $HWNDPARENT, p r8)'
-  System::Call '*$8(i .r3, i .r4, i .r5, i .r6)'
-  System::Free $8
-  System::Call 'user32::MoveWindow(p ${hwnd}, i r3, i r4, i r5, i r6, i 1)'
+!macro BoxPx logical out
+  IntOp ${out} ${logical} * $BoxSetupDpi
+  IntOp ${out} ${out} + 48
+  IntOp ${out} ${out} / 96
+!macroend
+
+!macro BoxMovePx hwnd x y width height
+  Push $9
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  StrCpy $9 ${hwnd}
+  !insertmacro BoxPx ${x} $3
+  !insertmacro BoxPx ${y} $4
+  !insertmacro BoxPx ${width} $5
+  !insertmacro BoxPx ${height} $6
+  System::Call 'user32::MoveWindow(p r9, i r3, i r4, i r5, i r6, i 1)'
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $9
 !macroend
 
 !macro BoxLabel x y width height caption color bg font
-  nsDialogs::CreateControl "STATIC" ${WS_CHILD}|${WS_VISIBLE} 0 ${x} ${y} ${width} ${height} "${caption}"
+  nsDialogs::CreateControl "STATIC" ${WS_CHILD}|${WS_VISIBLE} 0 0 0 1 1 "${caption}"
   Pop $0
+  !insertmacro BoxMovePx $0 ${x} ${y} ${width} ${height}
   SetCtlColors $0 "${color}" "${bg}"
   SendMessage $0 ${WM_SETFONT} ${font} 1
 !macroend
@@ -79,8 +99,9 @@ Var BoxSetupCustomDialog
 !macroend
 
 !macro BoxPrimaryButton stage x y width height caption handler
-  ${NSD_CreateButton} ${x} ${y} ${width} ${height} "${caption}"
+  ${NSD_CreateButton} 0 0 1 1 "${caption}"
   Pop $BoxSetupPrimaryBtn
+  !insertmacro BoxMovePx $BoxSetupPrimaryBtn ${x} ${y} ${width} ${height}
   ${NSD_OnClick} $BoxSetupPrimaryBtn ${handler}
   ${NSD_SetFocus} $BoxSetupPrimaryBtn
   !insertmacro BoxUnpackLangBitmap "btn-${stage}" "boxplayer-btn-${stage}.bmp"
@@ -134,6 +155,22 @@ Function BoxSetupInitDefaults
   StrCpy $BoxSetupAgreed 1
   StrCpy $BoxSetupDesktopShortcut 1
   StrCpy $BoxSetupAutoStart 0
+  StrCpy $BoxSetupDpi 96
+FunctionEnd
+
+Function BoxSetupFreeFonts
+  ${If} $BoxSetupTitleFont != 0
+    System::Call 'gdi32::DeleteObject(p $BoxSetupTitleFont)'
+    StrCpy $BoxSetupTitleFont 0
+  ${EndIf}
+  ${If} $BoxSetupBodyFont != 0
+    System::Call 'gdi32::DeleteObject(p $BoxSetupBodyFont)'
+    StrCpy $BoxSetupBodyFont 0
+  ${EndIf}
+  ${If} $BoxSetupActionFont != 0
+    System::Call 'gdi32::DeleteObject(p $BoxSetupActionFont)'
+    StrCpy $BoxSetupActionFont 0
+  ${EndIf}
 FunctionEnd
 
 Function BoxSetupFreeMedia
@@ -149,18 +186,32 @@ Function BoxSetupFreeMedia
     ${NSD_FreeImage} $BoxSetupFolderImage
     StrCpy $BoxSetupFolderImage 0
   ${EndIf}
-  ${If} $BoxSetupTitleFont != 0
-    System::Call 'gdi32::DeleteObject(p $BoxSetupTitleFont)'
-    StrCpy $BoxSetupTitleFont 0
-  ${EndIf}
-  ${If} $BoxSetupBodyFont != 0
-    System::Call 'gdi32::DeleteObject(p $BoxSetupBodyFont)'
-    StrCpy $BoxSetupBodyFont 0
+  Call BoxSetupFreeFonts
+FunctionEnd
+
+Function BoxSetupCreateFonts
+  Call BoxSetupFreeFonts
+  ${If} $LANGUAGE = ${LANG_SIMPCHINESE}
+    CreateFont $BoxSetupTitleFont "Microsoft YaHei UI" 14 700
+    CreateFont $BoxSetupBodyFont "Microsoft YaHei UI" 9 400
+    CreateFont $BoxSetupActionFont "Microsoft YaHei UI" 10 600
+  ${Else}
+    CreateFont $BoxSetupTitleFont "Segoe UI" 14 700
+    CreateFont $BoxSetupBodyFont "Segoe UI" 9 400
+    CreateFont $BoxSetupActionFont "Segoe UI" 10 600
   ${EndIf}
 FunctionEnd
 
 Function BoxSetupEnterFrame
-  ; Remove the system caption and size border for frameless rounded pages.
+  ; Remove the system caption and size border for frameless rounded pages,
+  ; and size the frame in exact DPI-scaled pixels (640x396 @ 96 DPI = 1:2 of 1280x792 art)
+  ; instead of DLU `u` units, which distort horizontally on CJK Win32 dialog fonts.
+  System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i .r7'
+  ${If} $7 = 0
+    StrCpy $7 96
+  ${EndIf}
+  StrCpy $BoxSetupDpi $7
+
   System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -16) i .r7'
   StrCpy $BoxSetupOriginalStyle $7
   System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -20) i .r8'
@@ -175,10 +226,9 @@ Function BoxSetupEnterFrame
   System::Free $8
   IntOp $BoxSetupOriginalWidth $5 - $3
   IntOp $BoxSetupOriginalHeight $6 - $4
-  System::Call '* (i 0, i 0, i 380, i 236) p .r8'
-  System::Call 'user32::MapDialogRect(p $HWNDPARENT, p r8)'
-  System::Call '*$8(i, i, i .r5, i .r6)'
-  System::Free $8
+
+  !insertmacro BoxPx 640 $5
+  !insertmacro BoxPx 396 $6
   System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i 0, i 0, i r5, i r6, i 0x0236)'
   System::Call '* (i 0, i 0, i 0, i 0) p .r8'
   System::Call 'user32::GetClientRect(p $HWNDPARENT, p r8)'
@@ -186,11 +236,7 @@ Function BoxSetupEnterFrame
   System::Free $8
   System::Call 'user32::SetWindowPos(p $BoxSetupFramePage, p 0, i 0, i 0, i r5, i r6, i 0x0010)'
   ; Windows owns the region when SetWindowRgn succeeds.
-  System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i .r7'
-  ${If} $7 = 0
-    StrCpy $7 96
-  ${EndIf}
-  IntOp $7 $7 / 6
+  !insertmacro BoxPx 14 $7
   IntOp $5 $5 + 1
   IntOp $6 $6 + 1
   System::Call 'gdi32::CreateRoundRectRgn(i 0, i 0, i r5, i r6, i r7, i r7) p .r8'
@@ -235,17 +281,20 @@ Function BoxSetupRestoreFrame
 FunctionEnd
 
 Function BoxSetupCreateTopControls
-  CreateFont $BoxSetupTitleFont "$(^Font)" 14 700
-  CreateFont $BoxSetupBodyFont "$(^Font)" 9
-  ${NSD_CreateLink} 336u 8u 14u 14u "−"
+  Call BoxSetupCreateFonts
+  ${NSD_CreateLink} 0 0 1 1 "−"
   Pop $0
+  !insertmacro BoxMovePx $0 574 12 24 24
+  ${NSD_AddStyle} $0 ${SS_CENTER}
   SetCtlColors $0 "${BOX_MUTED}" "${BOX_TOP_CTRL_BG}"
-  SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
+  SendMessage $0 ${WM_SETFONT} $BoxSetupActionFont 1
   ${NSD_OnClick} $0 BoxSetupMinimize
-  ${NSD_CreateLink} 356u 8u 14u 14u "×"
+  ${NSD_CreateLink} 0 0 1 1 "×"
   Pop $0
+  !insertmacro BoxMovePx $0 604 12 24 24
+  ${NSD_AddStyle} $0 ${SS_CENTER}
   SetCtlColors $0 "${BOX_MUTED}" "${BOX_TOP_CTRL_BG}"
-  SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
+  SendMessage $0 ${WM_SETFONT} $BoxSetupActionFont 1
   ${NSD_OnClick} $0 BoxSetupClose
 FunctionEnd
 
@@ -276,19 +325,21 @@ Function BoxSetupWelcome
   Call BoxSetupCreateTopControls
 
   !insertmacro BoxUnpackLangBitmap "hero-express" "boxplayer-hero-express.bmp"
-  ${NSD_CreateBitmap} 0 0 380u 154u ""
+  ${NSD_CreateBitmap} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 0 0 640 260
   ${NSD_AddStyle} $0 ${WS_CLIPSIBLINGS}
   !insertmacro BoxLoadBitmap $0 "$PLUGINSDIR\boxplayer-hero-express.bmp" $BoxSetupCover
   SendMessage $0 ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxSetupCover
 
-  !insertmacro BoxPrimaryButton express 112u 169u 156u 28u "$(BoxSetupInstall)" BoxSetupInstallNow
+  !insertmacro BoxPrimaryButton express 185 282 270 52 "$(BoxSetupInstall)" BoxSetupInstallNow
   ${If} $BoxSetupAgreed <> 1
     EnableWindow $BoxSetupPrimaryBtn 0
   ${EndIf}
 
-  ${NSD_CreateCheckbox} 14u 210u 34u 12u "$(BoxSetupAgree)"
+  ${NSD_CreateCheckbox} 0 0 1 1 "$(BoxSetupAgree)"
   Pop $BoxSetupAgreeCheck
+  !insertmacro BoxMovePx $BoxSetupAgreeCheck 24 356 62 22
   SetCtlColors $BoxSetupAgreeCheck "" "${BOX_BG}"
   SendMessage $BoxSetupAgreeCheck ${WM_SETFONT} $BoxSetupBodyFont 1
   ${If} $BoxSetupAgreed = 1
@@ -296,25 +347,29 @@ Function BoxSetupWelcome
   ${EndIf}
   ${NSD_OnClick} $BoxSetupAgreeCheck BoxSetupToggleAgree
 
-  ${NSD_CreateLink} 50u 211u 56u 12u "$(BoxSetupTerms)"
+  ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupTerms)"
   Pop $0
+  !insertmacro BoxMovePx $0 86 358 104 20
   SetCtlColors $0 "${BOX_ACCENT}" "${BOX_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
   ${NSD_OnClick} $0 BoxSetupOpenTerms
 
-  ${NSD_CreateLabel} 107u 211u 12u 12u "$(BoxSetupAnd)"
+  ${NSD_CreateLabel} 0 0 1 1 "$(BoxSetupAnd)"
   Pop $0
+  !insertmacro BoxMovePx $0 190 358 18 20
   SetCtlColors $0 "${BOX_MUTED}" "${BOX_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
 
-  ${NSD_CreateLink} 120u 211u 58u 12u "$(BoxSetupPrivacy)"
+  ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupPrivacy)"
   Pop $0
+  !insertmacro BoxMovePx $0 208 358 96 20
   SetCtlColors $0 "${BOX_ACCENT}" "${BOX_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
   ${NSD_OnClick} $0 BoxSetupOpenPrivacy
 
-  ${NSD_CreateLink} 288u 211u 78u 12u "$(BoxSetupOptions)"
+  ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupOptions)"
   Pop $0
+  !insertmacro BoxMovePx $0 486 358 130 20
   ${NSD_AddStyle} $0 ${SS_RIGHT}
   SetCtlColors $0 "${BOX_MUTED}" "${BOX_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
@@ -374,59 +429,76 @@ Function BoxSetupCustomPage
 
   Call BoxSetupCreateTopControls
 
-  ${NSD_CreateLink} 14u 8u 46u 14u "$(BoxSetupBack)"
+  ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupBack)"
   Pop $0
+  !insertmacro BoxMovePx $0 20 14 84 22
   SetCtlColors $0 "${BOX_MUTED}" "${BOX_TOP_CTRL_BG}"
-  SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
+  SendMessage $0 ${WM_SETFONT} $BoxSetupActionFont 1
   ${NSD_OnClick} $0 BoxSetupBackToExpress
 
   !insertmacro BoxUnpackLangBitmap "hero-custom" "boxplayer-hero-custom.bmp"
-  ${NSD_CreateBitmap} 0 0 380u 108u ""
+  ${NSD_CreateBitmap} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 0 0 640 180
   ${NSD_AddStyle} $0 ${WS_CLIPSIBLINGS}
   !insertmacro BoxLoadBitmap $0 "$PLUGINSDIR\boxplayer-hero-custom.bmp" $BoxSetupCover
   SendMessage $0 ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxSetupCover
 
-  !insertmacro BoxPrimaryButton install 112u 114u 156u 28u "$(BoxSetupInstallNow)" BoxSetupCustomInstallNow
+  !insertmacro BoxPrimaryButton install 185 192 270 52 "$(BoxSetupInstallNow)" BoxSetupCustomInstallNow
   ${If} $BoxSetupAgreed <> 1
     EnableWindow $BoxSetupPrimaryBtn 0
   ${EndIf}
 
-  ; Non-overlapping rounded-look directory card (38u..342u, 156u..180u)
-  ${NSD_CreateLabel} 38u 156u 304u 1u ""
+  ; Non-overlapping rounded-look directory card (x=64..576, y=264..304)
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 64 264 512 1
   SetCtlColors $0 "${BOX_BORDER}" "${BOX_BORDER}"
-  ${NSD_CreateLabel} 38u 179u 304u 1u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 64 303 512 1
   SetCtlColors $0 "${BOX_BORDER}" "${BOX_BORDER}"
-  ${NSD_CreateLabel} 38u 157u 1u 22u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 64 265 1 38
   SetCtlColors $0 "${BOX_BORDER}" "${BOX_BORDER}"
-  ${NSD_CreateLabel} 341u 157u 1u 22u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 575 265 1 38
   SetCtlColors $0 "${BOX_BORDER}" "${BOX_BORDER}"
 
-  ${NSD_CreateLabel} 39u 157u 7u 22u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 65 265 13 38
   SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
-  ${NSD_CreateLabel} 46u 157u 268u 4u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 78 265 446 9
   SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
-  ${NSD_CreateLabel} 46u 175u 268u 4u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 78 296 446 7
   SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
-  ${NSD_CreateLabel} 314u 157u 27u 1u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 524 265 51 4
   SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
-  ${NSD_CreateLabel} 314u 178u 27u 1u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 524 299 51 4
   SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
-  ${NSD_CreateLabel} 338u 158u 3u 20u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 524 269 8 30
+  SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
+  ${NSD_CreateLabel} 0 0 1 1 ""
+  Pop $0
+  !insertmacro BoxMovePx $0 568 269 7 30
   SetCtlColors $0 "${BOX_BG}" "${BOX_BG}"
 
-  ${NSD_CreateText} 46u 161u 268u 14u "$INSTDIR"
+  ${NSD_CreateText} 0 0 1 1 "$INSTDIR"
   Pop $BoxSetupDirEdit
+  !insertmacro BoxMovePx $BoxSetupDirEdit 78 274 446 22
   System::Call 'user32::GetWindowLongW(p $BoxSetupDirEdit, i -16) i .r7'
   IntOp $7 $7 & 0xFF7FFFFF
   System::Call 'user32::SetWindowLongW(p $BoxSetupDirEdit, i -16, i r7)'
@@ -437,8 +509,9 @@ Function BoxSetupCustomPage
   SendMessage $BoxSetupDirEdit ${WM_SETFONT} $BoxSetupBodyFont 1
   ${NSD_OnChange} $BoxSetupDirEdit BoxSetupDirChanged
 
-  ${NSD_CreateButton} 314u 158u 24u 20u "..."
+  ${NSD_CreateButton} 0 0 1 1 "..."
   Pop $0
+  !insertmacro BoxMovePx $0 532 269 36 30
   ${NSD_OnClick} $0 BoxSetupBrowseFolder
   !insertmacro BoxUnpackSharedBitmap "btn-folder.bmp" "boxplayer-btn-folder.bmp"
   !insertmacro BoxLoadBitmap $0 "$PLUGINSDIR\boxplayer-btn-folder.bmp" $BoxSetupFolderImage
@@ -447,9 +520,10 @@ Function BoxSetupCustomPage
     SendMessage $0 ${BM_SETIMAGE} ${IMAGE_BITMAP} $BoxSetupFolderImage
   ${EndIf}
 
-  ; Bottom options row (38u..342u): Agree + Terms, Desktop Shortcut, Auto Start
-  ${NSD_CreateCheckbox} 38u 198u 32u 12u "$(BoxSetupAgree)"
+  ; Bottom options row (x=64..576): Agree + Terms, Desktop Shortcut, Auto Start
+  ${NSD_CreateCheckbox} 0 0 1 1 "$(BoxSetupAgree)"
   Pop $BoxSetupAgreeCheck
+  !insertmacro BoxMovePx $BoxSetupAgreeCheck 64 334 56 22
   SetCtlColors $BoxSetupAgreeCheck "" "${BOX_CUSTOM_BG}"
   SendMessage $BoxSetupAgreeCheck ${WM_SETFONT} $BoxSetupBodyFont 1
   ${If} $BoxSetupAgreed = 1
@@ -457,14 +531,16 @@ Function BoxSetupCustomPage
   ${EndIf}
   ${NSD_OnClick} $BoxSetupAgreeCheck BoxSetupToggleCustomAgree
 
-  ${NSD_CreateLink} 71u 199u 64u 12u "$(BoxSetupTerms)"
+  ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupTerms)"
   Pop $0
+  !insertmacro BoxMovePx $0 120 336 112 20
   SetCtlColors $0 "${BOX_ACCENT}" "${BOX_CUSTOM_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
   ${NSD_OnClick} $0 BoxSetupOpenTerms
 
-  ${NSD_CreateCheckbox} 148u 198u 92u 12u "$(BoxSetupDesktopShortcut)"
+  ${NSD_CreateCheckbox} 0 0 1 1 "$(BoxSetupDesktopShortcut)"
   Pop $BoxSetupDesktopCheck
+  !insertmacro BoxMovePx $BoxSetupDesktopCheck 248 334 152 22
   SetCtlColors $BoxSetupDesktopCheck "" "${BOX_CUSTOM_BG}"
   SendMessage $BoxSetupDesktopCheck ${WM_SETFONT} $BoxSetupBodyFont 1
   ${If} $BoxSetupDesktopShortcut = 1
@@ -472,8 +548,9 @@ Function BoxSetupCustomPage
   ${EndIf}
   ${NSD_OnClick} $BoxSetupDesktopCheck BoxSetupToggleDesktop
 
-  ${NSD_CreateCheckbox} 250u 198u 92u 12u "$(BoxSetupAutoStart)"
+  ${NSD_CreateCheckbox} 0 0 1 1 "$(BoxSetupAutoStart)"
   Pop $BoxSetupAutoStartCheck
+  !insertmacro BoxMovePx $BoxSetupAutoStartCheck 416 334 160 22
   SetCtlColors $BoxSetupAutoStartCheck "" "${BOX_CUSTOM_BG}"
   SendMessage $BoxSetupAutoStartCheck ${WM_SETFONT} $BoxSetupBodyFont 1
   ${If} $BoxSetupAutoStart = 1
@@ -580,14 +657,16 @@ Function BoxSetupMaintenanceChrome
   Call BoxSetupCreateTopControls
 
   !insertmacro BoxUnpackLangBitmap "hero-custom" "boxplayer-hero-custom.bmp"
-  ${NSD_CreateBitmap} 0 0 380u 108u ""
+  ${NSD_CreateBitmap} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 0 0 640 180
   ${NSD_AddStyle} $0 ${WS_CLIPSIBLINGS}
   !insertmacro BoxLoadBitmap $0 "$PLUGINSDIR\boxplayer-hero-custom.bmp" $BoxSetupCover
   SendMessage $0 ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxSetupCover
 
-  ${NSD_CreateLabel} 0 108u 380u 1u ""
+  ${NSD_CreateLabel} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 0 180 640 1
   SetCtlColors $0 "${BOX_BORDER}" "${BOX_BORDER}"
 FunctionEnd
 
@@ -610,6 +689,7 @@ Function BoxSetupProgress
   StrCpy $BoxSetupProgressPage $mui.InstFilesPage
   StrCpy $BoxSetupFramePage $BoxSetupProgressPage
   Call BoxSetupEnterFrame
+  Call BoxSetupCreateFonts
   SetCtlColors $BoxSetupProgressPage "" "${BOX_BG}"
   SetCtlColors $mui.InstFilesPage.Text "${BOX_MUTED}" "${BOX_BG}"
   SetCtlColors $mui.InstFilesPage.Log "${BOX_FG}" "${BOX_BG}"
@@ -619,20 +699,22 @@ Function BoxSetupProgress
 
   !insertmacro BoxUnpackLangBitmap "hero-express" "boxplayer-hero-progress.bmp"
   System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "", i ${WS_CHILD}|${WS_VISIBLE}|${SS_BITMAP}, i 0, i 0, i 0, i 0, p $BoxSetupProgressPage, p 0, p 0, p 0) p .r0'
-  !insertmacro BoxMove $0 0 0 380 130
+  !insertmacro BoxMovePx $0 0 0 640 260
   !insertmacro BoxLoadBitmap $0 "$PLUGINSDIR\boxplayer-hero-progress.bmp" $BoxSetupProgressCover
   SendMessage $0 ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxSetupProgressCover
 
-  CreateFont $BoxSetupTitleFont "$(^Font)" 14 700
   System::Call 'user32::CreateWindowExW(i 0, w "STATIC", w "$(BoxSetupInstalling)", i ${WS_CHILD}|${WS_VISIBLE}|${SS_CENTER}, i 0, i 0, i 0, i 0, p $BoxSetupProgressPage, p 0, p 0, p 0) p .r0'
-  !insertmacro BoxMove $0 16 140 348 22
+  !insertmacro BoxMovePx $0 28 268 584 28
   SetCtlColors $0 "${BOX_FG}" "${BOX_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupTitleFont 1
 
-  !insertmacro BoxMove $mui.InstFilesPage.ProgressBar 16 168 348 8
-  !insertmacro BoxMove $mui.InstFilesPage.Text 16 182 260 14
-  !insertmacro BoxMove $mui.InstFilesPage.ShowLogButton 292 180 72 16
-  !insertmacro BoxMove $mui.InstFilesPage.Log 16 200 348 28
+  !insertmacro BoxMovePx $mui.InstFilesPage.ProgressBar 28 304 584 10
+  !insertmacro BoxMovePx $mui.InstFilesPage.Text 28 324 452 22
+  SendMessage $mui.InstFilesPage.Text ${WM_SETFONT} $BoxSetupBodyFont 1
+  !insertmacro BoxMovePx $mui.InstFilesPage.ShowLogButton 492 320 120 26
+  SendMessage $mui.InstFilesPage.ShowLogButton ${WM_SETFONT} $BoxSetupBodyFont 1
+  !insertmacro BoxMovePx $mui.InstFilesPage.Log 28 352 584 36
+  SendMessage $mui.InstFilesPage.Log ${WM_SETFONT} $BoxSetupBodyFont 1
 FunctionEnd
 
 Function BoxSetupProgressLeave
@@ -641,10 +723,7 @@ Function BoxSetupProgressLeave
       ${NSD_FreeImage} $BoxSetupProgressCover
       StrCpy $BoxSetupProgressCover 0
     ${EndIf}
-    ${If} $BoxSetupTitleFont != 0
-      System::Call 'gdi32::DeleteObject(p $BoxSetupTitleFont)'
-      StrCpy $BoxSetupTitleFont 0
-    ${EndIf}
+    Call BoxSetupFreeFonts
     Call BoxSetupRestoreFrame
     StrCpy $BoxSetupProgressPage ""
   ${EndIf}
@@ -659,31 +738,21 @@ Function BoxSetupFinish
   SetCtlColors $mui.FinishPage "" "${BOX_BG}"
   StrCpy $BoxSetupFramePage $mui.FinishPage
   Call BoxSetupEnterFrame
-
-  CreateFont $BoxSetupTitleFont "$(^Font)" 14 700
-  CreateFont $BoxSetupBodyFont "$(^Font)" 9
-  ${NSD_CreateLink} 336u 8u 14u 14u "−"
-  Pop $0
-  SetCtlColors $0 "${BOX_MUTED}" "${BOX_TOP_CTRL_BG}"
-  SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
-  ${NSD_OnClick} $0 BoxSetupMinimize
-  ${NSD_CreateLink} 356u 8u 14u 14u "×"
-  Pop $0
-  SetCtlColors $0 "${BOX_MUTED}" "${BOX_TOP_CTRL_BG}"
-  SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
-  ${NSD_OnClick} $0 BoxSetupFinishClose
+  Call BoxSetupCreateTopControls
 
   !insertmacro BoxUnpackLangBitmap "hero-finish" "boxplayer-hero-finish.bmp"
-  ${NSD_CreateBitmap} 0 0 380u 154u ""
+  ${NSD_CreateBitmap} 0 0 1 1 ""
   Pop $0
+  !insertmacro BoxMovePx $0 0 0 640 260
   ${NSD_AddStyle} $0 ${WS_CLIPSIBLINGS}
   !insertmacro BoxLoadBitmap $0 "$PLUGINSDIR\boxplayer-hero-finish.bmp" $BoxSetupCover
   SendMessage $0 ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxSetupCover
 
-  !insertmacro BoxPrimaryButton launch 112u 169u 156u 28u "$(BoxSetupLaunch)" BoxSetupFinishLaunch
+  !insertmacro BoxPrimaryButton launch 185 282 270 52 "$(BoxSetupLaunch)" BoxSetupFinishLaunch
 
-  ${NSD_CreateLink} 288u 211u 78u 12u "$(BoxSetupLater)"
+  ${NSD_CreateLink} 0 0 1 1 "$(BoxSetupLater)"
   Pop $0
+  !insertmacro BoxMovePx $0 486 358 130 20
   ${NSD_AddStyle} $0 ${SS_RIGHT}
   SetCtlColors $0 "${BOX_MUTED}" "${BOX_BG}"
   SendMessage $0 ${WM_SETFONT} $BoxSetupBodyFont 1
