@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowUpRight, Cloud, Film, RefreshCw, X } from 'lucide-vue-next'
+import { ArrowUpRight, MonitorSmartphone, Sparkles, BookOpen, Headphones, X } from 'lucide-vue-next'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
@@ -12,22 +12,30 @@ const opening = ref(false)
 const error = ref('')
 const copy = computed(() => language.value === 'en' ? {
   title: 'Upgrade to BoxPlayer Pro',
-  description: 'Choose how long you want access to BoxPlayer Pro.',
-  account: 'Manage account',
-  plans: [['Monthly', 'Billed monthly'], ['Annual', 'Billed annually'], ['Lifetime', 'One-time purchase']],
-  benefits: ['HD playback', 'Cloud drives and media servers', 'Account-based access across devices'],
-  website: 'See pricing on the website',
-  note: 'Current prices and purchase terms are shown on the BoxPlayer website.',
+  description: 'All-platform membership for Apple, Android, Windows and Linux.',
+  account: 'Account & purchases', periods: ['Monthly', 'Yearly', 'Lifetime'],
+  units: ['/ month', '/ year', 'one-time'], offer: 'Launch offer · 30% off', other: 'Other options',
+  free: 'Free', freeDetail: 'Playback, library and your own AI key',
+  androidDetail: 'One-time purchase · Android and Android TV only',
+  benefits: [['Hosted AI', 'Use BoxPlayer’s fair-use AI allowance.'], ['Reading & discovery', 'Translate, search and identify your media with AI.'], ['Cross-platform access', 'Sign in with the same account on supported devices.'], ['Priority support', 'Get priority assistance with your Pro account.']],
+  website: 'Continue to BoxPlayer', note: 'Choose your plan and review payment and renewal terms on the website.',
 } : {
   title: '升级到 BoxPlayer Pro',
-  description: '按需要选择 BoxPlayer Pro 的使用期限。',
-  account: '管理账号',
-  plans: [['月度', '按月订阅'], ['年度', '按年订阅'], ['终身', '一次性购买']],
-  benefits: ['高清播放', '网盘和媒体服务器', '同一账号跨设备使用'],
-  website: '前往官网查看价格',
-  note: '最新价格和购买条款以 BoxPlayer 官网为准。',
+  description: '全平台会员适用于 Apple、Android、Windows 和 Linux。',
+  account: '账号与已购权益', periods: ['包月', '包年', '终身'],
+  units: ['/ 月', '/ 年', '一次购买'], offer: '首发 7 折', other: '其他方案',
+  free: '免费版', freeDetail: '播放、媒体库、自带密钥使用 AI',
+  androidDetail: '一次购买，仅适用于 Android 和 Android TV',
+  benefits: [['托管 AI 额度', '使用 BoxPlayer 提供的 AI 公平使用额度。'], ['阅读与影视发现', '用 AI 翻译、搜索资源和刮削影片信息。'], ['跨设备使用', '在支持的平台登录同一账号，即可使用会员权益。'], ['优先支持', '会员账号可获得优先支持。']],
+  website: '前往官网购买', note: '在官网选择方案，并在付款前确认结算价格和续费条款。',
 })
-const benefitIcons = [Film, Cloud, RefreshCw]
+// Corresponds to boxplayer-site PricingSection. Dollar amounts are USD in both locales.
+const prices = [
+  { current: '$1.40', original: '$2' },
+  { current: '$13.30', original: '$19' },
+  { current: '$139', original: '$199' },
+]
+const benefitIcons = [Sparkles, BookOpen, MonitorSmartphone, Headphones]
 
 async function openPricing() {
   opening.value = true
@@ -54,11 +62,24 @@ async function openPricing() {
         <div class="pro-body">
           <DialogTitle class="pro-title">{{ copy.title }}</DialogTitle>
           <DialogDescription class="pro-description">{{ copy.description }}</DialogDescription>
+          <div class="pro-offer">{{ copy.offer }}</div>
           <ul class="pro-plans">
-            <li v-for="[title, detail] in copy.plans" :key="title"><strong>{{ title }}</strong><span>{{ detail }}</span></li>
+            <li v-for="(price, index) in prices" :key="price.current">
+              <strong>{{ copy.periods[index] }}</strong>
+              <div class="pro-price">{{ price.current }}</div>
+              <span><del>{{ price.original }}</del> · USD {{ copy.units[index] }}</span>
+            </li>
           </ul>
+          <h3>{{ copy.other }}</h3>
+          <div class="pro-alternatives">
+            <div><strong>{{ copy.free }}</strong><b>$0</b><span>{{ copy.freeDetail }}</span></div>
+            <div><strong>Android Pro</strong><b>¥90</b><span>{{ copy.androidDetail }}</span></div>
+          </div>
           <ul class="pro-benefits">
-            <li v-for="(benefit, index) in copy.benefits" :key="benefit"><component :is="benefitIcons[index]" :size="21" aria-hidden="true" />{{ benefit }}</li>
+            <li v-for="([title, detail], index) in copy.benefits" :key="title">
+              <component :is="benefitIcons[index]" :size="22" aria-hidden="true" />
+              <div><strong>{{ title }}</strong><p>{{ detail }}</p></div>
+            </li>
           </ul>
           <footer class="pro-checkout">
             <Button :disabled="opening" @click="openPricing">{{ copy.website }}<ArrowUpRight :size="16" aria-hidden="true" /></Button>
@@ -89,9 +110,22 @@ async function openPricing() {
 .pro-checkout { border-top: 1px solid var(--control-border); padding-top: 18px; }
 .pro-checkout p { margin: 8px 0 0; }
 .pro-checkout [role='alert'] { color: var(--destructive); }
+
+.pro-dialog { width:min(760px,calc(100vw - 28px)); }
+.pro-offer { display:inline-block; padding:3px 9px; border-radius:6px; background:var(--primary); color:var(--primary-foreground); font-size:12px; font-weight:650; }
+.pro-plans { margin:8px 0 20px; }
+.pro-plans li { min-height:110px; background:color-mix(in srgb,var(--primary) 6%,var(--background)); }
+.pro-price { font-size:clamp(21px,4vw,32px); font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-1px; color:var(--primary); }
+.pro-body h3 { margin:0 0 8px; font-size:14px; }
+.pro-alternatives,.pro-benefits { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.pro-alternatives > div { display:grid; grid-template-columns:1fr auto; gap:4px; border:1px solid var(--control-border); border-radius:10px; padding:12px; font-size:14px; }
+.pro-alternatives span,.pro-benefits p { grid-column:1/-1; color:var(--muted-text); font-size:12px; line-height:1.5; margin:0; }
+.pro-benefits li { align-items:flex-start; gap:10px; }
+.pro-checkout { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+.pro-checkout p { flex:1 1 240px; margin:0; }
 @media (max-width: 500px) {
-  .pro-benefits { grid-template-columns: 1fr; }
-  .pro-plans { gap: 6px; }
-  .pro-plans li { padding: 8px; }
+  .pro-benefits,.pro-alternatives { grid-template-columns:1fr; }
+  .pro-plans { gap:6px; }
+  .pro-plans li { min-width:0; padding:8px; }
 }
 </style>
