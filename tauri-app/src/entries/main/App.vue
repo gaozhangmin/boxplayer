@@ -19,9 +19,8 @@ import {recoverRemoteOperationsWithPrompt as recoverRemoteOperations} from '@/fe
 import {createScanScheduler,scanTargets} from '@/features/library/scanScheduler'
 import { listen } from '@tauri-apps/api/event'
 import FilesHeader from '@/features/files/electron/FilesHeader.vue'
-import { ArrowDownUp, Film, Folder, Heart, Home, Library, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
+import { ArrowDownUp, Film, Folder, Heart, Home, Library, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
-import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from 'reka-ui'
 import BoxPlayerPro from '@/features/sources/BoxPlayerPro.vue'
 import BoxPlayerAccount from '@/features/sources/BoxPlayerAccount.vue'
 import { useMembershipStore } from '@/stores/membership'
@@ -336,23 +335,15 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
         <MainSidebarNav :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key === 'assistant' ? 'search' : selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectSidebarCatalog" @server="openServer" @select-source="selectSource" />
         <footer class="sidebar-footer">
           <div class="sidebar-actions">
-            <DropdownMenuRoot>
-              <DropdownMenuTrigger as-child>
-                <Button variant="ghost" size="icon" :aria-label="t('menu')" :title="t('menu')"><MoreHorizontal :size="20" /></Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuPortal>
-                <DropdownMenuContent class="sidebar-menu" side="top" align="start" :side-offset="8">
-                  <DropdownMenuItem class="sidebar-menu-item" @select="openTransfers"><ArrowDownUp :size="17" />{{ t('transfers') }}</DropdownMenuItem>
-                  <DropdownMenuItem class="sidebar-menu-item" :disabled="settings.preview || !settings.ready || settings.saving" @select="run(toggleSidebar)"><component :is="collapsed ? PanelLeftOpen : PanelLeftClose" :size="17" />{{ collapsed ? t('expand') : t('collapse') }}</DropdownMenuItem>
-                  <DropdownMenuItem class="sidebar-menu-item" @select="run(() => openWindow('settings'))"><Settings :size="17" />{{ t('settings') }}</DropdownMenuItem>
-                  <DropdownMenuItem class="sidebar-menu-item" @select="showBoxPlayerAccount=true"><CircleUserRound :size="17" />{{ t('account') }}</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenuPortal>
-            </DropdownMenuRoot>
+            <Button v-if="!collapsed" variant="ghost" size="icon" :aria-label="t('transfers')" :title="t('transfers')" @click="openTransfers"><ArrowDownUp :size="18" /></Button>
+            <Button variant="ghost" size="icon" :disabled="settings.preview || !settings.ready || settings.saving" :aria-label="collapsed ? t('expand') : t('collapse')" :title="collapsed ? t('expand') : t('collapse')" @click="run(toggleSidebar)"><component :is="collapsed ? PanelLeftOpen : PanelLeftClose" :size="18" /></Button>
+            <template v-if="!collapsed">
+              <Button variant="ghost" size="icon" :aria-label="t('settings')" :title="t('settings')" @click="run(() => openWindow('settings'))"><Settings :size="18" /></Button>
+              <Button variant="ghost" size="icon" :aria-label="t('account')" :title="t('account')" @click="showBoxPlayerAccount = true"><CircleUserRound :size="18" /></Button>
+            </template>
           </div>
-          <button ref="proTrigger" type="button" class="pro-card" :aria-label="membership.membership?.isPro ? t('account') : t('upgradeTo') + ' BoxPlayer Pro'" @click="membership.membership?.isPro ? showBoxPlayerAccount = true : showPro = true">
-            <strong v-if="collapsed">PRO</strong>
-            <template v-else><span><small>{{ membership.membership?.isPro ? t('account') : t('upgradeTo') }}</small><strong>BoxPlayer Pro</strong></span><ChevronRight :size="16" /></template>
+          <button v-if="!collapsed" ref="proTrigger" type="button" class="pro-card" :aria-label="membership.membership?.isPro ? t('account') : t('upgradeTo') + ' BoxPlayer Pro'" @click="membership.membership?.isPro ? showBoxPlayerAccount = true : showPro = true">
+            <span><small>{{ membership.membership?.isPro ? t('account') : t('upgradeTo') }}</small><strong>BoxPlayer Pro</strong></span><ChevronRight :size="16" />
           </button>
         </footer>
       </aside>

@@ -50,14 +50,8 @@ nav { overflow: auto; }
 .pro-card small { font-size: 11px; font-weight: 600; }
 .pro-card strong { font-size: 20px; font-weight: 650; letter-spacing: -.6px; }
 .sidebar-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.collapsed .sidebar-actions { justify-content: center; }
+.collapsed .sidebar-actions { justify-content: center; margin-bottom: 0; }
 .pro-card:hover { color: var(--foreground); background: var(--muted); }
-.collapsed .pro-card { justify-content: center; padding: 7px 4px; border-radius: 999px; }
-.collapsed .pro-card strong { font-size: 13px; letter-spacing: .04em; }
-.sidebar-menu { z-index: 105; min-width: 170px; padding: 5px; border: 1px solid var(--control-border); border-radius: 12px; background: var(--background); color: var(--foreground); box-shadow: 0 8px 24px #0003; }
-.sidebar-menu-item { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 7px; cursor: pointer; outline: none; }
-.sidebar-menu-item[data-highlighted] { background: var(--muted); }
-.sidebar-menu-item[data-disabled] { opacity: .45; cursor: default; }
 .main-content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .window-bar { height: 54px; display: flex; align-items: center; padding: 0 18px; flex: none; user-select: none; }
 .mac-bar { min-height: 54px; }
