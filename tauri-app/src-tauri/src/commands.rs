@@ -1975,10 +1975,20 @@ pub async fn source_artwork(state:State<'_,Backend>,source_id:String,file_id:Str
 
 #[tauri::command]
 pub async fn local_video_preview(app:tauri::AppHandle,state:State<'_,Backend>,source_id:String,relative_path:String)->Result<player::thumbnail::Preview,AppError>{
- let path=state.library.resolve(&source_id,&relative_path)?;
- if !path.is_file()||!storage::is_video(&path){return Err(AppError::new("VIDEO_UNSUPPORTED","请选择支持的视频文件",false))}
- let runtime=player::runtime_directory(&app);
- tauri::async_runtime::spawn_blocking(move||player::thumbnail::preview(&runtime,&path)).await.map_err(|_|AppError::new("THUMBNAIL_THREAD","视频预览失败",true))?
+    let result = async {
+        let path = state.library.resolve(&source_id, &relative_path)?;
+        if !path.is_file() || !storage::is_video(&path) {
+            return Err(AppError::new("VIDEO_UNSUPPORTED", "请选择支持的视频文件", false));
+        }
+        let runtime = player::runtime_directory(&app);
+        tauri::async_runtime::spawn_blocking(move || player::thumbnail::preview(&runtime, &path))
+            .await
+            .map_err(|_| AppError::new("THUMBNAIL_THREAD", "视频预览失败", true))?
+    }.await;
+    if let Err(error) = &result {
+        log::warn!("Local video preview failed: {}", error.code);
+    }
+    result
 }
 
 #[tauri::command]

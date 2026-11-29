@@ -1,6 +1,6 @@
 //! Fallback thumbnails. Callers authorize local paths or register account-scoped gateway URLs.
 //! No cache or poster selection here: scraped posters take priority in the caller.
-use super::ffi::Mpv;
+use super::ffi::{EndFile, Mpv};
 use crate::settings::AppError;
 use std::{
     io::Read,
@@ -125,7 +125,7 @@ fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Frame, AppEr
     let slot = Slot;
     let runtime = runtime.to_owned();
     let (send, receive) = mpsc::sync_channel(1);
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + TIMEOUT - Duration::from_millis(500);
     std::thread::Builder::new()
         .name("local-thumbnail".into())
         .spawn(move || {
@@ -136,7 +136,7 @@ fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Frame, AppEr
         })
         .map_err(|_| error("THUMBNAIL_THREAD"))?;
     receive
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .recv_timeout(TIMEOUT)
         .map_err(|_| error("THUMBNAIL_TIMEOUT"))?
 }
 fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<Frame, AppError> {
@@ -152,43 +152,56 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
     mpv.command(&["loadfile", source, "replace"])?;
     let mut loaded = false;
     let mut metadata = None;
-    let mut capture_deadline = deadline;
-    while Instant::now() < capture_deadline {
+    while Instant::now() < deadline {
         let event = mpv.wait(0.05);
-        if !event.is_null() {
-            // Pointer valid until next wait() on this private client.
-            match unsafe { (*event).id } {
+        // Pointer valid until next wait() on this private client.
+        if let Some(event) = unsafe { event.as_ref() } {
+            match event.id {
                 8 => loaded = true,
-                1 | 7 if metadata.is_some() => break,
-                1 | 7 => return Err(error("THUMBNAIL_DECODE")),
+                7 => {
+                    if let Some(end) = unsafe { event.data.cast::<EndFile>().as_ref() } {
+                        if end.error < 0 {
+                            log::warn!("Video preview ended with mpv error {}", end.error);
+                        }
+                    }
+                    break;
+                }
+                1 => break,
                 _ => {}
             }
         }
-        if loaded && metadata.is_none()
-            && mpv.number("video-dec-params/w").or_else(|| mpv.number("video-params/w")).is_some()
-        {
-            metadata = Some(read_metadata(&mpv));
-            // A valid probe should return promptly even if this decoder cannot
-            // produce a screenshot. Image-only callers still require a PNG.
-            capture_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+        if loaded && metadata.is_none() {
+            let probed = read_metadata(&mpv);
+            if probed.width > 0 && probed.height > 0 {
+                metadata = Some(probed);
+            }
         }
         // A paused first frame avoids seeking past the end of very short clips.
         if metadata.is_some() && mpv.number("video-out-params/w").is_some()
             && mpv.command(&["screenshot-to-file", target, "video"]).is_ok()
         {
+            let decoded = read_metadata(&mpv);
             let mut bytes = Vec::new();
             if std::fs::File::open(&output)
                 .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
                 .is_ok() && validate_png(&bytes).is_ok()
             {
-                return Ok(Frame { bytes, preview: read_metadata(&mpv) });
+                return Ok(Frame { bytes, preview: decoded });
             }
+            metadata = Some(decoded);
             break;
         }
     }
-    metadata
-        .map(|preview| Frame { bytes: Vec::new(), preview })
-        .ok_or_else(|| error("THUMBNAIL_TIMEOUT"))
+    if metadata.is_some() {
+        log::info!("Video preview metadata available; PNG capture unavailable");
+    }
+    metadata.map(|preview| Frame { bytes: Vec::new(), preview }).ok_or_else(|| {
+        if Instant::now() >= deadline {
+            error("THUMBNAIL_TIMEOUT")
+        } else {
+            error("THUMBNAIL_DECODE")
+        }
+    })
 }
 
 fn read_metadata(mpv: &Mpv) -> Preview {
@@ -203,8 +216,8 @@ fn read_metadata(mpv: &Mpv) -> Preview {
     Preview {
         thumbnail: String::new(),
         duration: mpv.number("duration").filter(|n| n.is_finite() && *n > 0.0).unwrap_or(0.0),
-        width: mpv.number("video-dec-params/w").or_else(|| mpv.number("current-tracks/video/demux-w")).unwrap_or(0.0) as u32,
-        height: mpv.number("video-dec-params/h").or_else(|| mpv.number("current-tracks/video/demux-h")).unwrap_or(0.0) as u32,
+        width: mpv.number("video-dec-params/w").or_else(|| mpv.number("current-tracks/video/demux-w")).or_else(|| mpv.number("video-params/w")).unwrap_or(0.0) as u32,
+        height: mpv.number("video-dec-params/h").or_else(|| mpv.number("current-tracks/video/demux-h")).or_else(|| mpv.number("video-params/h")).unwrap_or(0.0) as u32,
         hdr: matches!(params["gamma"].as_str(), Some("pq" | "hlg")),
         dolby_vision,
     }
