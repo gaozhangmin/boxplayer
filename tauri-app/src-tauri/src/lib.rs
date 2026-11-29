@@ -11,6 +11,7 @@ mod ali_text;
 mod guangya_text;
 mod baidu;
 mod boxplayer_account;
+pub mod account_sync;
 mod catalog;
 mod artwork_cache;
 mod file_artwork;

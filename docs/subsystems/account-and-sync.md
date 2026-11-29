@@ -70,3 +70,14 @@ main 发起的接力由 IPC 返回处理，只有 sources 跨窗接力发事件�
 Rust 在设备登录和读取订阅时使用 std::env::consts::OS 发送本机系统。刷新 token 后的订阅重试也会发送系统信息。 官网按购买时间保留历史权益。新购 Android 和 App Store 方案按设备筛选；官网全平台方案可在各端激活。
 
 桌面购买弹窗提供 ¥90 永久桌面 Pro，可打开官网对应商品卡。会员状态使用服务端返回的 desktop_lifetime / desktop 标识；适用系统为 Windows、macOS 和 Linux。
+
+## 2026-11-29：账号端到端加密云同步协议（Phase 2 核心实现）
+
+- 新增 [account_sync.rs](../../tauri-app/src-tauri/src/account_sync.rs)（并在 [lib.rs](../../tauri-app/src-tauri/src/lib.rs) 暴露模块、`accounts.rs` 增加 `read_vault_secret`/`write_vault_secret`/`remove_vault_secret`），实现 `boxplayer-account-sync-v1` 客户端密码学核心与来源快照桥接：
+  - 基于 `ring` 的 X25519、HKDF-SHA256、AES-256-GCM；
+  - 256-bit RFC 4648 Base32 Recovery Key（`BPXK-...`）封装/解封 DEK；
+  - 本地 DEK 存入 `Accounts` 原生保险库槽位 `boxplayer-account-sync-dek-v1`（不写入可同步明文）；
+  - `BPS1` 分片封包（client 预先生成 `snapshotId` UUID 并计算精确密文 `sha256` / `cipherBytes`，再依次请求 `/api/app/sync/snapshots/prepare`、`PUT` 上传、`/api/app/sync/snapshots/commit`）；
+  - Canonical 来源导出/导入（导入 Emby / Jellyfin / Plex 时按设备重新生成 `device_id`）。
+- 扩展 [boxplayer_account.rs](../../tauri-app/src-tauri/src/boxplayer_account.rs) 扫码登录流程：生成临时 X25519 密钥对并在二维码 URL 附加 `&ek=<pub_b64u>`，轮询 `/api/app/device/exchange` 收到服务端经旧设备封装的 `dekTransfer`（配合返回 `userId`）时自动解封并写入本地保险库。
+- 验证范围：黄金测试向量与跨端契约通过静态源码核对与服务端 `account-sync.test.mjs` 对齐；由于当前宿主环境无 Cargo/Rust 工具链，未执行 `cargo test`（需在配备 Rust 工具链环境或 CI 运行验证）。

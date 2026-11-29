@@ -17,8 +17,10 @@ fn error(message: &str) -> AppError {
 }
 struct Session {
     code: String,
+    user_code: String,
     site: String,
     verification: String,
+    ephemeral_key: Mutex<Option<crate::account_sync::EphemeralX25519Keypair>>,
     created: Instant,
     expires: Duration,
     interval: Duration,
@@ -274,6 +276,13 @@ impl Sessions {
         {
             return Err(error("账号二维码响应无效"));
         }
+        let ephemeral = crate::account_sync::EphemeralX25519Keypair::generate()?;
+        let pub_b64u = ephemeral.public_key_b64u();
+        let verification_with_ek = crate::account_sync::append_qr_ephemeral_key(
+            verification.as_str(),
+            &pub_b64u,
+        )?;
+        let user_code = text(&data, "userCode").to_owned();
         let expires = data["expiresIn"].as_u64().unwrap_or(600).clamp(1, 600);
         let interval = data["interval"].as_u64().unwrap_or(5).clamp(2, 30);
         let id = uuid::Uuid::new_v4().to_string();
@@ -295,8 +304,10 @@ impl Sessions {
             id.clone(),
             Arc::new(Session {
                 code: code.into(),
+                user_code: user_code.clone(),
                 site,
-                verification: verification.to_string(),
+                verification: verification_with_ek.clone(),
+                ephemeral_key: Mutex::new(Some(ephemeral)),
                 created: Instant::now(),
                 expires: Duration::from_secs(expires),
                 interval: Duration::from_secs(interval),
@@ -307,8 +318,8 @@ impl Sessions {
         );
         Ok(DeviceLogin {
             session_id: id,
-            content: verification.into(),
-            user_code: text(&data, "userCode").into(),
+            content: verification_with_ek,
+            user_code,
             expires_in: expires,
             interval,
         })
@@ -358,6 +369,24 @@ impl Sessions {
             return Err(error("账号确认失败，请重新登录"));
         }
         let (account, credentials) = identity(&session.site, &data)?;
+        let unwrapped_dek = if let Some(transfer_val) = data.get("dekTransfer").filter(|v| !v.is_null()) {
+            let sync_user_id = text(&data, "userId");
+            if !sync_user_id.is_empty() {
+                if let Ok(envelope) = serde_json::from_value::<crate::account_sync::DekTransferEnvelope>(transfer_val.clone()) {
+                    if let Some(ephemeral) = session.ephemeral_key.lock().unwrap().take() {
+                        ephemeral.open_dek_transfer(&session.user_code, sync_user_id, &envelope).ok()
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         // Serialize final publication with cancel; closing must not publish a late login.
         let mut sessions = self.0.lock().unwrap();
         if !sessions.contains_key(id)
@@ -367,6 +396,9 @@ impl Sessions {
             return Err(error("登录已取消或过期"));
         }
         let account = accounts.save_login(account, credentials)?;
+        if let Some(dek) = unwrapped_dek {
+            let _ = crate::account_sync::save_local_dek(accounts, &dek.dek, dek.key_version);
+        }
         sessions.remove(id);
         session.cancel.cancel();
         Ok(LoginStatus {

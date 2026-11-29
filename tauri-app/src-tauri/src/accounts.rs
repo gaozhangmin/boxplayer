@@ -189,6 +189,15 @@ impl Accounts {
         if serde_json::to_value(&current).map_err(|_|invalid())?!=serde_json::to_value(expected).map_err(|_|invalid())? {return Err(invalid());}
         work()
     }
+    pub(crate) fn read_vault_secret(&self, slot: &str) -> Result<String, AppError> {
+        self.vault.get(slot)
+    }
+    pub(crate) fn write_vault_secret(&self, slot: &str, value: &str) -> Result<(), AppError> {
+        self.vault.put(slot, value)
+    }
+    pub(crate) fn remove_vault_secret(&self, slot: &str) -> Result<(), AppError> {
+        self.vault.remove(slot)
+    }
     pub fn save(
         &self,
         account: Account,
