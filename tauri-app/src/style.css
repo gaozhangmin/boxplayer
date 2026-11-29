@@ -50,7 +50,9 @@ nav { overflow: auto; }
 .pro-card small { font-size: 11px; font-weight: 600; }
 .pro-card strong { font-size: 20px; font-weight: 650; letter-spacing: -.6px; }
 .sidebar-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.collapsed .sidebar-actions { justify-content: center; margin-bottom: 0; }
+.collapsed .sidebar-actions { justify-content: center; }
+.collapsed .pro-card { justify-content: center; min-height: 30px; padding: 4px; }
+.collapsed .pro-card strong { font-size: 14px; letter-spacing: 0; }
 .pro-card:hover { color: var(--foreground); background: var(--muted); }
 .main-content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .window-bar { height: 54px; display: flex; align-items: center; padding: 0 18px; flex: none; user-select: none; }

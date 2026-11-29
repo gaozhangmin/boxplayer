@@ -342,8 +342,11 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
               <Button variant="ghost" size="icon" :aria-label="t('account')" :title="t('account')" @click="showBoxPlayerAccount = true"><CircleUserRound :size="18" /></Button>
             </template>
           </div>
-          <button v-if="!collapsed" ref="proTrigger" type="button" class="pro-card" :aria-label="membership.membership?.isPro ? t('account') : t('upgradeTo') + ' BoxPlayer Pro'" @click="membership.membership?.isPro ? showBoxPlayerAccount = true : showPro = true">
-            <span><small>{{ membership.membership?.isPro ? t('account') : t('upgradeTo') }}</small><strong>BoxPlayer Pro</strong></span><ChevronRight :size="16" />
+          <button ref="proTrigger" type="button" class="pro-card" :aria-label="membership.membership?.isPro ? t('account') : t('upgradeTo') + ' BoxPlayer Pro'" @click="membership.membership?.isPro ? showBoxPlayerAccount = true : showPro = true">
+            <strong v-if="collapsed">PRO</strong>
+            <template v-else>
+              <span><small>{{ membership.membership?.isPro ? t('account') : t('upgradeTo') }}</small><strong>BoxPlayer Pro</strong></span><ChevronRight :size="16" />
+            </template>
           </button>
         </footer>
       </aside>
