@@ -50,6 +50,7 @@ it('sends play controls with the current session and rejects an older event', as
   await gear().trigger('click')
   await option('章节').trigger('click')
   expect(wrapper.find('[aria-label="章节"]').exists()).toBe(true)
+  expect(wrapper.find('.electron-queue-toggle').exists()).toBe(false)
   listener({ payload: { ...initial, sequence: 4, sessionId: 'session-b', queueIndex: 1, queueLength: 2,
     queue: [{ itemId: 'first', title: '第一集' }, { itemId: 'second', title: '第二集' }] } })
   await flushPromises()
@@ -59,6 +60,10 @@ it('sends play controls with the current session and rejects an older event', as
   expect(wrapper.find('.electron-playback-panel').exists()).toBe(false)
   await queue.get('button[title="第一集"]').trigger('click')
   expect(native.playerControl).toHaveBeenCalledWith('session-b', 'queue', 0, undefined)
+  listener({ payload: { ...initial, sequence: 5, sessionId: 'session-b' } })
+  await flushPromises()
+  expect(wrapper.find('.electron-queue-toggle').exists()).toBe(false)
+  expect(wrapper.find('.electron-queue-popover').exists()).toBe(false)
   await gear().trigger('click')
   expect(option('更多 BoxPlayer 控制')).toBeUndefined()
   wrapper.unmount()

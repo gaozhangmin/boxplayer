@@ -1,5 +1,6 @@
 /* Transport and side-panel presentation adapted from BoxPlayer Electron's MpvEmbeddedSurface. */
 .electron-playback {
+  --playback-surface-rgb: 40 40 40;
   --playback-panel-bg: #18191d;
   --playback-panel-border: rgb(255 255 255 / 12%);
   --playback-control-bg: rgb(255 255 255 / 8%);
@@ -32,7 +33,7 @@
   width: min(600px, calc(100% - 32px));
   padding: 10px 16px;
   border-radius: 12px;
-  background: rgb(40 40 40 / 82%);
+  background: rgb(var(--playback-surface-rgb) / 82%);
   backdrop-filter: blur(28px) saturate(115%);
   box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
   pointer-events: auto;
@@ -68,7 +69,7 @@
   z-index: 2;
   border: 1px solid rgb(255 255 255 / 30%);
   border-radius: 12px;
-  background: rgb(65 53 63 / 94%);
+  background: rgb(var(--playback-surface-rgb) / 94%);
   backdrop-filter: blur(28px);
   box-shadow: 0 8px 24px rgb(0 0 0 / 30%);
 }

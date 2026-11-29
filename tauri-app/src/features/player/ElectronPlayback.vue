@@ -50,6 +50,10 @@ const emit = defineEmits<{
 
 const tuning = ref(defaultTuning())
 const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | 'queue' | null>(null)
+const hasQueue = computed(() => props.snapshot.queueLength >= 2)
+watch(hasQueue, available => {
+  if (!available && menu.value === 'queue') menu.value = null
+})
 const panel = ref<PlaybackTab | 'chapters' | null>(null)
 const skipOpen = ref(false)
 const introEnabled = ref(false)
@@ -310,7 +314,7 @@ function closeLayer(event: KeyboardEvent) {
             <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="act('next')"><SkipForward :size="21" fill="currentColor" /></button>
           </div>
           <div class="electron-window-actions">
-            <button class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
+            <button v-if="hasQueue" class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
             <button class="electron-icon" title="画质" aria-label="画质" type="button" :aria-expanded="menu === 'quality'" @click="toggleMenu('quality')"><Monitor :size="21" /></button>
             <button class="electron-icon" title="播放选项" aria-label="播放选项" type="button" :aria-expanded="menu === 'more' || menu === 'speed' || menu === 'aspect'" @click="toggleMenu('more')"><Settings :size="21" /></button>
             <button class="electron-icon" title="画中画" aria-label="画中画" type="button" :aria-pressed="Boolean(mini)" @click="emit('mini')"><PictureInPicture2 :size="23" /></button>
