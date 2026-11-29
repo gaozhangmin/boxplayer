@@ -97,28 +97,28 @@ it('opens Add provider directly from sidebar into its own full content route',as
 })
 
 
-const macOrderedPanels = [
+const orderedPanels = [
   'general', 'language',
+  'providers', 'add-provider', 'ai',
   'player', 'shortcuts',
   'video', 'audio', 'subtitle', 'danmaku',
   'sync', 'media-library', 'series-versions', 'account',
   'launch', 'network', 'transfers', 'migration', 'storage',
-  'providers', 'add-provider', 'ai',
 ] as const
 const macPanels = ['account','player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
 async function navigate(wrapper: Awaited<ReturnType<typeof render>>, panel: string) {
  await wrapper.get(`[data-testid="settings-nav-${panel}"]`).trigger('click'); await flushPromises()
 }
-it('groups navigation items following macOS sections and mounts all panels',async()=>{
+it('puts AI navigation directly after common settings and mounts all panels',async()=>{
  const wrapper=await render()
- expect(wrapper.findAll('.settings-nav .settings-tab').map(button=>button.attributes('data-testid')?.replace('settings-nav-',''))).toEqual([...macOrderedPanels])
- expect(wrapper.findAll('.settings-nav-group-title').map(el=>el.text())).toEqual(['播放器','音视频','其他','桌面与网络','AI 与智能'])
+ expect(wrapper.findAll('.settings-nav .settings-tab').map(button=>button.attributes('data-testid')?.replace('settings-nav-',''))).toEqual([...orderedPanels])
+ expect(wrapper.findAll('.settings-nav-group-title').map(el=>el.text())).toEqual(['AI 与智能','播放器','音视频','其他','桌面与网络'])
  for(const panel of macPanels){await navigate(wrapper,panel);expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page');expect(wrapper.get('.settings-pane-title h1').text()).toBe(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-label'))}
  await navigate(wrapper,'media-library');expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(true);expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(false)
  await navigate(wrapper,'series-versions');expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(true);expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(false)
  expect(native.updateSettings).not.toHaveBeenCalled();wrapper.unmount()
 })
-it.each([...macOrderedPanels])('opens initial URL panel=%s through the same panel registry',async panel=>{
+it.each([...orderedPanels])('opens initial URL panel=%s through the same panel registry',async panel=>{
  window.history.replaceState({},'',`/settings.html?panel=${panel}`)
  const wrapper=await render();expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page');wrapper.unmount()
 })
@@ -127,8 +127,8 @@ it('routes settings:panel to every panel, ignores unknown events and defaults un
  const wrapper=await render();expect(wrapper.get('[data-testid="settings-nav-general"]').attributes('aria-current')).toBe('page')
  const handle=events.handlers.get('settings:panel')!
  expect(handle).toBeTypeOf('function')
- for(const panel of [...macOrderedPanels]){handle({payload:panel});await flushPromises();expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page')}
- handle({payload:'not-supported'});await flushPromises();expect(wrapper.get('[data-testid="settings-nav-ai"]').attributes('aria-current')).toBe('page')
+ for(const panel of [...orderedPanels]){handle({payload:panel});await flushPromises();expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page')}
+ handle({payload:'not-supported'});await flushPromises();expect(wrapper.get('[data-testid="settings-nav-storage"]').attributes('aria-current')).toBe('page')
  wrapper.unmount();expect(events.handlers.has('settings:panel')).toBe(false)
 })
 it.each([

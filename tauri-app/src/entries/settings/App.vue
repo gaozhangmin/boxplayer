@@ -32,8 +32,7 @@ const { t } = useI18n()
 const migrationResult=ref('')
 async function inspect(){try{const result=await inspectMigration();if(result)migrationResult.value=`${result.sourceVersion} · `+Object.entries(result.tables).map(([name,count])=>`${name}: ${count}`).join(' · ')}catch(error){toast.error(asAppError(error).message)}}
 
-// Grouped and ordered to match BoxPlayer macOS (MacSettingsView.swift):
-// Base (General, Language) -> Player -> Audio & Video -> Others -> Desktop & Network -> AI & Intelligence.
+// Keep the common settings first and AI & Intelligence immediately below them.
 const panelGroups = [
   {
     id: 'base',
@@ -42,6 +41,16 @@ const panelGroups = [
     items: [
       { id: 'general', label: 'general' as const, icon: SlidersHorizontal, tint: 'gray' },
       { id: 'language', zh: '语言', en: 'Language', icon: Languages, tint: 'blue' },
+    ],
+  },
+  {
+    id: 'ai-group',
+    zh: 'AI 与智能',
+    en: 'AI & Intelligence',
+    items: [
+      { id: 'providers', label: 'aiProviders' as const, icon: Bot, tint: 'primary' },
+      { id: 'add-provider', label: 'addAiProvider' as const, icon: Plus, tint: 'green' },
+      { id: 'ai', label: 'aiSettings' as const, icon: SlidersHorizontal, tint: 'purple' },
     ],
   },
   {
@@ -85,16 +94,6 @@ const panelGroups = [
       { id: 'transfers', label: 'transfers' as const, icon: ArrowDownUp, tint: 'green' },
       { id: 'migration', label: 'dataMigration' as const, icon: Database, tint: 'purple' },
       { id: 'storage', label: 'storage' as const, icon: HardDrive, tint: 'gray' },
-    ],
-  },
-  {
-    id: 'ai-group',
-    zh: 'AI 与智能',
-    en: 'AI & Intelligence',
-    items: [
-      { id: 'providers', label: 'aiProviders' as const, icon: Bot, tint: 'primary' },
-      { id: 'add-provider', label: 'addAiProvider' as const, icon: Plus, tint: 'green' },
-      { id: 'ai', label: 'aiSettings' as const, icon: SlidersHorizontal, tint: 'purple' },
     ],
   },
 ] as const
