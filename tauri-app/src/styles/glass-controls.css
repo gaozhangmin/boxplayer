@@ -16,17 +16,20 @@
   --app-glass-blur: blur(8px) saturate(180%) brightness(1.04);
 }
 :root.dark, :root[data-theme='dark'], body[arco-theme='dark'] {
-  --app-glass-fill: rgba(65,65,72,.32);
-  --app-glass-hover: rgba(100,100,110,.4);
-  --app-glass-selected: rgba(125,125,135,.46);
-  --app-glass-edge: rgba(255,255,255,.22);
+  --app-glass-fill: #303034;
+  --app-glass-hover: #3d3d42;
+  --app-glass-selected: #46464c;
+  --app-glass-edge: #515156;
   --app-glass-shine: rgba(255,255,255,.48);
   --app-glass-shadow: rgba(0,0,0,.22);
   --app-glass-ink: #f5f5f7;
   --app-glass-danger: #ff8795;
+  --app-glass-reflection: none;
+  --app-glass-depth: none;
+  --app-glass-blur: none;
 }
 
-/* Media detail actions use glass over the backdrop.
+/* Media detail actions use the shared material over the backdrop.
    Other controls keep the appearance of their own component. */
 :root:root:not(.player-window) body :is(button, input[type='button'], input[type='submit'], .bp-glass-control, [role='button']):where(
   .media-detail :is(.play-button, .action-button, .version-button, .detail-back)
@@ -162,7 +165,6 @@
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --app-glass-fill: rgba(235,235,239,.92); }
-  :root.dark, :root[data-theme='dark'], body[arco-theme='dark'] { --app-glass-fill: rgba(55,55,62,.94); }
 }
 
 /* File-row actions are plain affordances in both the main and source windows.

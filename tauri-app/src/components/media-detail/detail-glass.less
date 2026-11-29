@@ -4,8 +4,8 @@
   --detail-glass-shine: var(--app-glass-shine);
 }
 
-/* A narrow reflective rim, rather than an opaque white stroke or frosted disk. */
-body .media-detail.media-detail :is(.play-button, .action-button, .version-button)::before {
+/* The reflective rim is part of the light-theme material. */
+:where(:root:not(.dark, [data-theme='dark'])) body:where(:not([arco-theme='dark'])) .media-detail.media-detail :is(.play-button, .action-button, .version-button)::before {
   content: '';
   position: absolute;
   inset: 0;
