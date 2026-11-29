@@ -1,4 +1,6 @@
 {
+  "productName": "BoxPlayer 6",
+  "identifier": "com.xbyboxplayer.desktop",
   "app": {
     "windows": [{ "label": "main", "title": "BoxPlayer", "width": 1160, "height": 780, "minWidth": 760, "minHeight": 540, "visible": false, "decorations": false }]
   }

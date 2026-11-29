@@ -18,7 +18,8 @@ export const runtimeInfo = () => nativeCall<RuntimeInfo>('runtime_info')
 export const openWindow = (kind: 'settings' | 'player' | 'sources', view?:'shares'|'transfers'|'providers'|'add-provider'|'ai'|'general') => nativeCall<void>('window_open', { kind, ...(view?{view}:{}) })
 export const openFile = () => nativeCall<string | null>('choose_file')
 export const revealData = () => nativeCall<void>('reveal_data_directory')
-export const openWebsite = (target: 'help' | 'feedback') => nativeCall<void>('open_website', { target })
+export const checkAppUpdate = () => nativeCall<import('./contracts').AppUpdateInfo>('app_check_update')
+export const openWebsite = (target: 'help' | 'feedback' | 'download' | 'releases') => nativeCall<void>('open_website', { target })
 export const showContextMenu = (x: number, y: number) => nativeCall<void>('show_context_menu', { x, y })
 export async function onSettingsChanged(callback: (settings: Settings) => void): Promise<UnlistenFn> {
   if (!isNative()) return () => {}

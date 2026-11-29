@@ -34,11 +34,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo check --manifest-path src-tauri/Cargo.toml
 ```
 
-The app identifier is `com.xbyboxplayer.app` (`6.0.0`), registering `boxplayer://`, `xbyboxplayer-oauth://`, `boxplayer-onedriveoauth://`, and `boxplayer-traktoauth://`. Native launch-at-login registration is opt-in in Settings; `--autostart` honors the “start hidden” option. The tray menu provides an explicit Quit action. Closing the main window hides it by default; closing settings/player destroys only that window.
+The macOS bundle uses `BoxPlayer` (`com.xbyboxplayer.app`, `6.0.0`). On Windows and Linux, Tauri v6.0.0 uses isolated parallel-install identities (`BoxPlayer 6`, `com.xbyboxplayer.desktop`, Linux package and binary `boxplayer-6`) so it installs cleanly alongside existing Electron `BoxPlayer`. Both register `boxplayer://`, `xbyboxplayer-oauth://`, `boxplayer-onedriveoauth://`, and `boxplayer-traktoauth://`. Native launch-at-login registration is opt-in in Settings; `--autostart` honors the “start hidden” option. The tray menu provides an explicit Quit action. Closing the main window hides it by default; closing settings/player destroys only that window.
 
 Rust alone persists versioned settings using atomic file replacement. A stale writer receives `REVISION_CONFLICT` and reloads; corrupt or future-schema files are preserved and startup fails instead of overwriting them. The UI does not claim a save succeeded when persistence or OS integration fails.
 
-The default data directory is Tauri's application-data directory for `com.xbyboxplayer.app`. Set an absolute `BOXPLAYER_DATA_DIR` (or legacy `BOXPLAYER_DEV_DATA_DIR`) before starting to override it, or place an absolute path as plain text in `userdir.config` under the default directory. Resolution precedes settings and logs initialization. Never point this at the existing Electron user-data directory.
+The default data directory is Tauri's application-data directory for the platform's configured identifier (`com.xbyboxplayer.app` on macOS, `com.xbyboxplayer.desktop` on Windows/Linux). Set an absolute `BOXPLAYER_DATA_DIR` (or legacy `BOXPLAYER_DEV_DATA_DIR`) before starting to override it, or place an absolute path as plain text in `userdir.config` under the default directory. Resolution precedes settings and logs initialization. Never point this at the existing Electron user-data directory.
 
 ### Stable macOS development identity
 

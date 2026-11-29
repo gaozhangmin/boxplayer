@@ -36,7 +36,7 @@ fn millis() -> String {
 fn client() -> Result<String, AppError> {
     let (id, _) = crate::provider_config::client("189", String::new(), None);
     if id.is_empty() {
-        Err(error("此开发包缺少天翼登录配置，请更新应用"))
+        Err(error("缺少天翼登录配置，请更新应用"))
     } else {
         Ok(id)
     }

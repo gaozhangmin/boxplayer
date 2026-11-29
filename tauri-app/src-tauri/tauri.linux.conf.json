@@ -1,7 +1,13 @@
 {
+  "productName": "BoxPlayer 6",
+  "mainBinaryName": "boxplayer-6",
+  "identifier": "com.xbyboxplayer.desktop",
   "bundle": {
     "linux": {
       "deb": {
+        "desktopTemplate": "linux/boxplayer.desktop"
+      },
+      "rpm": {
         "desktopTemplate": "linux/boxplayer.desktop"
       }
     }

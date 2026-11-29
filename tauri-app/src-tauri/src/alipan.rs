@@ -106,7 +106,7 @@ impl Sessions {
             crate::provider_config::client("alipan-open", String::new(), None);
         if client_id.is_empty() || client_secret.is_none() {
             return Err(error(
-                "此开发包缺少阿里云盘登录配置，请更新应用或联系开发者",
+                "缺少阿里云盘登录配置，请更新应用或联系开发者",
             ));
         }
         {

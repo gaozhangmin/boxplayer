@@ -760,7 +760,7 @@ impl Uploads {
         command.creation_flags(0x08000000);
         let mut child = command
             .spawn()
-            .map_err(|_| failure("UPLOAD_HOST", "上传进程尚未构建，请更新开发包"))?;
+            .map_err(|_| failure("UPLOAD_HOST", "上传进程尚未就绪，请更新或重装应用"))?;
         let mut input = child
             .stdin
             .take()

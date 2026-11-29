@@ -1,4 +1,5 @@
 mod accounts;
+mod app_update;
 mod favorite_handoff;
 mod agent;
 mod transfer_entry;
@@ -396,10 +397,18 @@ fn reveal_data_directory(
         .map_err(|_| platform_error("Unable to open data directory"))
 }
 #[tauri::command]
+async fn app_check_update(
+    backend: State<'_, commands::Backend>,
+) -> Result<app_update::AppUpdateInfo, AppError> {
+    app_update::check_latest(&backend.gateway).await
+}
+#[tauri::command]
 fn open_website(app: tauri::AppHandle, target: String) -> Result<(), AppError> {
     let url = match target.as_str() {
-        "help" => "https://github.com/gaozhangmin/boxplayer".to_string(),
-        "feedback" => "https://github.com/gaozhangmin/boxplayer/issues".to_string(),
+        "help" => format!("{}/guides/", provider_config::site_url()?),
+        "feedback" => format!("{}/support/", provider_config::site_url()?),
+        "download" => format!("{}/download/", provider_config::site_url()?),
+        "releases" => "https://github.com/gaozhangmin/boxplayer/releases/latest".to_string(),
         "desktop-pro" => format!("{}/pricing/#desktop-pro", provider_config::site_url()?),
         "pro" => format!(
             "{}/login?next=%2Fpricing%2F&source=boxplayer-desktop",
@@ -590,6 +599,7 @@ pub fn run() {
             transfer::runtime::transfer_open,
             transfer::runtime::transfer_remove_completed,
             reveal_data_directory,
+            app_check_update,
             open_website,
             show_context_menu,
             commands::local_sources,

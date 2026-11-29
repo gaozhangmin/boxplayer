@@ -21,19 +21,38 @@ concurrency:
 jobs:
   build-release:
     name: Build Tauri Release (${{ matrix.target_id }})
+    outputs:
+      release_version: ${{ steps.tag_check.outputs.release_version }}
     strategy:
       fail-fast: true
       matrix:
         include:
           - target_id: windows-x64
             os_id: windows
+            arch: x64
             runner: windows-2025
           - target_id: macos-arm64
             os_id: macos
+            arch: arm64
             runner: macos-15
+          - target_id: macos-x64
+            os_id: macos
+            arch: x64
+            runner: macos-15-intel
           - target_id: linux-x64
             os_id: linux
+            arch: x64
+            deb_arch: amd64
+            rpm_arch: x86_64
+            appimage_arch: x86_64
             runner: ubuntu-24.04
+          - target_id: linux-arm64
+            os_id: linux
+            arch: arm64
+            deb_arch: arm64
+            rpm_arch: aarch64
+            appimage_arch: arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
 
@@ -45,6 +64,7 @@ jobs:
             LICENSE
 
       - name: Verify release tag matches version in tauri.conf.json
+        id: tag_check
         shell: bash
         working-directory: tauri-app
         run: |
@@ -55,7 +75,9 @@ jobs:
             echo "Tag ${input_tag} does not match tauri.conf.json version ${pkg_ver}" >&2
             exit 1
           fi
-          echo "RELEASE_VERSION=${input_tag#v}" >> "$GITHUB_ENV"
+          ver="${input_tag#v}"
+          echo "RELEASE_VERSION=${ver}" >> "$GITHUB_ENV"
+          echo "release_version=${ver}" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -273,7 +295,7 @@ jobs:
             windows)
               pnpm tauri build --bundles nsis --config '{"bundle":{"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}' -- --locked
               exe_src="$(ls src-tauri/target/release/bundle/nsis/*.exe | head -n 1)"
-              cp "$exe_src" "$out/BoxPlayer-${RELEASE_VERSION}-win-x64-setup.exe"
+              cp "$exe_src" "$out/boxplayer-${RELEASE_VERSION}-win-x64.exe"
               ;;
             macos)
               APPLE_ID_BAK="${APPLE_ID:-}"
@@ -282,7 +304,11 @@ jobs:
               unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
               pnpm tauri build --bundles app -- --locked
               app_bundle="src-tauri/target/release/bundle/macos/BoxPlayer.app"
-              dmg_out="$out/BoxPlayer-${RELEASE_VERSION}-mac-arm64.dmg"
+              test -x "$app_bundle/Contents/MacOS/boxplayer"
+              test -x "$app_bundle/Contents/MacOS/boxplayer-host"
+              mkdir -p .local/macos-app
+              ditto -c -k --sequesterRsrc --keepParent "$app_bundle" ".local/macos-app/BoxPlayer-${{ matrix.arch }}.app.zip"
+              dmg_out="$out/boxplayer-${RELEASE_VERSION}-mac-${{ matrix.arch }}.dmg"
               if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
                 for lib in "$app_bundle/Contents/Resources/runtime/"*.dylib; do
                   codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$lib"
@@ -303,13 +329,17 @@ jobs:
               fi
               ;;
             linux)
-              CARGO_PROFILE_RELEASE_STRIP=symbols pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
+              NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
+                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
               deb_src="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
+              dpkg-deb --field "$deb_src" Package | grep -Fx boxplayer-6
               rpm_src="$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1)"
               appimg_src="$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)"
-              cp "$deb_src" "$out/BoxPlayer-${RELEASE_VERSION}-linux-x64.deb"
-              cp "$rpm_src" "$out/BoxPlayer-${RELEASE_VERSION}-linux-x64.rpm"
-              cp "$appimg_src" "$out/BoxPlayer-${RELEASE_VERSION}-linux-x64.AppImage"
+              test -f "$rpm_src"
+              test -f "$appimg_src"
+              cp "$deb_src" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.deb_arch }}.deb"
+              cp "$rpm_src" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.rpm_arch }}.rpm"
+              cp "$appimg_src" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.appimage_arch }}.AppImage"
               ;;
           esac
           cp ../LICENSE THIRD_PARTY_NOTICES.md "$out/"
@@ -330,9 +360,18 @@ jobs:
           [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CSC_LINK))
           $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "signtool.exe not found" }
-          $target = Get-ChildItem ".local/release-artifacts/BoxPlayer-*-win-x64-setup.exe" | Select-Object -First 1
+          $target = Get-ChildItem ".local/release-artifacts/boxplayer-*-win-x64.exe" | Select-Object -First 1
           & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:WIN_CSC_KEY_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $target.FullName
           if ($LASTEXITCODE -ne 0) { throw "Windows Authenticode signing failed" }
+
+      - name: Upload unsigned macOS app for Universal merge
+        if: matrix.os_id == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: boxplayer-macos-app-${{ matrix.arch }}
+          path: tauri-app/.local/macos-app/BoxPlayer-${{ matrix.arch }}.app.zip
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
@@ -342,9 +381,140 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-macos-universal:
+    name: Build Tauri Release (macos-universal)
+    needs: build-release
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tauri-app/src-tauri/entitlements.mac.plist
+            tauri-app/THIRD_PARTY_NOTICES.md
+            LICENSE
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: boxplayer-macos-app-arm64
+          path: macos-bundles/arm64-zip
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: boxplayer-macos-app-x64
+          path: macos-bundles/x64-zip
+
+      - name: Import macOS signing certificate (when configured)
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [[ -z "${CSC_LINK:-}" ]]; then
+            echo "CSC_LINK not set; macOS universal build will remain unsigned for manual inspection."
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/boxplayer-universal.keychain-db"
+          KEYCHAIN_PASS="boxplayer-temp-$(date +%s)"
+          CERT_FILE="$RUNNER_TEMP/apple-cert.p12"
+          echo "$CSC_LINK" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_FILE" -P "$CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          IDENTITY="$(security find-identity -v -p codesign "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "Developer ID Application certificate not found in CSC_LINK" >&2
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Merge arm64 & x64 bundles, sign, and package Universal DMG
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.build-release.outputs.release_version }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p macos-bundles/arm64 macos-bundles/x64 macos-bundles/universal out
+          ditto -x -k macos-bundles/arm64-zip/BoxPlayer-arm64.app.zip macos-bundles/arm64
+          ditto -x -k macos-bundles/x64-zip/BoxPlayer-x64.app.zip macos-bundles/x64
+
+          arm_app="macos-bundles/arm64/BoxPlayer.app"
+          x64_app="macos-bundles/x64/BoxPlayer.app"
+          univ_app="macos-bundles/universal/BoxPlayer.app"
+          ditto "$arm_app" "$univ_app"
+
+          lipo -create "$arm_app/Contents/MacOS/boxplayer" "$x64_app/Contents/MacOS/boxplayer" -output "$univ_app/Contents/MacOS/boxplayer"
+          lipo -create "$arm_app/Contents/MacOS/boxplayer-host" "$x64_app/Contents/MacOS/boxplayer-host" -output "$univ_app/Contents/MacOS/boxplayer-host"
+
+          arm_rt="$arm_app/Contents/Resources/runtime"
+          x64_rt="$x64_app/Contents/Resources/runtime"
+          univ_rt="$univ_app/Contents/Resources/runtime"
+          for lib in "$arm_rt/"*.dylib; do
+            [[ -L "$lib" || ! -f "$lib" ]] && continue
+            name="$(basename "$lib")"
+            if [[ -f "$x64_rt/$name" && ! -L "$x64_rt/$name" ]]; then
+              if ! lipo -archs "$lib" | grep -qw x86_64; then
+                lipo -create "$lib" "$x64_rt/$name" -output "$univ_rt/$name"
+              fi
+            fi
+          done
+          for lib in "$x64_rt/"*.dylib; do
+            name="$(basename "$lib")"
+            if [[ ! -e "$univ_rt/$name" && ! -L "$univ_rt/$name" ]]; then
+              if [[ -L "$lib" ]]; then
+                cp -P "$lib" "$univ_rt/$name"
+              else
+                cp -p "$lib" "$univ_rt/$name"
+              fi
+            fi
+          done
+
+          for bin in "$univ_app/Contents/MacOS/boxplayer" "$univ_app/Contents/MacOS/boxplayer-host" "$univ_rt/libmpv.dylib"; do
+            archs="$(lipo -archs "$bin")"
+            echo "$bin -> $archs"
+            grep -qw x86_64 <<<"$archs"
+            grep -qw arm64 <<<"$archs"
+          done
+          python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$univ_rt/libmpv.dylib"
+
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            for lib in "$univ_rt/"*.dylib; do
+              [[ -L "$lib" || ! -f "$lib" ]] && continue
+              codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$lib"
+            done
+            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$univ_app/Contents/MacOS/boxplayer-host"
+            codesign --force --options runtime --timestamp --entitlements tauri-app/src-tauri/entitlements.mac.plist --sign "$APPLE_SIGNING_IDENTITY" "$univ_app"
+            codesign --verify --deep --strict --verbose=2 "$univ_app"
+          fi
+
+          dmg_out="out/boxplayer-${RELEASE_VERSION}-mac-universal.dmg"
+          hdiutil create -volname "BoxPlayer" -srcfolder "$univ_app" -ov -format UDZO "$dmg_out"
+          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg_out"
+            if [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+              xcrun notarytool submit "$dmg_out" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+              xcrun stapler staple "$dmg_out"
+              spctl --assess --type open --context context:primary-signature -v "$dmg_out"
+            fi
+          fi
+          cp LICENSE tauri-app/THIRD_PARTY_NOTICES.md out/
+
+      - name: Upload Universal macOS release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: boxplayer-release-macos-universal
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
   publish-draft:
     name: Create Draft GitHub Release (Manual Publish Required)
-    needs: build-release
+    needs: [build-release, build-macos-universal]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -361,7 +531,7 @@ jobs:
         shell: bash
         run: |
           cd artifacts
-          sha256sum BoxPlayer-* LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS.txt
+          sha256sum boxplayer-* LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS.txt
           TAG="${{ inputs.tag }}"
           PRERELEASE_FLAG=""
           if [[ "${{ inputs.prerelease }}" == "true" ]]; then

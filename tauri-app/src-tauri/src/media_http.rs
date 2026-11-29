@@ -67,7 +67,7 @@ pub async fn media_fetch(
         if key.is_empty() {
             return Err(AppError::new(
                 "SUBTITLE_CONFIG",
-                "此开发包缺少字幕服务配置",
+                "缺少字幕服务配置",
                 false,
             ));
         }

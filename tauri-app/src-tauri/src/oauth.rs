@@ -317,7 +317,7 @@ pub async fn login(
     if client_id.trim().is_empty() {
         return Err(error(
             "OAUTH_CONFIG",
-            "此开发包缺少网盘登录配置，请更新应用或联系开发者",
+            "缺少网盘登录配置，请更新应用或联系开发者",
         ));
     }
     browser_attempts().lock().unwrap().insert(request_id.to_owned(), BrowserAttempt {

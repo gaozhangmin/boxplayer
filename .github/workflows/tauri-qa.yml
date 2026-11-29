@@ -113,6 +113,7 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
+            rpm \
             libmpv-dev \
             libmpv2 \
             ffmpeg
@@ -236,15 +237,21 @@ jobs:
               cp src-tauri/target/debug/bundle/nsis/*.exe "$output/"
               ;;
             Linux)
-              CARGO_PROFILE_RELEASE_STRIP=symbols pnpm tauri build --bundles deb --config '{"bundle":{"active":true,"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
+              NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
+                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"active":true,"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
               cp src-tauri/target/release/bundle/deb/*.deb "$output/"
+              cp src-tauri/target/release/bundle/rpm/*.rpm "$output/"
+              cp src-tauri/target/release/bundle/appimage/*.AppImage "$output/"
+              test -f "$output"/*.rpm
+              test -f "$output"/*.AppImage
+              dpkg-deb --field "$output"/*.deb Package | grep -Fx boxplayer-6
               dpkg-deb --field "$output"/*.deb Depends | grep -w libmpv2
               installed="$PWD/.local/qa-installed"
               dpkg-deb --extract "$output"/*.deb "$installed"
               grep -Eq '^Exec=.* %u$' "$installed"/usr/share/applications/*.desktop
-              test -x "$installed/usr/bin/boxplayer"
+              test -x "$installed/usr/bin/boxplayer-6"
               test -x "$installed/usr/bin/boxplayer-host"
-              echo "BOXPLAYER_L2_BINARY=$installed/usr/bin/boxplayer" >> "$GITHUB_ENV"
+              echo "BOXPLAYER_L2_BINARY=$installed/usr/bin/boxplayer-6" >> "$GITHUB_ENV"
               ;;
             macOS)
               pnpm tauri build --debug --bundles app --config '{"bundle":{"active":true}}' -- --locked

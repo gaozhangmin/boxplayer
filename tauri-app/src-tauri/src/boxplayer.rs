@@ -66,7 +66,7 @@ impl Host {
         command.arg(directory).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
         #[cfg(target_os="windows")]
         command.creation_flags(0x08000000);
-        let mut child=command.spawn().map_err(|_|error("BOXPLAYER_START","无法启动媒体获取存储进程，请重新构建开发包"))?;
+        let mut child=command.spawn().map_err(|_|error("BOXPLAYER_START","无法启动媒体获取存储进程，请重新安装或更新应用"))?;
         let input=Arc::new(Mutex::new(child.stdin.take().ok_or_else(||error("BOXPLAYER_START","媒体获取进程输入不可用"))?));
         let output=BufReader::new(child.stdout.take().ok_or_else(||error("BOXPLAYER_START","媒体获取进程输出不可用"))?);
         let (reply_tx,replies)=mpsc::channel(16);

@@ -204,7 +204,7 @@ impl Sessions {
         let (client_id, client_secret) =
             crate::provider_config::client("115", client_id, client_secret);
         if client_id.trim().is_empty() {
-            return Err(error("此开发包缺少 115 登录配置，请更新应用或联系开发者"));
+            return Err(error("缺少 115 登录配置，请更新应用或联系开发者"));
         }
         {
             let mut sessions = self.0.lock().unwrap();

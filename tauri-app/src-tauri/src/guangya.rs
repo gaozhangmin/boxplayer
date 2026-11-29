@@ -27,7 +27,7 @@ fn now() -> u64 {
 fn client() -> Result<String, AppError> {
     let (id, _) = crate::provider_config::client("guangya", String::new(), None);
     if id.is_empty() {
-        return Err(error("此开发包缺少光鸭登录配置，请更新应用"));
+        return Err(error("缺少光鸭登录配置，请更新应用"));
     }
     Ok(id)
 }

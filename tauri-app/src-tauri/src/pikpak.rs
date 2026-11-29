@@ -47,7 +47,7 @@ fn client() -> Result<(String, String), AppError> {
     let (id, secret) = crate::provider_config::client("pikpak", String::new(), None);
     match secret {
         Some(secret) if !id.is_empty() => Ok((id, secret)),
-        _ => Err(error("此开发包缺少 PikPak 登录配置，请更新应用")),
+        _ => Err(error("缺少 PikPak 登录配置，请更新应用")),
     }
 }
 fn signature(client: &str, device: &str, timestamp: &str) -> String {

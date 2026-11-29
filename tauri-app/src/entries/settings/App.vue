@@ -25,8 +25,8 @@ import WindowBar from '@/components/WindowBar.vue'
 import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import { useI18n } from '@/lib/i18n'
-import { asAppError, isNative, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
-import type { RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
+import { asAppError, checkAppUpdate, isNative, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
+import type { AppUpdateInfo, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
 const settings = useSettingsStore()
 const { t } = useI18n()
 const migrationResult=ref('')
@@ -127,7 +127,22 @@ const info = ref<RuntimeInfo>()
 async function save(patch: SettingsPatch) { try { await settings.save(patch); toast.success(t('saved')) } catch (e) { toast.error(asAppError(e).message) } }
 async function migrate(kind: 'import' | 'export') { try { const result = kind === 'import' ? await importMigration() : await exportMigration(); if (result) { if(typeof result==='object')migrationResult.value=`${result.applied?'已导入':'已导入过，未重复写入'} · ${result.mediaCount||0} 个视频 · ${result.sourceCount} 个本地来源 · ${result.positionCount} 条进度`;if(typeof result==='object'&&result.preferences){for(const [key,value]of Object.entries(result.preferences)){if(localStorage.getItem(key)===null)localStorage.setItem(key,value)}window.dispatchEvent(new Event('boxplayer:series-preferences'));window.dispatchEvent(new Event('boxplayer:general-preferences'))}toast.success(t('migrationDone')) } } catch (e) { toast.error(asAppError(e).message) } }
 async function reveal() { try { await revealData() } catch (e) { toast.error(asAppError(e).message) } }
-async function openSupport(target: 'help' | 'feedback') { try { await openWebsite(target) } catch (e) { toast.error(asAppError(e).message) } }
+async function openSupport(target: 'help' | 'feedback' | 'download' | 'releases') { try { await openWebsite(target) } catch (e) { toast.error(asAppError(e).message) } }
+const updateChecking = ref(false)
+const updateInfo = ref<AppUpdateInfo | null>(null)
+const updateError = ref('')
+async function runUpdateCheck() {
+  if (updateChecking.value) return
+  updateChecking.value = true
+  updateError.value = ''
+  try {
+    updateInfo.value = await checkAppUpdate()
+  } catch (e) {
+    updateError.value = asAppError(e).message
+  } finally {
+    updateChecking.value = false
+  }
+}
 let stopPanelListener: (() => void) | undefined
 let disposed=false
 onMounted(async () => {
@@ -208,7 +223,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.() })
             <div class="setting-row"><span>{{t('exportData')}}</span><Button variant="outline" :disabled="settings.preview" @click="migrate('export')">{{t('exportData')}}</Button></div>
             <div class="setting-row"><span>{{t('importData')}}</span><Button variant="outline" :disabled="settings.preview" @click="migrate('import')">{{t('importData')}}</Button></div>
           </div><p v-if="migrationResult" class="settings-feedback" role="status">{{migrationResult}}</p></section>
-          <section v-if="selectedPanel==='storage'" class="settings-section"><h2>{{en?'Application':'应用信息'}}</h2><div class="settings-card"><div class="setting-row"><span>{{t('version')}}</span><span class="setting-value">{{info?.version??'—'}}</span></div></div><h2 class="settings-subheading">{{t('storage')}}</h2><div class="settings-card"><div class="settings-card-note"><span>{{t('dataDirectory')}}</span><code class="data-path">{{info?.dataDirectory??'—'}}</code></div><div class="setting-row"><span>{{t('reveal')}}</span><Button variant="outline" :disabled="settings.preview" @click="reveal"><FolderOpen :size="16"/>{{t('reveal')}}</Button></div></div></section>
+          <section v-if="selectedPanel==='storage'" class="settings-section"><h2>{{en?'Application':'应用信息'}}</h2><div class="settings-card"><div class="setting-row"><span>{{t('version')}}</span><span class="setting-value">{{info?.version??'—'}}</span></div><div class="setting-row"><span>{{en?'Software updates':'检查更新'}}</span><Button variant="outline" :disabled="settings.preview || updateChecking" data-testid="check-updates" @click="runUpdateCheck"><RefreshCw :size="15"/>{{updateChecking?(en?'Checking…':'检查中…'):(en?'Check for updates':'检查更新')}}</Button></div><div v-if="updateInfo" class="setting-row"><span>{{updateInfo.hasUpdate?(en?`Update available: v${updateInfo.latestVersion}`:`发现新版本 v${updateInfo.latestVersion}`):(en?`Up to date (v${updateInfo.currentVersion})`:`已是最新版本 (v${updateInfo.currentVersion})`)}}</span><Button v-if="updateInfo.hasUpdate" variant="outline" :disabled="settings.preview" data-testid="open-update-download" @click="openSupport('releases')"><ExternalLink :size="14"/>{{en?'Open download page':'前往下载'}}</Button></div></div><p v-if="updateError" class="settings-feedback" role="alert">{{updateError}}</p><h2 class="settings-subheading">{{t('storage')}}</h2><div class="settings-card"><div class="settings-card-note"><span>{{t('dataDirectory')}}</span><code class="data-path">{{info?.dataDirectory??'—'}}</code></div><div class="setting-row"><span>{{t('reveal')}}</span><Button variant="outline" :disabled="settings.preview" @click="reveal"><FolderOpen :size="16"/>{{t('reveal')}}</Button></div></div></section>
         </div></div>
       </main>
       <BoxPlayerAccount v-if="accountOpen" @close="accountOpen=false" />

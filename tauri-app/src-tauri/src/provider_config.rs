@@ -15,7 +15,7 @@ pub fn site_url() -> Result<String, crate::settings::AppError> {
         custom => custom,
     };
     let parsed = url::Url::parse(url).map_err(|_| {
-        crate::settings::AppError::new("ACCOUNT_CONFIG", "此开发包缺少账号服务配置", false)
+        crate::settings::AppError::new("ACCOUNT_CONFIG", "缺少账号服务配置", false)
     })?;
     if parsed.scheme() != "https"
         || !parsed.username().is_empty()
