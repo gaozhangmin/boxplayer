@@ -213,6 +213,12 @@ button:focus-visible { outline: 2px solid #ff8b25; outline-offset: 2px; }
 .mode-list .media-card.grouped { display: block; padding: 0; border: 0; }
 .mode-list .grouped .artwork { width: 100%; height: clamp(132px, 17vw, 164px); aspect-ratio: auto; }
 .mode-list:has(.grouped) .horizontal-row { gap: 14px; }
+.home-category-row .horizontal-row { gap: 20px; }
+.home-category-row .media-card.landscape { width: 240px; }
+.home-category-row .grouped .artwork { box-sizing: border-box; height: auto; aspect-ratio: 16 / 9; }
+.home-category-row .grouped .group-copy { left: 20px; right: 60px; }
+.home-category-row .media-card .group-title { font-size: clamp(20px, 2.5vw, 32px); }
+.home-category-row .grouped .group-arrow { right: 16px; width: 32px; height: 32px; }
 @media (max-width: 700px) {
   .mode-list .grouped .artwork { height: 145px; }
   .media-card .group-title { font-size: 20px; }
