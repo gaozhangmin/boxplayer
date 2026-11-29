@@ -244,7 +244,7 @@ jobs:
               cp src-tauri/target/release/bundle/appimage/*.AppImage "$output/"
               test -f "$output"/*.rpm
               test -f "$output"/*.AppImage
-              dpkg-deb --field "$output"/*.deb Package | grep -Fx boxplayer-6
+              dpkg-deb --field "$output"/*.deb Package | grep -Fx box-player-6
               dpkg-deb --field "$output"/*.deb Depends | grep -w libmpv2
               installed="$PWD/.local/qa-installed"
               dpkg-deb --extract "$output"/*.deb "$installed"

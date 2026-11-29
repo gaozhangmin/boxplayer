@@ -332,7 +332,7 @@ jobs:
               NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
                 pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
               deb_src="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
-              dpkg-deb --field "$deb_src" Package | grep -Fx boxplayer-6
+              dpkg-deb --field "$deb_src" Package | grep -Fx box-player-6
               rpm_src="$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1)"
               appimg_src="$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)"
               test -f "$rpm_src"
