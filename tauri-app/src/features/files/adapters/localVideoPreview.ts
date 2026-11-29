@@ -12,7 +12,8 @@ export async function getLocalVideoPreview(path:string,active:()=>boolean=()=>tr
   return await serializePreview(async()=>{
    if(!active())return empty();if(previews.has(path))return previews.get(path)!
    const value=await nativeCall<LocalVideoPreview>('local_video_preview',{sourceId,relativePath})
-   if(!value||!value.thumbnail.startsWith('data:image/png;base64,')||value.thumbnail.length>1400000||![value.duration,value.height,value.width??0].every(n=>Number.isFinite(n)&&n>=0))return empty()
+   if(!value||typeof value.thumbnail!=='string'||(value.thumbnail!==''&&!value.thumbnail.startsWith('data:image/png;base64,'))||value.thumbnail.length>1400000||![value.duration,value.height,value.width??0].every(n=>Number.isFinite(n)&&n>=0))return empty()
+   if(!value.thumbnail)return value
    previews.set(path,value);characters+=value.thumbnail.length
    while(previews.size>128||characters>8*1024*1024){const oldest=previews.keys().next().value!;characters-=previews.get(oldest)!.thumbnail.length;previews.delete(oldest)}
    return value

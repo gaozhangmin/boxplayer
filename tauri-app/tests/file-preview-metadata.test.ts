@@ -30,3 +30,30 @@ it('falls back to account-scoped remote video extraction when artwork is absent'
  const card=mount(RemoteCard,{props:{name:'Video.mp4',directory:false,sourceId:'dropbox',fileId:'video',video:true}});await flushPromises()
  expect(nativeCall).toHaveBeenLastCalledWith('source_thumbnail',{sourceId:'dropbox',fileId:'video',local:false});expect(card.get('img').attributes('src')).toBe(image);card.unmount()
 })
+
+it('preserves probed tags when no frame can be extracted', async () => {
+ const path = JSON.stringify(['local', 'sample.wmv'])
+ vi.mocked(nativeCall).mockResolvedValue({ thumbnail: '', duration: 64, width: 7680, height: 4320, hdr: true })
+ const card = mount(LocalCard, { props: { name: 'sample.wmv', path, mode: 'list', video: true } })
+ try {
+  await flushPromises()
+  expect(nativeCall).toHaveBeenCalledWith('local_video_preview', { sourceId: 'local', relativePath: 'sample.wmv' })
+  expect(card.find('img').exists()).toBe(false)
+  expect(card.text()).toContain('8K')
+  expect(card.get('.video-range-badge').text()).toBe('HDR')
+ } finally {
+  card.unmount()
+ }
+})
+
+it('shows the extracted image in grid view if the poster cannot be loaded', async () => {
+ vi.mocked(nativeCall).mockResolvedValue({ thumbnail: image, duration: 20, width: 1920, height: 1080 })
+ const card = mount(LocalCard, { props: { name: 'grid.mp4', path: JSON.stringify(['local', 'grid.mp4']), mode: 'grid', thumbnail: 'data:image/png;base64,cG9zdGVy' } })
+ try {
+  await flushPromises()
+  await card.get('img').trigger('error')
+  expect(card.get('img').attributes('src')).toBe(image)
+ } finally {
+  card.unmount()
+ }
+})

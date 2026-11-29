@@ -30,27 +30,64 @@ impl Drop for Slot {
 /// The caller returns after 12s even if a native call stalls. Rust cannot safely
 /// kill native threads; a stalled worker keeps the single admission slot occupied.
 #[derive(serde::Serialize)]
-#[serde(rename_all="camelCase")]
-pub struct Preview { pub thumbnail:String, pub duration:f64, pub width:u32, pub height:u32, pub hdr:bool, pub dolby_vision:bool }
-struct Frame { bytes:Vec<u8>, duration:f64, width:u32, height:u32, hdr:bool, dolby_vision:bool }
-pub fn preview(runtime:&Path, video:&Path)->Result<Preview,AppError>{
- if !video.is_absolute() || !video.is_file(){return Err(error("THUMBNAIL_LOCAL_FILE"))}
- let frame=dispatch(runtime,video.to_str().ok_or_else(||error("THUMBNAIL_PATH"))?.to_owned(),false)?;
- use base64::Engine;
- Ok(Preview{thumbnail:format!("data:image/png;base64,{}",base64::engine::general_purpose::STANDARD.encode(frame.bytes)),duration:frame.duration,width:frame.width,height:frame.height,hdr:frame.hdr,dolby_vision:frame.dolby_vision})
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub thumbnail: String,
+    pub duration: f64,
+    pub width: u32,
+    pub height: u32,
+    pub hdr: bool,
+    pub dolby_vision: bool,
 }
-pub fn extract(runtime: &Path, video: &Path) -> Result<Vec<u8>, AppError> {
+
+struct Frame {
+    bytes: Vec<u8>,
+    preview: Preview,
+}
+
+fn local_source(video: &Path) -> Result<String, AppError> {
     if !video.is_absolute() || !video.is_file() {
         return Err(error("THUMBNAIL_LOCAL_FILE"));
     }
-    let source = video.to_str().ok_or_else(|| error("THUMBNAIL_PATH"))?;
-    dispatch(runtime, source.to_owned(), false).map(|frame|frame.bytes)
+    // Match playback's file URL round trip on Windows. The library authorizes
+    // canonical paths, but libmpv expects DOS/UNC syntax rather than a verbatim prefix.
+    #[cfg(target_os = "windows")]
+    let normalized = url::Url::from_file_path(video)
+        .ok()
+        .and_then(|url| url.to_file_path().ok());
+    #[cfg(target_os = "windows")]
+    let video = normalized.as_deref().unwrap_or(video);
+
+    video.to_str().map(str::to_owned).ok_or_else(|| error("THUMBNAIL_PATH"))
+}
+
+pub fn preview(runtime: &Path, video: &Path) -> Result<Preview, AppError> {
+    use base64::Engine;
+    let Frame { bytes, mut preview } = dispatch(runtime, local_source(video)?, false)?;
+    if !bytes.is_empty() {
+        preview.thumbnail = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        );
+    }
+    Ok(preview)
+}
+
+pub fn extract(runtime: &Path, video: &Path) -> Result<Vec<u8>, AppError> {
+    image_bytes(dispatch(runtime, local_source(video)?, false)?)
+}
+
+fn image_bytes(frame: Frame) -> Result<Vec<u8>, AppError> {
+    if frame.bytes.is_empty() {
+        return Err(error("THUMBNAIL_IMAGE"));
+    }
+    Ok(frame.bytes)
 }
 
 /// Only accepts an account-authorized gateway proxy; caller owns registration/revocation.
 pub fn extract_remote(runtime: &Path, proxy: &str) -> Result<Vec<u8>, AppError> {
     validate_proxy(proxy)?;
-    dispatch(runtime, proxy.to_owned(), true).map(|frame|frame.bytes)
+    image_bytes(dispatch(runtime, proxy.to_owned(), true)?)
 }
 
 fn validate_proxy(proxy: &str) -> Result<(), AppError> {
@@ -114,37 +151,63 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
     // Source is an authorized absolute path or a strictly validated gateway URL.
     mpv.command(&["loadfile", source, "replace"])?;
     let mut loaded = false;
-    while Instant::now() < deadline {
+    let mut metadata = None;
+    let mut capture_deadline = deadline;
+    while Instant::now() < capture_deadline {
         let event = mpv.wait(0.05);
         if !event.is_null() {
             // Pointer valid until next wait() on this private client.
             match unsafe { (*event).id } {
                 8 => loaded = true,
+                1 | 7 if metadata.is_some() => break,
                 1 | 7 => return Err(error("THUMBNAIL_DECODE")),
                 _ => {}
             }
         }
-        // A paused first frame avoids waiting for a fixed seek on very short clips.
-        if loaded && mpv.number("video-out-params/w").is_some() {
-            if mpv
-                .command(&["screenshot-to-file", target, "video"])
-                .is_ok()
+        if loaded && metadata.is_none()
+            && mpv.number("video-dec-params/w").or_else(|| mpv.number("video-params/w")).is_some()
+        {
+            metadata = Some(read_metadata(&mpv));
+            // A valid probe should return promptly even if this decoder cannot
+            // produce a screenshot. Image-only callers still require a PNG.
+            capture_deadline = deadline.min(Instant::now() + Duration::from_secs(2));
+        }
+        // A paused first frame avoids seeking past the end of very short clips.
+        if metadata.is_some() && mpv.number("video-out-params/w").is_some()
+            && mpv.command(&["screenshot-to-file", target, "video"]).is_ok()
+        {
+            let mut bytes = Vec::new();
+            if std::fs::File::open(&output)
+                .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
+                .is_ok() && validate_png(&bytes).is_ok()
             {
-                let file = std::fs::File::open(&output).map_err(|_| error("THUMBNAIL_IO"))?;
-                let mut bytes = Vec::new();
-                file.take(MAX_BYTES)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| error("THUMBNAIL_IO"))?;
-                validate_png(&bytes)?;
-                let params=mpv.json("video-dec-params").or_else(||mpv.json("video-params")).unwrap_or_default();
-                let tracks=mpv.json("track-list").unwrap_or_default();
-                let dolby_vision=tracks.as_array().is_some_and(|tracks|tracks.iter().any(|track|track["type"]=="video"&&track["selected"]==true&&track["dolby-vision-profile"].as_i64().unwrap_or(0)>0)) || params["colormatrix"]=="dolbyvision";
-                let hdr=matches!(params["gamma"].as_str(),Some("pq"|"hlg"));
-                return Ok(Frame{bytes,duration:mpv.number("duration").filter(|n|n.is_finite()&&*n>0.0).unwrap_or(0.0),width:mpv.number("video-dec-params/w").or_else(||mpv.number("current-tracks/video/demux-w")).unwrap_or(0.0) as u32,height:mpv.number("video-dec-params/h").or_else(||mpv.number("current-tracks/video/demux-h")).unwrap_or(0.0) as u32,hdr,dolby_vision});
+                return Ok(Frame { bytes, preview: read_metadata(&mpv) });
             }
+            break;
         }
     }
-    Err(error("THUMBNAIL_TIMEOUT"))
+    metadata
+        .map(|preview| Frame { bytes: Vec::new(), preview })
+        .ok_or_else(|| error("THUMBNAIL_TIMEOUT"))
+}
+
+fn read_metadata(mpv: &Mpv) -> Preview {
+    let params = mpv.json("video-dec-params").or_else(|| mpv.json("video-params")).unwrap_or_default();
+    let tracks = mpv.json("track-list").unwrap_or_default();
+    let dolby_vision = tracks.as_array().is_some_and(|tracks| {
+        tracks.iter().any(|track| {
+            track["type"] == "video" && track["selected"] == true
+                && track["dolby-vision-profile"].as_i64().unwrap_or(0) > 0
+        })
+    }) || params["colormatrix"] == "dolbyvision";
+    Preview {
+        thumbnail: String::new(),
+        duration: mpv.number("duration").filter(|n| n.is_finite() && *n > 0.0).unwrap_or(0.0),
+        width: mpv.number("video-dec-params/w").or_else(|| mpv.number("current-tracks/video/demux-w")).unwrap_or(0.0) as u32,
+        height: mpv.number("video-dec-params/h").or_else(|| mpv.number("current-tracks/video/demux-h")).unwrap_or(0.0) as u32,
+        hdr: matches!(params["gamma"].as_str(), Some("pq" | "hlg")),
+        dolby_vision,
+    }
 }
 fn validate_png(bytes: &[u8]) -> Result<(), AppError> {
     if bytes.len() < 45
@@ -172,7 +235,8 @@ mod tests {
       let _guard=REAL_TEST.lock().unwrap();
       let runtime=std::env::var_os("BOXPLAYER_THUMBNAIL_RUNTIME").expect("runtime");
       let video=std::env::var_os("BOXPLAYER_THUMBNAIL_VIDEO").expect("fixture");
-      let result=preview(Path::new(&runtime),Path::new(&video)).expect("real preview");
+      let video = Path::new(&video).canonicalize().expect("authorized local path");
+      let result=preview(Path::new(&runtime),&video).expect("real preview");
       assert!(result.duration>0.0);assert!(result.width>0&&result.height>0);
       assert!(result.thumbnail.starts_with("data:image/png;base64,"));
       eprintln!("preview: {}x{}, duration={}, HDR={}, DV={}",result.width,result.height,result.duration,result.hdr,result.dolby_vision);
