@@ -41,6 +41,9 @@ it('sends play controls with the current session and rejects an older event', as
     sessionId: 'session-b', setting: { kind: 'equalizer', value: [6, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
   })
   await tab('字幕').trigger('click')
+  expect(panel.findAll('.electron-playback-sections > section > h3').map(heading => heading.text())).toEqual([
+    '字幕轨道', '播放调整', '自定义样式',
+  ])
   expect(panel.text()).toContain('简繁中文转换')
   expect(panel.text()).toContain('副字幕')
   expect(panel.text()).toContain('延迟显示[副]')
@@ -164,4 +167,42 @@ it('shows Aliyun provider variants and tracks the engine selection', async () =>
   await original?.trigger('click')
   expect(native.nativeCall).toHaveBeenCalledWith('player_set_cloud_quality', { sessionId: 'session-a', itemId: 'video-a', qualityId: 'original' })
   wrapper.unmount()
+})
+
+
+it('switches primary and secondary subtitles directly from the playback controls', async () => {
+  const tracks: PlayerSnapshot['tracks'] = [
+    { id: 10, kind: 'sub', title: '中文', language: 'zh', selected: true },
+    { id: 11, kind: 'sub', title: 'English', language: 'en', selected: false },
+    { id: 12, kind: 'sub', title: 'Español', language: 'es', selected: false },
+  ]
+  vi.mocked(native.playerState).mockResolvedValue({ ...initial, tracks })
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const button = wrapper.get('.electron-window-actions button[aria-label="字幕轨道"]')
+    await button.trigger('click')
+    expect(button.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.electron-playback-panel').exists()).toBe(false)
+    const popup = wrapper.get('.electron-subtitle-popover')
+    const [primary, secondary] = popup.findAll<HTMLSelectElement>('select')
+    expect(primary.element.value).toBe('10')
+    expect(secondary.element.value).toBe('-1')
+    await primary.setValue('11')
+    await secondary.setValue('12')
+    expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitle', undefined, 11)
+    expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitleSecondary', undefined, 12)
+    listener({ payload: {
+      ...initial, sequence: 2,
+      tracks: tracks.map(track => ({ ...track, selected: track.id !== 10 })),
+      captions: { primary: '', secondary: '', secondaryId: 12 },
+    } })
+    await flushPromises()
+    expect(primary.element.value).toBe('11')
+    expect(secondary.element.value).toBe('12')
+    await button.trigger('click')
+    expect(wrapper.find('.electron-subtitle-popover').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
 })

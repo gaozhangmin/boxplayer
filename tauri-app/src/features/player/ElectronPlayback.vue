@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { usePlaybackQuality } from './usePlaybackQuality'
 import { computed, ref, watch, type CSSProperties } from 'vue'
 import { Captions, Check, ChevronLeft, ChevronRight, Flag, Gauge, ListVideo, ListEnd, Maximize2, MessageSquare, Minimize2, Monitor, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
@@ -49,7 +50,7 @@ const emit = defineEmits<{
 }>()
 
 const tuning = ref(defaultTuning())
-const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | 'queue' | null>(null)
+const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | 'queue' | 'subtitles' | null>(null)
 const hasQueue = computed(() => props.snapshot.queueLength >= 2)
 watch(hasQueue, available => {
   if (!available && menu.value === 'queue') menu.value = null
@@ -86,7 +87,7 @@ function switchPanel(next: typeof panel.value) {
   menu.value = null
   panel.value = panel.value === next ? null : next
 }
-function toggleMenu(next: 'more' | 'volume' | 'quality' | 'queue') {
+function toggleMenu(next: 'more' | 'volume' | 'quality' | 'queue' | 'subtitles') {
   panel.value = null
   menu.value = menu.value === next ? null : next
   emit('activity')
@@ -315,6 +316,7 @@ function closeLayer(event: KeyboardEvent) {
           <div class="electron-window-actions">
             <button v-if="hasQueue" class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
             <button class="electron-icon" title="画质" aria-label="画质" type="button" :aria-expanded="menu === 'quality'" @click="toggleMenu('quality')"><Monitor :size="21" /></button>
+            <button class="electron-icon" title="字幕轨道" aria-label="字幕轨道" type="button" :aria-expanded="menu === 'subtitles'" @click="toggleMenu('subtitles')"><Captions :size="21" /></button>
             <button class="electron-icon" title="播放选项" aria-label="播放选项" type="button" :aria-expanded="menu === 'more' || menu === 'speed' || menu === 'aspect'" @click="toggleMenu('more')"><Settings :size="21" /></button>
             <button class="electron-icon" title="画中画" aria-label="画中画" type="button" :aria-pressed="Boolean(mini)" @click="emit('mini')"><PictureInPicture2 :size="23" /></button>
             <button class="electron-icon" :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" type="button" @click="emit('fullscreen')"><Minimize2 v-if="fullscreen" :size="23" /><Maximize2 v-else :size="23" /></button>
@@ -323,6 +325,11 @@ function closeLayer(event: KeyboardEvent) {
             <h2>播放队列</h2>
             <button v-for="(item, index) in snapshot.queue" :key="index" type="button" class="electron-queue-option" :aria-current="index === snapshot.queueIndex" :title="item.title" @click="act('queue', index)">{{ item.title }}</button>
             <p v-if="!snapshot.queue?.length" class="electron-playback-empty">暂无播放列表</p>
+          </section>
+          <section v-else-if="menu === 'subtitles'" class="electron-options-menu electron-subtitle-popover" aria-label="字幕轨道">
+            <h2>字幕轨道</h2>
+            <SubtitleTrackSelect :snapshot="snapshot" @track="setTrack" />
+            <button type="button" @click="menu = null; emit('addSubtitle')">加载字幕…</button>
           </section>
           <div v-else-if="menu && menu !== 'volume'" class="electron-options-menu" :aria-label="menu === 'quality' ? '画质选项' : '播放选项'">
             <template v-if="menu === 'quality'">

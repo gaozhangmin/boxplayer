@@ -135,9 +135,9 @@
 .electron-playback-sections { display: flex; flex-direction: column; gap: 20px; min-height: 0; overflow: auto; padding: 16px 16px 24px; }
 .electron-playback-sections section { display: grid; gap: 8px; }
 .electron-playback-sections h3 { margin: 3px 0 4px; font-size: 12px; color: #e5e6e8; }
-.electron-playback-sections label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; font-size: 12px; color: #dadadd; }
-.electron-playback-sections label > span { flex-shrink: 0; }
-.electron-playback-sections select {
+.electron-playback-sections label, .electron-subtitle-popover label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 34px; font-size: 12px; color: #dadadd; }
+.electron-playback-sections label > span, .electron-subtitle-popover label > span { flex-shrink: 0; }
+.electron-playback-sections select, .electron-subtitle-popover select {
   width: min(62%, 190px);
   padding: 5px;
   background: #2f3034;
@@ -190,6 +190,14 @@
   .electron-playback-buttons, .electron-transport, .electron-window-actions { gap: 3px; }
   .electron-icon { width: 25px; }
 }
+
+.electron-options-menu.electron-subtitle-popover {
+  width: min(280px, calc(100vw - 32px));
+  padding: 10px;
+}
+.electron-subtitle-popover h2 { margin: 0 0 4px; font-size: 13px; }
+.electron-subtitle-popover select { min-width: 0; }
+.electron-subtitle-popover > button { margin-top: 6px; }
 
 .electron-queue-toggle[aria-expanded="true"] {
   color: #c1e8f8;

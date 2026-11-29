@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { computed, ref } from 'vue'
 import { Captions, Flag, Search, X } from 'lucide-vue-next'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
@@ -46,7 +47,6 @@ const colors = { color: '字体颜色', background: '背景颜色', border: '描
 const subtitleIndex = ref<0 | 1>(0)
 const style = computed(() => props.tuning.subtitles[subtitleIndex.value])
 const audio = computed(() => props.snapshot.tracks.filter(track => track.kind === 'audio'))
-const subtitles = computed(() => props.snapshot.tracks.filter(track => track.kind === 'sub'))
 const video = computed(() => props.snapshot.tracks.filter(track => track.kind === 'video'))
 const name = (track: PlayerTrack) => [track.title || track.language || ('轨道 ' + track.id), track.codec].filter(Boolean).join(' · ')
 const value = (event: Event) => (event.target as HTMLInputElement | HTMLSelectElement).value
@@ -124,6 +124,14 @@ const danmakuRows = [
     </div>
     <div v-else-if="tab === 'subtitle'" class="electron-playback-sections">
       <section>
+        <h3>字幕轨道</h3>
+        <SubtitleTrackSelect :snapshot="snapshot" @track="(kind, id) => emit('track', kind, id)" />
+        <div class="electron-playback-choices">
+          <button class="electron-playback-action" type="button" @click="emit('addSubtitle')">加载字幕…</button>
+          <button class="electron-playback-action" type="button" @click="emit('searchSubtitle')"><Captions :size="15" />在线查找</button>
+        </div>
+      </section>
+      <section>
         <h3>播放调整</h3>
         <NumberRow label="延迟显示[主]" :value="tuning.subtitleDelay" :min="-100" :max="100" :step=".1" :digits="1" unit="s" editable @change="emit('tune', 'subtitleDelay', $event)" />
         <NumberRow label="延迟显示[副]" :value="tuning.secondarySubtitleDelay" :min="-100" :max="100" :step=".1" :digits="1" unit="s" editable @change="emit('tune', 'secondarySubtitleDelay', $event)" />
@@ -156,15 +164,6 @@ const danmakuRows = [
           <p v-if="bitmap[subtitleIndex]" class="electron-playback-empty">位图字幕使用原始图像。</p>
           <button class="electron-playback-action" type="button" @click="emit('resetStyle', subtitleIndex)">恢复默认样式</button>
         </template>
-      </section>
-      <section>
-        <h3>字幕轨道</h3>
-        <label><span>字幕</span><select :value="subtitles.find(track => track.selected && track.id !== snapshot.captions?.secondaryId)?.id ?? -1" @change="emit('track', 'subtitle', numeric($event))"><option :value="-1">关闭字幕</option><option v-for="track in subtitles" :key="track.id" :value="track.id">{{ name(track) }}</option></select></label>
-        <label><span>副字幕</span><select :value="snapshot.captions?.secondaryId ?? -1" @change="emit('track', 'subtitleSecondary', numeric($event))"><option :value="-1">关闭副字幕</option><option v-for="track in subtitles" :key="track.id" :value="track.id">{{ name(track) }}</option></select></label>
-        <div class="electron-playback-choices">
-          <button class="electron-playback-action" type="button" @click="emit('addSubtitle')">加载字幕…</button>
-          <button class="electron-playback-action" type="button" @click="emit('searchSubtitle')"><Captions :size="15" />在线查找</button>
-        </div>
       </section>
     </div>
     <div v-else class="electron-playback-sections">
