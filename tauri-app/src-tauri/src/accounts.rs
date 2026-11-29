@@ -209,7 +209,7 @@ impl Accounts {
         if !PROVIDERS.contains(&account.provider_id.as_str())
             || account.name.trim().is_empty()
             || account.name.len() > 200
-            || account.auth_origins.is_empty()
+            || (!crate::network_share::supported(&account.provider_id) && account.auth_origins.is_empty())
             || account.auth_origins.len() > 32
         {
             return Err(invalid());

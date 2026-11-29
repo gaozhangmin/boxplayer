@@ -6,11 +6,14 @@ use crate::{
     settings::AppError,
     storage::{DirectVideoResume, Library},
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
     agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, X25519},
-    hkdf::{Algorithm, KeyType, Salt, HKDF_SHA256},
+    hkdf::{KeyType, Salt, HKDF_SHA256},
     pbkdf2::{self, PBKDF2_HMAC_SHA256},
     rand::{SecureRandom, SystemRandom},
 };
@@ -636,14 +639,100 @@ pub struct SyncedSourceRecord {
     pub credentials: Credentials,
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanonicalCloudDriveEntry {
+    pub provider: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_folder_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Value>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanonicalMediaServerEntry {
+    pub server_type: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Value>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanonicalNetworkShareEntry {
+    pub share_type: String,
+    pub name: String,
+    pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tls: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Value>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SourceEntryEnvelope<T> {
+    Legacy(SyncedSourceRecord),
+    Canonical(T),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanonicalSourcesSnapshot {
     pub schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exported_at: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub device_platform: String,
-    pub cloud_drives: Vec<SyncedSourceRecord>,
-    pub media_servers: Vec<SyncedSourceRecord>,
-    pub network_shares: Vec<SyncedSourceRecord>,
+    #[serde(default)]
+    pub cloud_drives: Vec<SourceEntryEnvelope<CanonicalCloudDriveEntry>>,
+    #[serde(default)]
+    pub media_servers: Vec<SourceEntryEnvelope<CanonicalMediaServerEntry>>,
+    #[serde(default)]
+    pub network_shares: Vec<SourceEntryEnvelope<CanonicalNetworkShareEntry>>,
 }
 
 fn is_media_server_provider(provider_id: &str) -> bool {
@@ -652,6 +741,124 @@ fn is_media_server_provider(provider_id: &str) -> bool {
 
 fn is_network_share_provider(provider_id: &str) -> bool {
     matches!(provider_id, "smb" | "nfs" | "ftp" | "webdav" | "alist")
+}
+
+fn canonical_drive_provider(provider_id: &str) -> String {
+    match provider_id.trim().to_ascii_lowercase().as_str() {
+        "google" | "google_drive" => "google_drive".into(),
+        "alipan-open" | "alipan" | "aliyun" => "aliyun".into(),
+        "drive115" | "115" => "115".into(),
+        "drive123" | "cloud123" | "123" => "123".into(),
+        other => other.into(),
+    }
+}
+
+fn tauri_drive_provider(canonical_provider: &str) -> Option<&'static str> {
+    match canonical_provider.trim().to_ascii_lowercase().as_str() {
+        "aliyun" | "alipan-open" | "alipan" => Some("aliyun"),
+        "baidu" => Some("baidu"),
+        "123" | "drive123" | "cloud123" => Some("123"),
+        "115" | "drive115" => Some("115"),
+        "quark" => Some("quark"),
+        "pikpak" => Some("pikpak"),
+        "onedrive" => Some("onedrive"),
+        "dropbox" => Some("dropbox"),
+        "box" => Some("box"),
+        "google" | "google_drive" => Some("google"),
+        "139" | "cloud139" => Some("139"),
+        "189" | "cloud189" => Some("189"),
+        "guangya" => Some("guangya"),
+        _ => None,
+    }
+}
+
+fn default_base_url_for_provider(provider: &str) -> &'static str {
+    match provider {
+        "aliyun" | "alipan-open" => "https://openapi.alipan.com",
+        "baidu" => "https://pan.baidu.com",
+        "123" => "https://open-api.123pan.com",
+        "115" => "https://proapi.115.com",
+        "quark" => "https://drive-pc.quark.cn",
+        "pikpak" => "https://api-drive.mypikpak.com",
+        "onedrive" => "https://graph.microsoft.com",
+        "google" => "https://www.googleapis.com",
+        "dropbox" => "https://api.dropboxapi.com",
+        "box" => "https://api.box.com",
+        "139" => "https://yun.139.com",
+        "189" => "https://cloud.189.cn",
+        "guangya" => "https://api-drive.mypikpak.com",
+        _ => "https://boxplayer.cc",
+    }
+}
+
+fn header_ci<'a>(headers: &'a Headers, target: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(target))
+        .map(|(_, v)| v.as_str())
+}
+
+fn extract_bearer_or_raw(headers: &Headers) -> Option<String> {
+    let auth = header_ci(headers, "Authorization")?.trim();
+    if auth.is_empty() {
+        return None;
+    }
+    if let Some(rest) = auth.strip_prefix("Bearer ").or_else(|| auth.strip_prefix("bearer ")) {
+        let trimmed = rest.trim();
+        return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    }
+    if auth.starts_with("Basic ") || auth.starts_with("basic ") {
+        return None;
+    }
+    Some(auth.to_owned())
+}
+
+fn extract_basic_auth(headers: &Headers) -> (Option<String>, Option<String>) {
+    let Some(auth) = header_ci(headers, "Authorization") else {
+        return (None, None);
+    };
+    let Some(encoded) = auth.trim().strip_prefix("Basic ").or_else(|| auth.trim().strip_prefix("basic ")) else {
+        return (None, None);
+    };
+    let Ok(bytes) = STANDARD.decode(encoded.trim()) else {
+        return (None, None);
+    };
+    let Ok(decoded) = String::from_utf8(bytes) else {
+        return (None, None);
+    };
+    match decoded.split_once(':') {
+        Some((user, pass)) => (
+            (!user.is_empty()).then(|| user.to_owned()),
+            (!pass.is_empty()).then(|| pass.to_owned()),
+        ),
+        None => (None, None),
+    }
+}
+
+fn non_empty_string(val: Option<&str>) -> Option<String> {
+    val.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+fn build_tauri_ext(account: &Account, credentials: &Credentials) -> Value {
+    json!({
+        "tauri": {
+            "account": account,
+            "credentials": credentials,
+        }
+    })
+}
+
+fn try_restore_tauri_ext(
+    accounts: &Accounts,
+    ext: Option<&Value>,
+) -> Option<Result<usize, AppError>> {
+    let tauri_obj = ext?.get("tauri")?;
+    let mut record: SyncedSourceRecord = serde_json::from_value(tauri_obj.clone()).ok()?;
+    record.account.id = String::new();
+    if is_media_server_provider(&record.account.provider_id) {
+        record.account.device_id = uuid::Uuid::new_v4().to_string();
+    }
+    Some(accounts.save_login(record.account, record.credentials).map(|_| 1))
 }
 
 pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSnapshot, AppError> {
@@ -664,31 +871,387 @@ pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSn
             continue;
         }
         let credentials = accounts.credentials(&account.id)?;
-        // Canonical snapshot strips local DB row ID and device_id.
+        // Canonical snapshot strips local DB row ID and media-server device_id.
         account.id = String::new();
         if is_media_server_provider(&account.provider_id) {
             account.device_id = String::new();
         }
-        let record = SyncedSourceRecord {
-            account,
-            credentials,
-        };
-        if is_media_server_provider(&record.account.provider_id) {
-            media_servers.push(record);
-        } else if is_network_share_provider(&record.account.provider_id) {
-            network_shares.push(record);
+        let ext = Some(build_tauri_ext(&account, &credentials));
+
+        if is_media_server_provider(&account.provider_id) {
+            let token = header_ci(&credentials.headers, "X-Emby-Token")
+                .or_else(|| header_ci(&credentials.headers, "X-Plex-Token"))
+                .map(str::to_owned)
+                .or_else(|| extract_bearer_or_raw(&credentials.headers))
+                .or_else(|| header_ci(&credentials.query, "X-Plex-Token").map(str::to_owned));
+            let username = non_empty_string(credentials.provider_data["username"].as_str());
+            let password = non_empty_string(credentials.provider_data["password"].as_str());
+            media_servers.push(SourceEntryEnvelope::Canonical(CanonicalMediaServerEntry {
+                server_type: account.provider_id.clone(),
+                name: account.name.clone(),
+                url: account.base_url.clone(),
+                username,
+                password,
+                token,
+                server_id: None,
+                external_user_id: non_empty_string(Some(account.user_id.as_str())),
+                updated_at: None,
+                ext,
+            }));
+        } else if is_network_share_provider(&account.provider_id) {
+            let parsed_url = url::Url::parse(&account.base_url).ok();
+            let pdata = &credentials.provider_data;
+            let host = non_empty_string(pdata["host"].as_str())
+                .or_else(|| {
+                    parsed_url
+                        .as_ref()
+                        .and_then(|u| u.host_str())
+                        .map(|h| h.trim_matches(['[', ']']).to_owned())
+                })
+                .unwrap_or_default();
+            let port = pdata["port"]
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .or_else(|| parsed_url.as_ref().and_then(|u| u.port_or_known_default()));
+            let path = non_empty_string(pdata["root"].as_str()).or_else(|| {
+                parsed_url
+                    .as_ref()
+                    .map(|u| u.path().trim_matches('/').to_owned())
+                    .filter(|p| !p.is_empty())
+            });
+            let (basic_user, basic_pass) = extract_basic_auth(&credentials.headers);
+            let username = non_empty_string(pdata["username"].as_str()).or(basic_user);
+            let password = non_empty_string(pdata["password"].as_str()).or(basic_pass);
+            let token = extract_bearer_or_raw(&credentials.headers);
+            let tls = parsed_url
+                .as_ref()
+                .map(|u| u.scheme().eq_ignore_ascii_case("https"))
+                .filter(|is_tls| *is_tls);
+            network_shares.push(SourceEntryEnvelope::Canonical(CanonicalNetworkShareEntry {
+                share_type: account.provider_id.clone(),
+                name: account.name.clone(),
+                host,
+                port,
+                share_name: None,
+                path,
+                username,
+                password,
+                token,
+                tls,
+                updated_at: None,
+                ext,
+            }));
         } else {
-            cloud_drives.push(record);
+            let token = extract_bearer_or_raw(&credentials.headers);
+            let drive_id = non_empty_string(
+                credentials.provider_data["driveId"]
+                    .as_str()
+                    .or_else(|| credentials.provider_data["defaultDriveId"].as_str()),
+            );
+            let root_folder_id = non_empty_string(
+                credentials.provider_data["rootFolderId"]
+                    .as_str()
+                    .or_else(|| credentials.provider_data["resourceDriveId"].as_str()),
+            );
+            cloud_drives.push(SourceEntryEnvelope::Canonical(CanonicalCloudDriveEntry {
+                provider: canonical_drive_provider(&account.provider_id),
+                name: account.name.clone(),
+                url: non_empty_string(Some(account.base_url.as_str())),
+                token,
+                refresh_token: credentials.refresh_token.clone(),
+                cookie: credentials.cookie_store.clone(),
+                drive_id,
+                root_folder_id,
+                external_user_id: non_empty_string(Some(account.user_id.as_str())),
+                updated_at: None,
+                ext,
+            }));
         }
     }
 
     Ok(CanonicalSourcesSnapshot {
         schema_version: SYNC_SCHEMA_VERSION,
+        exported_at: Some(chrono::Utc::now().to_rfc3339()),
         device_platform: std::env::consts::OS.into(),
         cloud_drives,
         media_servers,
         network_shares,
     })
+}
+
+fn clean_http_base_url(raw: Option<&str>, fallback: &str) -> String {
+    if let Some(candidate) = raw.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Ok(mut parsed) = url::Url::parse(candidate) {
+            if matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some() {
+                parsed.set_query(None);
+                parsed.set_fragment(None);
+                let _ = parsed.set_username("");
+                let _ = parsed.set_password(None);
+                return parsed.to_string().trim_end_matches('/').to_owned();
+            }
+        }
+    }
+    fallback.to_owned()
+}
+
+fn import_canonical_cloud_drive(
+    accounts: &Accounts,
+    entry: &CanonicalCloudDriveEntry,
+) -> Result<usize, AppError> {
+    if let Some(res) = try_restore_tauri_ext(accounts, entry.ext.as_ref()) {
+        return res;
+    }
+    let Some(provider_id) = tauri_drive_provider(&entry.provider) else {
+        return Ok(0);
+    };
+    let base_url = clean_http_base_url(
+        entry.url.as_deref(),
+        default_base_url_for_provider(provider_id),
+    );
+    let Ok(parsed) = url::Url::parse(&base_url) else {
+        return Ok(0);
+    };
+    let origin = parsed.origin().ascii_serialization();
+    let name = if entry.name.trim().is_empty() {
+        provider_id.to_owned()
+    } else {
+        entry.name.trim().chars().take(200).collect()
+    };
+    let mut headers = Headers::new();
+    if let Some(token) = non_empty_string(entry.token.as_deref()) {
+        headers.insert("Authorization".into(), format!("Bearer {token}"));
+    }
+    let mut pdata = serde_json::Map::new();
+    if let Some(did) = non_empty_string(entry.drive_id.as_deref()) {
+        pdata.insert("driveId".into(), Value::String(did));
+    }
+    if let Some(rfid) = non_empty_string(entry.root_folder_id.as_deref()) {
+        pdata.insert("rootFolderId".into(), Value::String(rfid));
+    }
+    let account = Account {
+        id: String::new(),
+        provider_id: provider_id.into(),
+        name,
+        base_url,
+        user_id: entry.external_user_id.clone().unwrap_or_default(),
+        device_id: String::new(),
+        auth_origins: vec![origin],
+    };
+    let credentials = Credentials {
+        headers,
+        refresh_token: non_empty_string(entry.refresh_token.as_deref()),
+        cookie_store: non_empty_string(entry.cookie.as_deref()),
+        provider_data: if pdata.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(pdata)
+        },
+        ..Default::default()
+    };
+    accounts.save_login(account, credentials)?;
+    Ok(1)
+}
+
+fn import_canonical_media_server(
+    accounts: &Accounts,
+    entry: &CanonicalMediaServerEntry,
+) -> Result<usize, AppError> {
+    if let Some(res) = try_restore_tauri_ext(accounts, entry.ext.as_ref()) {
+        return res;
+    }
+    let server_type = entry.server_type.trim().to_ascii_lowercase();
+    if !is_media_server_provider(&server_type) {
+        return Ok(0);
+    }
+    let base_url = clean_http_base_url(Some(&entry.url), "");
+    let Ok(parsed) = url::Url::parse(&base_url) else {
+        return Ok(0);
+    };
+    let origin = parsed.origin().ascii_serialization();
+    let device_id = uuid::Uuid::new_v4().to_string();
+    let mut headers = Headers::new();
+    if let Some(token) = non_empty_string(entry.token.as_deref()) {
+        if server_type == "plex" {
+            headers.insert("X-Plex-Token".into(), token);
+        } else {
+            headers.insert("X-Emby-Token".into(), token);
+            headers.insert(
+                "X-Emby-Authorization".into(),
+                format!(
+                    "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{device_id}\", Version=\"{}\"",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            );
+        }
+    }
+    let mut pdata = serde_json::Map::new();
+    if let Some(u) = non_empty_string(entry.username.as_deref()) {
+        pdata.insert("username".into(), Value::String(u));
+    }
+    if let Some(p) = non_empty_string(entry.password.as_deref()) {
+        pdata.insert("password".into(), Value::String(p));
+    }
+    let name = if entry.name.trim().is_empty() {
+        server_type.clone()
+    } else {
+        entry.name.trim().chars().take(200).collect()
+    };
+    let account = Account {
+        id: String::new(),
+        provider_id: server_type,
+        name,
+        base_url,
+        user_id: entry.external_user_id.clone().unwrap_or_default(),
+        device_id,
+        auth_origins: vec![origin],
+    };
+    let credentials = Credentials {
+        headers,
+        provider_data: if pdata.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(pdata)
+        },
+        ..Default::default()
+    };
+    accounts.save_login(account, credentials)?;
+    Ok(1)
+}
+
+fn import_canonical_network_share(
+    accounts: &Accounts,
+    entry: &CanonicalNetworkShareEntry,
+) -> Result<usize, AppError> {
+    if let Some(res) = try_restore_tauri_ext(accounts, entry.ext.as_ref()) {
+        return res;
+    }
+    let share_type = match entry.share_type.trim().to_ascii_lowercase().as_str() {
+        "smb" | "smbcloud" => "smb",
+        "nfs" | "nfscloud" => "nfs",
+        "ftp" | "ftpcloud" => "ftp",
+        "webdav" | "webdavcloud" => "webdav",
+        "alist" => "alist",
+        _ => return Ok(0),
+    };
+    let raw_host = entry.host.trim().trim_matches(['[', ']']);
+    if raw_host.is_empty() {
+        return Ok(0);
+    }
+    let host_formatted = if raw_host.contains(':') {
+        format!("[{raw_host}]")
+    } else {
+        raw_host.to_owned()
+    };
+    let name = if entry.name.trim().is_empty() {
+        share_type.to_ascii_uppercase()
+    } else {
+        entry.name.trim().chars().take(200).collect()
+    };
+
+    let combined_path = match (
+        non_empty_string(entry.share_name.as_deref()),
+        non_empty_string(entry.path.as_deref()),
+    ) {
+        (Some(sn), Some(p)) => format!("{}/{}", sn.trim_matches('/'), p.trim_matches('/')),
+        (Some(sn), None) => sn.trim_matches('/').to_owned(),
+        (None, Some(p)) => p.trim_matches('/').to_owned(),
+        (None, None) => String::new(),
+    };
+
+    if matches!(share_type, "smb" | "nfs" | "ftp") {
+        let port = entry.port.unwrap_or(match share_type {
+            "smb" => 445,
+            "nfs" => 2049,
+            _ => 21,
+        });
+        let root = combined_path
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_owned();
+        let base_url = if root.is_empty() {
+            format!("{share_type}://{host_formatted}:{port}")
+        } else {
+            format!("{share_type}://{host_formatted}:{port}/{root}")
+        };
+        let account = Account {
+            id: String::new(),
+            provider_id: share_type.into(),
+            name,
+            base_url,
+            user_id: String::new(),
+            device_id: String::new(),
+            auth_origins: vec![],
+        };
+        let credentials = Credentials {
+            provider_data: json!({
+                "provider": share_type,
+                "host": raw_host,
+                "port": port,
+                "root": root,
+                "username": entry.username.clone().unwrap_or_default(),
+                "password": entry.password.clone().unwrap_or_default(),
+                "mountPort": Value::Null,
+            }),
+            ..Default::default()
+        };
+        accounts.save_login(account, credentials)?;
+        return Ok(1);
+    }
+
+    // webdav / alist
+    let scheme = if entry.tls.unwrap_or(false) { "https" } else { "http" };
+    let port_part = entry.port.map(|p| format!(":{p}")).unwrap_or_default();
+    let path_part = if combined_path.is_empty() {
+        String::new()
+    } else {
+        format!("/{combined_path}")
+    };
+    let base_url = clean_http_base_url(
+        Some(&format!("{scheme}://{host_formatted}{port_part}{path_part}")),
+        "",
+    );
+    let Ok(parsed) = url::Url::parse(&base_url) else {
+        return Ok(0);
+    };
+    let origin = parsed.origin().ascii_serialization();
+    let mut headers = Headers::new();
+    if share_type == "webdav" {
+        if let (Some(u), Some(p)) = (
+            non_empty_string(entry.username.as_deref()),
+            Some(entry.password.clone().unwrap_or_default()),
+        ) {
+            headers.insert("Authorization".into(), format!("Basic {}", STANDARD.encode(format!("{u}:{p}"))));
+        }
+    } else if let Some(tok) = non_empty_string(entry.token.as_deref()) {
+        headers.insert("Authorization".into(), tok);
+    }
+    let mut pdata = serde_json::Map::new();
+    if let Some(u) = non_empty_string(entry.username.as_deref()) {
+        pdata.insert("username".into(), Value::String(u));
+    }
+    if let Some(p) = non_empty_string(entry.password.as_deref()) {
+        pdata.insert("password".into(), Value::String(p));
+    }
+    let account = Account {
+        id: String::new(),
+        provider_id: share_type.into(),
+        name,
+        base_url,
+        user_id: String::new(),
+        device_id: String::new(),
+        auth_origins: vec![origin],
+    };
+    let credentials = Credentials {
+        headers,
+        provider_data: if pdata.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(pdata)
+        },
+        ..Default::default()
+    };
+    accounts.save_login(account, credentials)?;
+    Ok(1)
 }
 
 pub fn import_sources_snapshot(
@@ -706,19 +1269,54 @@ pub fn import_sources_snapshot(
     }
 
     let mut restored = 0usize;
-    for item in snapshot
-        .cloud_drives
-        .iter()
-        .chain(snapshot.media_servers.iter())
-        .chain(snapshot.network_shares.iter())
-    {
-        let mut account = item.account.clone();
-        account.id = String::new();
-        if is_media_server_provider(&account.provider_id) {
-            account.device_id = uuid::Uuid::new_v4().to_string();
+    for envelope in &snapshot.cloud_drives {
+        match envelope {
+            SourceEntryEnvelope::Legacy(item) => {
+                let mut account = item.account.clone();
+                account.id = String::new();
+                if accounts.save_login(account, item.credentials.clone()).is_ok() {
+                    restored += 1;
+                }
+            }
+            SourceEntryEnvelope::Canonical(entry) => {
+                if let Ok(n) = import_canonical_cloud_drive(accounts, entry) {
+                    restored += n;
+                }
+            }
         }
-        accounts.save_login(account, item.credentials.clone())?;
-        restored += 1;
+    }
+    for envelope in &snapshot.media_servers {
+        match envelope {
+            SourceEntryEnvelope::Legacy(item) => {
+                let mut account = item.account.clone();
+                account.id = String::new();
+                account.device_id = uuid::Uuid::new_v4().to_string();
+                if accounts.save_login(account, item.credentials.clone()).is_ok() {
+                    restored += 1;
+                }
+            }
+            SourceEntryEnvelope::Canonical(entry) => {
+                if let Ok(n) = import_canonical_media_server(accounts, entry) {
+                    restored += n;
+                }
+            }
+        }
+    }
+    for envelope in &snapshot.network_shares {
+        match envelope {
+            SourceEntryEnvelope::Legacy(item) => {
+                let mut account = item.account.clone();
+                account.id = String::new();
+                if accounts.save_login(account, item.credentials.clone()).is_ok() {
+                    restored += 1;
+                }
+            }
+            SourceEntryEnvelope::Canonical(entry) => {
+                if let Ok(n) = import_canonical_network_share(accounts, entry) {
+                    restored += n;
+                }
+            }
+        }
     }
     Ok(restored)
 }
@@ -887,6 +1485,7 @@ pub struct SyncedCollection {
     pub collection_key: String,
     pub kind: String,
     pub name: String,
+    #[serde(default)]
     pub work_keys: Vec<String>,
 }
 
@@ -894,9 +1493,13 @@ pub struct SyncedCollection {
 #[serde(rename_all = "camelCase")]
 pub struct SyncedWatchState {
     pub work_key: String,
+    #[serde(default)]
     pub position_ms: i64,
+    #[serde(default)]
     pub duration_ms: i64,
+    #[serde(default)]
     pub completed: bool,
+    #[serde(default)]
     pub updated_at: u64,
 }
 
@@ -906,9 +1509,13 @@ pub struct ScrapedMediaChunk {
     pub schema_version: u32,
     pub chunk_index: usize,
     pub total_chunks: usize,
+    #[serde(default)]
     pub canonical_works: Vec<CanonicalWork>,
+    #[serde(default)]
     pub media_bindings: Vec<MediaBinding>,
+    #[serde(default)]
     pub collections: Vec<SyncedCollection>,
+    #[serde(default)]
     pub watch_states: Vec<SyncedWatchState>,
 }
 
@@ -2317,7 +2924,17 @@ mod tests {
         let exported = export_sources_snapshot(&source_accounts).unwrap();
         assert_eq!(exported.cloud_drives.len(), 1);
         assert_eq!(exported.media_servers.len(), 1);
-        assert_eq!(exported.media_servers[0].account.device_id, "");
+        assert!(exported.exported_at.is_some());
+        if let SourceEntryEnvelope::Canonical(entry) = &exported.media_servers[0] {
+            assert_eq!(entry.server_type, "emby");
+            assert_eq!(entry.token.as_deref(), Some("emby_tok"));
+            assert_eq!(
+                entry.ext.as_ref().and_then(|v| v["tauri"]["account"]["deviceId"].as_str()),
+                Some("")
+            );
+        } else {
+            panic!("expected canonical media server export");
+        }
 
         let dir2 = tempfile::tempdir().unwrap();
         let target_accounts = Accounts::with_vault(dir2.path(), Box::<MemoryVault>::default()).unwrap();
@@ -2348,6 +2965,145 @@ mod tests {
         assert!(list.iter().any(|a| a.provider_id == "boxplayer" && a.name == "target@example.com"));
         save_local_dek(&target_accounts, &dek, 1).unwrap();
         assert_eq!(load_local_dek(&target_accounts).unwrap().unwrap().dek, dek);
+    }
+
+    #[test]
+    fn imports_apple_and_android_canonical_sources_and_scraped_chunks() {
+        let apple_sources_json = json!({
+            "schemaVersion": 1,
+            "exportedAt": "2026-11-30T01:00:00Z",
+            "devicePlatform": "ios",
+            "cloudDrives": [
+                {
+                    "provider": "google_drive",
+                    "name": "My GDrive",
+                    "token": "gd_access_1",
+                    "refreshToken": "gd_refresh_1",
+                    "driveId": "root",
+                    "externalUserId": "gd_u1"
+                },
+                {
+                    "provider": "pcloud",
+                    "name": "Unsupported on Tauri"
+                }
+            ],
+            "mediaServers": [
+                {
+                    "serverType": "emby",
+                    "name": "Apple Emby",
+                    "url": "https://emby.apple.example:8920",
+                    "username": "alice",
+                    "password": "secret",
+                    "token": "emby_token_1",
+                    "externalUserId": "u_emby_1"
+                }
+            ],
+            "networkShares": [
+                {
+                    "shareType": "smb",
+                    "name": "Home NAS",
+                    "host": "192.168.1.10",
+                    "port": 445,
+                    "path": "/Media/Movies",
+                    "username": "nasuser",
+                    "password": "naspassword"
+                },
+                {
+                    "shareType": "webdav",
+                    "name": "Cloud DAV",
+                    "host": "dav.example.com",
+                    "port": 8443,
+                    "path": "/dav",
+                    "username": "davuser",
+                    "password": "davpass",
+                    "tls": true
+                }
+            ]
+        });
+
+        let parsed: CanonicalSourcesSnapshot = serde_json::from_value(apple_sources_json).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let restored = import_sources_snapshot(&accounts, &parsed).unwrap();
+        assert_eq!(restored, 4);
+
+        let list = accounts.list().unwrap();
+        let gdrive = list.iter().find(|a| a.provider_id == "google").unwrap();
+        assert_eq!(gdrive.base_url, "https://www.googleapis.com");
+        assert_eq!(gdrive.user_id, "gd_u1");
+        let gdrive_creds = accounts.credentials(&gdrive.id).unwrap();
+        assert_eq!(gdrive_creds.headers.get("Authorization").map(String::as_str), Some("Bearer gd_access_1"));
+        assert_eq!(gdrive_creds.refresh_token.as_deref(), Some("gd_refresh_1"));
+
+        let emby = list.iter().find(|a| a.provider_id == "emby").unwrap();
+        let emby_creds = accounts.credentials(&emby.id).unwrap();
+        assert_eq!(emby_creds.headers.get("X-Emby-Token").map(String::as_str), Some("emby_token_1"));
+
+        let smb = list.iter().find(|a| a.provider_id == "smb").unwrap();
+        assert_eq!(smb.base_url, "smb://192.168.1.10:445/Media/Movies");
+        assert!(smb.auth_origins.is_empty());
+        let smb_creds = accounts.credentials(&smb.id).unwrap();
+        assert_eq!(smb_creds.provider_data["host"], "192.168.1.10");
+        assert_eq!(smb_creds.provider_data["username"], "nasuser");
+
+        let dav = list.iter().find(|a| a.provider_id == "webdav").unwrap();
+        assert_eq!(dav.base_url, "https://dav.example.com:8443/dav");
+        let dav_creds = accounts.credentials(&dav.id).unwrap();
+        assert!(dav_creds.headers.get("Authorization").unwrap().starts_with("Basic "));
+
+        // Verify Android-style chunk with ext.android deserializes cleanly in Tauri
+        let android_chunk_json = json!({
+            "schemaVersion": 1,
+            "chunkIndex": 0,
+            "totalChunks": 1,
+            "canonicalWorks": [{ "workKey": "movie:tmdb:603", "kind": "movie", "tmdbId": "603", "title": "The Matrix", "year": 1999 }],
+            "mediaBindings": [],
+            "collections": [{ "collectionKey": "collect:ali:1", "kind": "collect", "name": "Fav", "workKeys": ["movie:tmdb:603"], "ext": { "android": { "vodId": "1" } } }],
+            "watchStates": [{ "workKey": "movie:tmdb:603", "positionMs": 120000, "durationMs": 7200000, "completed": false, "updatedAt": 1764417600000_u64 }]
+        });
+        let chunk: ScrapedMediaChunk = serde_json::from_value(android_chunk_json).unwrap();
+        assert_eq!(chunk.canonical_works.len(), 1);
+        assert_eq!(chunk.watch_states[0].position_ms, 120000);
+
+        // Verify legacy Tauri { account, credentials } snapshot still imports cleanly.
+        let legacy_tauri_json = json!({
+            "schemaVersion": 1,
+            "devicePlatform": "macos",
+            "cloudDrives": [
+                {
+                    "account": {
+                        "id": "",
+                        "providerId": "baidu",
+                        "name": "Legacy Baidu",
+                        "baseUrl": "https://pan.baidu.com",
+                        "userId": "bd_1",
+                        "deviceId": "",
+                        "authOrigins": ["https://pan.baidu.com"]
+                    },
+                    "credentials": {
+                        "headers": { "Authorization": "Bearer bd_legacy_tok" },
+                        "refreshToken": "bd_legacy_ref",
+                        "query": {},
+                        "providerData": null,
+                        "cookieStore": null,
+                        "oauth": null,
+                        "expiresAt": null
+                    }
+                }
+            ],
+            "mediaServers": [],
+            "networkShares": []
+        });
+        let legacy_parsed: CanonicalSourcesSnapshot = serde_json::from_value(legacy_tauri_json).unwrap();
+        let dir_legacy = tempfile::tempdir().unwrap();
+        let legacy_accounts = Accounts::with_vault(dir_legacy.path(), Box::<MemoryVault>::default()).unwrap();
+        let legacy_restored = import_sources_snapshot(&legacy_accounts, &legacy_parsed).unwrap();
+        assert_eq!(legacy_restored, 1);
+        let bd = legacy_accounts.list().unwrap().into_iter().find(|a| a.provider_id == "baidu").unwrap();
+        assert_eq!(
+            legacy_accounts.credentials(&bd.id).unwrap().refresh_token.as_deref(),
+            Some("bd_legacy_ref")
+        );
     }
 
     #[test]
