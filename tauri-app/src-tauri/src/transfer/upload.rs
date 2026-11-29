@@ -719,40 +719,8 @@ impl Uploads {
             io::{AsyncWriteExt, BufReader},
             process::Command,
         };
-        let executable = std::env::current_exe().map_err(disk)?;
-        let name = if cfg!(windows) {
-            "boxplayer-transfer-host.exe"
-        } else {
-            "boxplayer-transfer-host"
-        };
-        let mut binary = executable
-            .parent()
-            .ok_or_else(|| failure("UPLOAD_HOST", "无法定位上传进程"))?
-            .join(name);
-        #[cfg(debug_assertions)]
-        {
-            if !binary.exists() {
-                let triple = if cfg!(target_os = "macos") {
-                    if cfg!(target_arch = "aarch64") {
-                        "aarch64-apple-darwin"
-                    } else {
-                        "x86_64-apple-darwin"
-                    }
-                } else if cfg!(target_os = "windows") {
-                    "x86_64-pc-windows-msvc"
-                } else if cfg!(target_arch = "aarch64") {
-                    "aarch64-unknown-linux-gnu"
-                } else {
-                    "x86_64-unknown-linux-gnu"
-                };
-                binary = Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("binaries")
-                    .join(format!(
-                        "boxplayer-transfer-host-{triple}{}",
-                        if cfg!(windows) { ".exe" } else { "" }
-                    ));
-            }
-        }
+        let binary = crate::boxplayer::host_binary()
+            .map_err(|_| failure("UPLOAD_HOST", "无法定位上传进程"))?;
         let saved = self.state(job)?;
         let mut drive = job.account_id.clone();
         let mut parent = job.parent_id.clone();
@@ -783,6 +751,7 @@ impl Uploads {
         let payload = json!({"type":"run","provider":job.provider_id,"baiduPcsAppId":crate::provider_config::baidu_pcs_app_id(),"file":{"IsRunning":true,"TaskID":job.group_id,"UploadID":job.task_id,"user_id":job.account_id,"drive_id":drive,"parent_file_id":parent,"check_name_mode":job.conflict,"localFilePath":job.source.parent(),"encType":"","File":file,"Info":info}});
         let mut command = Command::new(binary);
         command
+            .arg("--transfer")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

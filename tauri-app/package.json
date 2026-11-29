@@ -12,7 +12,7 @@
     "build": "pnpm typecheck && vite build",
     "typecheck:boxplayer": "tsc -p tsconfig.boxplayer.json",
     "build:boxplayer": "pnpm typecheck:boxplayer && node scripts/build-boxplayer.mjs",
-    "test:boxplayer": "pnpm typecheck:boxplayer && bun test native/boxplayer/tests",
+    "test:boxplayer": "pnpm typecheck:boxplayer && bun test native/boxplayer/tests native/transfers/tests/host-ipc.test.ts",
     "preview": "vite preview --host 127.0.0.1",
     "tauri": "node scripts/tauri.mjs",
     "test:scout-workflow": "node scripts/verify-scout-workflow.mjs && node scripts/test-scout-workflow.mjs"

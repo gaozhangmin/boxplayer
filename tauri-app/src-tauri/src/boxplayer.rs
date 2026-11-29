@@ -104,18 +104,22 @@ async fn read_frame<R:tokio::io::AsyncBufRead+Unpin>(reader:&mut R)->Result<Vec<
         if end.is_some(){return Ok(result)}
     }
 }
+pub(crate) fn host_binary() -> Result<PathBuf, AppError> {
+    let executable=std::env::current_exe().map_err(AppError::io)?;
+    let name=if cfg!(windows){"boxplayer-host.exe"}else{"boxplayer-host"};
+    let mut binary=executable.parent().ok_or_else(||error("BOXPLAYER_PATH","无法定位媒体获取进程"))?.join(name);
+    #[cfg(debug_assertions)]
+    if !binary.exists(){
+        let architecture=if cfg!(target_arch="aarch64"){ "aarch64" }else{ "x86_64" };
+        let system=if cfg!(target_os="macos"){ "apple-darwin" }else if cfg!(target_os="windows"){ "pc-windows-msvc" }else{ "unknown-linux-gnu" };
+        binary=Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries").join(format!("boxplayer-host-{architecture}-{system}{}",if cfg!(windows){".exe"}else{""}));
+    }
+    Ok(binary)
+}
 pub struct BoxPlayer { directory:PathBuf, binary:PathBuf, host:Mutex<Option<Host>> }
 impl BoxPlayer {
     pub fn new(directory:&Path)->Result<Self,AppError>{
-        let executable=std::env::current_exe().map_err(AppError::io)?;
-        let name=if cfg!(windows){"boxplayer-host.exe"}else{"boxplayer-host"};
-        let mut binary=executable.parent().ok_or_else(||error("BOXPLAYER_PATH","无法定位媒体获取进程"))?.join(name);
-        #[cfg(debug_assertions)]
-        if !binary.exists(){
-            let architecture=if cfg!(target_arch="aarch64"){ "aarch64" }else{ "x86_64" };
-            let system=if cfg!(target_os="macos"){ "apple-darwin" }else if cfg!(target_os="windows"){ "pc-windows-msvc" }else{ "unknown-linux-gnu" };
-            binary=Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries").join(format!("boxplayer-host-{architecture}-{system}{}",if cfg!(windows){".exe"}else{""}));
-        }
+        let binary=host_binary()?;
         Ok(Self{directory:directory.join("boxplayer"),binary,host:Mutex::new(None)})
     }
     pub async fn call(&self,method:&str,args:Value)->Result<Value,AppError>{self.call_native(None,method,args).await}

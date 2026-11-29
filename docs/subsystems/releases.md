@@ -12,6 +12,8 @@
 
 三端 QA 稀疏检出 `tauri-app/`，用合成应用注册配置调用 Tauri CLI。Windows 使用 LZMA 生成 NSIS 安装程序，随包附带 Soia v0.41.0-r20 对应的 libmpv、libsoia_utils 及 DLL 依赖。Windows 原生窗口测试运行从安装器提取的程序，打开生成的样片并检查视频尺寸和播放进度。Linux 生成依赖 `libmpv2` 的 deb，使用移除调试符号的优化构建，原生窗口测试运行从 deb 提取的程序。macOS 生成包含 libmpv 及其动态库的应用压缩包。工作流核对原生程序和 sidecar，并运行前端、sidecar、Rust、UI 与播放器测试。Actions 产物供调试验收，正式发行的签名、公证和可再分发依赖另按发布流程核对。
 
+桌面安装包仅携带一份编译后的 Bun 宿主 `boxplayer-host`。媒体获取与传输分别启动独立进程，传输以 `--transfer` 进入上传协议。
+
 Windows NSIS 安装与卸载向导内置英文和简体中文，打开时可选择语言。安装欢迎页、完成页和步骤页使用 BoxPlayer 位图与图标，图像位于 `tauri-app/src-tauri/installer/`，配置随主 Tauri 配置提交，CI 的压缩和运行库覆盖配置继续合并。
 
 Linux deb 使用 `tauri-app/src-tauri/linux/boxplayer.desktop`，通过 `Exec` 的 `%u` 把浏览器交给桌面入口的 OAuth 回调 URL 传给应用。QA 校验安装包中生成的桌面入口。

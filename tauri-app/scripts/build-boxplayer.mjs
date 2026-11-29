@@ -22,13 +22,8 @@ const hostTriple=`${architectures[process.arch]}-${systems[process.platform]}`
 if(triple!==hostTriple)throw Error(`Build boxplayer on the target platform (${triple}); host is ${hostTriple}`)
 mkdirSync(new URL('../src-tauri/binaries/',import.meta.url),{recursive:true})
 const output=`src-tauri/binaries/boxplayer-host-${triple}${process.platform==='win32'?'.exe':''}`
-const result=spawnSync('bun',['build','--compile','--minify','native/boxplayer/main.ts','--outfile',output],{cwd:root,stdio:'inherit'})
+const result=spawnSync('bun',['build','--compile','--minify','native/host.mjs','--outfile',output],{cwd:root,stdio:'inherit'})
 if(result.error)throw new Error('Bun is required to build the bundled boxplayer host',{cause:result.error})
 if(result.status!==0)process.exit(result.status||1)
 const binary=new URL('../'+output,import.meta.url)
 writeFileSync(new URL('../src-tauri/binaries/boxplayer-host-build.json',import.meta.url),JSON.stringify({runtime:'bun',version:runtimeVersion,target:triple,bytes:statSync(binary).size,sha256:createHash('sha256').update(readFileSync(binary)).digest('hex')},null,2)+'\n')
-
-const transferOutput=`src-tauri/binaries/boxplayer-transfer-host-${triple}${process.platform==='win32'?'.exe':''}`
-const transferBuild=spawnSync('bun',['build','--compile','--minify','native/transfers/main.ts','--outfile',transferOutput],{cwd:root,stdio:'inherit'})
-if(transferBuild.error)throw new Error('Unable to build the native transfer protocol host',{cause:transferBuild.error})
-if(transferBuild.status!==0)process.exit(transferBuild.status||1)

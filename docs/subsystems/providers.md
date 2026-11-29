@@ -189,7 +189,7 @@ Standalone CLI + MCP server for agent-driven cloud-drive operations. Docs: `clou
 
 ## M6 传输契约（2026-11-13）
 
-`drive/nativeTransfers.ts` 将原四任务页/文件与服务器入口连接到 Rust 单例 `transfer/runtime.rs`。下载在 SQLite WAL/FULL 中保存源身份、分片、进度和校验，临时直链经原生网关解析/刷新；renderer 不提供任意 URL 任务。上传运行原生 `boxplayer-transfer-host` 中保留的 12 家 TS 协议，Rust 提供授权文件 IO/hash/proof/HTTP/限速/受保护状态。原函数映射由 `check-transfer-upstream.mjs` 复验。
+`drive/nativeTransfers.ts` 将原四任务页/文件与服务器入口连接到 Rust 单例 `transfer/runtime.rs`。下载在 SQLite WAL/FULL 中保存源身份、分片、进度和校验，临时直链经原生网关解析/刷新；renderer 不提供任意 URL 任务。上传运行原生 `boxplayer-host --transfer` 中保留的 12 家 TS 协议，Rust 提供授权文件 IO/hash/proof/HTTP/限速/受保护状态。原函数映射由 `check-transfer-upstream.mjs` 复验。
 
 公开上传任务编号持久递增；来源账号更换、源文件变化、过期窗口回调不能修改新任务。会话/签名链接/回执存入 vault，不进 SQLite 或 WebView；未知请求结果阻止自动重发，只有已确认过期可在用户重试时重建会话。账号移除先暂停该来源任务；关窗不停止队列，退出等待检查点。设置按 revision 更新；全局及单任务限速即时生效。
 

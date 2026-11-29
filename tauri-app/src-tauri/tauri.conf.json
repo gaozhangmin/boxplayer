@@ -41,8 +41,7 @@
   "bundle": {
     "active": false,
     "externalBin": [
-      "binaries/boxplayer-host",
-      "binaries/boxplayer-transfer-host"
+      "binaries/boxplayer-host"
     ],
     "icon": [
       "icons/32x32.png",
