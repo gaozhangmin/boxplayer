@@ -242,6 +242,27 @@ it('preserves selected season when watched or favorite data for the same detail 
  await wrapper.setProps({mediaItem:originalItem({...first,watched:true,favorite:true},[first,second])});await flushPromises()
  expect(wrapper.get('.season-tabs .arco-btn-primary').text()).toBe('第 2 季')
 })
+it.each([false, true])('shows download success only when the native file picker confirms (%s)', async created => {
+ const { originalItem } = await import('@/features/library/adapters/libraryData')
+ const { message } = await import('@/features/files/adapters/sourceServices')
+ const success = vi.spyOn(message, 'success').mockReturnValue({ close: vi.fn() })
+ const target = item('remote-download', { sourceId: 'drive', local: false })
+ fixture.catalog.data.items = [target]
+ fixture.native.mockImplementation(async command => command === 'source_download' ? created : undefined)
+ try {
+  const view = mount(LibraryMediaDetail, { props: { mediaItem: originalItem(target) }, attachTo: document.body })
+  wrappers.push(view)
+  await view.get('[title="下载"]').trigger('click')
+  await flushPromises()
+  expect(fixture.native).toHaveBeenCalledWith('source_download', {
+   accountId: 'drive', fileId: target.fileId, name: target.fileName,
+  })
+  expect(success.mock.calls).toEqual(created ? [['成功创建下载任务']] : [])
+ } finally {
+  success.mockRestore()
+ }
+})
+
 it('requires Trakt for the detail watchlist and persists its state only after sync',async()=>{
  const {default:Detail}=await import('@/features/library/electron/MediaDetail.vue'),{originalItem}=await import('@/features/library/adapters/libraryData')
  const target=item('watchlist',{tmdbId:99});fixture.catalog.data.items=[target]

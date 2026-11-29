@@ -5,6 +5,7 @@ import {createPinia,setActivePinia} from 'pinia'
 import type {VideoItem} from '@/features/library/catalog'
 import {originalLibrary,nativeItems,mediaIds,useMediaLibraryStore,updateOriginal} from '@/features/library/adapters/libraryData'
 import {menuOpenFile,downloadFile,type IAliGetFileModel} from '@/features/library/adapters/detailNative'
+import DownDAL from '@/features/media/electron/down/DownDAL'
 import usePlacement from '@/stores/categoryPlacement'
 import {saveCustomSeries,loadCustomSeries} from '@/features/library/adapters/customSeries'
 const fixture=vi.hoisted(()=>({catalog:null as any,native:vi.fn()}))
@@ -21,3 +22,12 @@ it('downloads through the owning account rather than the original renderer ident
 it('saves original custom-series membership into the native catalog',async()=>{await saveCustomSeries([{id:'group',title:'Saga',members:[{id:'ep2',title:'Episode Two'}]}]);expect(fixture.catalog.data.series).toEqual({Saga:['ep2']});expect(loadCustomSeries()[0].members.map(item=>item.id)).toEqual(['ep2'])})
 
 it('keeps custom-series Home and Favorites identities when the original picker renames a series',async()=>{fixture.catalog.data.series={Saga:['ep2']};const placement=usePlacement();await placement.change('custom-series/Saga','favorite','My series');await saveCustomSeries([{id:'Saga',title:'Renamed',members:[{id:'ep2',title:'Episode Two'}]}]);expect(fixture.catalog.data.series).toEqual({Renamed:['ep2']});expect(placement.state('custom-series/Renamed').favorite).toBe(true);expect(placement.state('custom-series/Saga').placed).toBe(false)})
+
+it('stops a music download batch when a save picker is canceled', async () => {
+ const files = ['first', 'second', 'third'].map(id => ({ user_id: 'owner', file_id: id, name: id + '.mp3' }))
+ fixture.native.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+ await expect(DownDAL.aAddDownload(files, '', false)).resolves.toBe(false)
+ expect(fixture.native.mock.calls).toEqual(files.slice(0, 2).map(file => [
+  'source_download', { accountId: file.user_id, fileId: file.file_id, name: file.name },
+ ]))
+})

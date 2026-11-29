@@ -191,6 +191,8 @@ Standalone CLI + MCP server for agent-driven cloud-drive operations. Docs: `clou
 
 `drive/nativeTransfers.ts` 将原四任务页/文件与服务器入口连接到 Rust 单例 `transfer/runtime.rs`。下载在 SQLite WAL/FULL 中保存源身份、分片、进度和校验，临时直链经原生网关解析/刷新；renderer 不提供任意 URL 任务。上传运行原生 `boxplayer-host --transfer` 中保留的 12 家 TS 协议，Rust 提供授权文件 IO/hash/proof/HTTP/限速/受保护状态。原函数映射由 `check-transfer-upstream.mjs` 复验。
 
+文件保存选择器取消时，`source_download` 返回 `false`，无需创建下载任务。影视详情和音乐下载只在原生命令确认入队后提示成功。批量下载中途取消时停止打开后续选择窗口，保留已入队任务。
+
 公开上传任务编号持久递增；来源账号更换、源文件变化、过期窗口回调不能修改新任务。会话/签名链接/回执存入 vault，不进 SQLite 或 WebView；未知请求结果阻止自动重发，只有已确认过期可在用户重试时重建会话。账号移除先暂停该来源任务；关窗不停止队列，退出等待检查点。设置按 revision 更新；全局及单任务限速即时生效。
 
 真实账号与目标平台验收继续后置。具体能力、协议合成与原生 UI 覆盖，以及系统通知/休眠/关机未验证范围见 [M6 当前状态](../tauri-migration/m6-current-status.md) 和 [M6 验收记录](../tauri-migration/m6-validation.md)。不得把 fixture 或单次构建解释为真实云服务通过。

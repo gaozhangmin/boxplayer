@@ -733,7 +733,14 @@ function requestDetailDownload(){if(!canDownloadCurrent.value)return;if(activeMe
 async function chooseDetailDownload(scope:'single'|'unwatched'|'all'){
  downloadChoices.value=false;if(scope==='single'){await handleDownloadCurrent();return}
  const rows=nativeItems([activeMediaItem.value]).filter(item=>!item.local&&(scope!=='unwatched'||!item.watched))
- try{for(const item of rows)await downloadFile(item.id);if(rows.length)message.success('成功创建下载任务')}catch(error){message.error(error instanceof Error?error.message:String(error))}
+ try {
+  for (const item of rows) {
+   if (!(await downloadFile(item.id))) return
+  }
+  if (rows.length) message.success('成功创建下载任务')
+ } catch (error) {
+  message.error(error instanceof Error ? error.message : String(error))
+ }
 }
 const handleDownloadCurrent = async () => {
   const driveFile = currentDownloadFile.value
@@ -742,7 +749,9 @@ const handleDownloadCurrent = async () => {
     return
   }
 
-  try {await downloadFile(driveFile.id);message.success('成功创建下载任务')}
+  try {
+    if (await downloadFile(driveFile.id)) message.success('成功创建下载任务')
+  }
   catch(error){message.error(error instanceof Error?error.message:String(error))}
 }
 

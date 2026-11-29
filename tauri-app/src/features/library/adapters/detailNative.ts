@@ -24,6 +24,4 @@ export async function menuOpenFile(file:IAliGetFileModel,_label:string,options:{
   message.error(String(error))
  }
 }
-export default {async aAddDownload(files:IAliGetFileModel[],_path:string,_full:boolean){for(const file of files){const item=useVideoCatalog().items.find(item=>item.id===file.file_id);if(!item||item.local)throw new Error('此文件不支持远端下载');await nativeCall('source_download',{accountId:item.sourceId,fileId:item.fileId,name:item.fileName})}}}
-
-export async function downloadFile(id:string){const item=useVideoCatalog().items.find(item=>item.id===id);if(!item||item.local)throw new Error('此文件不支持远端下载');await nativeCall('source_download',{accountId:item.sourceId,fileId:item.fileId,name:item.fileName})}
+export async function downloadFile(id:string){const item=useVideoCatalog().items.find(item=>item.id===id);if(!item||item.local)throw new Error('此文件不支持远端下载');return nativeCall<boolean>('source_download',{accountId:item.sourceId,fileId:item.fileId,name:item.fileName})}

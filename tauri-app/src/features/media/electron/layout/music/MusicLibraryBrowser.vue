@@ -239,7 +239,7 @@ async function downloadTracks(list: IPageMusicTrack[]) {
   if (!savePath?.trim()) { message.error(tt('music.lib.downloadPathRequired')); return }
   downloading.value = true
   try {
-    await DownDAL.aAddDownload(files, savePath, false)
+    if (!(await DownDAL.aAddDownload(files, savePath, false))) return
     message.success(tt('music.lib.downloadStarted', { count: files.length }))
     if (skipped) message.info(tt('music.lib.downloadSkipped', { count: skipped }))
   } catch (error) {
