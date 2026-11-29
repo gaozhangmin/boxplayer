@@ -44,6 +44,12 @@ struct NodeList {
 }
 #[repr(C)]
 struct ByteArray { data: *mut c_void, size: usize }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawScreenshot {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
 type Create = unsafe extern "C" fn() -> *mut c_void;
 type Init = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Set = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
@@ -395,6 +401,119 @@ impl Mpv {
             pixels
         }
     }
+    /// In-memory RGB frame capture without requiring an FFmpeg image encoder.
+    pub(crate) fn screenshot_raw(&self) -> Option<RawScreenshot> {
+        type CommandRet = unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> c_int;
+        unsafe {
+            let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
+            let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), std::ptr::null()];
+            let mut result = Node { value: Value { int64: 0 }, format: 0 };
+            let code = command(self.ctx, args.as_ptr(), &mut result);
+            let frame = if code >= 0 {
+                raw_screenshot_node(&result)
+            } else {
+                None
+            };
+            (self.free_node)(&mut result);
+            frame
+        }
+    }
+}
+
+const THUMBNAIL_MAX_SIDE: usize = 320;
+const RAW_SCREENSHOT_MAX_SIDE: usize = 8192;
+const RAW_SCREENSHOT_MAX_STRIDE: usize = 65536;
+const RAW_SCREENSHOT_MAX_BYTES: usize = 140 * 1024 * 1024;
+
+unsafe fn raw_screenshot_node(node: &Node) -> Option<RawScreenshot> {
+    let int = |key| {
+        let value = map_field(node, key)?;
+        (value.format == 4).then(|| value.value.int64)
+    };
+    let width = usize::try_from(int("w")?).ok()?;
+    let height = usize::try_from(int("h")?).ok()?;
+    if !(1..=RAW_SCREENSHOT_MAX_SIDE).contains(&width)
+        || !(1..=RAW_SCREENSHOT_MAX_SIDE).contains(&height)
+    {
+        return None;
+    }
+    let stride = usize::try_from(int("stride")?).ok()?;
+    let min_stride = width.checked_mul(4)?;
+    if stride < min_stride || stride > RAW_SCREENSHOT_MAX_STRIDE {
+        return None;
+    }
+    let format_node = map_field(node, "format")?;
+    if format_node.format != 1 || format_node.value.string.is_null() {
+        return None;
+    }
+    let bgr_order = match CStr::from_ptr(format_node.value.string).to_bytes() {
+        b"bgr0" | b"bgra" => true,
+        b"rgba" => false,
+        _ => return None,
+    };
+    let data_node = map_field(node, "data")?;
+    if data_node.format != 9 || data_node.value.list.is_null() {
+        return None;
+    }
+    let bytes = &*(data_node.value.list as *const ByteArray);
+    let required = stride.checked_mul(height)?;
+    if bytes.data.is_null() || bytes.size < required || bytes.size > RAW_SCREENSHOT_MAX_BYTES {
+        return None;
+    }
+    let data = std::slice::from_raw_parts(bytes.data as *const u8, bytes.size);
+
+    let (out_w, out_h) = if width <= THUMBNAIL_MAX_SIDE && height <= THUMBNAIL_MAX_SIDE {
+        (width, height)
+    } else if width >= height {
+        let scaled_h = ((height as u64 * THUMBNAIL_MAX_SIDE as u64 + width as u64 / 2)
+            / width as u64)
+            .clamp(1, THUMBNAIL_MAX_SIDE as u64) as usize;
+        (THUMBNAIL_MAX_SIDE, scaled_h)
+    } else {
+        let scaled_w = ((width as u64 * THUMBNAIL_MAX_SIDE as u64 + height as u64 / 2)
+            / height as u64)
+            .clamp(1, THUMBNAIL_MAX_SIDE as u64) as usize;
+        (scaled_w, THUMBNAIL_MAX_SIDE)
+    };
+
+    let mut rgb = Vec::with_capacity(out_w * out_h * 3);
+    let push_pixel = |rgb: &mut Vec<u8>, offset: usize| {
+        if bgr_order {
+            rgb.extend_from_slice(&[data[offset + 2], data[offset + 1], data[offset]]);
+        } else {
+            rgb.extend_from_slice(&[data[offset], data[offset + 1], data[offset + 2]]);
+        }
+    };
+    if out_w == width && out_h == height {
+        for y in 0..height {
+            let row_offset = y * stride;
+            for x in 0..width {
+                push_pixel(&mut rgb, row_offset + x * 4);
+            }
+        }
+    } else {
+        for oy in 0..out_h {
+            let sy = if out_h <= 1 {
+                0
+            } else {
+                (oy as u64 * (height as u64 - 1)) / (out_h as u64 - 1)
+            } as usize;
+            let row_offset = sy * stride;
+            for ox in 0..out_w {
+                let sx = if out_w <= 1 {
+                    0
+                } else {
+                    (ox as u64 * (width as u64 - 1)) / (out_w as u64 - 1)
+                } as usize;
+                push_pixel(&mut rgb, row_offset + sx * 4);
+            }
+        }
+    }
+    Some(RawScreenshot {
+        width: out_w as u32,
+        height: out_h as u32,
+        rgb,
+    })
 }
 
 unsafe fn map_field<'a>(node: &'a Node, key: &str) -> Option<&'a Node> {
@@ -456,6 +575,92 @@ mod audio_frame_tests{
         assert!(parse(3,1024,12,&mut bytes[..12287]).is_none());
         assert!(parse(3,1024,8,&mut bytes).is_none());assert!(parse(3,128,12,&mut bytes).is_none());assert!(parse(4,1024,16,&mut bytes).is_none());
         assert_eq!(parse(2,128,8,&mut vec![0;1024]).unwrap().1,None);
+    }
+}
+#[cfg(test)]
+mod raw_screenshot_tests {
+    use super::*;
+
+    fn parse_raw(
+        width: i64,
+        height: i64,
+        stride: i64,
+        format: &CStr,
+        bytes: &mut [u8],
+    ) -> Option<RawScreenshot> {
+        let mut array = ByteArray {
+            data: bytes.as_mut_ptr().cast(),
+            size: bytes.len(),
+        };
+        let mut values = [
+            Node { format: 4, value: Value { int64: width } },
+            Node { format: 4, value: Value { int64: height } },
+            Node { format: 4, value: Value { int64: stride } },
+            Node { format: 1, value: Value { string: format.as_ptr().cast_mut() } },
+            Node { format: 9, value: Value { list: (&mut array as *mut ByteArray).cast() } },
+        ];
+        let mut keys = [
+            c"w".as_ptr().cast_mut(),
+            c"h".as_ptr().cast_mut(),
+            c"stride".as_ptr().cast_mut(),
+            c"format".as_ptr().cast_mut(),
+            c"data".as_ptr().cast_mut(),
+        ];
+        let mut list = NodeList {
+            num: 5,
+            values: values.as_mut_ptr(),
+            keys: keys.as_mut_ptr(),
+        };
+        unsafe { raw_screenshot_node(&Node { format: 8, value: Value { list: &mut list } }) }
+    }
+
+    #[test]
+    fn converts_bgr0_bgra_and_rgba_with_stride_padding() {
+        // 2x2 with stride=12 (4 bytes padding per row)
+        let mut bgr = vec![
+            10, 20, 30, 0,   40, 50, 60, 255,  0xaa, 0xbb, 0xcc, 0xdd,
+            70, 80, 90, 0,  100, 110, 120, 128, 0x11, 0x22, 0x33, 0x44,
+        ];
+        for fmt in [c"bgr0", c"bgra"] {
+            let shot = parse_raw(2, 2, 12, fmt, &mut bgr).unwrap();
+            assert_eq!(shot.width, 2);
+            assert_eq!(shot.height, 2);
+            assert_eq!(shot.rgb, vec![30, 20, 10, 60, 50, 40, 90, 80, 70, 120, 110, 100]);
+        }
+
+        let mut rgba = vec![
+            10, 20, 30, 255,  40, 50, 60, 255,  0xff, 0xff, 0xff, 0xff,
+            70, 80, 90, 255, 100, 110, 120, 255, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let shot = parse_raw(2, 2, 12, c"rgba", &mut rgba).unwrap();
+        assert_eq!(shot.rgb, vec![10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120]);
+    }
+
+    #[test]
+    fn downscales_oversized_raw_frame_preserving_aspect_ratio() {
+        let mut bgr = vec![0u8; 640 * 360 * 4];
+        // Mark pixel (0, 0) as red (BGR0 = [0, 0, 255, 0]) and last pixel as blue ([255, 0, 0, 0])
+        bgr[2] = 255;
+        let last = (359 * 640 + 639) * 4;
+        bgr[last] = 255;
+
+        let shot = parse_raw(640, 360, 640 * 4, c"bgr0", &mut bgr).unwrap();
+        assert_eq!((shot.width, shot.height), (320, 180));
+        assert_eq!(shot.rgb.len(), 320 * 180 * 3);
+        assert_eq!(&shot.rgb[0..3], &[255, 0, 0]);
+        assert_eq!(&shot.rgb[shot.rgb.len() - 3..], &[0, 0, 255]);
+    }
+
+    #[test]
+    fn rejects_invalid_raw_screenshot_metadata_and_buffers() {
+        let mut small = vec![0u8; 32];
+        assert!(parse_raw(0, 2, 8, c"bgr0", &mut small).is_none());
+        assert!(parse_raw(2, 0, 8, c"bgr0", &mut small).is_none());
+        assert!(parse_raw(8193, 2, 8193 * 4, c"bgr0", &mut small).is_none());
+        assert!(parse_raw(2, 2, 4, c"bgr0", &mut small).is_none());
+        assert!(parse_raw(2, 2, 8, c"rgba64", &mut small).is_none());
+        let mut truncated = vec![0u8; 15];
+        assert!(parse_raw(2, 2, 8, c"bgr0", &mut truncated).is_none());
     }
 }
 impl Drop for Mpv {

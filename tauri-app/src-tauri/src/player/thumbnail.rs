@@ -1,6 +1,6 @@
 //! Fallback thumbnails. Callers authorize local paths or register account-scoped gateway URLs.
 //! No cache or poster selection here: scraped posters take priority in the caller.
-use super::ffi::{EndFile, Mpv};
+use super::ffi::{EndFile, Mpv, RawScreenshot};
 use crate::settings::AppError;
 use std::{
     io::Read,
@@ -13,6 +13,8 @@ use std::{
 };
 const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_BYTES: u64 = 1_000_000;
+const RETRY_INTERVAL: Duration = Duration::from_millis(80);
+const MAX_CAPTURE_ATTEMPTS: u8 = 15;
 // Bound stuck native operations as well as normal concurrent requests. A timed-out
 // worker retains this slot until libmpv actually returns; no unbounded thread leak.
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -140,9 +142,6 @@ fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Frame, AppEr
         .map_err(|_| error("THUMBNAIL_TIMEOUT"))?
 }
 fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<Frame, AppError> {
-    let directory = tempfile::tempdir().map_err(|_| error("THUMBNAIL_IO"))?;
-    let output = directory.path().join("frame.png");
-    let target = output.to_str().ok_or_else(|| error("THUMBNAIL_PATH"))?;
     let mut mpv = if remote {
         Mpv::thumbnail_gateway(runtime)?
     } else {
@@ -154,6 +153,7 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
     let mut metadata = None;
     let mut decoded_meta_refreshed = false;
     let mut screenshot_attempts = 0u8;
+    let mut last_attempt: Option<Instant> = None;
     while Instant::now() < deadline {
         let event = mpv.wait(0.05);
         // Pointer valid until next wait() on this private client.
@@ -184,24 +184,20 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
                 metadata = Some(read_metadata(&mpv));
                 decoded_meta_refreshed = true;
             }
-            if mpv.command(&["screenshot-to-file", target, "video"]).is_ok() {
-                let decoded = read_metadata(&mpv);
-                let mut bytes = Vec::new();
-                if std::fs::File::open(&output)
-                    .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
-                    .is_ok()
-                    && validate_png(&bytes).is_ok()
-                {
+            if last_attempt.is_none_or(|t| t.elapsed() >= RETRY_INTERVAL) {
+                if let Some(bytes) = capture_png(&mut mpv) {
+                    let decoded = read_metadata(&mpv);
                     return Ok(Frame {
                         bytes,
                         preview: decoded,
                     });
                 }
-                metadata = Some(decoded);
-            }
-            screenshot_attempts = screenshot_attempts.saturating_add(1);
-            if screenshot_attempts >= 5 {
-                break;
+                last_attempt = Some(Instant::now());
+                metadata = Some(read_metadata(&mpv));
+                screenshot_attempts = screenshot_attempts.saturating_add(1);
+                if screenshot_attempts >= MAX_CAPTURE_ATTEMPTS {
+                    break;
+                }
             }
         }
     }
@@ -215,6 +211,51 @@ fn run(runtime: &Path, source: &str, remote: bool, deadline: Instant) -> Result<
             error("THUMBNAIL_DECODE")
         }
     })
+}
+
+fn capture_png(mpv: &mut Mpv) -> Option<Vec<u8>> {
+    if let Some(bytes) = mpv.screenshot_raw().and_then(|raw| encode_png(&raw).ok()) {
+        return Some(bytes);
+    }
+    let directory = tempfile::tempdir().ok()?;
+    let output = directory.path().join("frame.png");
+    let target = output.to_str()?;
+    if mpv.command(&["screenshot-to-file", target, "video"]).is_err() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(&output)
+        .and_then(|file| file.take(MAX_BYTES).read_to_end(&mut bytes))
+        .ok()?;
+    validate_png(&bytes).ok()?;
+    Some(bytes)
+}
+
+fn encode_png(frame: &RawScreenshot) -> Result<Vec<u8>, AppError> {
+    if frame.width == 0 || frame.height == 0 || frame.width > 320 || frame.height > 320 {
+        return Err(error("THUMBNAIL_SIZE"));
+    }
+    let expected = (frame.width as usize)
+        .checked_mul(frame.height as usize)
+        .and_then(|pixels| pixels.checked_mul(3))
+        .ok_or_else(|| error("THUMBNAIL_SIZE"))?;
+    if frame.rgb.len() != expected {
+        return Err(error("THUMBNAIL_IMAGE"));
+    }
+    let mut encoded = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut encoded, frame.width, frame.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|_| error("THUMBNAIL_IMAGE"))?;
+        writer
+            .write_image_data(&frame.rgb)
+            .map_err(|_| error("THUMBNAIL_IMAGE"))?;
+    }
+    validate_png(&encoded)?;
+    Ok(encoded)
 }
 
 fn read_metadata(mpv: &Mpv) -> Preview {
@@ -543,5 +584,42 @@ mod tests {
         );
         assert!(!sdr.dolby_vision);
         assert!(!sdr.hdr);
+    }
+
+    #[test]
+    fn encode_png_roundtrips_valid_rgb_and_rejects_invalid_inputs() {
+        let frame = RawScreenshot {
+            width: 2,
+            height: 2,
+            rgb: vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 12, 34, 56],
+        };
+        let encoded = encode_png(&frame).expect("valid PNG encoding");
+        validate_png(&encoded).expect("valid PNG signature and dimensions");
+
+        let decoder = png::Decoder::new(std::io::Cursor::new(&encoded));
+        let mut reader = decoder.read_info().expect("read PNG header");
+        let mut out = vec![0; reader.output_buffer_size().expect("PNG buffer size")];
+        let info = reader.next_frame(&mut out).expect("decode PNG pixels");
+        assert_eq!((info.width, info.height), (2, 2));
+        assert_eq!(&out[..info.buffer_size()], frame.rgb.as_slice());
+
+        assert!(encode_png(&RawScreenshot {
+            width: 0,
+            height: 2,
+            rgb: Vec::new(),
+        })
+        .is_err());
+        assert!(encode_png(&RawScreenshot {
+            width: 321,
+            height: 1,
+            rgb: vec![0; 321 * 3],
+        })
+        .is_err());
+        assert!(encode_png(&RawScreenshot {
+            width: 2,
+            height: 2,
+            rgb: vec![0; 11],
+        })
+        .is_err());
     }
 }

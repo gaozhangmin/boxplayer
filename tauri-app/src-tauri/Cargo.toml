@@ -32,6 +32,7 @@ serde_json = "1"
 log = "0.4"
 http = "1"
 thiserror = "2"
+png = "0.18"
 
 tempfile = "3"
 
