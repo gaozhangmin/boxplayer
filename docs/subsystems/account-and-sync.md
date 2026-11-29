@@ -80,7 +80,6 @@ Rust 在设备登录和读取订阅时使用 std::env::consts::OS 发送本机�
   - `BPS1` 分片封包（client 预先生成 `snapshotId` UUID 并计算精确密文 `sha256` / `cipherBytes`，再依次请求 `/api/app/sync/snapshots/prepare`、`PUT` 上传、`/api/app/sync/snapshots/commit`）；
   - Canonical 来源导出/导入（导入 Emby / Jellyfin / Plex 时按设备重新生成 `device_id`）。
 - 扩展 [boxplayer_account.rs](../../tauri-app/src-tauri/src/boxplayer_account.rs) 扫码登录流程：生成临时 X25519 密钥对并在二维码 URL 附加 `&ek=<pub_b64u>`，轮询 `/api/app/device/exchange` 收到服务端经旧设备封装的 `dekTransfer`（配合返回 `userId`）时自动解封并写入本地保险库。
-- 验证范围：黄金测试向量与跨端契约通过静态源码核对与服务端 `account-sync.test.mjs` 对齐；由于当前宿主环境无 Cargo/Rust 工具链，未执行 `cargo test`（需在配备 Rust 工具链环境或 CI 运行验证）。
 
 ## 2026-11-29：阶段三已刮削媒体分片、可选口令解锁与 N-1 回滚
 
@@ -88,4 +87,10 @@ Rust 在设备登录和读取订阅时使用 std::env::consts::OS 发送本机�
   - 基于 `ring::pbkdf2`（`PBKDF2-HMAC-SHA256`、`pbkdf2-sha256-v1`、默认 `600,000` 次迭代、最小 `100,000` 次）的可选同步口令封装/解封（`WrappedPassphraseEnvelope`）；
   - `export_scraped_media_chunks` / `split_scraped_media_into_chunks` / `merge_scraped_media_chunks` / `import_scraped_media_to_catalog`：导出并按 `<= 3.5 MB` 拆分非本地 `Catalog` 已刮削作品、集合与非本地 `DirectVideoResume` 观看进度至 `scraped_NNN.enc`（最多 15 片，总大小受 20 MiB 限制），过滤并保留本地条目；
   - `upload_full_overwrite_at`（多片加密上传与可选口令信封）、`fetch_latest_snapshot_at`、`rollback_cloud_snapshot_at`（调用 `/api/app/sync/snapshots/rollback`）、`download_and_decrypt_chunks`。
-- 单元测试内嵌阶段三口令与 `scraped_000.enc` 黄金测试向量；当前环境仍无 Cargo/Rust 工具链，未执行 `cargo test`。
+- 验证范围：使用仓库本地 Cargo 工具链（`.local/cargo`）实测通过 `account_sync`（3/3）、`open_requests`（3/3）、`settings::tests`（5/5）、`trakt::tests`（3/3），以及 `pnpm typecheck` 通过。
+
+## 2026-11-29：6.0.0 正式发布身份与工作流切换
+
+- 全量移除 `BoxPlayer Dev`、`boxplayer-tauri-dev`、`0.1.0` 与 `com.boxplayer.migration.dev` 开发标识，切换为正式应用名 `BoxPlayer`、版本 `6.0.0`、Bundle ID `com.xbyboxplayer.app`、Vault Service `com.xbyboxplayer.app.accounts`（首次正式版启用新 Keychain 命名空间，与 Dev 隔离）及 Deep Link `boxplayer://`；保留 `BOXPLAYER_DATA_DIR`（向下兼容读取 `BOXPLAYER_DEV_DATA_DIR`）。
+- 新增 [entitlements.mac.plist](../../tauri-app/src-tauri/entitlements.mac.plist) 启用 `hardenedRuntime`；新增正式发版流水线 [tauri-release.yml](../../.github/workflows/tauri-release.yml)（Windows NSIS x64 / macOS arm64 DMG 签名与 notarization / Linux x64 `.deb`・`.rpm`・`.AppImage`，接入全部 24 个生产配置 Secrets，并强制以 GitHub Release Draft 收尾待人工发布）。
+- 当前仍未执行的发布门槛：CI 上的三平台实际 Release 打包/签名公证（`tauri-release.yml`）、应用内自动更新（`tauri-plugin-updater` 尚未接入）、macOS arm64+x64 Universal/Linux arm64、真实网盘/媒体库端到端联调（M9）及官网下载与更新日志同步。

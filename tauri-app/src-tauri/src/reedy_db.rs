@@ -404,7 +404,7 @@ fn metric(db: &Connection, value: &Value) -> Result<(), AppError> {
     } else {
         Some(value["payload"].to_string())
     };
-    db.execute("INSERT INTO reedy_metrics(ts,event,book_hash,session_id,turn_id,message_id,app_version,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![ts,event,value["book_hash"].as_str(),value["session_id"].as_str(),value["turn_id"].as_str(),value["message_id"].as_str(),value["app_version"].as_str().unwrap_or("0.1.0"),number(&value["schema_version"],1)?,payload]).map_err(|_|invalid())?;
+    db.execute("INSERT INTO reedy_metrics(ts,event,book_hash,session_id,turn_id,message_id,app_version,schema_version,payload) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![ts,event,value["book_hash"].as_str(),value["session_id"].as_str(),value["turn_id"].as_str(),value["message_id"].as_str(),value["app_version"].as_str().unwrap_or(env!("CARGO_PKG_VERSION")),number(&value["schema_version"],1)?,payload]).map_err(|_|invalid())?;
     Ok(())
 }
 fn migrate(db: &Connection) -> Result<(), AppError> {

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BoxPlayer Dev",
-  "version": "0.1.0",
-  "identifier": "com.boxplayer.migration.dev",
+  "productName": "BoxPlayer",
+  "version": "6.0.0",
+  "identifier": "com.xbyboxplayer.app",
   "build": {
     "beforeDevCommand": "pnpm build:boxplayer && pnpm dev",
     "devUrl": "http://127.0.0.1:1428",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "BoxPlayer Dev",
+        "title": "BoxPlayer",
         "width": 1160,
         "height": 780,
         "minWidth": 760,
@@ -30,7 +30,7 @@
     "deep-link": {
       "desktop": {
         "schemes": [
-          "boxplayer-migration-dev",
+          "boxplayer",
           "xbyboxplayer-oauth",
           "boxplayer-onedriveoauth",
           "boxplayer-traktoauth"
@@ -39,7 +39,9 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
+    "copyright": "Copyright © 2026 GaoZhangMin",
+    "category": "Video",
     "externalBin": [
       "binaries/boxplayer-host"
     ],
@@ -62,7 +64,9 @@
       }
     },
     "macOS": {
-      "minimumSystemVersion": "11.0"
+      "minimumSystemVersion": "11.0",
+      "entitlements": "entitlements.mac.plist",
+      "hardenedRuntime": true
     },
     "fileAssociations": [
       {
@@ -73,7 +77,7 @@
           "avi",
           "mov"
         ],
-        "name": "Media file (BoxPlayer Dev)",
+        "name": "Media file (BoxPlayer)",
         "role": "Viewer",
         "rank": "Alternate"
       }

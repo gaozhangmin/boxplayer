@@ -129,7 +129,7 @@ fn accept_open(app: &tauri::AppHandle, values: impl IntoIterator<Item = String>)
     };
     let public_values = values.into_iter().filter_map(|value| {
         if oauth::accept_custom_callback(&value){show_main(app);return None}
-        let trakt_callback = url::Url::parse(&value).ok().is_some_and(|url| trakt::is_web_callback(&url) || (url.scheme()=="boxplayer-migration-dev" && url.host_str()==Some("trakt")));
+        let trakt_callback = url::Url::parse(&value).ok().is_some_and(|url| trakt::is_web_callback(&url) || (url.scheme()=="boxplayer" && url.host_str()==Some("trakt")));
         if trakt_callback {
             // Authorization callbacks stay native even if malformed or no login is pending.
             let handle=app.clone();
@@ -148,7 +148,7 @@ fn accept_open(app: &tauri::AppHandle, values: impl IntoIterator<Item = String>)
         return;
     }
     // Never log callback URLs or file paths (OAuth payloads may contain secrets).
-    log::info!("Received {} development open request(s)", incoming.len());
+    log::info!("Received {} open request(s)", incoming.len());
     let _ = app.emit("shell:open", &incoming);
     show_main(app);
 }
@@ -320,13 +320,13 @@ fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Res
         return Err(AppError::new("WINDOW_INVALID", "Unknown source window view", false));
     }
     let (title, file, width, height) = match kind.as_str() {
-        "settings" => ("BoxPlayer Dev · Settings", "settings.html", 1040.0, 780.0),
-        "sources" => ("BoxPlayer Dev · Sources", "sources.html", 1040.0, 760.0),
-        "player" => ("BoxPlayer Dev · Player", "player.html", 960.0, 600.0),
-        "music" => ("BoxPlayer Dev · Music", "media.html", 1160.0, 780.0),
-        "reader" => ("BoxPlayer Dev · Reader", "media.html", 1040.0, 780.0),
-        "preview" => ("BoxPlayer Dev · Preview", "media.html", 1000.0, 760.0),
-        "lyrics" => ("BoxPlayer Dev · Lyrics", "media.html", 720.0, 180.0),
+        "settings" => ("BoxPlayer · Settings", "settings.html", 1040.0, 780.0),
+        "sources" => ("BoxPlayer · Sources", "sources.html", 1040.0, 760.0),
+        "player" => ("BoxPlayer · Player", "player.html", 960.0, 600.0),
+        "music" => ("BoxPlayer · Music", "media.html", 1160.0, 780.0),
+        "reader" => ("BoxPlayer · Reader", "media.html", 1040.0, 780.0),
+        "preview" => ("BoxPlayer · Preview", "media.html", 1000.0, 760.0),
+        "lyrics" => ("BoxPlayer · Lyrics", "media.html", 720.0, 180.0),
         _ => return Err(AppError::new("WINDOW_INVALID", "Unknown window", false)),
     };
     if let Some(window) = app.get_webview_window(&kind) {
@@ -416,10 +416,10 @@ fn shell_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     Menu::with_items(
         app,
         &[
-            &MenuItem::with_id(app, "show", "Show BoxPlayer Dev", true, None::<&str>)?,
+            &MenuItem::with_id(app, "show", "Show BoxPlayer", true, None::<&str>)?,
             &MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, "quit", "Quit BoxPlayer Dev", true, None::<&str>)?,
+            &MenuItem::with_id(app, "quit", "Quit BoxPlayer", true, None::<&str>)?,
         ],
     )
 }
@@ -762,7 +762,9 @@ pub fn run() {
             let default_dir = app.path().app_data_dir()?;
             let directory = settings::resolve_data_dir(
                 &default_dir,
-                std::env::var_os("BOXPLAYER_DEV_DATA_DIR").map(PathBuf::from),
+                std::env::var_os("BOXPLAYER_DATA_DIR")
+                    .or_else(|| std::env::var_os("BOXPLAYER_DEV_DATA_DIR"))
+                    .map(PathBuf::from),
             )?;
             let store = SettingsStore::open(&directory)?;
             let saved = store.current.clone();
@@ -845,9 +847,9 @@ pub fn run() {
             }
             let menu = shell_menu(app.handle())?;
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
-            tauri::tray::TrayIconBuilder::with_id("boxplayer-dev")
+            tauri::tray::TrayIconBuilder::with_id("boxplayer")
                 .icon(icon)
-                .tooltip("BoxPlayer Dev")
+                .tooltip("BoxPlayer")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {
@@ -890,12 +892,12 @@ pub fn run() {
                     log::warn!("Queued transfers could not resume at startup: {}", error.code);
                 }
             });
-            log::info!("BoxPlayer Dev M2 started");
+            log::info!("BoxPlayer {} started", env!("CARGO_PKG_VERSION"));
             Ok(())
         });
     builder
         .build(tauri::generate_context!())
-        .expect("Unable to initialize BoxPlayer Dev; check development settings and logs")
+        .expect("Unable to initialize BoxPlayer; check settings and logs")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
                 if let Some(state) = app.try_state::<commands::Backend>() {

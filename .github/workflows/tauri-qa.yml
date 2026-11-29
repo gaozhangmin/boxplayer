@@ -231,7 +231,7 @@ jobs:
             Windows)
               test -f .local/runtime/windows/libmpv-2.dll
               pnpm tauri build --debug --bundles nsis --config '{"bundle":{"active":true,"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}' -- --locked
-              test -f src-tauri/target/debug/boxplayer-tauri-dev.exe
+              test -f src-tauri/target/debug/boxplayer.exe
               test -f src-tauri/binaries/boxplayer-host-x86_64-pc-windows-msvc.exe
               cp src-tauri/target/debug/bundle/nsis/*.exe "$output/"
               ;;
@@ -242,14 +242,14 @@ jobs:
               installed="$PWD/.local/qa-installed"
               dpkg-deb --extract "$output"/*.deb "$installed"
               grep -Eq '^Exec=.* %u$' "$installed"/usr/share/applications/*.desktop
-              test -x "$installed/usr/bin/boxplayer-tauri-dev"
+              test -x "$installed/usr/bin/boxplayer"
               test -x "$installed/usr/bin/boxplayer-host"
-              echo "BOXPLAYER_L2_BINARY=$installed/usr/bin/boxplayer-tauri-dev" >> "$GITHUB_ENV"
+              echo "BOXPLAYER_L2_BINARY=$installed/usr/bin/boxplayer" >> "$GITHUB_ENV"
               ;;
             macOS)
               pnpm tauri build --debug --bundles app --config '{"bundle":{"active":true}}' -- --locked
-              app="src-tauri/target/debug/bundle/macos/BoxPlayer Dev.app"
-              test -x "$app/Contents/MacOS/boxplayer-tauri-dev"
+              app="src-tauri/target/debug/bundle/macos/BoxPlayer.app"
+              test -x "$app/Contents/MacOS/boxplayer"
               test -x "$app/Contents/MacOS/boxplayer-host"
               test -f "$app/Contents/Resources/runtime/libmpv.dylib"
               ditto -c -k --sequesterRsrc --keepParent "$app" "$output/BoxPlayer-macos-debug.zip"
@@ -273,7 +273,7 @@ jobs:
           $packaged = Get-ChildItem $runtime -Filter '*.dll' | Select-Object -ExpandProperty Name
           if (Compare-Object $staged $packaged) { throw "Installer DLLs differ from the staged runtime" }
           "BOXPLAYER_MPV_RUNTIME=$runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          $executable = Join-Path $installed 'boxplayer-tauri-dev.exe'
+          $executable = Join-Path $installed 'boxplayer.exe'
           if (-not (Test-Path $executable)) { throw "The installer did not package the BoxPlayer executable" }
           "BOXPLAYER_L2_BINARY=$executable" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 

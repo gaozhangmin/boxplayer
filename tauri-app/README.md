@@ -34,27 +34,27 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo check --manifest-path src-tauri/Cargo.toml
 ```
 
-The development identifier is `com.boxplayer.migration.dev`; only `boxplayer-migration-dev://` is registered. No production BoxPlayer OAuth schemes or accounts are imported. Native launch-at-login registration is opt-in in Settings; `--autostart` honors the “start hidden” option. The tray menu provides an explicit Quit action. Closing the main window hides it by default; closing settings/player destroys only that window.
+The app identifier is `com.xbyboxplayer.app` (`6.0.0`), registering `boxplayer://`, `xbyboxplayer-oauth://`, `boxplayer-onedriveoauth://`, and `boxplayer-traktoauth://`. Native launch-at-login registration is opt-in in Settings; `--autostart` honors the “start hidden” option. The tray menu provides an explicit Quit action. Closing the main window hides it by default; closing settings/player destroys only that window.
 
 Rust alone persists versioned settings using atomic file replacement. A stale writer receives `REVISION_CONFLICT` and reloads; corrupt or future-schema files are preserved and startup fails instead of overwriting them. The UI does not claim a save succeeded when persistence or OS integration fails.
 
-The default data directory is Tauri's application-data directory for the development identifier. Set an absolute `BOXPLAYER_DEV_DATA_DIR` before starting to use another development-only location. Alternatively place an absolute path as plain text in `userdir.config` under that default development directory. Resolution precedes settings and logs initialization. Never point this at the existing Electron user-data directory. The WebView's own storage remains under the isolated development identifier; Rust persists business settings, sources and positions.
+The default data directory is Tauri's application-data directory for `com.xbyboxplayer.app`. Set an absolute `BOXPLAYER_DATA_DIR` (or legacy `BOXPLAYER_DEV_DATA_DIR`) before starting to override it, or place an absolute path as plain text in `userdir.config` under the default directory. Resolution precedes settings and logs initialization. Never point this at the existing Electron user-data directory.
 
 ### Stable macOS development identity
 
-Use `pnpm tauri dev` rather than launching `target/debug/boxplayer-tauri-dev` directly. On macOS the wrapper requires `APPLE_SIGNING_IDENTITY`, or the existing ignored `.local/macos-signing.json` (`{"identity":"<existing development identity>"}`). Reuse the identity that signed your development bundle; do not create a new certificate to repair existing Keychain access.
+Use `pnpm tauri dev` rather than launching `target/debug/boxplayer` directly. On macOS the wrapper requires `APPLE_SIGNING_IDENTITY`, or the existing ignored `.local/macos-signing.json` (`{"identity":"<existing development identity>"}`). Reuse the identity that signed your development bundle; do not create a new certificate to repair existing Keychain access.
 
-Cargo's Darwin target runner signs and verifies the executable after linking, before every launch and Rust hot reload. It reads the bundle identifier from the JSON base/macOS configuration plus Tauri's effective `TAURI_CONFIG` patch (normally `com.boxplayer.migration.dev`). This keeps the development executable's designated requirement consistent with the signed development `.app`. Missing identity, signing failure, custom runners, forwarded Cargo `--config`, and unsupported JSON5/TOML config stop startup. Tauri JSON `--config` remains supported. Paths and application arguments retain their original quoting.
+Cargo's Darwin target runner signs and verifies the executable after linking, before every launch and Rust hot reload. It reads the bundle identifier from the JSON base/macOS configuration plus Tauri's effective `TAURI_CONFIG` patch (`com.xbyboxplayer.app`). This keeps the development executable's designated requirement consistent with the signed `.app`. Missing identity, signing failure, custom runners, forwarded Cargo `--config`, and unsupported JSON5/TOML config stop startup. Tauri JSON `--config` remains supported. Paths and application arguments retain their original quoting.
 
-This does not change Keychain ACLs, stored credentials, production identifiers, release signing, or non-macOS startup. An already locked Keychain or credentials created by a different identity can still need user action. Development `.app` URL/file association testing still requires bundling.
+This does not change Keychain ACLs, stored credentials, release signing, or non-macOS startup. An already locked Keychain or credentials created by a different identity can still need user action. URL/file association testing still requires bundling.
 
-A local macOS development bundle can be generated with:
+A local macOS debug bundle can be generated with:
 
 ```sh
 pnpm tauri build --debug --bundles app --config '{"bundle":{"active":true}}'
 ```
 
-The resulting `src-tauri/target/debug/bundle/macos/BoxPlayer Dev.app` is a local debug artifact, not a signed/notarized public release. Its media file registration uses `LSHandlerRank=Alternate` and does not request the default handler role. Developer scheme and file-open smoke checks use repository fixtures, not production accounts.
+The resulting `src-tauri/target/debug/bundle/macos/BoxPlayer.app` is a local debug artifact, not a signed/notarized public release (which is built via `.github/workflows/tauri-release.yml`). Its media file registration uses `LSHandlerRank=Alternate` and does not request the default handler role. Developer scheme and file-open smoke checks use repository fixtures, not production accounts.
 
 File selection and file-open requests play supported local videos. Development deep links emit a payload-free UI notice; provider authentication is reserved for M3. No OAuth code, account token or playback URL is logged. Duplicate OS/plugin delivery within two seconds is deduplicated; the pending queue is bounded to 20 requests. A raw development executable on macOS is not a registered `.app` URL handler: test OS URL/file associations only after creating a development bundle.
 

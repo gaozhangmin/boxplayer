@@ -461,7 +461,7 @@ pub fn resolve_data_dir(
     if !selected.is_absolute() {
         return Err(AppError::new(
             "DATA_DIR_INVALID",
-            "Development data directory must be absolute",
+            "Data directory must be absolute",
             false,
         ));
     }

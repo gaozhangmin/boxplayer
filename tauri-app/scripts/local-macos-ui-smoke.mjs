@@ -132,7 +132,7 @@ async function main() {
     runOrThrow('cargo', ['build', '--manifest-path', 'src-tauri/Cargo.toml'], tauriAppRoot, env)
   }
 
-  const bin = join(tauriAppRoot, 'src-tauri', 'target', 'debug', 'boxplayer-tauri-dev')
+  const bin = join(tauriAppRoot, 'src-tauri', 'target', 'debug', 'boxplayer')
   if (!existsSync(bin)) {
     throw new Error(`Missing debug binary at ${bin}; pass --build or run cargo build first.`)
   }

@@ -3,7 +3,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "BoxPlayer Dev",
+        "title": "BoxPlayer",
         "width": 1160,
         "height": 780,
         "minWidth": 760,

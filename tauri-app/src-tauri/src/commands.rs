@@ -1116,8 +1116,9 @@ async fn server_login_inner(
     }
     let device_id = uuid::Uuid::new_v4().to_string();
     let authorization = format!(
-        "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"0.1.0\"",
-        device_id
+        "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"{}\"",
+        device_id,
+        env!("CARGO_PKG_VERSION")
     );
     let auth_name = if provider_id == "emby" {
         "X-Emby-Authorization"
@@ -1166,7 +1167,7 @@ async fn server_login_inner(
         .ok_or_else(|| AppError::new("LOGIN_FAILED", "服务器未返回用户标识", false))?
         .to_owned();
     let account=crate::accounts::Account{id:existing_account_id.clone().unwrap_or_default(),provider_id,name,base_url,user_id,device_id:device_id.clone(),auth_origins:vec![base.origin().ascii_serialization()]};
-    let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers:std::collections::BTreeMap::from([("X-Emby-Token".into(),token.into()),("X-Emby-Authorization".into(),format!("MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"0.1.0\"",device_id))]),..Default::default()};
+    let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers:std::collections::BTreeMap::from([("X-Emby-Token".into(),token.into()),("X-Emby-Authorization".into(),format!("MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"{}\"",device_id,env!("CARGO_PKG_VERSION")))]),..Default::default()};
     if existing_account_id.is_some(){state.accounts.save(account,credentials)}else{state.accounts.save_login(account,credentials)}
 
 }
@@ -1785,7 +1786,19 @@ pub async fn catalog_metadata(
     file_size: Option<u64>,
     file_name: Option<String>,
 ) -> Result<serde_json::Value, AppError> {
+    let credits_path;
     let path = match kind.as_str() {
+        "person" | "person-movie-credits" | "person-tv-credits" => {
+            let id = tmdb_id.as_deref().and_then(|id| id.parse::<u64>().ok()).filter(|id| *id > 0)
+                .ok_or_else(|| AppError::new("METADATA_QUERY", "人物或作品 ID 无效", false))?;
+            if kind == "person" {
+                "person"
+            } else {
+                let media = if kind == "person-movie-credits" { "movie" } else { "tv" };
+                credits_path = format!("proxy/{media}/{id}/credits");
+                &credits_path
+            }
+        }
         "movie" => "movie",
         "tv" if season.is_some() && tmdb_id.is_some() => "tv/id",
         "tv" => "tv",
@@ -1814,7 +1827,11 @@ pub async fn catalog_metadata(
             params.append_pair("page", &page.to_string());
         }
         if let Some(id) = tmdb_id {
-            params.append_pair(if season.is_some() && kind == "tv" { "id" } else { "tmdbId" }, &id);
+            match kind.as_str() {
+                "person" => { params.append_pair("person_id", &id); }
+                "person-movie-credits" | "person-tv-credits" => {}
+                _ => { params.append_pair(if season.is_some() && kind == "tv" { "id" } else { "tmdbId" }, &id); }
+            }
         } else if !query.is_empty() {
             params.append_pair(if kind == "search" { "query" } else { "title" }, &query);
         }

@@ -1630,7 +1630,7 @@ mod web_tests {
         assert_eq!(q["redirect_uri"], WEB_REDIRECT_URI);
         assert_eq!(q["code_challenge_method"], "S256");
         assert!(!u.as_str().contains("synthetic-verifier"));
-        for target in ["boxplayer-migration-dev://trakt/callback?state=synthetic-state&code=abc","boxplayer-traktoauth://callback/wrong?state=synthetic-state&code=abc","boxplayer-traktoauth://callback?state=wrong&code=abc","boxplayer-traktoauth://callback?state=synthetic-state&state=synthetic-state&code=abc","boxplayer-traktoauth://callback?state=synthetic-state&code=abc#fragment"]{assert!(web_callback(target,&web.state).unwrap().is_none())}
+        for target in ["boxplayer://trakt/callback?state=synthetic-state&code=abc","boxplayer-traktoauth://callback/wrong?state=synthetic-state&code=abc","boxplayer-traktoauth://callback?state=wrong&code=abc","boxplayer-traktoauth://callback?state=synthetic-state&state=synthetic-state&code=abc","boxplayer-traktoauth://callback?state=synthetic-state&code=abc#fragment"]{assert!(web_callback(target,&web.state).unwrap().is_none())}
         assert_eq!(
             web_callback(
                 "boxplayer-traktoauth://callback?state=synthetic-state&code=abc",

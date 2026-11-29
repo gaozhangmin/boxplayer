@@ -474,8 +474,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "boxplayer-tauri-dev"
-version = "0.1.0"
+name = "boxplayer"
+version = "6.0.0"
 dependencies = [
  "async-stream",
  "axum",

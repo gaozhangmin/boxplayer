@@ -1,0 +1,383 @@
+name: Tauri Desktop Release (6.0.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (must match or start with v + tauri.conf.json version)
+        required: true
+        default: v6.0.0
+        type: string
+      prerelease:
+        description: Mark GitHub Release draft as prerelease
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: tauri-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build Tauri Release (${{ matrix.target_id }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target_id: windows-x64
+            os_id: windows
+            runner: windows-2025
+          - target_id: macos-arm64
+            os_id: macos
+            runner: macos-15
+          - target_id: linux-x64
+            os_id: linux
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tauri-app
+            LICENSE
+
+      - name: Verify release tag matches version in tauri.conf.json
+        shell: bash
+        working-directory: tauri-app
+        run: |
+          pkg_ver="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+          expected_tag="v${pkg_ver}"
+          input_tag="${{ inputs.tag }}"
+          if [[ "$input_tag" != "$expected_tag" && "$input_tag" != "${expected_tag}-"* ]]; then
+            echo "Tag ${input_tag} does not match tauri.conf.json version ${pkg_ver}" >&2
+            exit 1
+          fi
+          echo "RELEASE_VERSION=${input_tag#v}" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v3
+        with:
+          version: 10.32.1
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+          cache: pnpm
+          cache-dependency-path: tauri-app/pnpm-lock.yaml
+
+      - id: bun
+        shell: bash
+        working-directory: tauri-app
+        run: echo "version=$(node -p 'require("./package.json").devDependencies["@types/bun"]')" >> "$GITHUB_OUTPUT"
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-app/src-tauri
+
+      - name: Install Linux Tauri & bundle dependencies
+        if: matrix.os_id == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm \
+            libmpv-dev \
+            libmpv2 \
+            ffmpeg
+
+      - name: Prepare macOS libmpv runtime
+        if: matrix.os_id == 'macos'
+        shell: bash
+        working-directory: tauri-app
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          brew install mpv ffmpeg dylibbundler
+          runtime="$PWD/.local/runtime/macos"
+          mkdir -p "$runtime"
+          cp -L "$(brew --prefix mpv)/lib/libmpv.dylib" "$runtime/"
+          chmod u+w "$runtime/libmpv.dylib"
+          dylibbundler -of -b -x "$runtime/libmpv.dylib" -d "$runtime/" -p '@loader_path/'
+          for library in "$runtime/"*.dylib; do
+            count="$(otool -l "$library" | awk '$1=="path" && $2=="@loader_path/" {count++} END {print count+0}')"
+            if (( count > 1 )); then
+              chmod u+w "$library"
+              while (( count > 1 )); do
+                install_name_tool -delete_rpath '@loader_path/' "$library"
+                count=$((count - 1))
+              done
+            fi
+          done
+          python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$runtime/libmpv.dylib"
+
+      - name: Setup MSYS2 libmpv and ffmpeg on Windows
+        if: matrix.os_id == 'windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-mpv
+            mingw-w64-clang-x86_64-ffmpeg
+
+      - name: Configure Windows libmpv runtime
+        if: matrix.os_id == 'windows'
+        shell: pwsh
+        working-directory: tauri-app
+        run: |
+          $msysRoot = "${{ steps.msys2.outputs.msys2-location }}"
+          $candidates = @()
+          if ($msysRoot) { $candidates += (Join-Path $msysRoot "clang64\bin") }
+          $candidates += @("C:\msys64\clang64\bin", "D:\a\_temp\msys64\clang64\bin")
+          $bin = $candidates | Where-Object { Test-Path (Join-Path $_ "libmpv-2.dll") } | Select-Object -First 1
+          if (-not $bin) {
+            Write-Error "libmpv-2.dll not found"
+            exit 1
+          }
+          $runtime = Join-Path $PWD ".local/runtime/windows"
+          $readobj = Join-Path $env:ProgramFiles 'LLVM/bin/llvm-readobj.exe'
+          $release = "v0.41.0-r20"
+          $asset = "libmpv-0.41.0-r20-windows-mingw64-x86_64.tar.gz"
+          $source = Join-Path $env:RUNNER_TEMP "boxplayer-soia-windows"
+          New-Item -ItemType Directory -Path $source | Out-Null
+          $archive = Join-Path $source $asset
+          Invoke-WebRequest "https://github.com/FengZeng/mpv/releases/download/$release/$asset" -OutFile $archive
+          $expected = "5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978"
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+            throw "Soia runtime checksum mismatch"
+          }
+          tar -xzf $archive -C $source
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract libmpv runtime" }
+          node scripts/stage-windows-mpv.mjs (Join-Path $source 'bin') $runtime $readobj (Join-Path $env:SystemRoot 'System32')
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage libmpv runtime" }
+
+      - name: Import macOS signing certificate (when configured)
+        if: matrix.os_id == 'macos'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [[ -z "${CSC_LINK:-}" ]]; then
+            echo "CSC_LINK not set; macOS build will remain unsigned for manual inspection."
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/boxplayer-release.keychain-db"
+          KEYCHAIN_PASS="boxplayer-temp-$(date +%s)"
+          CERT_FILE="$RUNNER_TEMP/apple-cert.p12"
+          echo "$CSC_LINK" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_FILE" -P "$CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          IDENTITY="$(security find-identity -v -p codesign "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "Developer ID Application certificate not found in CSC_LINK" >&2
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Install dependencies & verify release checks
+        shell: bash
+        working-directory: tauri-app
+        env:
+          BOXPLAYER_ALIYUN_APP_ID: ${{ secrets.ALIYUN_APP_ID }}
+          BOXPLAYER_ALIYUN_APP_SECRET: ${{ secrets.ALIYUN_APP_SECRET }}
+          BOXPLAYER_BAIDU_APP_ID: ${{ secrets.BAIDU_APP_ID }}
+          BOXPLAYER_BAIDU_APP_SECRET: ${{ secrets.BAIDU_APP_SECRET }}
+          BOXPLAYER_BAIDU_PCS_APP_ID: ${{ secrets.BAIDU_PCS_APP_ID }}
+          BOXPLAYER_CLOUD123_APP_ID: ${{ secrets.CLOUD123_APP_ID }}
+          BOXPLAYER_CLOUD123_APP_SECRET: ${{ secrets.CLOUD123_APP_SECRET }}
+          BOXPLAYER_DRIVE115_APP_ID: ${{ secrets.DRIVE115_APP_ID }}
+          BOXPLAYER_DRIVE115_APP_SECRET: ${{ secrets.DRIVE115_APP_SECRET }}
+          BOXPLAYER_ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+          BOXPLAYER_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          BOXPLAYER_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          BOXPLAYER_DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          BOXPLAYER_DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+          BOXPLAYER_BOX_CLIENT_ID: ${{ secrets.BOX_CLIENT_ID }}
+          BOXPLAYER_BOX_CLIENT_SECRET: ${{ secrets.BOX_CLIENT_SECRET }}
+          BOXPLAYER_GUANGYA_CLIENT_ID: ${{ secrets.GUANGYA_CLIENT_ID }}
+          BOXPLAYER_CLOUD189_APP_ID: ${{ secrets.CLOUD189_APP_ID }}
+          BOXPLAYER_PIKPAK_CLIENT_ID: ${{ secrets.PIKPAK_CLIENT_ID }}
+          BOXPLAYER_PIKPAK_CLIENT_SECRET: ${{ secrets.PIKPAK_CLIENT_SECRET }}
+          BOXPLAYER_BOXPLAYER_SITE_URL: https://boxplayer.cc
+          BOXPLAYER_TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          BOXPLAYER_SUBTITLE_DOWNLOAD_API_KEY: ${{ secrets.SUBTITLE_DOWNLOAD_API_KEY }}
+          BOXPLAYER_SUBTITLE_SEARCH_API_KEY: ${{ secrets.SUBTITLE_SEARCH_API_KEY }}
+        run: |
+          pnpm --ignore-workspace install --frozen-lockfile
+          pnpm typecheck
+          node scripts/check-soia-upstream.mjs
+          pnpm test
+          pnpm test:boxplayer
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build official release package
+        shell: bash
+        working-directory: tauri-app
+        env:
+          BOXPLAYER_ALIYUN_APP_ID: ${{ secrets.ALIYUN_APP_ID }}
+          BOXPLAYER_ALIYUN_APP_SECRET: ${{ secrets.ALIYUN_APP_SECRET }}
+          BOXPLAYER_BAIDU_APP_ID: ${{ secrets.BAIDU_APP_ID }}
+          BOXPLAYER_BAIDU_APP_SECRET: ${{ secrets.BAIDU_APP_SECRET }}
+          BOXPLAYER_BAIDU_PCS_APP_ID: ${{ secrets.BAIDU_PCS_APP_ID }}
+          BOXPLAYER_CLOUD123_APP_ID: ${{ secrets.CLOUD123_APP_ID }}
+          BOXPLAYER_CLOUD123_APP_SECRET: ${{ secrets.CLOUD123_APP_SECRET }}
+          BOXPLAYER_DRIVE115_APP_ID: ${{ secrets.DRIVE115_APP_ID }}
+          BOXPLAYER_DRIVE115_APP_SECRET: ${{ secrets.DRIVE115_APP_SECRET }}
+          BOXPLAYER_ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+          BOXPLAYER_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          BOXPLAYER_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          BOXPLAYER_DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          BOXPLAYER_DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+          BOXPLAYER_BOX_CLIENT_ID: ${{ secrets.BOX_CLIENT_ID }}
+          BOXPLAYER_BOX_CLIENT_SECRET: ${{ secrets.BOX_CLIENT_SECRET }}
+          BOXPLAYER_GUANGYA_CLIENT_ID: ${{ secrets.GUANGYA_CLIENT_ID }}
+          BOXPLAYER_CLOUD189_APP_ID: ${{ secrets.CLOUD189_APP_ID }}
+          BOXPLAYER_PIKPAK_CLIENT_ID: ${{ secrets.PIKPAK_CLIENT_ID }}
+          BOXPLAYER_PIKPAK_CLIENT_SECRET: ${{ secrets.PIKPAK_CLIENT_SECRET }}
+          BOXPLAYER_BOXPLAYER_SITE_URL: https://boxplayer.cc
+          BOXPLAYER_TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          BOXPLAYER_SUBTITLE_DOWNLOAD_API_KEY: ${{ secrets.SUBTITLE_DOWNLOAD_API_KEY }}
+          BOXPLAYER_SUBTITLE_SEARCH_API_KEY: ${{ secrets.SUBTITLE_SEARCH_API_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          out=".local/release-artifacts"
+          mkdir -p "$out"
+          case "${{ matrix.os_id }}" in
+            windows)
+              pnpm tauri build --bundles nsis --config '{"bundle":{"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}' -- --locked
+              exe_src="$(ls src-tauri/target/release/bundle/nsis/*.exe | head -n 1)"
+              cp "$exe_src" "$out/BoxPlayer-${RELEASE_VERSION}-win-x64-setup.exe"
+              ;;
+            macos)
+              APPLE_ID_BAK="${APPLE_ID:-}"
+              APPLE_PASSWORD_BAK="${APPLE_PASSWORD:-}"
+              APPLE_TEAM_ID_BAK="${APPLE_TEAM_ID:-}"
+              unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+              pnpm tauri build --bundles app -- --locked
+              app_bundle="src-tauri/target/release/bundle/macos/BoxPlayer.app"
+              dmg_out="$out/BoxPlayer-${RELEASE_VERSION}-mac-arm64.dmg"
+              if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+                for lib in "$app_bundle/Contents/Resources/runtime/"*.dylib; do
+                  codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$lib"
+                done
+                codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app_bundle/Contents/MacOS/boxplayer-host"
+                codesign --force --options runtime --timestamp --entitlements src-tauri/entitlements.mac.plist --sign "$APPLE_SIGNING_IDENTITY" "$app_bundle"
+                codesign --verify --deep --strict --verbose=2 "$app_bundle"
+              fi
+              rm -f "$dmg_out"
+              hdiutil create -volname "BoxPlayer" -srcfolder "$app_bundle" -ov -format UDZO "$dmg_out"
+              if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+                codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg_out"
+                if [[ -n "${APPLE_ID_BAK}" && -n "${APPLE_PASSWORD_BAK}" && -n "${APPLE_TEAM_ID_BAK}" ]]; then
+                  xcrun notarytool submit "$dmg_out" --apple-id "$APPLE_ID_BAK" --password "$APPLE_PASSWORD_BAK" --team-id "$APPLE_TEAM_ID_BAK" --wait
+                  xcrun stapler staple "$dmg_out"
+                  spctl --assess --type open --context context:primary-signature -v "$dmg_out"
+                fi
+              fi
+              ;;
+            linux)
+              CARGO_PROFILE_RELEASE_STRIP=symbols pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
+              deb_src="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
+              rpm_src="$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1)"
+              appimg_src="$(ls src-tauri/target/release/bundle/appimage/*.AppImage | head -n 1)"
+              cp "$deb_src" "$out/BoxPlayer-${RELEASE_VERSION}-linux-x64.deb"
+              cp "$rpm_src" "$out/BoxPlayer-${RELEASE_VERSION}-linux-x64.rpm"
+              cp "$appimg_src" "$out/BoxPlayer-${RELEASE_VERSION}-linux-x64.AppImage"
+              ;;
+          esac
+          cp ../LICENSE THIRD_PARTY_NOTICES.md "$out/"
+
+      - name: Sign Windows setup executable (when configured)
+        if: matrix.os_id == 'windows'
+        shell: pwsh
+        working-directory: tauri-app
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CSC_LINK) {
+            Write-Host "WIN_CSC_LINK not set; Windows setup remains unsigned."
+            exit 0
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP "win-cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CSC_LINK))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $target = Get-ChildItem ".local/release-artifacts/BoxPlayer-*-win-x64-setup.exe" | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:WIN_CSC_KEY_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $target.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Windows Authenticode signing failed" }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: boxplayer-release-${{ matrix.target_id }}
+          path: tauri-app/.local/release-artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-draft:
+    name: Create Draft GitHub Release (Manual Publish Required)
+    needs: build-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: boxplayer-release-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and upload to Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          cd artifacts
+          sha256sum BoxPlayer-* LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS.txt
+          TAG="${{ inputs.tag }}"
+          PRERELEASE_FLAG=""
+          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            is_draft="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "Refusing to modify existing public release $TAG" >&2
+              exit 1
+            fi
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber ./*
+          else
+            gh release create "$TAG" --repo "${{ github.repository }}" \
+              --title "BoxPlayer ${TAG}" \
+              --notes "BoxPlayer ${TAG} desktop release draft (pending manual verification & publish)." \
+              --draft ${PRERELEASE_FLAG} \
+              ./*
+          fi

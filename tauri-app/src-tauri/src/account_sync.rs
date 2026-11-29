@@ -629,14 +629,14 @@ pub fn clear_local_dek(accounts: &Accounts) -> Result<(), AppError> {
     accounts.remove_vault_secret(LOCAL_DEK_SLOT)
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncedSourceRecord {
     pub account: Account,
     pub credentials: Credentials,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CanonicalSourcesSnapshot {
     pub schema_version: u32,

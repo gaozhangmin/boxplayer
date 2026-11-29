@@ -27,7 +27,7 @@ function parseMode() {
 }
 
 function binaryPath() {
-  const name = process.platform === 'win32' ? 'boxplayer-tauri-dev.exe' : 'boxplayer-tauri-dev'
+  const name = process.platform === 'win32' ? 'boxplayer.exe' : 'boxplayer'
   return process.env.BOXPLAYER_L2_BINARY || join(tauriAppRoot, 'src-tauri', 'target', 'debug', name)
 }
 

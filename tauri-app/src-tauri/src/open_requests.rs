@@ -27,7 +27,7 @@ impl OpenInbox {
             if self.recent.iter().any(|(seen, _)| seen == &value) {
                 continue;
             }
-            let kind = if value.starts_with("boxplayer-migration-dev://") {
+            let kind = if value.starts_with("boxplayer://") {
                 Some("deepLink")
             } else if !value.contains("://")
                 && !value.starts_with('-')
@@ -59,7 +59,7 @@ mod tests {
     fn deduplicates_double_os_delivery_but_allows_a_later_user_request() {
         let mut inbox = OpenInbox::default();
         let now = Instant::now();
-        let url = "boxplayer-migration-dev://test".to_string();
+        let url = "boxplayer://test".to_string();
         assert_eq!(inbox.push([url.clone()], now).len(), 1);
         assert!(inbox
             .push([url.clone()], now + Duration::from_millis(20))
@@ -77,10 +77,10 @@ mod tests {
             )
             .is_empty());
         inbox.push(
-            (0..30).map(|i| format!("boxplayer-migration-dev://test/{i}")),
+            (0..30).map(|i| format!("boxplayer://test/{i}")),
             now,
         );
         assert_eq!(inbox.pending.len(), 20);
-        assert_eq!(inbox.pending[0].value, "boxplayer-migration-dev://test/10");
+        assert_eq!(inbox.pending[0].value, "boxplayer://test/10");
     }
 }

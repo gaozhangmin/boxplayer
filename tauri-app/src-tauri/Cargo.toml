@@ -1,12 +1,12 @@
 [package]
-name = "boxplayer-tauri-dev"
-version = "0.1.0"
+name = "boxplayer"
+version = "6.0.0"
 edition = "2021"
 license = "GPL-3.0-only"
 rust-version = "1.85"
 
 [lib]
-name = "boxplayer_tauri_dev"
+name = "boxplayer_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

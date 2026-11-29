@@ -10,7 +10,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-const SERVICE: &str = "com.boxplayer.migration.dev.accounts";
+const SERVICE: &str = "com.xbyboxplayer.app.accounts";
 const PREFIX: &str = "boxplayer-vault-v1:";
 const DELETED: &str = "boxplayer-vault-deleted";
 fn unavailable() -> AppError {
