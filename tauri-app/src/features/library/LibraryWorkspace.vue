@@ -60,6 +60,7 @@ import {sourceCardKey,reorderSourceSlots,serverLibraryStatistics} from './worksp
 import {movieCollections} from './collectionModel'
 import {useLibraryNavigation} from '@/stores/libraryNavigation'
 import {nativeCall,addLocalSource,isNative} from '@/platform/native'
+import { scrollVerticallyOnWebKitGtk } from '@/platform/webkitGtkScroll'
 import {fileThumbnail} from '@/features/files/thumbnails'
 import {Button} from '@/components/ui/button'
 import {useVideoCatalog,applyMetadata,type VideoItem} from './catalog'
@@ -677,7 +678,7 @@ function finishFavoritePointer(event: PointerEvent) {
           <label class="library-settings-option library-visibility"><input type="checkbox" :checked="!homePreferences.hidden.includes('library')" @change="toggleLibrarySource('library', ($event.target as HTMLInputElement).checked)" /><span>{{ t('librarySettings.showLibrary') }}</span></label>
           <div class="library-refresh-actions"><button :disabled="libraryScanning || metadataRefreshing || media.isScanning" @click="rescanLibraryFolders"><Search :size="16" />{{ t('librarySettings.refreshLibrary') }}</button><button :disabled="metadataRefreshing || libraryScanning || media.isScanning" @click="refreshLibraryMetadata"><RefreshCw :size="16" :class="{ spinning: metadataRefreshing }" />{{ t('librarySettings.refreshMetadata') }}</button></div>
         </section>
-      <div v-if="section === 'home' || (section === 'collection' && selectedHomeRowKey === 'sources')" class="unified-home" :class="{ 'source-screen-empty': section === 'home' && homeIsEmpty }" ref="homeElement" @scroll="section === 'home' && (homeScrollTop = ($event.target as HTMLElement).scrollTop)">
+      <div v-if="section === 'home' || (section === 'collection' && selectedHomeRowKey === 'sources')" class="unified-home" :class="{ 'source-screen-empty': section === 'home' && homeIsEmpty }" ref="homeElement" @wheel="scrollVerticallyOnWebKitGtk" @scroll="section === 'home' && (homeScrollTop = ($event.target as HTMLElement).scrollTop)">
         <ServerHomeSections v-if="section==='home'" :accounts="homeServerAccounts" hide-favorites unified-lead
           :has-local-resume="homeResumeItems.length > 0 || directResumeCards.length > 0" @lead-kind="leadKind=$event"
           @loading="homeServerLoading=$event" @content="homeServerContent=$event" @items="serverManagementItems=$event" @navigate="(id,route)=>emit('server',id,route)">

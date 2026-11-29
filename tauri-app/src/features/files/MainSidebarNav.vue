@@ -53,9 +53,10 @@ function showHomeRow(_id:string){emit('select','library')}
 function openHomeMenu(id:string){visibleHomeMenu.value.find(item=>item.id===id)?.action()}
 function isHomeMenuSelected(id:string){return props.selectedKey==='home'&&props.selectedRoute===(id==='sources'?'favorites':categoryRouteForHomeId(id))}
 
+import { scrollVerticallyOnWebKitGtk } from '@/platform/webkitGtkScroll'
 import {t as electronT} from '@/features/files/electron/i18n'
 </script>
-<template><nav class="electron-library-sidebar" :class="{collapsed}" :aria-label="t('library')"><section data-sidebar-root="home">      <div class="group-header"><button class="group-heading" :class="{ selected: section === 'home' }" @click="showHome"><Play :size="20" /><span>{{ electronT('unified.home') }}</span></button><button class="group-toggle" :aria-expanded="expanded.home" :aria-label="electronT('unified.expandGroup', { name: electronT('unified.home') })" @click="expanded.home = !expanded.home"><ChevronDown :size="14" /></button></div>
+<template><nav class="electron-library-sidebar" @wheel="scrollVerticallyOnWebKitGtk" :class="{collapsed}" :aria-label="t('library')"><section data-sidebar-root="home">      <div class="group-header"><button class="group-heading" :class="{ selected: section === 'home' }" @click="showHome"><Play :size="20" /><span>{{ electronT('unified.home') }}</span></button><button class="group-toggle" :aria-expanded="expanded.home" :aria-label="electronT('unified.expandGroup', { name: electronT('unified.home') })" @click="expanded.home = !expanded.home"><ChevronDown :size="14" /></button></div>
       <div v-show="expanded.home" class="nav-children">
         <button v-for="item in visibleHomeMenu" :key="item.id" :class="{ selected: isHomeMenuSelected(item.id) }" @click="openHomeMenu(item.id)"><component :is="homeNavigationIcon(item.id)" :size="18" /><span :title="item.title">{{ item.title }}</span></button>
         <button :class="{selected:selectedKey==='home'&&selectedRoute==='music'}" data-testid="unified-nav-music" @click="emit('catalog','music','home')"><Music :size="18"/><span>音乐</span></button>
