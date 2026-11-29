@@ -81,3 +81,11 @@ Rust 在设备登录和读取订阅时使用 std::env::consts::OS 发送本机�
   - Canonical 来源导出/导入（导入 Emby / Jellyfin / Plex 时按设备重新生成 `device_id`）。
 - 扩展 [boxplayer_account.rs](../../tauri-app/src-tauri/src/boxplayer_account.rs) 扫码登录流程：生成临时 X25519 密钥对并在二维码 URL 附加 `&ek=<pub_b64u>`，轮询 `/api/app/device/exchange` 收到服务端经旧设备封装的 `dekTransfer`（配合返回 `userId`）时自动解封并写入本地保险库。
 - 验证范围：黄金测试向量与跨端契约通过静态源码核对与服务端 `account-sync.test.mjs` 对齐；由于当前宿主环境无 Cargo/Rust 工具链，未执行 `cargo test`（需在配备 Rust 工具链环境或 CI 运行验证）。
+
+## 2026-11-29：阶段三已刮削媒体分片、可选口令解锁与 N-1 回滚
+
+- 在 [account_sync.rs](../../tauri-app/src-tauri/src/account_sync.rs) 新增：
+  - 基于 `ring::pbkdf2`（`PBKDF2-HMAC-SHA256`、`pbkdf2-sha256-v1`、默认 `600,000` 次迭代、最小 `100,000` 次）的可选同步口令封装/解封（`WrappedPassphraseEnvelope`）；
+  - `export_scraped_media_chunks` / `split_scraped_media_into_chunks` / `merge_scraped_media_chunks` / `import_scraped_media_to_catalog`：导出并按 `<= 3.5 MB` 拆分非本地 `Catalog` 已刮削作品、集合与非本地 `DirectVideoResume` 观看进度至 `scraped_NNN.enc`（最多 15 片，总大小受 20 MiB 限制），过滤并保留本地条目；
+  - `upload_full_overwrite_at`（多片加密上传与可选口令信封）、`fetch_latest_snapshot_at`、`rollback_cloud_snapshot_at`（调用 `/api/app/sync/snapshots/rollback`）、`download_and_decrypt_chunks`。
+- 单元测试内嵌阶段三口令与 `scraped_000.enc` 黄金测试向量；当前环境仍无 Cargo/Rust 工具链，未执行 `cargo test`。

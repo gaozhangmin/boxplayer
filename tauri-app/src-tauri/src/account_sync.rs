@@ -1,21 +1,32 @@
 //! Cross-platform E2EE account cloud sync (`boxplayer-account-sync-v1`).
 use crate::{
     accounts::{Account, Accounts, Credentials},
+    catalog::{self, Catalog},
     gateway::{Gateway, Headers, HttpRequest},
     settings::AppError,
+    storage::{DirectVideoResume, Library},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM},
     agreement::{self, EphemeralPrivateKey, UnparsedPublicKey, X25519},
     hkdf::{Algorithm, KeyType, Salt, HKDF_SHA256},
+    pbkdf2::{self, PBKDF2_HMAC_SHA256},
     rand::{SecureRandom, SystemRandom},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::num::NonZeroU32;
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
+pub const PASSPHRASE_KDF_ID: &str = "pbkdf2-sha256-v1";
+pub const DEFAULT_PASSPHRASE_ITERATIONS: u32 = 600_000;
+pub const MIN_PASSPHRASE_ITERATIONS: u32 = 100_000;
+pub const MAX_PASSPHRASE_ITERATIONS: u32 = 2_000_000;
+pub const MAX_SCRAPED_CHUNK_PLAIN_BYTES: usize = 3_500_000;
+pub const MAX_SCRAPED_CHUNKS: usize = 15;
+pub const MAX_SNAPSHOT_BYTES: usize = 20 * 1024 * 1024;
 const RECOVERY_SALT: &[u8] = b"boxplayer-sync-recovery-v1";
 const TRANSFER_SALT: &[u8] = b"boxplayer-dek-transfer-v1";
 const CHUNK_MAGIC: &[u8; 4] = b"BPS1";
@@ -60,6 +71,17 @@ pub struct UnwrappedDek {
 #[serde(rename_all = "camelCase")]
 pub struct WrappedDekEnvelope {
     pub v: u32,
+    pub nonce: String,
+    pub ciphertext: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct WrappedPassphraseEnvelope {
+    pub v: u32,
+    pub kdf: String,
+    pub iterations: u32,
+    pub salt: String,
     pub nonce: String,
     pub ciphertext: String,
 }
@@ -468,6 +490,102 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+pub fn derive_passphrase_kek(
+    passphrase: &str,
+    salt: &[u8],
+    iterations: u32,
+) -> Result<[u8; 32], AppError> {
+    if passphrase.is_empty() || salt.is_empty() {
+        return Err(sync_err("SYNC_CRYPTO", "同步密码或盐值不能为空", false));
+    }
+    let iter = NonZeroU32::new(iterations)
+        .ok_or_else(|| sync_err("SYNC_CRYPTO", "口令迭代次数无效", false))?;
+    let mut out = [0u8; 32];
+    pbkdf2::derive(PBKDF2_HMAC_SHA256, iter, salt, passphrase.as_bytes(), &mut out);
+    Ok(out)
+}
+
+pub fn wrap_dek_with_passphrase(
+    passphrase: &str,
+    dek: &[u8; 32],
+    user_id: &str,
+    key_version: u32,
+    iterations: u32,
+) -> Result<WrappedPassphraseEnvelope, AppError> {
+    if !(MIN_PASSPHRASE_ITERATIONS..=MAX_PASSPHRASE_ITERATIONS).contains(&iterations) {
+        return Err(sync_err("SYNC_CRYPTO", "同步密码迭代次数超出允许范围", false));
+    }
+    let mut salt = [0u8; 16];
+    let mut nonce = [0u8; 12];
+    let rng = SystemRandom::new();
+    rng.fill(&mut salt)
+        .map_err(|_| sync_err("SYNC_CRYPTO", "随机盐生成失败", false))?;
+    rng.fill(&mut nonce)
+        .map_err(|_| sync_err("SYNC_CRYPTO", "Nonce 生成失败", false))?;
+    wrap_dek_with_passphrase_deterministic(passphrase, dek, user_id, key_version, iterations, &salt, &nonce)
+}
+
+pub fn wrap_dek_with_passphrase_deterministic(
+    passphrase: &str,
+    dek: &[u8; 32],
+    user_id: &str,
+    key_version: u32,
+    iterations: u32,
+    salt: &[u8],
+    nonce: &[u8; 12],
+) -> Result<WrappedPassphraseEnvelope, AppError> {
+    let kek = derive_passphrase_kek(passphrase, salt, iterations)?;
+    let aad = format!("boxplayer-sync-wrap-v1|passphrase|{user_id}|{key_version}");
+    let ct = aes_gcm_encrypt_with_nonce(&kek, nonce, dek, aad.as_bytes())?;
+    Ok(WrappedPassphraseEnvelope {
+        v: 1,
+        kdf: PASSPHRASE_KDF_ID.into(),
+        iterations,
+        salt: URL_SAFE_NO_PAD.encode(salt),
+        nonce: URL_SAFE_NO_PAD.encode(nonce),
+        ciphertext: URL_SAFE_NO_PAD.encode(ct),
+    })
+}
+
+pub fn unwrap_dek_with_passphrase(
+    passphrase: &str,
+    user_id: &str,
+    key_version: u32,
+    envelope: &WrappedPassphraseEnvelope,
+) -> Result<[u8; 32], AppError> {
+    if envelope.v != 1
+        || envelope.kdf != PASSPHRASE_KDF_ID
+        || !(MIN_PASSPHRASE_ITERATIONS..=MAX_PASSPHRASE_ITERATIONS).contains(&envelope.iterations)
+    {
+        return Err(sync_err("SYNC_CRYPTO", "同步密码信封版本或强度无效", false));
+    }
+    unwrap_dek_with_passphrase_inner(passphrase, user_id, key_version, envelope)
+}
+
+fn unwrap_dek_with_passphrase_inner(
+    passphrase: &str,
+    user_id: &str,
+    key_version: u32,
+    envelope: &WrappedPassphraseEnvelope,
+) -> Result<[u8; 32], AppError> {
+    if envelope.v != 1 || envelope.kdf != PASSPHRASE_KDF_ID {
+        return Err(sync_err("SYNC_CRYPTO", "不支持的同步密码信封格式", false));
+    }
+    let salt = URL_SAFE_NO_PAD
+        .decode(envelope.salt.trim())
+        .map_err(|_| sync_err("SYNC_CRYPTO", "盐值格式无效", false))?;
+    let nonce = decode_fixed_12(&envelope.nonce)?;
+    let ct = URL_SAFE_NO_PAD
+        .decode(envelope.ciphertext.trim())
+        .map_err(|_| sync_err("SYNC_CRYPTO", "密文格式无效", false))?;
+    let kek = derive_passphrase_kek(passphrase, &salt, envelope.iterations)?;
+    let aad = format!("boxplayer-sync-wrap-v1|passphrase|{user_id}|{key_version}");
+    let plain = aes_gcm_decrypt(&kek, &nonce, &ct, aad.as_bytes())?;
+    plain
+        .try_into()
+        .map_err(|_| sync_err("SYNC_CRYPTO", "解封后的 DEK 长度无效", false))
+}
+
 pub fn append_qr_ephemeral_key(verification_url: &str, pub_b64u: &str) -> Result<String, AppError> {
     let mut parsed =
         url::Url::parse(verification_url).map_err(|_| sync_err("SYNC_URL", "二维码地址无效", false))?;
@@ -735,6 +853,616 @@ pub async fn upload_overwrite_at(
     Ok(commit_data)
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CanonicalWork {
+    pub work_key: String,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmdb_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tvdb_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imdb_id: Option<String>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaBinding {
+    pub work_key: String,
+    pub canonical_source_id: String,
+    pub remote_file_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_item: Option<Value>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedCollection {
+    pub collection_key: String,
+    pub kind: String,
+    pub name: String,
+    pub work_keys: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedWatchState {
+    pub work_key: String,
+    pub position_ms: i64,
+    pub duration_ms: i64,
+    pub completed: bool,
+    pub updated_at: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrapedMediaChunk {
+    pub schema_version: u32,
+    pub chunk_index: usize,
+    pub total_chunks: usize,
+    pub canonical_works: Vec<CanonicalWork>,
+    pub media_bindings: Vec<MediaBinding>,
+    pub collections: Vec<SyncedCollection>,
+    pub watch_states: Vec<SyncedWatchState>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ScrapedMediaAggregate {
+    pub canonical_works: Vec<CanonicalWork>,
+    pub media_bindings: Vec<MediaBinding>,
+    pub collections: Vec<SyncedCollection>,
+    pub watch_states: Vec<SyncedWatchState>,
+}
+
+fn is_local_catalog_item(item: &Value) -> bool {
+    let source_type = item.get("sourceType").and_then(|v| v.as_str()).unwrap_or("");
+    let provider_id = item.get("providerId").and_then(|v| v.as_str()).unwrap_or("");
+    let source_id = item.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
+    source_type == "local" || provider_id == "local" || source_id == "local"
+}
+
+fn derive_work_key(item: &Value) -> String {
+    if let Some(wk) = item.get("workKey").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        return wk.to_string();
+    }
+    let kind = item
+        .get("kind")
+        .or_else(|| item.get("mediaType"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("video");
+    if let Some(tmdb) = item.get("tmdbId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+        return format!("{kind}:tmdb:{tmdb}");
+    }
+    let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
+    format!("item:{id}")
+}
+
+pub fn split_scraped_media_into_chunks(
+    works: Vec<CanonicalWork>,
+    bindings: Vec<MediaBinding>,
+    collections: Vec<SyncedCollection>,
+    watch_states: Vec<SyncedWatchState>,
+    max_chunk_bytes: usize,
+) -> Result<Vec<ScrapedMediaChunk>, AppError> {
+    if works.is_empty() && bindings.is_empty() && collections.is_empty() && watch_states.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut chunks = Vec::new();
+    let mut current = ScrapedMediaChunk {
+        schema_version: SYNC_SCHEMA_VERSION,
+        chunk_index: 0,
+        total_chunks: 1,
+        canonical_works: Vec::new(),
+        media_bindings: Vec::new(),
+        collections,
+        watch_states,
+    };
+
+    for work in works {
+        current.canonical_works.push(work);
+        let size = serde_json::to_vec(&current).map(|b| b.len()).unwrap_or(0);
+        if size > max_chunk_bytes && current.canonical_works.len() > 1 {
+            let overflow = current.canonical_works.pop().unwrap();
+            chunks.push(current);
+            current = ScrapedMediaChunk {
+                schema_version: SYNC_SCHEMA_VERSION,
+                chunk_index: chunks.len(),
+                total_chunks: 1,
+                canonical_works: vec![overflow],
+                media_bindings: Vec::new(),
+                collections: Vec::new(),
+                watch_states: Vec::new(),
+            };
+        }
+    }
+    for binding in bindings {
+        current.media_bindings.push(binding);
+        let size = serde_json::to_vec(&current).map(|b| b.len()).unwrap_or(0);
+        if size > max_chunk_bytes
+            && (current.canonical_works.len() + current.media_bindings.len() > 1)
+        {
+            let overflow = current.media_bindings.pop().unwrap();
+            chunks.push(current);
+            current = ScrapedMediaChunk {
+                schema_version: SYNC_SCHEMA_VERSION,
+                chunk_index: chunks.len(),
+                total_chunks: 1,
+                canonical_works: Vec::new(),
+                media_bindings: vec![overflow],
+                collections: Vec::new(),
+                watch_states: Vec::new(),
+            };
+        }
+    }
+    chunks.push(current);
+    if chunks.len() > MAX_SCRAPED_CHUNKS {
+        return Err(sync_err("SYNC_QUOTA", "已刮削媒体分片数量超出云端上限", false));
+    }
+    let total = chunks.len();
+    for (idx, chunk) in chunks.iter_mut().enumerate() {
+        chunk.chunk_index = idx;
+        chunk.total_chunks = total;
+    }
+    Ok(chunks)
+}
+
+pub fn export_scraped_media_chunks(
+    catalog: &Catalog,
+    resume: &[DirectVideoResume],
+) -> Result<Vec<ScrapedMediaChunk>, AppError> {
+    let mut works = Vec::new();
+    let mut bindings = Vec::new();
+    let mut exported_ids = std::collections::HashSet::new();
+
+    for item in &catalog.items {
+        if is_local_catalog_item(item) {
+            continue;
+        }
+        let work_key = derive_work_key(item);
+        if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+            exported_ids.insert(id.to_string());
+        }
+        works.push(CanonicalWork {
+            work_key: work_key.clone(),
+            kind: item
+                .get("kind")
+                .or_else(|| item.get("mediaType"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("video")
+                .to_string(),
+            tmdb_id: item.get("tmdbId").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            tvdb_id: item.get("tvdbId").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            imdb_id: item.get("imdbId").and_then(|v| v.as_str()).map(|s| s.to_string()),
+            title: item
+                .get("title")
+                .or_else(|| item.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            year: item.get("year").and_then(|v| v.as_i64()),
+            metadata: Some(item.clone()),
+        });
+        let source_id = item
+            .get("sourceId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("remote")
+            .to_string();
+        let file_key = item
+            .get("fileId")
+            .or_else(|| item.get("remotePath"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        bindings.push(MediaBinding {
+            work_key,
+            canonical_source_id: source_id,
+            remote_file_key: file_key,
+            source_item: None,
+        });
+    }
+
+    let mut collections = Vec::new();
+    for (kind, map_val) in [("playlist", &catalog.playlists), ("series", &catalog.series)] {
+        if let Some(obj) = map_val.as_object() {
+            for (name, val) in obj {
+                let Some(arr) = val.as_array() else { continue };
+                let keys: Vec<String> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .filter(|id| exported_ids.contains(*id))
+                    .map(|id| id.to_string())
+                    .collect();
+                if !keys.is_empty() {
+                    collections.push(SyncedCollection {
+                        collection_key: format!("{kind}:{name}"),
+                        kind: kind.to_string(),
+                        name: name.clone(),
+                        work_keys: keys,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut watch_states = Vec::new();
+    for entry in resume {
+        if entry.source_id == "local" {
+            continue;
+        }
+        watch_states.push(SyncedWatchState {
+            work_key: format!("resume:{}:{}", entry.source_id, entry.file_id),
+            position_ms: (entry.position * 1000.0).round() as i64,
+            duration_ms: (entry.duration * 1000.0).round() as i64,
+            completed: entry.duration > 0.0 && entry.position / entry.duration >= 0.95,
+            updated_at: entry.updated_at,
+        });
+    }
+
+    split_scraped_media_into_chunks(
+        works,
+        bindings,
+        collections,
+        watch_states,
+        MAX_SCRAPED_CHUNK_PLAIN_BYTES,
+    )
+}
+
+pub fn merge_scraped_media_chunks(
+    chunks: &[ScrapedMediaChunk],
+) -> Result<ScrapedMediaAggregate, AppError> {
+    let mut agg = ScrapedMediaAggregate::default();
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if chunk.schema_version != SYNC_SCHEMA_VERSION || chunk.chunk_index != idx {
+            return Err(sync_err("SYNC_SCHEMA", "已刮削分片版本或序号不匹配", false));
+        }
+        agg.canonical_works.extend(chunk.canonical_works.iter().cloned());
+        agg.media_bindings.extend(chunk.media_bindings.iter().cloned());
+        agg.collections.extend(chunk.collections.iter().cloned());
+        agg.watch_states.extend(chunk.watch_states.iter().cloned());
+    }
+    Ok(agg)
+}
+
+pub fn import_scraped_media_to_catalog(
+    library: &Library,
+    aggregate: &ScrapedMediaAggregate,
+) -> Result<usize, AppError> {
+    let current = catalog::load(library)?;
+    let mut merged_items: Vec<Value> = current
+        .items
+        .into_iter()
+        .filter(is_local_catalog_item)
+        .collect();
+    let mut imported_count = 0usize;
+    for work in &aggregate.canonical_works {
+        let mut item = work.metadata.clone().unwrap_or_else(|| {
+            json!({
+                "id": work.work_key,
+                "workKey": work.work_key,
+                "kind": work.kind,
+                "tmdbId": work.tmdb_id,
+                "title": work.title,
+                "year": work.year
+            })
+        });
+        if item.get("id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+            if let Some(obj) = item.as_object_mut() {
+                obj.insert("id".into(), Value::String(work.work_key.clone()));
+            }
+        }
+        merged_items.push(item);
+        imported_count += 1;
+    }
+    let next_catalog = Catalog {
+        schema_version: current.schema_version,
+        revision: current.revision,
+        items: merged_items,
+        playlists: current.playlists,
+        series: current.series,
+    };
+    catalog::save(library, current.revision, next_catalog)?;
+
+    for ws in &aggregate.watch_states {
+        if let Some(rest) = ws.work_key.strip_prefix("resume:") {
+            if let Some((source_id, file_id)) = rest.split_once(':') {
+                let entry = DirectVideoResume {
+                    source_id: source_id.to_string(),
+                    file_id: file_id.to_string(),
+                    title: ws.work_key.clone(),
+                    position: ws.position_ms as f64 / 1000.0,
+                    duration: ws.duration_ms as f64 / 1000.0,
+                    updated_at: ws.updated_at,
+                };
+                library.save_direct_video(&entry, ws.completed)?;
+            }
+        }
+    }
+    Ok(imported_count)
+}
+
+pub async fn upload_full_overwrite_at(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    library: &Library,
+    site: &str,
+    bearer_token: &str,
+    user_id: &str,
+    expected_revision: u64,
+    recovery_key: &[u8; 32],
+    passphrase_envelope: Option<WrappedPassphraseEnvelope>,
+) -> Result<Value, AppError> {
+    let dek_record = match load_local_dek(accounts)? {
+        Some(existing) => existing,
+        None => {
+            let fresh = generate_dek()?;
+            save_local_dek(accounts, &fresh, 1)?;
+            UnwrappedDek {
+                dek: fresh,
+                key_version: 1,
+            }
+        }
+    };
+
+    let snapshot = export_sources_snapshot(accounts)?;
+    let source_count =
+        snapshot.cloud_drives.len() + snapshot.media_servers.len() + snapshot.network_shares.len();
+    let sources_plain = serde_json::to_vec(&snapshot)
+        .map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化来源快照", false))?;
+
+    let catalog_data = catalog::load(library)?;
+    let resume_data = library.direct_video_history()?;
+    let scraped_chunks = export_scraped_media_chunks(&catalog_data, &resume_data)?;
+    let media_work_count: usize = scraped_chunks.iter().map(|c| c.canonical_works.len()).sum();
+
+    let snapshot_id = uuid::Uuid::new_v4().to_string();
+    let mut encrypted_chunks: Vec<(String, usize, Vec<u8>, String)> = Vec::new();
+    let sources_wire = encrypt_chunk_bps1(
+        &dek_record.dek,
+        user_id,
+        &snapshot_id,
+        "sources.enc",
+        0,
+        SYNC_SCHEMA_VERSION,
+        &sources_plain,
+    )?;
+    let sources_sha = sha256_hex(&sources_wire);
+    encrypted_chunks.push(("sources.enc".into(), 0, sources_wire, sources_sha));
+
+    for (idx, chunk) in scraped_chunks.iter().enumerate() {
+        let chunk_name = format!("scraped_{idx:03}.enc");
+        let chunk_index = idx + 1;
+        let plain = serde_json::to_vec(chunk)
+            .map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化媒体分片", false))?;
+        let wire = encrypt_chunk_bps1(
+            &dek_record.dek,
+            user_id,
+            &snapshot_id,
+            &chunk_name,
+            chunk_index as u32,
+            SYNC_SCHEMA_VERSION,
+            &plain,
+        )?;
+        let wire_sha = sha256_hex(&wire);
+        encrypted_chunks.push((chunk_name, chunk_index, wire, wire_sha));
+    }
+
+    let total_cipher_bytes: usize = encrypted_chunks.iter().map(|(_, _, w, _)| w.len()).sum();
+    if total_cipher_bytes > MAX_SNAPSHOT_BYTES {
+        return Err(sync_err("SYNC_QUOTA", "账号云端同步快照总大小超过 20 MiB 上限", false));
+    }
+
+    let prep_chunks: Vec<Value> = encrypted_chunks
+        .iter()
+        .map(|(name, index, wire, sha)| {
+            json!({
+                "chunkName": name,
+                "chunkIndex": index,
+                "sha256": sha,
+                "cipherBytes": wire.len()
+            })
+        })
+        .collect();
+
+    let prepare_req = json!({
+        "snapshotId": snapshot_id,
+        "expectedRevision": expected_revision,
+        "schemaVersion": SYNC_SCHEMA_VERSION,
+        "keyVersion": dek_record.key_version,
+        "devicePlatform": std::env::consts::OS,
+        "sourceCount": source_count,
+        "mediaWorkCount": media_work_count,
+        "chunks": prep_chunks
+    });
+    let (prep_status, prep_data) = site_api(
+        gateway,
+        site,
+        "/api/app/sync/snapshots/prepare",
+        "POST",
+        Some(prepare_req),
+        bearer_token,
+    )
+    .await?;
+    if prep_status == 409 {
+        return Err(sync_err("REVISION_CONFLICT", "云端存在更新的同步快照，请重试", true));
+    }
+    if prep_status != 200 {
+        return Err(sync_err("SYNC_PREPARE", "准备账号云端同步失败", true));
+    }
+
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| sync_err("SYNC_UPLOAD", "无法建立上传客户端", true))?;
+    let uploads = prep_data["uploads"]
+        .as_array()
+        .ok_or_else(|| sync_err("SYNC_PREPARE", "同步服务未返回上传列表", true))?;
+    for (idx, (_, _, wire, _)) in encrypted_chunks.iter().enumerate() {
+        let upload_url = uploads
+            .get(idx)
+            .and_then(|u| u["uploadUrl"].as_str())
+            .ok_or_else(|| sync_err("SYNC_PREPARE", "缺少分片上传地址", true))?;
+        let put_resp = client
+            .put(upload_url)
+            .body(wire.clone())
+            .send()
+            .await
+            .map_err(|_| sync_err("SYNC_UPLOAD", "分片上传失败", true))?;
+        if !put_resp.status().is_success() {
+            return Err(sync_err("SYNC_UPLOAD", "分片上传被存储服务拒绝", true));
+        }
+    }
+
+    let wrapped_rec = wrap_dek_with_recovery_key(
+        recovery_key,
+        &dek_record.dek,
+        user_id,
+        dek_record.key_version,
+    )?;
+    let mut manifest = json!({
+        "schemaVersion": SYNC_SCHEMA_VERSION,
+        "keyVersion": dek_record.key_version,
+        "wrappedDekByRecoveryKey": wrapped_rec,
+        "chunks": prep_chunks
+    });
+    if let Some(pass_env) = passphrase_envelope {
+        manifest["wrappedDekByPassphrase"] = serde_json::to_value(pass_env)
+            .map_err(|_| sync_err("SYNC_SERIALIZE", "无法编码同步密码信封", false))?;
+    }
+
+    let (commit_status, commit_data) = site_api(
+        gateway,
+        site,
+        "/api/app/sync/snapshots/commit",
+        "POST",
+        Some(json!({
+            "snapshotId": snapshot_id,
+            "manifest": manifest
+        })),
+        bearer_token,
+    )
+    .await?;
+    if commit_status != 200 {
+        return Err(sync_err("SYNC_COMMIT", "提交账号云端快照失败", true));
+    }
+    Ok(commit_data)
+}
+
+pub async fn fetch_latest_snapshot_at(
+    gateway: &Arc<Gateway>,
+    site: &str,
+    bearer_token: &str,
+    rollback: bool,
+) -> Result<Value, AppError> {
+    let path = if rollback {
+        "/api/app/sync/snapshots/latest?version=rollback"
+    } else {
+        "/api/app/sync/snapshots/latest"
+    };
+    let (status, data) = site_api(gateway, site, path, "GET", None, bearer_token).await?;
+    if status != 200 {
+        return Err(sync_err("SYNC_LATEST", "获取账号云端快照失败", true));
+    }
+    Ok(data)
+}
+
+pub async fn rollback_cloud_snapshot_at(
+    gateway: &Arc<Gateway>,
+    site: &str,
+    bearer_token: &str,
+    expected_revision: u64,
+) -> Result<Value, AppError> {
+    let (status, data) = site_api(
+        gateway,
+        site,
+        "/api/app/sync/snapshots/rollback",
+        "POST",
+        Some(json!({ "expectedRevision": expected_revision })),
+        bearer_token,
+    )
+    .await?;
+    if status == 404 {
+        return Err(sync_err("NO_ROLLBACK_SNAPSHOT", "没有可回滚的上一版本快照", false));
+    }
+    if status == 409 {
+        return Err(sync_err("REVISION_CONFLICT", "云端同步版本已变化，请刷新后重试", true));
+    }
+    if status != 200 {
+        return Err(sync_err("SYNC_ROLLBACK", "回滚账号云端快照失败", true));
+    }
+    Ok(data)
+}
+
+pub async fn download_and_decrypt_chunks(
+    latest_data: &Value,
+    user_id: &str,
+    dek: &[u8; 32],
+) -> Result<(CanonicalSourcesSnapshot, Vec<ScrapedMediaChunk>), AppError> {
+    let snapshot_id = latest_data["snapshotId"]
+        .as_str()
+        .ok_or_else(|| sync_err("SYNC_LATEST", "快照缺少标识", false))?;
+    let schema_version = latest_data["schemaVersion"].as_u64().unwrap_or(1) as u32;
+    let chunks = latest_data["chunks"]
+        .as_array()
+        .ok_or_else(|| sync_err("SYNC_LATEST", "快照缺少分片清单", false))?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| sync_err("SYNC_DOWNLOAD", "无法建立下载客户端", true))?;
+
+    let mut sources: Option<CanonicalSourcesSnapshot> = None;
+    let mut scraped = Vec::new();
+    for item in chunks {
+        let name = item["chunkName"].as_str().unwrap_or("");
+        let index = item["chunkIndex"].as_u64().unwrap_or(0) as u32;
+        let expected_sha = item["sha256"].as_str().unwrap_or("");
+        let url = item["downloadUrl"]
+            .as_str()
+            .ok_or_else(|| sync_err("SYNC_DOWNLOAD", "分片缺少下载地址", true))?;
+        let resp = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| sync_err("SYNC_DOWNLOAD", "分片下载失败", true))?;
+        if !resp.status().is_success() {
+            return Err(sync_err("SYNC_DOWNLOAD", "分片下载被拒绝", true));
+        }
+        let wire = resp
+            .bytes()
+            .await
+            .map_err(|_| sync_err("SYNC_DOWNLOAD", "读取分片响应失败", true))?;
+        if !sha256_hex(&wire).eq_ignore_ascii_case(expected_sha) {
+            return Err(sync_err("SYNC_INTEGRITY", "分片 SHA-256 校验失败", false));
+        }
+        let plain = decrypt_chunk_bps1(
+            dek,
+            user_id,
+            snapshot_id,
+            name,
+            index,
+            schema_version,
+            &wire,
+        )?;
+        if name == "sources.enc" {
+            let parsed: CanonicalSourcesSnapshot = serde_json::from_slice(&plain)
+                .map_err(|_| sync_err("SYNC_DESERIALIZE", "解析来源分片失败", false))?;
+            sources = Some(parsed);
+        } else if name.starts_with("scraped_") {
+            let parsed: ScrapedMediaChunk = serde_json::from_slice(&plain)
+                .map_err(|_| sync_err("SYNC_DESERIALIZE", "解析已刮削媒体分片失败", false))?;
+            scraped.push(parsed);
+        }
+    }
+    let resolved_sources =
+        sources.ok_or_else(|| sync_err("SYNC_DESERIALIZE", "云端快照缺少 sources.enc", false))?;
+    Ok((resolved_sources, scraped))
+}
+
 use std::sync::Arc;
 
 async fn site_api(
@@ -870,6 +1598,25 @@ mod tests {
     "plaintextUtf8": "{\"schemaVersion\":1,\"cloudDrives\":[{\"provider\":\"aliyun\",\"name\":\"My Aliyun\"}]}",
     "wireB64u": "QlBTMTAxMjM0NTY3ODk6O8gXQqOBCidifFb8n3v2UEqmFmN1oFIrcEP6IyWe1g0ceTt3Rlyy9NHHQHc7WPzxTMIlJDxFk-kFwyEMMWJyc7kpRv_j_dBCUdJmxCvjWL1ui0tkNWM2Y65ikGP4",
     "sha256": "20cc7d36330795cc07978e8664a205184c1a1c970d6e8e12c0e62809e650dc26"
+  },
+  "passphrase": {
+    "passphraseUtf8": "boxplayer-sync-passphrase-2026",
+    "kdf": "pbkdf2-sha256-v1",
+    "iterations": 10000,
+    "saltHex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "saltB64u": "oKGio6SlpqeoqaqrrK2urw",
+    "kekHex": "463327f3fb0a508cf207f2d7d5b86e9ff26f9ee55298847a9f19c7e87f6fcba6",
+    "nonceB64u": "ICEiIyQlJicoKSor",
+    "ciphertextB64u": "71qZQdaJII3P-k1yXro0GNLV6iLLKhjESSoRyb55MYL3Msnx_jJ1C3UqWQENnNnf"
+  },
+  "scrapedChunk": {
+    "chunkName": "scraped_000.enc",
+    "chunkIndex": 1,
+    "schemaVersion": 1,
+    "nonceHex": "404142434445464748494a4b",
+    "plaintextUtf8": "{\"schemaVersion\":1,\"chunkIndex\":0,\"totalChunks\":1,\"canonicalWorks\":[{\"workKey\":\"movie:tmdb:603\",\"kind\":\"movie\",\"tmdbId\":\"603\",\"title\":\"The Matrix\",\"year\":1999}],\"mediaBindings\":[{\"workKey\":\"movie:tmdb:603\",\"canonicalSourceId\":\"aliyun:u1\",\"remoteFileKey\":\"/Movies/Matrix.mkv\"}],\"collections\":[],\"watchStates\":[{\"workKey\":\"movie:tmdb:603\",\"positionMs\":1234000,\"durationMs\":8160000,\"completed\":false,\"updatedAt\":1764417600000}]}",
+    "wireB64u": "QlBTMUBBQkNERUZHSElKS5mb3UBOWepim6FlRfILfXlD935-1F16TRwOIIHya8_hqCTR2LHNvjhinH4B-n794PpdiFJSqY1n6Hm1aHCFWquXMe_xf_xcxSWqKODvWsZKIxckok5QYOITtB8JKzMGeZWYE4TsIl3iJX3j0tLp3i780jmM4vtQR_WIhddKhGC33ncCoCQLW9ObHvjl3SsZp8jqn7I7lp3FDW20xKGcBxDR6pV_GtpnQUBbzr34RYHw8Ez7BrNvNOjSuE_A-t7Lez6fXaUYSqHNL-4gBGIUTzJUzSMlfk0jVGacs7Hn94V7LO6ASI4XZo9GmNLXmrfLJHqFAVDQhEpCjW7cJJYlF9QFVWk713hz8zF9I7Sge3DtxV1oO8RRyWW0ikE02KRG6PwKyRuvfpNoEtpZvGGoUJ9c5X7YDOQNHH5VpQmxMxErcno-UIuY-bhsgmCJw64egDcxvqTe8lLTCOiYcQr9L031Ivv-TA7pzK885FPX60AMXDsGi9YoyOEYKnG5h274zxOnYNTD3nyBcVB53HmdASpMnCQrSdwZcGWg39TxA27MK2rlwrc-1IF4LwqgpjFDwL8Lw8JWhvwDGg",
+    "sha256": "591d524ae40d33ec343d7beea571d9671350e9311f876e7b903585f1266e3a30"
   }
 }"#,
         )
@@ -994,6 +1741,123 @@ mod tests {
             &wire
         )
         .is_err());
+
+        // 4. Phase 3: PBKDF2-SHA256 passphrase wrap/unwrap
+        let pass_str = vectors["passphrase"]["passphraseUtf8"].as_str().unwrap();
+        let pass_iters = vectors["passphrase"]["iterations"].as_u64().unwrap() as u32;
+        let pass_salt = from_hex(vectors["passphrase"]["saltHex"].as_str().unwrap());
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(&pass_salt),
+            vectors["passphrase"]["saltB64u"].as_str().unwrap()
+        );
+        assert_eq!(
+            hex::encode_lower(&derive_passphrase_kek(pass_str, &pass_salt, pass_iters).unwrap()),
+            vectors["passphrase"]["kekHex"].as_str().unwrap()
+        );
+        let pass_nonce =
+            decode_fixed_12(vectors["passphrase"]["nonceB64u"].as_str().unwrap()).unwrap();
+        let wrapped_pass = wrap_dek_with_passphrase_deterministic(
+            pass_str,
+            &dek,
+            user_id,
+            key_version,
+            pass_iters,
+            &pass_salt,
+            &pass_nonce,
+        )
+        .unwrap();
+        assert_eq!(
+            wrapped_pass.ciphertext,
+            vectors["passphrase"]["ciphertextB64u"].as_str().unwrap()
+        );
+        assert_eq!(
+            unwrap_dek_with_passphrase_inner(pass_str, user_id, key_version, &wrapped_pass).unwrap(),
+            dek
+        );
+        assert!(unwrap_dek_with_passphrase_inner("wrong-pass", user_id, key_version, &wrapped_pass).is_err());
+
+        // 5. Phase 3: scraped_000.enc chunk golden vector
+        let sc_name = vectors["scrapedChunk"]["chunkName"].as_str().unwrap();
+        let sc_idx = vectors["scrapedChunk"]["chunkIndex"].as_u64().unwrap() as u32;
+        let sc_schema = vectors["scrapedChunk"]["schemaVersion"].as_u64().unwrap() as u32;
+        let sc_nonce: [u8; 12] =
+            from_hex(vectors["scrapedChunk"]["nonceHex"].as_str().unwrap())
+                .try_into()
+                .unwrap();
+        let sc_pt = vectors["scrapedChunk"]["plaintextUtf8"].as_str().unwrap().as_bytes();
+        let sc_wire = encrypt_chunk_bps1_with_nonce(
+            &dek,
+            user_id,
+            snapshot_id,
+            sc_name,
+            sc_idx,
+            sc_schema,
+            sc_pt,
+            &sc_nonce,
+        )
+        .unwrap();
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(&sc_wire),
+            vectors["scrapedChunk"]["wireB64u"].as_str().unwrap()
+        );
+        assert_eq!(sha256_hex(&sc_wire), vectors["scrapedChunk"]["sha256"].as_str().unwrap());
+        assert_eq!(
+            decrypt_chunk_bps1(&dek, user_id, snapshot_id, sc_name, sc_idx, sc_schema, &sc_wire)
+                .unwrap(),
+            sc_pt
+        );
+    }
+
+    #[test]
+    fn scraped_media_export_excludes_local_and_splits_and_merges_chunks() {
+        let catalog = Catalog {
+            schema_version: 1,
+            revision: 3,
+            items: vec![
+                json!({ "id": "local-1", "sourceType": "local", "title": "Local Movie" }),
+                json!({ "id": "ali-1", "sourceType": "cloud", "sourceId": "aliyun:u1", "kind": "movie", "tmdbId": "603", "title": "The Matrix", "year": 1999 }),
+                json!({ "id": "emby-2", "sourceType": "media_server", "sourceId": "emby:srv1", "kind": "series", "tmdbId": "1396", "title": "Breaking Bad", "year": 2008 }),
+            ],
+            playlists: json!({ "Favs": ["local-1", "ali-1"] }),
+            series: json!({}),
+        };
+        let resume = vec![
+            DirectVideoResume {
+                source_id: "local".into(),
+                file_id: "f1".into(),
+                title: "Local".into(),
+                position: 50.0,
+                duration: 100.0,
+                updated_at: 10,
+            },
+            DirectVideoResume {
+                source_id: "aliyun:u1".into(),
+                file_id: "/Movies/Matrix.mkv".into(),
+                title: "The Matrix".into(),
+                position: 1234.0,
+                duration: 8160.0,
+                updated_at: 20,
+            },
+        ];
+        let chunks = export_scraped_media_chunks(&catalog, &resume).unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].canonical_works.len(), 2);
+        assert_eq!(chunks[0].collections.len(), 1);
+        assert_eq!(chunks[0].collections[0].work_keys, vec!["ali-1".to_string()]);
+        assert_eq!(chunks[0].watch_states.len(), 1);
+
+        let split = split_scraped_media_into_chunks(
+            chunks[0].canonical_works.clone(),
+            chunks[0].media_bindings.clone(),
+            Vec::new(),
+            Vec::new(),
+            260,
+        )
+        .unwrap();
+        assert!(split.len() >= 2);
+        let merged = merge_scraped_media_chunks(&split).unwrap();
+        assert_eq!(merged.canonical_works.len(), 2);
+        assert_eq!(merged.media_bindings.len(), 2);
     }
 
     #[test]
