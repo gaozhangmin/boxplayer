@@ -136,7 +136,7 @@ async function load(append = false) {
       try { const rows = await similarServerItems(account, value.id); if (current === generation) similar.value = rows } catch (e) { if (current === generation) detailError.value = message(e) }
     } else if (target.facet && !target.value) { const groups = await serverFacets(account, target); if (current === generation) facets.value = groups }
     else if (target.kind === 'person') {
-      if (!append) try{const person=await serverDetail(account,target.personId!);if(current===generation)detail.value=person}catch{if(current===generation)detail.value={id:target.personId!,name:target.title,kind:'person',isDirectory:false,playable:false,size:0,overview:'',watched:false,genres:[],studios:[]}}
+      if (!append) try{const person=await serverDetail(account,target.personId!,'person');if(current===generation)detail.value=person}catch{if(current===generation)detail.value={id:target.personId!,name:target.title,kind:'person',isDirectory:false,playable:false,size:0,overview:'',watched:false,genres:[],studios:[]}}
       const page = await browseServer(account, { ...target, kind: 'category', category: 'all', id: target.libraryId }, { ...options.value, offset }); if (current === generation) applyPage(page, append, offset)
     }
     else {

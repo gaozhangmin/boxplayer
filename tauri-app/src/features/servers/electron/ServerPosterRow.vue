@@ -9,7 +9,7 @@ import type {ServerItem} from '../workspace'
 import type {Account} from '../../sources/contracts'
 const props=defineProps<{title:string;items:ServerItem[];account:Account;landscape?:boolean;loading?:boolean;error?:string;more?:boolean}>()
 const emit=defineEmits<{select:[item:ServerItem];context:[event:MouseEvent,item:ServerItem];more:[];retry:[]}>()
-const posterTileClass=computed(()=>props.landscape?'poster-landscape':'poster-portrait')
+const posterTileClass=computed(()=>props.landscape?'poster-tile-landscape':'poster-tile-portrait')
 const showPosterLabels=true,showTopOverlay=true
 const resolveHeading=(item:ServerItem)=>item.name
 const resolveSubtitle=(item:ServerItem)=>item.year

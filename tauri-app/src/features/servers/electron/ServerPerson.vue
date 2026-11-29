@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed, ref, watch} from 'vue'
+import { loadPersonMetadata, personCreditWorks, type PersonMetadata } from '../personMetadata'
 import {ArrowLeft,Heart} from 'lucide-vue-next'
 import type {ServerItem} from '../workspace'
 import type {Account} from '../../sources/contracts'
@@ -7,6 +8,28 @@ import ServerArtwork from '../ServerArtwork.vue'
 import ServerPosterRow from './ServerPosterRow.vue'
 const props=defineProps<{person:ServerItem;account:Account;items:ServerItem[]}>(),emit=defineEmits<{back:[];select:[item:ServerItem];favorite:[];more:[kind:string]}>()
 const sections=computed(()=>[{key:'movie',title:'电影',items:props.items.filter(i=>i.kind==='movie')},{key:'series',title:'电视剧',items:props.items.filter(i=>['series','show'].includes(i.kind))},{key:'episode',title:'剧集',items:props.items.filter(i=>i.kind==='episode')},{key:'other',title:'其他',items:props.items.filter(i=>!['movie','series','show','episode'].includes(i.kind))}].filter(s=>s.items.length))
+const extra = ref<PersonMetadata>({})
+const lookupState = ref<'loading' | 'done' | 'error'>('done')
+const creditWorks = computed(() => props.person.tmdbId ? [] : personCreditWorks(props.items))
+watch([() => props.account.id, () => props.person.id, () => props.person.tmdbId,
+  () => creditWorks.value.map(work => work.kind + '/' + work.tmdbId).join(',')], async (_, __, cleanup) => {
+  let active = true
+  cleanup(() => { active = false })
+  extra.value = {}
+  lookupState.value = 'loading'
+  try {
+    const data = await loadPersonMetadata(props.person, creditWorks.value)
+    if (active) { extra.value = data; lookupState.value = 'done' }
+  } catch {
+    if (active) lookupState.value = 'error'
+  }
+}, { immediate: true })
+const bio = computed(() => ({
+  birthday: props.person.birthday || extra.value.birthday,
+  birthPlace: props.person.birthPlace || extra.value.birthPlace,
+  deathDate: props.person.deathDate || extra.value.deathDate,
+  overview: props.person.overview?.trim() || extra.value.overview,
+}))
 </script>
 <template>
   <div class="media-server-workspace">
@@ -32,10 +55,11 @@ const sections=computed(()=>[{key:'movie',title:'电影',items:props.items.filte
               </button>
             </div>
             <div class="person-shelf-body">
-              <div v-if="person.birthday" class="person-bio-row person-bio-row-inline"><span>出生</span><strong>{{ person.birthday }}</strong></div>
-              <div v-if="person.birthPlace" class="person-bio-row person-bio-row-inline"><span>出生地</span><strong>{{ person.birthPlace }}</strong></div>
-              <div v-if="person.deathDate" class="person-bio-row person-bio-row-inline"><span>逝世</span><strong>{{ person.deathDate }}</strong></div>
-              <p v-if="person.overview" class="person-shelf-overview">{{ person.overview }}</p>
+              <div v-if="bio.birthday" class="person-bio-row person-bio-row-inline"><span>出生</span><strong>{{ bio.birthday }}</strong></div>
+              <div v-if="bio.birthPlace" class="person-bio-row person-bio-row-inline"><span>出生地</span><strong>{{ bio.birthPlace }}</strong></div>
+              <div v-if="bio.deathDate" class="person-bio-row person-bio-row-inline"><span>逝世</span><strong>{{ bio.deathDate }}</strong></div>
+              <p v-if="bio.overview" class="person-shelf-overview">{{ bio.overview }}</p>
+              <p v-if="!bio.birthday && !bio.birthPlace && !bio.deathDate && !bio.overview" class="person-shelf-overview" role="status">{{ lookupState === 'loading' ? '正在加载人物资料…' : lookupState === 'error' ? '人物资料暂时无法加载' : '暂无人物资料' }}</p>
             </div>
           </div>
         </div>

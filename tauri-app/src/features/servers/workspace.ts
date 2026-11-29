@@ -216,10 +216,11 @@ export async function browseServer(account: Account, route: BrowseRoute, options
   const nextPage = next && (!collectionIndex || items.length > 0)
   return { items, total: collectionIndex && items.length !== rows.length ? undefined : total, nextOffset: nextPage && rows.length && (typeof total === 'number' ? offset + rows.length < total : rows.length === limit) ? offset + rows.length : undefined }
 }
-export async function serverDetail(account: Account, id: string) {
+export async function serverDetail(account: Account, id: string, type?: 'person') {
   mediaServerAccount(account)
   const plex = account.providerId === 'plex'
-  const data = await json<Record<string, any>>(account, 'GET', endpoint(account, plex ? `library/metadata/${enc(serverItemId(id))}?includeGuids=1&includeMeta=1` : `Users/${enc(account.userId!)}/Items/${enc(serverItemId(id))}`))
+  const fields = type === 'person' ? '?Fields=Overview,ProviderIds,ProductionLocations,ExternalUrls' : ''
+  const data = await json<Record<string, any>>(account, 'GET', endpoint(account, plex ? `library/metadata/${enc(serverItemId(id))}?includeGuids=1&includeMeta=1` : `Users/${enc(account.userId!)}/Items/${enc(serverItemId(id))}${fields}`))
   const row = plex ? data.MediaContainer?.Metadata?.[0] : data
   if (!row || !(plex ? row.ratingKey : row.Id)) throw new Error('服务器条目不存在')
   return normalizeItem(row, plex)
