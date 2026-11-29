@@ -30,7 +30,7 @@ export async function exchangeBoxPlayerLoginCode(code: string): Promise<{ email:
   const response = await fetch(`${BOXPLAYER_SITE_URL}/api/app/auth/exchange`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code })
+    body: JSON.stringify({ code, platform: window.platform })
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok || !data.accessToken) throw new Error(data.error || 'app_login_exchange_failed')
@@ -106,13 +106,16 @@ export async function fetchBoxPlayerSubscription(): Promise<any> {
   const appToken = getStoredAppAccessToken()
   let token = await getBoxPlayerAccessToken()
   let usingAppToken = Boolean(appToken && token === appToken)
-  let response = await fetch(`${BOXPLAYER_SITE_URL}/api/me/subscription`, { headers: { Authorization: `Bearer ${token}` } })
+  const requestSubscription = (accessToken: string) => fetch(`${BOXPLAYER_SITE_URL}/api/me/subscription`, {
+    headers: { Authorization: `Bearer ${accessToken}`, 'X-BoxPlayer-Platform': window.platform || 'desktop' }
+  })
+  let response = await requestSubscription(token)
   let data = await response.json().catch(() => ({}))
   if (!response.ok && data.error === 'invalid_auth_token') {
     if (usingAppToken) clearBoxPlayerAppSession()
     token = await getBoxPlayerAccessToken(true)
     usingAppToken = false
-    response = await fetch(`${BOXPLAYER_SITE_URL}/api/me/subscription`, { headers: { Authorization: `Bearer ${token}` } })
+    response = await requestSubscription(token)
     data = await response.json().catch(() => ({}))
   }
   if (!response.ok) {

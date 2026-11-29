@@ -27,3 +27,7 @@
 ## BoxPlayer 服务域名
 
 Electron 的网页登录、购买、设备码、订阅和兑换都使用 `https://boxplayer.cc`。发布配置无需提供 `BOXPLAYER_SITE_URL`。搜索、刮削与 BoxPlayer 托管 AI 使用 `https://api.boxplayer.cc`。Supabase 项目、应用回调 scheme 和已保存会话的存储键沿用原协议。
+
+## 会员激活平台
+
+Electron 发送运行时平台 darwin、win32 或 linux；旧版 Supabase 登录由服务端按会话标识绑定。 官网按购买时间保留历史权益。新购 Android 和 App Store 方案按设备筛选；官网全平台方案可在各端激活。
