@@ -47,6 +47,7 @@ const emit = defineEmits<{
     (e: "open-file-picker"): void;
     (e: "toggle-info"): void;
     (e: "toggle-playlist"): void;
+    (e: "window-error", error: unknown): void;
     (e: "cast-popover-toggle", value: boolean): void;
     (e: "url-input-mousedown", event: MouseEvent): void;
     (e: "url-input-touchstart", event: TouchEvent): void;
@@ -111,17 +112,12 @@ const onWindowMinimize = async () => {
 };
 
 const onWindowToggleMaximize = async () => {
+    if (!isTauri()) return;
     try {
-        const currentWindow = getCurrentWindow();
-        if (isWindowMaximized.value) {
-            await currentWindow.unmaximize();
-            isWindowMaximized.value = false;
-        } else {
-            await currentWindow.maximize();
-            isWindowMaximized.value = true;
-        }
-    } catch {
-        // Ignore in non-Tauri environments.
+        await getCurrentWindow().toggleMaximize();
+        await refreshWindowMaximizedState();
+    } catch (error) {
+        emit("window-error", error);
     }
 };
 
@@ -1479,9 +1475,7 @@ watch(
 
 .top-bar__window-controls {
     margin-left: 2px;
-    margin-right: -12px;
-    margin-top: -4px;
-    align-self: flex-start;
+    align-self: center;
     display: inline-flex;
     align-items: stretch;
     border-radius: 6px;
@@ -1491,8 +1485,8 @@ watch(
 }
 
 .top-bar__window-control {
-    width: 34px;
-    height: 26px;
+    width: max(34px, var(--top-bar-action-size));
+    height: max(var(--top-bar-action-size), var(--top-bar-info-size));
     border: none;
     background: transparent;
     color: rgba(255, 255, 255, 0.88);
@@ -1510,9 +1504,8 @@ watch(
 }
 
 .top-bar__window-control svg {
-    width: 10px;
-    height: 10px;
-    transform: translateY(1px);
+    width: 22px;
+    height: 22px;
 }
 
 .top-bar__window-control--minimize:hover,

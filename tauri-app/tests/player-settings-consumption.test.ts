@@ -7,10 +7,10 @@ import { defaultPlayerShortcuts, playerShortcuts } from '@/features/player/short
 import Player from '@/entries/player/App.vue'
 import * as native from '@/platform/native'
 
-const host = vi.hoisted(() => ({ listeners: new Map<string, (event: { payload: any }) => void>(), fullscreen: vi.fn() }))
+const host = vi.hoisted(() => ({ listeners: new Map<string, (event: { payload: any }) => void>(), fullscreen: vi.fn(), toggleMaximize: vi.fn(), isMaximized: vi.fn() }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (name, callback) => { host.listeners.set(name, callback); return () => host.listeners.delete(name) }) }))
 vi.mock('@/platform/native', async original => ({ ...await original<typeof import('@/platform/native')>(), isNative: () => true, getSettings: vi.fn(), onSettingsChanged: async (callback: (value: Settings) => void) => { host.listeners.set('settings:changed', event => callback(event.payload)); return () => host.listeners.delete('settings:changed') }, nativeCall: vi.fn(), playerState: vi.fn(), playerControl: vi.fn() }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ isFullscreen: async () => false, setFullscreen: host.fullscreen, isMaximized: async () => false, onResized: async () => vi.fn() }) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ isFullscreen: async () => false, setFullscreen: host.fullscreen, isMaximized: host.isMaximized, toggleMaximize: host.toggleMaximize, onResized: async () => vi.fn() }) }))
 vi.mock('vue-sonner', () => ({ Toaster: { template: '<div />' } }))
 const initial: PlayerSnapshot = { schemaVersion: 1, sessionId: 'session-a', itemId: 'video-a', sourceId: 'source-a', title: 'video.mp4', state: 'playing', position: 20, duration: 100, volume: 70, speed: 1, tracks: [], videoWidth: 640, videoHeight: 360, queueIndex: 0, queueLength: 1, error: null, runtime: '/fixture', embedded: true, sequence: 1 }
 let settings: ReturnType<typeof useSettingsStore>
@@ -20,6 +20,8 @@ let storage: Map<string, string>
 beforeEach(() => {
   vi.clearAllMocks()
   host.listeners.clear()
+  host.isMaximized.mockReset().mockResolvedValue(false)
+  host.toggleMaximize.mockReset().mockResolvedValue(undefined)
   storage = new Map()
   vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) })
   window.dispatchEvent(new StorageEvent('storage', { key: null }))
@@ -45,6 +47,25 @@ function publish(patch: Partial<NonNullable<Settings['playbackPreferences']>>, r
   host.listeners.get('settings:changed')!({ payload: { ...settings.value, revision, playbackPreferences: { ...defaultPlaybackPreferences(), ...settings.value.playbackPreferences, ...patch } } })
 }
 function keyboard(code: string, extras: KeyboardEventInit = {}) { window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...extras })) }
+it('toggles the Windows player window and reads the native restore state', async () => {
+  const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0)')
+  try {
+    const view = await render()
+    host.isMaximized.mockResolvedValue(true)
+    await view.get('[aria-label="Maximize window"]').trigger('click')
+    await flushPromises()
+    expect(host.toggleMaximize).toHaveBeenCalledTimes(1)
+    host.isMaximized.mockResolvedValue(false)
+    await view.get('[aria-label="Restore window"]').trigger('click')
+    await flushPromises()
+    expect(host.toggleMaximize).toHaveBeenCalledTimes(2)
+    expect(view.find('[aria-label="Maximize window"]').exists()).toBe(true)
+    expect(host.fullscreen).not.toHaveBeenCalled()
+  } finally {
+    agent.mockRestore()
+  }
+})
+
 it('keeps original defaults, then reacts to settings:changed props without remounting', async () => {
   const view = await render()
   const header = view.findComponent({ name: 'PlayerHeader' })

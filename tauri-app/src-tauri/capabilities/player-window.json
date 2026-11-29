@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "player-window",
+  "description": "Read the player window's maximized state for its restore button.",
+  "windows": ["player"],
+  "permissions": ["core:window:allow-is-maximized"]
+}

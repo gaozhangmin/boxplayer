@@ -456,3 +456,5 @@ Tauri 设置页新增播放器、视频、音频、字幕、快捷键及弹幕�
 ### Windows 原生视频输出
 
 Windows 播放窗口读取 Win32 HWND，按 Soia baec808 的常规窗口模式（mode 1）初始化渲染器。播放器线程持有渲染器，沿用 Linux 的尺寸更新和关闭顺序。Windows QA 的 NSIS 包从同一 FengZeng/mpv v0.41.0-r20 归档打包 libmpv、libsoia_utils 及依赖。真实 GPU、出画和宿主窗口叠层需 Windows 桌面验收。
+
+Windows 播放窗口标题栏通过 Tauri 原生窗口切换最大化或还原，并按原生状态更新图标。最大化保留系统工作区，播放器全屏仍使用单独的控制。
