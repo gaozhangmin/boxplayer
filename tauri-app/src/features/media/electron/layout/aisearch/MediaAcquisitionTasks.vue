@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
 .media-task-head-actions { display: flex; align-items: center; gap: 8px; }.media-task-refresh, .media-task-clear { height: 34px; border: 1px solid var(--color-border-2); border-radius: 6px; color: var(--color-text-2); background: transparent; cursor: pointer; }.media-task-refresh { width: 34px; }.media-task-clear { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; }.media-task-refresh:disabled, .media-task-clear:disabled { cursor: not-allowed; opacity: .45; }
 .media-task-empty { min-height: 310px; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: var(--color-text-3); }
 .media-task-empty strong { color: var(--color-text-1); }
-.media-task-list { display: grid; gap: 28px; padding-top: 24px; max-width: 900px; }
+.media-task-list { display: grid; gap: 28px; padding-top: 24px; }
 .media-task-section { display: grid; gap: 10px; }
 .media-task-section h3 { margin: 0; font-size: 14px; color: var(--color-text-2); }
 .media-task-section h3 span { color: rgb(var(--primary-6)); }
