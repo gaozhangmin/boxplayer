@@ -59,6 +59,11 @@ it('keeps the startup canvas black through unknown, idle and loading states', as
 
   publish({ payload: { ...loading, state: 'playing', videoWidth: 1280, videoHeight: 720, sequence: 2 } })
   await flushPromises()
+  expect(canvas.classes()).toContain('video-background')
+  expect(canvas.find('.soia-loading').exists()).toBe(true)
+
+  publish({ payload: { ...loading, state: 'playing', videoWidth: 1280, videoHeight: 720, videoReady: true, sequence: 3 } })
+  await flushPromises()
   expect(canvas.classes()).toContain('video-mode')
   expect(canvas.classes()).not.toContain('video-background')
   expect(canvas.find('.soia-loading').exists()).toBe(false)

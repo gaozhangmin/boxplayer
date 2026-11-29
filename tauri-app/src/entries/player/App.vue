@@ -33,6 +33,11 @@ const waitingForVideo = computed(() => snapshot.value?.state === 'loading' ||
 const paused = computed(() => snapshot.value?.state !== 'playing')
 const tracks = computed<BoxPlayer[]>(() => snapshot.value?.tracks.map(track => ({ ...track, track_type: track.kind, lang: track.language })) ?? [])
 const audio = computed(() => tracks.value.filter(track => track.track_type === 'audio'))
+const primaryShortcutSubtitles = computed(() => {
+  const secondaryId = snapshot.value?.captions?.secondaryId
+  const available = tracks.value.filter(track => track.track_type === 'sub' && track.id !== secondaryId)
+  return [{ id: 0, title: 'Off', lang: '', selected: !available.some(track => track.selected) }, ...available]
+})
 const subtitles = computed(() => [{ id: 0, track_type: 'sub', title: 'Off', selected: !tracks.value.some(track => track.track_type === 'sub' && track.selected) }, ...tracks.value.filter(track => track.track_type === 'sub')])
 const video = computed<BoxPlayer[]>(() => [{ id: 1, track_type: 'video', title: '', selected: true, w: snapshot.value?.videoWidth, h: snapshot.value?.videoHeight }])
 const info = computed<MediaInfo | null>(() => snapshot.value ? { title: snapshot.value.title, path: snapshot.value.title, container: '', size: '', duration: formatTime(snapshot.value.duration), badges: [], video: { codec: '', resolution: `${snapshot.value.videoWidth} × ${snapshot.value.videoHeight}`, fps: '', bitRate: '', color: '', aspect: '' }, audio: { codec: '', channels: '', sampleRate: '', language: '' }, subtitles: subtitles.value.map(track => track.title) } : null)
@@ -122,6 +127,12 @@ const { preferences: playbackPreferences, markEdited: markPlaybackEdited } = use
   },
   failed(message) { error.value = message },
 })
+function applyLocalAdjustment(key: 'audioDelay' | 'subtitleDelay' | 'subtitlePosition', value: number) {
+  if (key === 'audioDelay') adjustments.value.audioDelay = value
+  else if (key === 'subtitleDelay') adjustments.value.subDelay = value
+  else subAppearance.value.position = value
+  markPlaybackEdited(key)
+}
 let hideTimer: ReturnType<typeof setTimeout> | undefined
 let unresize: (() => void) | undefined
 function wake() { controlsVisible.value = true; if (hideTimer) clearTimeout(hideTimer); if (playbackPreferences.value.autoHideSeconds === 0) return; hideTimer = setTimeout(() => { if (!paused.value && !infoOpen.value && !castOpen.value && !subtitleTools.value && !playbackPinned.value) controlsVisible.value = false }, playbackPreferences.value.autoHideSeconds * 1000) }
@@ -176,7 +187,7 @@ function cycleAudioTrack() {
   }
 }
 function cycleSubtitleTrack() {
-  const list = subtitles.value
+  const list = primaryShortcutSubtitles.value
   if (list.length <= 1) return
   const index = list.findIndex(track => track.selected)
   const next = list[(index + 1) % list.length]
@@ -187,7 +198,7 @@ function cycleSubtitleTrack() {
   showOsd(id === -1 ? '字幕：关闭' : `字幕：${next.title || next.lang || `#${next.id}`}`)
 }
 function toggleSubtitleTrack() {
-  const realSubs = subtitles.value.filter(track => Number(track.id) > 0)
+  const realSubs = primaryShortcutSubtitles.value.filter(track => Number(track.id) > 0)
   if (!realSubs.length) return
   const activeSub = realSubs.find(track => track.selected)
   if (activeSub) {
@@ -283,7 +294,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
         :default-subtitle-color="subAppearance.color" :skip-intro="playbackPreferences.skipIntroSeconds"
         :skip-outro="playbackPreferences.skipOutroSeconds" @activity="wake" @error="error = $event"
         @pinned="playbackPinned = $event; wake()" :settings-request="settingsRequest" :loop-one="loopOne"
-        @toggle-loop="toggleLoop" @toggle-mute="toggleMute" @preference-edited="markPlaybackEdited"
+        @toggle-loop="toggleLoop" @toggle-mute="toggleMute" @preference-edited="applyLocalAdjustment"
         @fullscreen="toggleFullscreen" @mini="toggleMiniMode" @add-subtitle="chooseSubtitle"
         @search-subtitle="openSubtitleTools('subtitle')" @match-danmaku="openSubtitleTools('danmaku')"
         @show-danmaku="setDanmakuEnabled" @danmaku-setting="setDanmakuPresentation"

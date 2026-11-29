@@ -46,6 +46,21 @@ async function render(initialize = true, retainBaselineCalls = false) {
 function publish(patch: Partial<NonNullable<Settings['playbackPreferences']>>, revision = settings.value.revision + 1) {
   host.listeners.get('settings:changed')!({ payload: { ...settings.value, revision, playbackPreferences: { ...defaultPlaybackPreferences(), ...settings.value.playbackPreferences, ...patch } } })
 }
+function subtitleAppearanceCalls() {
+  return vi.mocked(native.nativeCall).mock.calls.filter(([command]) => command === 'player_subtitle_appearance')
+}
+function subtitleVisibilityCalls() {
+  return vi.mocked(native.nativeCall).mock.calls.filter(([command, args]) =>
+    command === 'player_panel_set' && (args?.setting as { kind?: string })?.kind === 'subtitleVisibility')
+}
+async function editAudioDelay(view: NonNullable<typeof wrapper>, delay: number) {
+  keyboard('KeyS', { metaKey: true })
+  await flushPromises()
+  const panel = view.getComponent({ name: 'ElectronPlaybackSettings' })
+  await panel.get('nav').findAll('button').find(button => button.text() === '音频')!.trigger('click')
+  const slider = panel.get('input[aria-label="音频延迟"]')
+  await slider.setValue(delay)
+}
 function keyboard(code: string, extras: KeyboardEventInit = {}) { window.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...extras })) }
 it('toggles the Windows player window and reads the native restore state', async () => {
   const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Windows NT 10.0)')
@@ -84,22 +99,22 @@ it('keeps original defaults, then reacts to settings:changed props without remou
 it('replaces the active hide timer and supports zero as always visible', async () => {
   vi.useFakeTimers()
   const view = await render()
-  const controls = view.findComponent({ name: 'PlayerControls' })
+  const controls = view.findComponent({ name: 'ElectronPlayback' })
   await vi.advanceTimersByTimeAsync(2499)
-  expect(controls.props('controlsVisible')).toBe(true)
+  expect(controls.props('visible')).toBe(true)
   await vi.advanceTimersByTimeAsync(1)
-  expect(controls.props('controlsVisible')).toBe(false)
+  expect(controls.props('visible')).toBe(false)
   publish({ autoHideSeconds: 4 })
   await flushPromises()
-  expect(controls.props('controlsVisible')).toBe(true)
+  expect(controls.props('visible')).toBe(true)
   await vi.advanceTimersByTimeAsync(3999)
-  expect(controls.props('controlsVisible')).toBe(true)
+  expect(controls.props('visible')).toBe(true)
   await vi.advanceTimersByTimeAsync(1)
-  expect(controls.props('controlsVisible')).toBe(false)
+  expect(controls.props('visible')).toBe(false)
   publish({ autoHideSeconds: 0 })
   await flushPromises()
   await vi.advanceTimersByTimeAsync(10000)
-  expect(controls.props('controlsVisible')).toBe(true)
+  expect(controls.props('visible')).toBe(true)
 })
 it('applies only changed global style/delay fields and preserves session edits across polling/unrelated revisions', async () => {
   const view = await render()
@@ -107,22 +122,22 @@ it('applies only changed global style/delay fields and preserves session edits a
   await flushPromises()
   expect(native.nativeCall).toHaveBeenCalledExactlyOnceWith('player_subtitle_appearance', { sessionId: 'session-a', key: 'sub-font-size', value: '72' })
   expect(native.playerControl).toHaveBeenCalledWith('session-a', 'audioDelay', 0.75)
-  const controls = view.findComponent({ name: 'PlayerControls' })
-  expect(controls.props('primarySubFontSize')).toBe(72)
-  expect(controls.props('audioDelay')).toBe(0.75)
-  controls.vm.$emit('set-sub-font-size', { target: 'primary', value: 64 })
+  const controls = view.findComponent({ name: 'ElectronPlayback' })
+  expect(controls.props('defaultSubtitleSize')).toBe(72)
+  expect(controls.props('defaultAudioDelay')).toBe(0.75)
+  controls.vm.$emit('nativeSubtitleStyle', 'size', 64)
   await flushPromises()
-  expect(controls.props('primarySubFontSize')).toBe(64)
+  expect(controls.props('defaultSubtitleSize')).toBe(64)
   vi.mocked(native.nativeCall).mockClear()
   host.listeners.get('player:state')!({ payload: { ...initial, sequence: 2 } })
   publish({ playbackTitleMode: 'Hidden' })
   await flushPromises()
-  expect(controls.props('primarySubFontSize')).toBe(64)
+  expect(controls.props('defaultSubtitleSize')).toBe(64)
   expect(native.nativeCall).not.toHaveBeenCalled()
   host.listeners.get('player:state')!({ payload: { ...initial, sessionId: 'session-b', sequence: 3 } })
   await flushPromises()
-  expect(controls.props('primarySubFontSize')).toBe(72)
-  expect(native.nativeCall).toHaveBeenCalledTimes(4)
+  expect(controls.props('defaultSubtitleSize')).toBe(72)
+  expect(subtitleAppearanceCalls()).toHaveLength(4)
 })
 it('surfaces structured native failures and does not claim the failed value was applied', async () => {
   const view = await render()
@@ -131,14 +146,14 @@ it('surfaces structured native failures and does not claim the failed value was 
   await flushPromises()
   expect(view.text()).toContain('字幕设置未确认')
   expect(view.text()).not.toContain('[object Object]')
-  expect(view.findComponent({ name: 'PlayerControls' }).props('primarySubFontSize')).toBe(55)
+  expect(view.findComponent({ name: 'ElectronPlayback' }).props('defaultSubtitleSize')).toBe(55)
 })
 it('acknowledges the latest six live defaults on first loaded snapshot', async () => {
   vi.mocked(native.getSettings).mockResolvedValue({ ...defaultSettings(), playbackPreferences: { ...defaultPlaybackPreferences(), subtitleFont: 'Example', subtitleSize: 68, subtitleDelay: 1.5, audioDelay: -0.5, playbackTitleMode: 'Hidden' } })
   const view = await render(true, true)
-  expect(view.findComponent({ name: 'PlayerControls' }).props()).toMatchObject({ primarySubFontFamily: 'Example', secondarySubFontFamily: 'Example', primarySubFontSize: 68, secondarySubFontSize: 68, audioDelay: -0.5, subDelay: 1.5 })
+  expect(view.findComponent({ name: 'ElectronPlayback' }).props()).toMatchObject({ defaultSubtitleFont: 'Example', defaultSubtitleSize: 68, defaultAudioDelay: -0.5, defaultSubtitleDelay: 1.5 })
   expect(view.findComponent({ name: 'PlayerHeader' }).props('playbackTitleMode')).toBe('Hidden')
-  expect(native.nativeCall).toHaveBeenCalledTimes(4)
+  expect(subtitleAppearanceCalls()).toHaveLength(4)
   expect(native.playerControl).toHaveBeenCalledTimes(2)
   expect(native.nativeCall).toHaveBeenCalledWith('player_subtitle_appearance', { sessionId: 'session-a', key: 'sub-font-size', value: '68' })
   expect(native.playerControl).toHaveBeenCalledWith('session-a', 'audioDelay', -0.5)
@@ -151,7 +166,7 @@ it('applies font/color/position/subtitle delay changes including restoring the e
     expect(native.nativeCall).toHaveBeenCalledWith('player_subtitle_appearance', { sessionId: 'session-a', key, value })
   }
   expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subDelay', -1.25)
-  expect(view.findComponent({ name: 'PlayerControls' }).props()).toMatchObject({ primarySubFontFamily: 'Example', secondarySubFontFamily: 'Example', primarySubFontColor: '#AABBCC', secondarySubFontColor: '#AABBCC', primarySubPos: 75, subDelay: -1.25 })
+  expect(view.findComponent({ name: 'ElectronPlayback' }).props()).toMatchObject({ defaultSubtitleFont: 'Example', defaultSubtitleColor: '#AABBCC', defaultSubtitlePosition: 75, defaultSubtitleDelay: -1.25 })
   publish({ subtitleFont: '' })
   await flushPromises()
   expect(native.nativeCall).toHaveBeenLastCalledWith('player_subtitle_appearance', { sessionId: 'session-a', key: 'sub-font', value: '' })
@@ -168,7 +183,7 @@ it('converges to the latest revision after an in-flight update without sending s
   await flushPromises()
   expect(native.nativeCall).toHaveBeenLastCalledWith('player_subtitle_appearance', { sessionId: 'session-a', key: 'sub-font-size', value: '80' })
   expect(native.playerControl).toHaveBeenCalledExactlyOnceWith('session-a', 'audioDelay', 2)
-  expect(view.findComponent({ name: 'PlayerControls' }).props()).toMatchObject({ primarySubFontSize: 80, audioDelay: 2 })
+  expect(view.findComponent({ name: 'ElectronPlayback' }).props()).toMatchObject({ defaultSubtitleSize: 80, defaultAudioDelay: 2 })
 })
 it('does not send queued preference changes into a replacement session or after unmount', async () => {
   await render()
@@ -181,57 +196,107 @@ it('does not send queued preference changes into a replacement session or after 
   release(); await flushPromises()
   expect(native.playerControl).not.toHaveBeenCalledWith('session-a', 'audioDelay', 1)
   expect(native.playerControl).toHaveBeenCalledWith('session-b', 'audioDelay', 1)
-  expect(native.nativeCall).toHaveBeenCalledTimes(5)
+  expect(subtitleAppearanceCalls()).toHaveLength(5)
+  expect(subtitleVisibilityCalls()).toEqual([['player_panel_set', {
+    sessionId: 'session-b', setting: { kind: 'subtitleVisibility', value: [true, true] },
+  }]])
   wrapper!.unmount(); wrapper = undefined
   publish({ subtitleColor: '#000000' })
   await flushPromises()
-  expect(native.nativeCall).toHaveBeenCalledTimes(5)
+  expect(subtitleAppearanceCalls()).toHaveLength(5)
 })
 it('hydrates file defaults on an item boundary even when the queue keeps the same session', async () => {
   const view = await render()
-  const controls = view.findComponent({ name: 'PlayerControls' })
-  controls.vm.$emit('set-sub-font-size', { target: 'primary', value: 64 })
-  controls.vm.$emit('set-audio-delay', 0.5)
-  controls.vm.$emit('toggle-dual-sub')
+  const controls = view.findComponent({ name: 'ElectronPlayback' })
+  controls.vm.$emit('nativeSubtitleStyle', 'size', 64)
+  await editAudioDelay(view, 0.5)
   await flushPromises()
-  expect(controls.props()).toMatchObject({ primarySubFontSize: 64, audioDelay: 0.5 })
-  expect(controls.props('dualSubEnabled')).toBe(true)
+  expect(controls.props()).toMatchObject({ defaultSubtitleSize: 64, defaultAudioDelay: 0.5 })
   host.listeners.get('player:state')!({ payload: { ...initial, sequence: 2 } }); await flushPromises()
-  expect(controls.props('dualSubEnabled')).toBe(true)
   vi.mocked(native.nativeCall).mockClear()
   vi.mocked(native.playerControl).mockClear()
   host.listeners.get('player:state')!({ payload: { ...initial, itemId: 'video-b', sequence: 3 } })
   await flushPromises()
-  expect(controls.props()).toMatchObject({ primarySubFontSize: 55, audioDelay: 0 })
-  expect(controls.props('dualSubEnabled')).toBe(false)
-  expect(native.nativeCall).toHaveBeenCalledTimes(4)
+  expect(controls.props()).toMatchObject({ defaultSubtitleSize: 55, defaultAudioDelay: 0 })
+  expect(subtitleAppearanceCalls()).toHaveLength(4)
   expect(native.playerControl).toHaveBeenCalledTimes(2)
 })
+it('keeps a local audio delay when the global subtitle delay changes', async () => {
+  const view = await render()
+  await editAudioDelay(view, 0.5)
+  await flushPromises()
+  publish({ subtitleDelay: 2 })
+  await flushPromises()
+  const slider = view.get<HTMLInputElement>('input[aria-label="音频延迟"]')
+  expect(slider.element.value).toBe('0.5')
+  expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subDelay', 2)
+})
+
+it('discards a late panel adjustment after the queue advances within the same session', async () => {
+  const view = await render()
+  let release!: () => void
+  vi.mocked(native.playerControl).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(undefined) }))
+  await editAudioDelay(view, 0.5)
+  host.listeners.get('player:state')!({ payload: { ...initial, itemId: 'video-b', sequence: 2 } })
+  await flushPromises()
+  release()
+  await flushPromises()
+  expect(view.get<HTMLInputElement>('input[aria-label="音频延迟"]').element.value).toBe('0')
+})
+
+it('selects a secondary subtitle in settings and preserves it when cycling the primary track', async () => {
+  const tracks: PlayerSnapshot['tracks'] = [
+    { id: 10, kind: 'sub', title: 'First', language: '', selected: true },
+    { id: 11, kind: 'sub', title: 'Second', language: '', selected: false },
+    { id: 12, kind: 'sub', title: 'Third', language: '', selected: false },
+  ]
+  vi.mocked(native.playerState).mockResolvedValue({ ...initial, tracks })
+  const view = await render()
+  keyboard('KeyS', { metaKey: true })
+  await flushPromises()
+  const panel = view.getComponent({ name: 'ElectronPlaybackSettings' })
+  await panel.get('nav').findAll('button').find(button => button.text() === '字幕')!.trigger('click')
+  const secondary = panel.findAll('label').find(label => label.find('span').exists() && label.get('span').text() === '副字幕')
+  await secondary!.get('select').setValue('11')
+  await flushPromises()
+  expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitleSecondary', undefined, 11)
+  host.listeners.get('player:state')!({ payload: {
+    ...initial, sequence: 2,
+    tracks: tracks.map(track => ({ ...track, selected: track.id !== 12 })),
+    captions: { primary: '', secondary: '', secondaryId: 11 },
+  } })
+  await flushPromises()
+  keyboard('KeyS', { ctrlKey: true, metaKey: true })
+  await flushPromises()
+  expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'subtitle', undefined, 12)
+  expect((secondary!.get('select').element as HTMLSelectElement).value).toBe('11')
+})
+
 it('hydrates a late initial settings read without applying defaults over earlier session edits', async () => {
   let resolveRead!: (value: Settings) => void
   vi.mocked(native.getSettings).mockImplementationOnce(() => new Promise(resolve => { resolveRead = resolve }))
   const initializing = settings.initialize()
   const view = await render(false)
-  const controls = view.findComponent({ name: 'PlayerControls' })
-  controls.vm.$emit('set-sub-font-size', { target: 'primary', value: 64 })
-  controls.vm.$emit('set-audio-delay', 0.5)
+  const controls = view.findComponent({ name: 'ElectronPlayback' })
+  controls.vm.$emit('nativeSubtitleStyle', 'size', 64)
+  await editAudioDelay(view, 0.5)
   await flushPromises()
   vi.mocked(native.nativeCall).mockClear()
   vi.mocked(native.playerControl).mockClear()
   resolveRead({ ...defaultSettings(), revision: 3, playbackPreferences: { ...defaultPlaybackPreferences(), subtitleSize: 80, subtitleColor: '#AABBCC', audioDelay: -1, subtitleDelay: 2, playbackTitleMode: 'Hidden' } })
   await initializing; await flushPromises()
-  expect(controls.props()).toMatchObject({ primarySubFontSize: 64, primarySubFontColor: '#AABBCC', audioDelay: 0.5, subDelay: 2 })
+  expect(controls.props()).toMatchObject({ defaultSubtitleSize: 64, defaultSubtitleColor: '#AABBCC', defaultAudioDelay: 0.5, defaultSubtitleDelay: 2 })
   expect(view.findComponent({ name: 'PlayerHeader' }).props('playbackTitleMode')).toBe('Hidden')
   expect(native.nativeCall).not.toHaveBeenCalledWith('player_subtitle_appearance', expect.objectContaining({ key: 'sub-font-size' }))
-  expect(native.nativeCall).toHaveBeenCalledTimes(3)
+  expect(subtitleAppearanceCalls()).toHaveLength(3)
   expect(native.playerControl).toHaveBeenCalledExactlyOnceWith('session-a', 'subDelay', 2)
   publish({ compactModeEnabled: false }); await flushPromises()
-  expect(controls.props()).toMatchObject({ primarySubFontSize: 64, audioDelay: 0.5 })
+  expect(controls.props()).toMatchObject({ defaultSubtitleSize: 64, defaultAudioDelay: 0.5 })
   publish({ subtitleSize: 90 }); await flushPromises()
-  expect(controls.props('primarySubFontSize')).toBe(90)
+  expect(controls.props('defaultSubtitleSize')).toBe(90)
   expect(native.nativeCall).toHaveBeenCalledWith('player_subtitle_appearance', { sessionId: 'session-a', key: 'sub-font-size', value: '90' })
   host.listeners.get('player:state')!({ payload: { ...initial, itemId: 'video-b', sequence: 4 } }); await flushPromises()
-  expect(controls.props()).toMatchObject({ primarySubFontSize: 90, audioDelay: -1 })
+  expect(controls.props()).toMatchObject({ defaultSubtitleSize: 90, defaultAudioDelay: -1 })
 })
 it('discards remaining queued fields after a same-session item boundary', async () => {
   const view = await render()
@@ -245,22 +310,22 @@ it('discards remaining queued fields after a same-session item boundary', async 
   expect(vi.mocked(native.playerControl).mock.calls).toEqual([
     ['session-a', 'audioDelay', 1], ['session-a', 'subDelay', 0],
   ])
-  expect(vi.mocked(native.nativeCall).mock.calls.map(([, args]) => args?.key)).toEqual([
+  expect(subtitleAppearanceCalls().map(([, args]) => args?.key)).toEqual([
     'sub-font-size', // The old file command already in flight.
     'sub-font', 'sub-font-size', 'sub-color', 'sub-pos', // The new file baseline only.
   ])
-  expect(view.findComponent({ name: 'PlayerControls' }).props()).toMatchObject({ primarySubFontSize: 72, audioDelay: 1 })
+  expect(view.findComponent({ name: 'ElectronPlayback' }).props()).toMatchObject({ defaultSubtitleSize: 72, defaultAudioDelay: 1 })
 })
 it('does not restore a late local subtitle edit from the previous file into the new file UI', async () => {
   const view = await render()
-  const controls = view.findComponent({ name: 'PlayerControls' })
+  const controls = view.findComponent({ name: 'ElectronPlayback' })
   let release!: () => void
   vi.mocked(native.nativeCall).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(undefined) }))
-  controls.vm.$emit('set-sub-font-size', { target: 'primary', value: 64 })
+  controls.vm.$emit('nativeSubtitleStyle', 'size', 64)
   await flushPromises()
   host.listeners.get('player:state')!({ payload: { ...initial, itemId: 'video-b', sequence: 4 } }); await flushPromises()
   release(); await flushPromises()
-  expect(controls.props('primarySubFontSize')).toBe(55)
+  expect(controls.props('defaultSubtitleSize')).toBe(55)
 })
 it.each(['session-a', 'session-b'])('compensates P1 captured before blocked B load with latest P2 after loaded, session=%s', async nextSession => {
   const view = await render()
@@ -271,7 +336,8 @@ it.each(['session-a', 'session-b'])('compensates P1 captured before blocked B lo
   let engineItem = initial.itemId
   let releaseOld!: () => void
   let blockOld = true
-  vi.mocked(native.nativeCall).mockImplementation(async (_command, args) => {
+  vi.mocked(native.nativeCall).mockImplementation(async (command, args) => {
+    if (command !== 'player_subtitle_appearance') return
     const itemAtSend = engineItem
     if (blockOld) { blockOld = false; await new Promise<void>(resolve => { releaseOld = resolve }) }
     if (itemAtSend === engineItem) Object.assign(engine, { [String(args!.key)]: args!.value })
@@ -282,29 +348,29 @@ it.each(['session-a', 'session-b'])('compensates P1 captured before blocked B lo
   host.listeners.get('player:state')!({ payload: { ...initial, sessionId: nextSession, itemId: engineItem, state: 'loading', sequence: 3 } })
   await flushPromises()
   releaseOld(); await flushPromises()
-  expect(native.nativeCall).toHaveBeenCalledTimes(1)
+  expect(subtitleAppearanceCalls()).toHaveLength(1)
   expect(native.playerControl).not.toHaveBeenCalled()
   expect(engine['sub-font-size']).toBe('55') // B is still using captured P1.
   vi.mocked(native.nativeCall).mockClear()
   host.listeners.get('player:state')!({ payload: { ...initial, sessionId: nextSession, itemId: engineItem, state: 'playing', sequence: 4 } })
   await flushPromises()
-  expect(native.nativeCall).toHaveBeenCalledTimes(4)
+  expect(subtitleAppearanceCalls()).toHaveLength(4)
   expect(native.playerControl).toHaveBeenCalledTimes(2)
   expect(engine).toEqual({ 'sub-font': 'NewFont', 'sub-font-size': '72', 'sub-color': '#AABBCC', 'sub-pos': '75', audioDelay: 1, subDelay: 2 })
-  const controls = view.findComponent({ name: 'PlayerControls' })
-  expect(controls.props()).toMatchObject({ primarySubFontFamily: 'NewFont', primarySubFontSize: 72, audioDelay: 1, subDelay: 2 })
-  controls.vm.$emit('set-sub-font-size', { target: 'primary', value: 64 }); await flushPromises()
+  const controls = view.findComponent({ name: 'ElectronPlayback' })
+  expect(controls.props()).toMatchObject({ defaultSubtitleFont: 'NewFont', defaultSubtitleSize: 72, defaultAudioDelay: 1, defaultSubtitleDelay: 2 })
+  controls.vm.$emit('nativeSubtitleStyle', 'size', 64); await flushPromises()
   vi.mocked(native.nativeCall).mockClear(); vi.mocked(native.playerControl).mockClear()
   host.listeners.get('player:state')!({ payload: { ...initial, sessionId: nextSession, itemId: engineItem, state: 'paused', sequence: 5 } })
   publish({ compactModeEnabled: false }); await flushPromises()
   expect(engine['sub-font-size']).toBe('64')
-  expect(controls.props('primarySubFontSize')).toBe(64)
+  expect(controls.props('defaultSubtitleSize')).toBe(64)
   expect(native.nativeCall).not.toHaveBeenCalled()
   expect(native.playerControl).not.toHaveBeenCalled()
 })
 it('uses the shared danmaku preferences for tools and exposes persistence failures', async () => {
   const view = await render()
-  view.findComponent({ name: 'PlayerControls' }).vm.$emit('find-online-sub')
+  view.findComponent({ name: 'ElectronPlayback' }).vm.$emit('searchSubtitle')
   await flushPromises()
   const tools = view.findComponent({ name: 'SubtitleTools' })
   tools.vm.$emit('enabled', false); await flushPromises()
@@ -395,9 +461,16 @@ it('executes all 22 macOS-aligned shortcuts against real player controls and win
   expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'previousChapter', undefined, undefined)
 
   keyboard('KeyS', { metaKey: true }); await flushPromises()
-  expect(view.findComponent({ name: 'PlayerControls' }).props('showSettingsMenu')).toBe(true)
+  expect(view.find('.electron-panel-open').exists()).toBe(true)
   keyboard('KeyS', { metaKey: true }); await flushPromises()
-  expect(view.findComponent({ name: 'PlayerControls' }).props('showSettingsMenu')).toBe(false)
+  expect(view.find('.electron-panel-open').exists()).toBe(false)
+
+  keyboard('KeyI'); await flushPromises()
+  expect(view.getComponent({ name: 'PlayerHeader' }).props('isInfoOpen')).toBe(true)
+  keyboard('KeyI'); await flushPromises()
+  expect(view.getComponent({ name: 'PlayerHeader' }).props('isInfoOpen')).toBe(false)
+  keyboard('KeyF'); await flushPromises()
+  expect(host.fullscreen).toHaveBeenCalledWith(true)
 
   // Video section: pictureInPicture, alwaysOnTop, speedUp, speedDown, normalSpeed
   keyboard('KeyP', { ctrlKey: true, metaKey: true }); await flushPromises()

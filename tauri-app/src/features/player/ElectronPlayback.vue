@@ -43,7 +43,7 @@ const emit = defineEmits<{
   showDanmaku: [enabled: boolean]
   toggleMute: []
   toggleLoop: []
-  preferenceEdited: [key: 'audioDelay' | 'subtitleDelay' | 'subtitlePosition']
+  preferenceEdited: [key: 'audioDelay' | 'subtitleDelay' | 'subtitlePosition', value: number]
   nativeSubtitleStyle: [key: 'font' | 'size' | 'color', value: string | number]
   resetNativeSubtitleStyle: []
 }>()
@@ -96,28 +96,27 @@ function openSkip() {
   skipOpen.value = true
 }
 watch(() => props.settingsRequest, () => {
-  menu.value = null
-  panel.value = 'video'
+  switchPanel('video')
 })
 watch([menu, panel, skipOpen, previewSeek], ([activeMenu, activePanel, skipping, seeking]) => emit('pinned', Boolean(activeMenu || activePanel || skipping || seeking !== null)))
 
 async function act(action: string, value?: number, id?: number) {
-  const sessionId = props.snapshot.sessionId
+  const { sessionId, itemId } = props.snapshot
   try {
     await playerControl(sessionId, action, value, id)
-    return sessionId === props.snapshot.sessionId
+    return sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId
   } catch (cause) {
-    if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message)
+    if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message)
     return false
   }
 }
 async function setNative(setting: PlaybackPanelRequest) {
-  const sessionId = props.snapshot.sessionId
+  const { sessionId, itemId } = props.snapshot
   try {
     await nativeCall('player_panel_set', { sessionId, setting })
-    return sessionId === props.snapshot.sessionId
+    return sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId
   } catch (cause) {
-    if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message)
+    if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message)
     return false
   }
 }
@@ -163,7 +162,7 @@ function captionStyle(index: 0 | 1): CSSProperties {
     textShadow: custom && style.shadowSize > 0 ? `${style.shadowSize}px ${style.shadowSize}px ${style.shadowSize}px ${style.shadow}` : undefined,
   }
 }
-watch([() => props.snapshot.sessionId, loaded, () => overlays.value.join(',')], ([, ready]) => {
+watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, loaded, () => overlays.value.join(',')], ([,, ready]) => {
   if (ready) void setNative({ kind: 'subtitleVisibility', value: [!overlays.value[0], !overlays.value[1]] })
 })
 watch(() => props.snapshot.sessionId, () => {
@@ -207,10 +206,10 @@ watch([() => props.snapshot.position, playing], ([current, running]) => {
 })
 async function setTrack(kind: 'audio' | 'subtitle' | 'subtitleSecondary', id: number) {
   if (kind === 'subtitleSecondary' && id >= 0 && id === trackId('subtitle')) {
-    await act('subtitle', undefined, -1)
+    if (!(await act('subtitle', undefined, -1))) return
   }
   if (kind === 'subtitle' && id >= 0 && id === trackId('subtitleSecondary')) {
-    await act('subtitleSecondary', undefined, -1)
+    if (!(await act('subtitleSecondary', undefined, -1))) return
   }
   await act(kind, undefined, id)
 }
@@ -224,16 +223,16 @@ async function tune(key: keyof PlaybackTuning, value: string | number | boolean)
     case 'subtitleScale': applied = await setNative({ kind: key, value: Number(value) / 100 }); break
     case 'secondarySubtitleDelay':
     case 'secondarySubtitlePosition': {
-      const sessionId = props.snapshot.sessionId
+      const { sessionId, itemId } = props.snapshot
       try {
         await nativeCall('player_subtitle_appearance', {
           sessionId,
           key: key === 'secondarySubtitleDelay' ? 'secondary-sub-delay' : 'secondary-sub-pos',
           value: String(value),
         })
-        applied = sessionId === props.snapshot.sessionId
+        applied = sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId
       } catch (cause) {
-        if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message)
+        if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message)
         applied = false
       }
       break
@@ -250,7 +249,7 @@ async function tune(key: keyof PlaybackTuning, value: string | number | boolean)
   }
   if (!applied) return
   Object.assign(tuning.value, { [key]: value })
-  if (key === 'audioDelay' || key === 'subtitleDelay' || key === 'subtitlePosition') emit('preferenceEdited', key)
+  if (key === 'audioDelay' || key === 'subtitleDelay' || key === 'subtitlePosition') emit('preferenceEdited', key, Number(value))
 }
 async function applyFilter(key: VideoFilter, value: number) {
   if (await act(key, value)) tuning.value.filters[key] = value
@@ -273,9 +272,9 @@ function resetStyle(index: 0 | 1) {
   tuning.value.subtitles[index] = { ...defaultSubtitleStyle(), opacity, conversion }
 }
 async function addAudio() {
-  const sessionId = props.snapshot.sessionId
+  const { sessionId, itemId } = props.snapshot
   try { await nativeCall('player_panel_add_track', { sessionId, audio: true }) }
-  catch (cause) { if (sessionId === props.snapshot.sessionId) emit('error', asAppError(cause).message) }
+  catch (cause) { if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message) }
 }
 function openSearch(kind: 'subtitle' | 'danmaku') {
   panel.value = null
