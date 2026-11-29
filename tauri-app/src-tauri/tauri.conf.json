@@ -54,7 +54,8 @@
       "nsis": {
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
-        "sidebarImage": "installer/sidebar.bmp",
+        "template": "installer/installer.nsi",
+        "installerHooks": "installer/skin.nsh",
         "headerImage": "installer/header.bmp",
         "languages": ["English", "SimpChinese"],
         "displayLanguageSelector": true

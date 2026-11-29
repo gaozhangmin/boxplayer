@@ -14,7 +14,7 @@
 
 桌面安装包仅携带一份编译后的 Bun 宿主 `boxplayer-host`。媒体获取与传输分别启动独立进程，传输以 `--transfer` 进入上传协议。
 
-Windows NSIS 安装与卸载向导内置英文和简体中文，打开时可选择语言。安装欢迎页、完成页和步骤页使用 BoxPlayer 位图与图标，图像位于 `tauri-app/src-tauri/installer/`，配置随主 Tauri 配置提交，CI 的压缩和运行库覆盖配置继续合并。
+Windows NSIS 安装器内置英文和简体中文，启动时可选择语言。安装首页、进度和完成页使用 BoxPlayer 图标与原创影院横幅。默认安装使用已解析的安装路径，自定义安装进入原生目录选择；进度复用 NSIS 的实际安装进度和日志。完成页可以启动应用或直接关闭。维修、卸载和静默更新沿用固定在 Tauri CLI 2.12.4 的上游模板。模板和素材位于 `tauri-app/src-tauri/installer/`，升级 Tauri CLI 时对照上游 NSIS 模板核对安装、升级和卸载行为。
 
 Linux deb 使用 `tauri-app/src-tauri/linux/boxplayer.desktop`，通过 `Exec` 的 `%u` 把浏览器交给桌面入口的 OAuth 回调 URL 传给应用。QA 校验安装包中生成的桌面入口。
 
