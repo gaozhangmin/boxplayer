@@ -17,13 +17,13 @@ const change = (value: number) => { if (Number.isFinite(value)) emit('change', M
   </div>
 </template>
 <style scoped>
-.subtitle-number-row { display:flex; align-items:center; gap:8px; min-height:48px; border-bottom:1px solid #80808022; }
+.subtitle-number-row { display:flex; align-items:center; gap:8px; min-height:40px; border-bottom:1px solid #80808022; font-family:inherit; font-size:13px; font-weight:400; color:#e5e6ea; }
 .subtitle-number-row > span:first-child { flex:1; }
 .subtitle-number-row.is-disabled { opacity:.4; }
-.subtitle-number-value { font-variant-numeric:tabular-nums; }
-input { width:60px; border:0; border-radius:8px; padding:6px; background:#80808022; color:inherit; text-align:right; }
+.subtitle-number-value { font-size:13px; font-variant-numeric:tabular-nums; color:#f3f3f4; }
+input { font:inherit; font-size:12.5px; font-variant-numeric:tabular-nums; width:60px; border:1px solid #484b50; border-radius:6px; padding:4px 6px; background:#2f3034; color:#f3f3f4; text-align:right; }
 .subtitle-stepper { display:flex; background:#80808022; border-radius:20px; }
-button { display:grid; place-items:center; width:34px; height:30px; background:transparent; border:0; color:inherit; cursor:pointer; }
+button { font:inherit; display:grid; place-items:center; width:34px; height:30px; background:transparent; border:0; color:inherit; cursor:pointer; }
 button + button { border-left:1px solid #80808030; }
 button:disabled { opacity:.3; cursor:default; }
 </style>

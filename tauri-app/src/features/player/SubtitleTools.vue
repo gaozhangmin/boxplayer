@@ -133,6 +133,14 @@ onUnmounted(()=>generation++)
   color-scheme: dark;
   border: 1px solid #4b515c;
   border-radius: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+.player-tools button,
+.player-tools input,
+.player-tools select {
+  font-family: inherit;
 }
 .player-tools header,
 .player-tools li {
