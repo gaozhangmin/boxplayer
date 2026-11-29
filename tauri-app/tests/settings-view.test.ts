@@ -103,7 +103,7 @@ const orderedPanels = [
   'player', 'shortcuts',
   'video', 'audio', 'subtitle', 'danmaku',
   'sync', 'media-library', 'series-versions', 'account',
-  'launch', 'network', 'transfers', 'migration', 'storage',
+  'launch', 'network', 'transfers', 'migration', 'storage', 'about',
 ] as const
 const macPanels = ['account','player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
 async function navigate(wrapper: Awaited<ReturnType<typeof render>>, panel: string) {
@@ -128,7 +128,7 @@ it('routes settings:panel to every panel, ignores unknown events and defaults un
  const handle=events.handlers.get('settings:panel')!
  expect(handle).toBeTypeOf('function')
  for(const panel of [...orderedPanels]){handle({payload:panel});await flushPromises();expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page')}
- handle({payload:'not-supported'});await flushPromises();expect(wrapper.get('[data-testid="settings-nav-storage"]').attributes('aria-current')).toBe('page')
+ handle({payload:'not-supported'});await flushPromises();expect(wrapper.get('[data-testid="settings-nav-about"]').attributes('aria-current')).toBe('page')
  wrapper.unmount();expect(events.handlers.has('settings:panel')).toBe(false)
 })
 it.each([

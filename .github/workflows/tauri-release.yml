@@ -288,14 +288,24 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           out=".local/release-artifacts"
           mkdir -p "$out"
           case "${{ matrix.os_id }}" in
             windows)
-              pnpm tauri build --bundles nsis --config '{"bundle":{"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}' -- --locked
+              if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+                win_cfg='{"bundle":{"createUpdaterArtifacts":true,"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}'
+              else
+                win_cfg='{"bundle":{"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}'
+              fi
+              pnpm tauri build --bundles nsis --config "$win_cfg" -- --locked
               exe_src="$(ls src-tauri/target/release/bundle/nsis/*.exe | head -n 1)"
               cp "$exe_src" "$out/boxplayer-${RELEASE_VERSION}-win-x64.exe"
+              if [[ -f "${exe_src}.sig" ]]; then
+                cp "${exe_src}.sig" "$out/boxplayer-${RELEASE_VERSION}-win-x64.exe.sig"
+              fi
               ;;
             macos)
               APPLE_ID_BAK="${APPLE_ID:-}"
@@ -317,6 +327,12 @@ jobs:
                 codesign --force --options runtime --timestamp --entitlements src-tauri/entitlements.mac.plist --sign "$APPLE_SIGNING_IDENTITY" "$app_bundle"
                 codesign --verify --deep --strict --verbose=2 "$app_bundle"
               fi
+              if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+                app_tar="$out/boxplayer-${RELEASE_VERSION}-mac-${{ matrix.arch }}.app.tar.gz"
+                COPYFILE_DISABLE=1 tar -czf "$app_tar" -C "$(dirname "$app_bundle")" "$(basename "$app_bundle")"
+                pnpm tauri signer sign "$app_tar"
+                test -f "${app_tar}.sig"
+              fi
               rm -f "$dmg_out"
               hdiutil create -volname "BoxPlayer" -srcfolder "$app_bundle" -ov -format UDZO "$dmg_out"
               if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
@@ -329,8 +345,13 @@ jobs:
               fi
               ;;
             linux)
+              if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+                linux_cfg='{"bundle":{"createUpdaterArtifacts":true,"linux":{"deb":{"depends":["libmpv2"]}}}}'
+              else
+                linux_cfg='{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}'
+              fi
               NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
-                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
+                pnpm tauri build --bundles deb,rpm,appimage --config "$linux_cfg" -- --locked
               deb_src="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
               dpkg-deb --field "$deb_src" Package | grep -Fx box-player-6
               rpm_src="$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1)"
@@ -340,6 +361,9 @@ jobs:
               cp "$deb_src" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.deb_arch }}.deb"
               cp "$rpm_src" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.rpm_arch }}.rpm"
               cp "$appimg_src" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.appimage_arch }}.AppImage"
+              if [[ -f "${appimg_src}.sig" ]]; then
+                cp "${appimg_src}.sig" "$out/boxplayer-${RELEASE_VERSION}-linux-${{ matrix.appimage_arch }}.AppImage.sig"
+              fi
               ;;
           esac
           cp ../LICENSE THIRD_PARTY_NOTICES.md "$out/"
@@ -525,13 +549,56 @@ jobs:
           pattern: boxplayer-release-*
           merge-multiple: true
 
-      - name: Generate SHA256SUMS and upload to Draft GitHub Release
+      - name: Generate updater manifest, SHA256SUMS, and upload to Draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.build-release.outputs.release_version }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_REPO: ${{ github.repository }}
         shell: bash
         run: |
           cd artifacts
-          sha256sum boxplayer-* LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS.txt
+          node - <<'JS'
+          const fs = require('node:fs')
+          const ver = process.env.RELEASE_VERSION
+          const tag = process.env.RELEASE_TAG
+          const repo = process.env.RELEASE_REPO
+          const base = `https://github.com/${repo}/releases/download/${tag}`
+          const candidates = {
+            'darwin-aarch64': `boxplayer-${ver}-mac-arm64.app.tar.gz`,
+            'darwin-x86_64': `boxplayer-${ver}-mac-x64.app.tar.gz`,
+            'windows-x86_64': `boxplayer-${ver}-win-x64.exe`,
+            'linux-x86_64': `boxplayer-${ver}-linux-x86_64.AppImage`,
+            'linux-aarch64': `boxplayer-${ver}-linux-arm64.AppImage`,
+          }
+          const platforms = {}
+          for (const [target, file] of Object.entries(candidates)) {
+            const sigPath = `${file}.sig`
+            if (fs.existsSync(file) && fs.existsSync(sigPath)) {
+              platforms[target] = {
+                url: `${base}/${file}`,
+                signature: fs.readFileSync(sigPath, 'utf8').trim(),
+              }
+            }
+          }
+          if (Object.keys(platforms).length > 0) {
+            const manifest = {
+              version: ver,
+              notes: `BoxPlayer ${tag}`,
+              pub_date: new Date().toISOString(),
+              platforms,
+            }
+            fs.writeFileSync('latest.json', JSON.stringify(manifest, null, 2) + '\n')
+            console.log('Generated latest.json for targets:', Object.keys(platforms).join(', '))
+          } else {
+            console.log('No updater signatures found; skipping latest.json')
+          }
+          JS
+          sha_inputs=(boxplayer-* LICENSE THIRD_PARTY_NOTICES.md)
+          if [[ -f latest.json ]]; then
+            sha_inputs+=(latest.json)
+          fi
+          sha256sum "${sha_inputs[@]}" > SHA256SUMS.txt
           TAG="${{ inputs.tag }}"
           PRERELEASE_FLAG=""
           if [[ "${{ inputs.prerelease }}" == "true" ]]; then

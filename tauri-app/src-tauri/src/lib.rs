@@ -316,7 +316,8 @@ fn runtime_info(state: State<'_, ShellState>) -> Result<RuntimeInfo, AppError> {
 fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Result<(), AppError> {
     if view.as_deref().is_some_and(|v| {
         !((kind == "sources" && matches!(v, "shares" | "transfers"))
-            || (kind == "settings" && matches!(v, "providers" | "add-provider" | "ai" | "general")))
+            || (kind == "settings"
+                && matches!(v, "providers" | "add-provider" | "ai" | "general" | "about")))
     }) {
         return Err(AppError::new("WINDOW_INVALID", "Unknown source window view", false));
     }
@@ -398,9 +399,18 @@ fn reveal_data_directory(
 }
 #[tauri::command]
 async fn app_check_update(
+    app: tauri::AppHandle,
     backend: State<'_, commands::Backend>,
+    pending: State<'_, app_update::PendingUpdate>,
 ) -> Result<app_update::AppUpdateInfo, AppError> {
-    app_update::check_latest(&backend.gateway).await
+    app_update::check_for_update(&app, &backend.gateway, &pending).await
+}
+#[tauri::command]
+async fn app_install_update(
+    app: tauri::AppHandle,
+    pending: State<'_, app_update::PendingUpdate>,
+) -> Result<(), AppError> {
+    app_update::install_pending_update(&app, &pending).await
 }
 #[tauri::command]
 fn open_website(app: tauri::AppHandle, target: String) -> Result<(), AppError> {
@@ -409,6 +419,10 @@ fn open_website(app: tauri::AppHandle, target: String) -> Result<(), AppError> {
         "feedback" => format!("{}/support/", provider_config::site_url()?),
         "download" => format!("{}/download/", provider_config::site_url()?),
         "releases" => "https://github.com/gaozhangmin/boxplayer/releases/latest".to_string(),
+        "github" => "https://github.com/gaozhangmin/boxplayer".to_string(),
+        "website" => provider_config::site_url()?,
+        "changelog" => format!("{}/changelog/", provider_config::site_url()?),
+        "changelog-en" => format!("{}/en/changelog/", provider_config::site_url()?),
         "desktop-pro" => format!("{}/pricing/#desktop-pro", provider_config::site_url()?),
         "pro" => format!(
             "{}/login?next=%2Fpricing%2F&source=boxplayer-desktop",
@@ -487,6 +501,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(app_update::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             web_preview::web_preview_open,
             player_mini::player_mini,
@@ -600,6 +616,7 @@ pub fn run() {
             transfer::runtime::transfer_remove_completed,
             reveal_data_directory,
             app_check_update,
+            app_install_update,
             open_website,
             show_context_menu,
             commands::local_sources,

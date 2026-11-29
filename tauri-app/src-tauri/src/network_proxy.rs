@@ -44,6 +44,9 @@ fn route(policy:&ProxySettings,url:&url::Url,system:impl FnOnce()->Matcher)->Opt
  else if let Some(auth)=matched.basic_auth(){use base64::Engine;let value=auth.to_str().ok()?.strip_prefix("Basic ")?;let bytes=base64::engine::general_purpose::STANDARD.decode(value).ok()?;let text=String::from_utf8(bytes).ok()?;let(user,password)=text.split_once(':')?;proxy.set_username(user).ok()?;proxy.set_password(Some(password)).ok()?;}
  Some(proxy)
 }
+pub fn updater_proxy_url(target: &url::Url) -> Option<url::Url> {
+ route(&policy(), target, Matcher::from_system)
+}
 pub fn builder()->reqwest::ClientBuilder{
  builder_for(policy())
 }

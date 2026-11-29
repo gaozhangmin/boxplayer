@@ -2,7 +2,7 @@
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink } from 'lucide-vue-next'
+import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink } from 'lucide-vue-next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { toast } from 'vue-sonner'
@@ -25,8 +25,8 @@ import WindowBar from '@/components/WindowBar.vue'
 import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import { useI18n } from '@/lib/i18n'
-import { asAppError, checkAppUpdate, isNative, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
-import type { AppUpdateInfo, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
+import { asAppError, checkAppUpdate, installAppUpdate, isNative, onAppUpdateProgress, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
+import type { AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
 const settings = useSettingsStore()
 const { t } = useI18n()
 const migrationResult=ref('')
@@ -94,6 +94,7 @@ const panelGroups = [
       { id: 'transfers', label: 'transfers' as const, icon: ArrowDownUp, tint: 'green' },
       { id: 'migration', label: 'dataMigration' as const, icon: Database, tint: 'purple' },
       { id: 'storage', label: 'storage' as const, icon: HardDrive, tint: 'gray' },
+      { id: 'about', zh: '关于', en: 'About', icon: Info, tint: 'gray' },
     ],
   },
 ] as const
@@ -127,32 +128,63 @@ const info = ref<RuntimeInfo>()
 async function save(patch: SettingsPatch) { try { await settings.save(patch); toast.success(t('saved')) } catch (e) { toast.error(asAppError(e).message) } }
 async function migrate(kind: 'import' | 'export') { try { const result = kind === 'import' ? await importMigration() : await exportMigration(); if (result) { if(typeof result==='object')migrationResult.value=`${result.applied?'已导入':'已导入过，未重复写入'} · ${result.mediaCount||0} 个视频 · ${result.sourceCount} 个本地来源 · ${result.positionCount} 条进度`;if(typeof result==='object'&&result.preferences){for(const [key,value]of Object.entries(result.preferences)){if(localStorage.getItem(key)===null)localStorage.setItem(key,value)}window.dispatchEvent(new Event('boxplayer:series-preferences'));window.dispatchEvent(new Event('boxplayer:general-preferences'))}toast.success(t('migrationDone')) } } catch (e) { toast.error(asAppError(e).message) } }
 async function reveal() { try { await revealData() } catch (e) { toast.error(asAppError(e).message) } }
-async function openSupport(target: 'help' | 'feedback' | 'download' | 'releases') { try { await openWebsite(target) } catch (e) { toast.error(asAppError(e).message) } }
+async function openSupport(target: 'help' | 'feedback' | 'download' | 'releases' | 'github' | 'website' | 'changelog' | 'changelog-en') { try { await openWebsite(target) } catch (e) { toast.error(asAppError(e).message) } }
 const updateChecking = ref(false)
+const updateInstalling = ref(false)
 const updateInfo = ref<AppUpdateInfo | null>(null)
+const updateProgress = ref<AppUpdateProgress | null>(null)
 const updateError = ref('')
-async function runUpdateCheck() {
-  if (updateChecking.value) return
+const showRecentNotes = ref(false)
+async function runUpdateCheck(options: { silent?: boolean } = {}) {
+  if (updateChecking.value || updateInstalling.value) return
   updateChecking.value = true
-  updateError.value = ''
+  if (!options.silent) updateError.value = ''
   try {
-    updateInfo.value = await checkAppUpdate()
+    const result = await checkAppUpdate()
+    if (!disposed && result && typeof result.hasUpdate === 'boolean') {
+      updateInfo.value = result
+      if (!options.silent) updateError.value = ''
+    }
   } catch (e) {
-    updateError.value = asAppError(e).message
+    if (!options.silent && !disposed) updateError.value = asAppError(e).message
   } finally {
-    updateChecking.value = false
+    if (!disposed) updateChecking.value = false
+  }
+}
+async function applyUpdate() {
+  if (updateInstalling.value || !updateInfo.value?.hasUpdate) return
+  if (!updateInfo.value.canInstallInApp) {
+    await openSupport('releases')
+    return
+  }
+  updateInstalling.value = true
+  updateError.value = ''
+  updateProgress.value = { stage: 'downloading', downloaded: 0, total: null, percent: 0 }
+  try {
+    await installAppUpdate()
+  } catch (e) {
+    if (!disposed) {
+      const msg = asAppError(e).message
+      updateError.value = msg
+      toast.error(msg)
+      updateInstalling.value = false
+      updateProgress.value = null
+    }
   }
 }
 let stopPanelListener: (() => void) | undefined
+let stopUpdateProgressListener: (() => void) | undefined
 let disposed=false
 onMounted(async () => {
   if(!isNative())return
   await Promise.all([
     runtimeInfo().then(value=>{if(!disposed)info.value=value}).catch(error=>toast.error(asAppError(error).message)),
     listen<unknown>('settings:panel', event=>{if(isPanelId(event.payload))selectedPanel.value=event.payload}).then(stop=>{if(disposed)stop();else stopPanelListener=stop}).catch(error=>toast.error(asAppError(error).message)),
+    onAppUpdateProgress(progress=>{if(!disposed)updateProgress.value=progress}).then(stop=>{if(disposed)stop();else stopUpdateProgressListener=stop}).catch(()=>{}),
   ])
+  if (!disposed) void runUpdateCheck({ silent: true })
 })
-onUnmounted(() => { disposed=true;stopPanelListener?.() })
+onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListener?.() })
 </script>
 <template>
   <AppFrame>
@@ -170,7 +202,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.() })
               :key="panel.id"
               class="settings-tab"
               :class="[{ active: selectedPanel === panel.id }, `tint-${panel.tint}`]"
-              :title="panelLabel(panel)"
+              :title="panel.id === 'about' && updateInfo?.hasUpdate ? (en ? 'Settings · New version of BoxPlayer available' : '设置 · BoxPlayer 有新版本') : panelLabel(panel)"
               :aria-label="panelLabel(panel)"
               :data-testid="'settings-nav-' + panel.id"
               :aria-current="selectedPanel === panel.id ? 'page' : undefined"
@@ -178,6 +210,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.() })
             >
               <component :is="panel.icon" :size="18" class="settings-tab-icon" />
               <span v-if="!collapsed">{{ panelLabel(panel) }}</span>
+              <span v-if="panel.id === 'about' && updateInfo?.hasUpdate && !collapsed" class="settings-tab-update-dot" data-testid="about-update-dot" aria-hidden="true" />
             </button>
           </div>
         </nav>
@@ -223,7 +256,92 @@ onUnmounted(() => { disposed=true;stopPanelListener?.() })
             <div class="setting-row"><span>{{t('exportData')}}</span><Button variant="outline" :disabled="settings.preview" @click="migrate('export')">{{t('exportData')}}</Button></div>
             <div class="setting-row"><span>{{t('importData')}}</span><Button variant="outline" :disabled="settings.preview" @click="migrate('import')">{{t('importData')}}</Button></div>
           </div><p v-if="migrationResult" class="settings-feedback" role="status">{{migrationResult}}</p></section>
-          <section v-if="selectedPanel==='storage'" class="settings-section"><h2>{{en?'Application':'应用信息'}}</h2><div class="settings-card"><div class="setting-row"><span>{{t('version')}}</span><span class="setting-value">{{info?.version??'—'}}</span></div><div class="setting-row"><span>{{en?'Software updates':'检查更新'}}</span><Button variant="outline" :disabled="settings.preview || updateChecking" data-testid="check-updates" @click="runUpdateCheck"><RefreshCw :size="15"/>{{updateChecking?(en?'Checking…':'检查中…'):(en?'Check for updates':'检查更新')}}</Button></div><div v-if="updateInfo" class="setting-row"><span>{{updateInfo.hasUpdate?(en?`Update available: v${updateInfo.latestVersion}`:`发现新版本 v${updateInfo.latestVersion}`):(en?`Up to date (v${updateInfo.currentVersion})`:`已是最新版本 (v${updateInfo.currentVersion})`)}}</span><Button v-if="updateInfo.hasUpdate" variant="outline" :disabled="settings.preview" data-testid="open-update-download" @click="openSupport('releases')"><ExternalLink :size="14"/>{{en?'Open download page':'前往下载'}}</Button></div></div><p v-if="updateError" class="settings-feedback" role="alert">{{updateError}}</p><h2 class="settings-subheading">{{t('storage')}}</h2><div class="settings-card"><div class="settings-card-note"><span>{{t('dataDirectory')}}</span><code class="data-path">{{info?.dataDirectory??'—'}}</code></div><div class="setting-row"><span>{{t('reveal')}}</span><Button variant="outline" :disabled="settings.preview" @click="reveal"><FolderOpen :size="16"/>{{t('reveal')}}</Button></div></div></section>
+          <section v-if="selectedPanel==='storage'" class="settings-section"><h2>{{en?'Application':'应用信息'}}</h2><div class="settings-card"><div class="setting-row"><span>{{t('version')}}</span><span class="setting-value">{{info?.version??'—'}}</span></div></div><h2 class="settings-subheading">{{t('storage')}}</h2><div class="settings-card"><div class="settings-card-note"><span>{{t('dataDirectory')}}</span><code class="data-path">{{info?.dataDirectory??'—'}}</code></div><div class="setting-row"><span>{{t('reveal')}}</span><Button variant="outline" :disabled="settings.preview" @click="reveal"><FolderOpen :size="16"/>{{t('reveal')}}</Button></div></div></section>
+          <section v-if="selectedPanel==='about'" class="settings-section" data-testid="about-panel">
+            <div class="settings-card about-card">
+              <div class="about-header">
+                <div class="about-identity">
+                  <img src="/app-icon.png" alt="BoxPlayer" width="44" height="44" class="about-app-icon" />
+                  <div class="about-title-block">
+                    <div class="about-app-name">BoxPlayer</div>
+                    <div class="about-app-version" data-testid="about-version">{{en?'Version':'版本'}} v{{info?.version??updateInfo?.currentVersion??'6.0.0'}}</div>
+                  </div>
+                </div>
+                <button
+                  v-if="updateInfo?.hasUpdate"
+                  type="button"
+                  class="about-update-cta"
+                  :disabled="settings.preview || updateInstalling"
+                  data-testid="about-update-cta"
+                  @click="applyUpdate"
+                >
+                  <Download :size="15" />
+                  <span v-if="updateInstalling && (updateProgress?.stage==='installing' || updateProgress?.stage==='restarting')">{{en?'Updating…':'正在更新…'}}</span>
+                  <span v-else-if="updateInstalling">{{en?`Downloading ${updateProgress?.percent??0}%`:`下载中 ${updateProgress?.percent??0}%`}}</span>
+                  <span v-else>{{en?`Update to v${updateInfo.latestVersion}`:`更新到 v${updateInfo.latestVersion}`}}</span>
+                </button>
+                <Button
+                  v-else
+                  variant="outline"
+                  :disabled="settings.preview || updateChecking"
+                  data-testid="check-updates"
+                  @click="runUpdateCheck()"
+                >
+                  <RefreshCw :size="15" />{{updateChecking?(en?'Checking…':'检查中…'):(en?'Check for updates':'检查更新')}}
+                </Button>
+              </div>
+              <div class="about-status-row" data-testid="about-status">
+                <template v-if="updateInstalling">
+                  <div class="about-status-text">
+                    {{updateProgress?.stage==='installing'||updateProgress?.stage==='restarting'
+                      ?(en?'Installing update, restarting shortly…':'正在安装更新，完成后将自动重启…')
+                      :(en?`Downloading update… ${updateProgress?.percent??0}%`:`正在下载更新… ${updateProgress?.percent??0}%`)}}
+                  </div>
+                  <div class="about-progress-track" role="progressbar" :aria-valuenow="updateProgress?.percent??0" aria-valuemin="0" aria-valuemax="100">
+                    <div class="about-progress-fill" :style="{ width: `${updateProgress?.percent??0}%` }" />
+                  </div>
+                </template>
+                <div v-else-if="updateError" class="about-error" role="alert">{{updateError}}</div>
+                <div v-else-if="updateInfo?.hasUpdate" class="about-status-text">
+                  {{en?`New version available: ${updateInfo.latestVersion}`:`检测到新版本: ${updateInfo.latestVersion}`}}
+                </div>
+                <div v-else-if="updateInfo" class="about-status-text">
+                  {{en?'You are on the latest version':'已是最新版本'}}
+                </div>
+                <div v-else-if="updateChecking" class="about-status-text">
+                  {{en?'Checking for updates…':'正在检查更新…'}}
+                </div>
+                <div v-else class="about-status-text">
+                  {{en?'Click to check for updates':'点击右上角按钮检查更新'}}
+                </div>
+              </div>
+              <div class="about-links-row">
+                <button type="button" class="about-link-btn" :disabled="settings.preview" data-testid="about-link-github" @click="openSupport('github')">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55 0-.27-.01-1.17-.01-2.13-3.2.69-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.18a11.04 11.04 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.77.11 3.06.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.4-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+                  <span>GitHub</span>
+                </button>
+                <button type="button" class="about-link-btn" :disabled="settings.preview" data-testid="about-link-website" @click="openSupport('website')">
+                  <Globe :size="14" />
+                  <span>{{en?'Official website':'官方网站'}}</span>
+                </button>
+                <button type="button" class="about-link-btn" :disabled="settings.preview" data-testid="about-link-changelog" @click="openSupport(en?'changelog-en':'changelog')">
+                  <ExternalLink :size="14" />
+                  <span>{{en?'Changelog':'更新日志'}}</span>
+                </button>
+                <button type="button" class="about-link-btn" :aria-expanded="showRecentNotes" data-testid="about-link-recent" @click="showRecentNotes=!showRecentNotes">
+                  <Sparkles :size="14" />
+                  <span>{{en?'Recent updates':'近期更新'}}</span>
+                </button>
+              </div>
+              <div v-if="showRecentNotes" class="about-notes-panel" data-testid="about-notes-panel">
+                <pre v-if="updateInfo?.releaseNotes" class="about-notes-body">{{updateInfo.releaseNotes}}</pre>
+                <p v-else class="about-notes-empty">{{en?'View detailed release notes on GitHub Releases or the changelog page.':'暂无摘要，可点击“更新日志”或前往 GitHub Releases 查看详细更新内容。'}}</p>
+                <button type="button" class="about-notes-link" :disabled="settings.preview" @click="openSupport('releases')">
+                  <ExternalLink :size="13" /><span>{{en?'Open GitHub Releases':'查看 GitHub Releases'}}</span>
+                </button>
+              </div>
+            </div>
+          </section>
         </div></div>
       </main>
       <BoxPlayerAccount v-if="accountOpen" @close="accountOpen=false" />

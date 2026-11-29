@@ -59,9 +59,16 @@ export interface AppUpdateInfo {
   currentVersion: string
   latestVersion: string
   hasUpdate: boolean
+  canInstallInApp: boolean
   releaseUrl: string
   releaseNotes: string
   publishedAt: string
+}
+export interface AppUpdateProgress {
+  stage: 'downloading' | 'installing' | 'restarting'
+  downloaded: number
+  total: number | null
+  percent: number | null
 }
 export interface OpenRequest { kind: 'file' | 'deepLink'; value: string }
 export interface PlayerProgress { schemaVersion: 1; sessionId: string; itemId: string; positionSeconds: number; durationSeconds: number; state: 'playing' | 'paused' | 'ended' }

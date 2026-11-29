@@ -1,10 +1,20 @@
 use crate::{
     gateway::{Gateway, Headers, HttpRequest},
+    network_proxy,
     settings::AppError,
 };
 use serde::Serialize;
 use serde_json::Value;
-use std::{cmp::Ordering, sync::Arc};
+use std::{
+    cmp::Ordering,
+    sync::{
+        atomic::{AtomicU64, Ordering as AtomicOrdering},
+        Arc,
+    },
+    time::Duration,
+};
+use tauri::Emitter;
+use tauri_plugin_updater::UpdaterExt;
 
 const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/gaozhangmin/boxplayer/releases/latest";
@@ -17,9 +27,25 @@ pub struct AppUpdateInfo {
     pub current_version: String,
     pub latest_version: String,
     pub has_update: bool,
+    pub can_install_in_app: bool,
     pub release_url: String,
     pub release_notes: String,
     pub published_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateProgress {
+    pub stage: &'static str,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub percent: Option<u8>,
+}
+
+#[derive(Default)]
+pub struct PendingUpdate {
+    pending: tokio::sync::Mutex<Option<tauri_plugin_updater::Update>>,
+    install_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +100,10 @@ impl PartialOrd for SemVer {
 
 fn update_error(message: &str, retryable: bool) -> AppError {
     AppError::new("UPDATE_CHECK", message, retryable)
+}
+
+fn install_error(code: &'static str, message: &str, retryable: bool) -> AppError {
+    AppError::new(code, message, retryable)
 }
 
 fn normalize_version_str(raw: &str) -> &str {
@@ -176,13 +206,14 @@ pub fn parse_github_release(current_version: &str, body: &[u8]) -> Result<AppUpd
         current_version: normalize_version_str(current_version).to_owned(),
         latest_version,
         has_update,
+        can_install_in_app: false,
         release_url,
         release_notes,
         published_at,
     })
 }
 
-pub async fn check_latest(gateway: &Arc<Gateway>) -> Result<AppUpdateInfo, AppError> {
+pub async fn check_latest_github(gateway: &Arc<Gateway>) -> Result<AppUpdateInfo, AppError> {
     let current_version = env!("CARGO_PKG_VERSION");
     let headers = Headers::from([
         ("Accept".into(), "application/vnd.github+json".into()),
@@ -218,6 +249,186 @@ pub async fn check_latest(gateway: &Arc<Gateway>) -> Result<AppUpdateInfo, AppEr
     }
 }
 
+fn build_updater(app: &tauri::AppHandle) -> Result<tauri_plugin_updater::Updater, AppError> {
+    let mut builder = app.updater_builder().timeout(Duration::from_secs(20));
+    if let Ok(target) = url::Url::parse("https://github.com") {
+        if let Some(proxy) = network_proxy::updater_proxy_url(&target) {
+            builder = builder.proxy(proxy);
+        }
+    }
+    builder
+        .build()
+        .map_err(|err| update_error(&format!("初始化更新组件失败：{err}"), false))
+}
+
+fn info_from_updater_release(update: &tauri_plugin_updater::Update) -> AppUpdateInfo {
+    let version = normalize_version_str(&update.version).to_owned();
+    let current = normalize_version_str(&update.current_version).to_owned();
+    AppUpdateInfo {
+        current_version: current,
+        latest_version: version.clone(),
+        has_update: true,
+        can_install_in_app: true,
+        release_url: format!("{GITHUB_RELEASES_PREFIX}tag/v{version}"),
+        release_notes: update
+            .body
+            .as_deref()
+            .map(|text| truncate_chars(text, 1500))
+            .unwrap_or_default(),
+        published_at: update.date.map(|d| d.to_string()).unwrap_or_default(),
+    }
+}
+
+pub async fn check_for_update(
+    app: &tauri::AppHandle,
+    gateway: &Arc<Gateway>,
+    pending: &PendingUpdate,
+) -> Result<AppUpdateInfo, AppError> {
+    let updater = build_updater(app)?;
+    match updater.check().await {
+        Ok(Some(update)) => {
+            let info = info_from_updater_release(&update);
+            *pending.pending.lock().await = Some(update);
+            Ok(info)
+        }
+        Ok(None) => {
+            *pending.pending.lock().await = None;
+            let current = normalize_version_str(env!("CARGO_PKG_VERSION")).to_owned();
+            Ok(AppUpdateInfo {
+                current_version: current.clone(),
+                latest_version: current,
+                has_update: false,
+                can_install_in_app: false,
+                release_url: GITHUB_LATEST_RELEASE_URL.to_owned(),
+                release_notes: String::new(),
+                published_at: String::new(),
+            })
+        }
+        Err(updater_err) => {
+            log::warn!("Updater manifest check failed, falling back to GitHub API: {updater_err}");
+            *pending.pending.lock().await = None;
+            check_latest_github(gateway).await
+        }
+    }
+}
+
+fn emit_progress(app: &tauri::AppHandle, progress: AppUpdateProgress) {
+    if let Err(err) = app.emit("app-update:progress", progress) {
+        log::warn!("Failed to emit update progress event: {err}");
+    }
+}
+
+pub async fn install_pending_update(
+    app: &tauri::AppHandle,
+    pending: &PendingUpdate,
+) -> Result<(), AppError> {
+    let _guard = pending
+        .install_lock
+        .try_lock()
+        .map_err(|_| install_error("UPDATE_IN_PROGRESS", "更新正在下载或安装中，请勿重复操作", false))?;
+
+    let update = {
+        let existing = pending.pending.lock().await.take();
+        match existing {
+            Some(update) => update,
+            None => build_updater(app)?
+                .check()
+                .await
+                .map_err(|err| install_error("UPDATE_CHECK", &format!("检查更新失败：{err}"), true))?
+                .ok_or_else(|| install_error("UPDATE_NOT_AVAILABLE", "当前没有可安装的新版本", false))?,
+        }
+    };
+
+    let downloaded = Arc::new(AtomicU64::new(0));
+    let chunk_downloaded = downloaded.clone();
+    let last_emitted_bytes = Arc::new(AtomicU64::new(0));
+    let last_emitted_pct = Arc::new(AtomicU64::new(u64::MAX));
+    let chunk_app = app.clone();
+    let finish_app = app.clone();
+    let downloaded_for_finish = downloaded.clone();
+
+    emit_progress(
+        app,
+        AppUpdateProgress {
+            stage: "downloading",
+            downloaded: 0,
+            total: None,
+            percent: Some(0),
+        },
+    );
+
+    if let Err(err) = update
+        .download_and_install(
+            move |chunk_len, total| {
+                let total_bytes = chunk_downloaded.fetch_add(chunk_len as u64, AtomicOrdering::Relaxed)
+                    + chunk_len as u64;
+                let pct = total.and_then(|size| {
+                    (size > 0).then(|| ((total_bytes.saturating_mul(100)) / size).min(100) as u8)
+                });
+                let prev_bytes = last_emitted_bytes.load(AtomicOrdering::Relaxed);
+                let prev_pct = last_emitted_pct.load(AtomicOrdering::Relaxed);
+                let pct_changed = pct.is_some_and(|p| u64::from(p) != prev_pct);
+                if prev_bytes == 0
+                    || pct_changed
+                    || total_bytes.saturating_sub(prev_bytes) >= 256 * 1024
+                {
+                    last_emitted_bytes.store(total_bytes, AtomicOrdering::Relaxed);
+                    if let Some(p) = pct {
+                        last_emitted_pct.store(u64::from(p), AtomicOrdering::Relaxed);
+                    }
+                    emit_progress(
+                        &chunk_app,
+                        AppUpdateProgress {
+                            stage: "downloading",
+                            downloaded: total_bytes,
+                            total,
+                            percent: pct,
+                        },
+                    );
+                }
+            },
+            move || {
+                let final_bytes = downloaded_for_finish.load(AtomicOrdering::Relaxed);
+                emit_progress(
+                    &finish_app,
+                    AppUpdateProgress {
+                        stage: "installing",
+                        downloaded: final_bytes,
+                        total: (final_bytes > 0).then_some(final_bytes),
+                        percent: Some(100),
+                    },
+                );
+            },
+        )
+        .await
+    {
+        return Err(install_error(
+            "UPDATE_INSTALL",
+            &format!("下载或安装更新失败：{err}"),
+            true,
+        ));
+    }
+
+    let final_bytes = downloaded.load(AtomicOrdering::Relaxed);
+    emit_progress(
+        app,
+        AppUpdateProgress {
+            stage: "restarting",
+            downloaded: final_bytes,
+            total: (final_bytes > 0).then_some(final_bytes),
+            percent: Some(100),
+        },
+    );
+
+    let restart_app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        restart_app.restart();
+    });
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +458,7 @@ mod tests {
         assert_eq!(info.current_version, "6.0.0");
         assert_eq!(info.latest_version, "6.0.1");
         assert!(info.has_update);
+        assert!(!info.can_install_in_app);
         assert_eq!(
             info.release_url,
             "https://github.com/gaozhangmin/boxplayer/releases/tag/v6.0.1"
@@ -260,6 +472,7 @@ mod tests {
         });
         let info = parse_github_release("6.0.0", untrusted.to_string().as_bytes()).unwrap();
         assert!(!info.has_update);
+        assert!(!info.can_install_in_app);
         assert_eq!(info.release_url, GITHUB_LATEST_RELEASE_URL);
     }
 }

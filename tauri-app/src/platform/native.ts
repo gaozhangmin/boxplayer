@@ -19,7 +19,12 @@ export const openWindow = (kind: 'settings' | 'player' | 'sources', view?:'share
 export const openFile = () => nativeCall<string | null>('choose_file')
 export const revealData = () => nativeCall<void>('reveal_data_directory')
 export const checkAppUpdate = () => nativeCall<import('./contracts').AppUpdateInfo>('app_check_update')
-export const openWebsite = (target: 'help' | 'feedback' | 'download' | 'releases') => nativeCall<void>('open_website', { target })
+export const installAppUpdate = () => nativeCall<void>('app_install_update')
+export async function onAppUpdateProgress(callback: (progress: import('./contracts').AppUpdateProgress) => void): Promise<UnlistenFn> {
+  if (!isNative()) return () => {}
+  return listen<import('./contracts').AppUpdateProgress>('app-update:progress', event => callback(event.payload))
+}
+export const openWebsite = (target: 'help' | 'feedback' | 'download' | 'releases' | 'github' | 'website' | 'changelog' | 'changelog-en') => nativeCall<void>('open_website', { target })
 export const showContextMenu = (x: number, y: number) => nativeCall<void>('show_context_menu', { x, y })
 export async function onSettingsChanged(callback: (settings: Settings) => void): Promise<UnlistenFn> {
   if (!isNative()) return () => {}
