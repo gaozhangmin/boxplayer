@@ -399,6 +399,7 @@ fn open_website(app: tauri::AppHandle, target: String) -> Result<(), AppError> {
     let url = match target.as_str() {
         "help" => "https://github.com/gaozhangmin/boxplayer".to_string(),
         "feedback" => "https://github.com/gaozhangmin/boxplayer/issues".to_string(),
+        "desktop-pro" => format!("{}/pricing/#desktop-pro", provider_config::site_url()?),
         "pro" => format!(
             "{}/login?next=%2Fpricing%2F&source=boxplayer-desktop",
             provider_config::site_url()?

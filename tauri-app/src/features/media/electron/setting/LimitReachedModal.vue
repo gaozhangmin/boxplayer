@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { X, Film, Cloud, Sparkles, Languages, AudioLines, RefreshCw } from 'lucide-vue-next'
-import { openExternal } from '../utils/electronhelper'
+import { nativeCall } from '@/platform/native'
 import message from '../utils/message'
-import { buildProPurchaseUrlForCurrentSession } from '../utils/boxplayerAuth'
 import { t, useLocale } from '../i18n'
 
 const props = defineProps<{ visible: boolean }>()
@@ -12,6 +11,7 @@ const locale = useLocale()
 const en = computed(() => locale.value === 'en-US')
 const upgrading = ref(false)
 const plans = computed(() => [
+  { desktop: true, name: en.value ? 'Desktop Pro' : '桌面 Pro', price: '¥90', note: en.value ? 'Lifetime · Windows, macOS, Linux only' : '永久会员 · 仅限 Windows、macOS、Linux' },
   { name: en.value ? 'Monthly' : '每月', price: '$1.4', note: en.value ? 'Billed monthly' : '按月订阅' },
   { name: en.value ? 'Yearly' : '每年', price: '$13.3', note: en.value ? 'Billed yearly' : '按年订阅', popular: true },
   { name: en.value ? 'Lifetime' : '终身', price: '$139', note: en.value ? 'Lifetime Pro access' : '全平台终身专业版' }
@@ -48,10 +48,10 @@ watch(() => props.visible, async visible => {
   }
 }, { immediate: true })
 onUnmounted(() => window.removeEventListener('keydown', onKey))
-async function handleUpgrade() {
+async function handleUpgrade(desktop = false) {
   if (upgrading.value) return
   upgrading.value = true
-  try { openExternal(await buildProPurchaseUrlForCurrentSession()) }
+  try { await nativeCall('open_website', { target: desktop ? 'desktop-pro' : 'pro' }) }
   catch (error: any) { message.error(error?.message || t('settings.upgradeOpening')) }
   finally { upgrading.value = false }
 }
@@ -64,11 +64,11 @@ async function handleUpgrade() {
         <header class="lim-header">
           <button class="lim-close" :aria-label="en ? 'Close' : '关闭'" autofocus @click="close"><X :size="22" /></button>
           <h2 id="bp-upgrade-title">{{ en ? 'Upgrade to BoxPlayer PRO' : '升级到 BoxPlayer PRO' }}</h2>
-          <span class="lim-platforms">{{ en ? 'All platforms' : '全平台通用' }}</span>
+
         </header>
         <div class="lim-content">
           <div class="lim-plans">
-            <button v-for="plan in plans" :key="plan.name" class="lim-plan" :disabled="upgrading" @click="handleUpgrade">
+            <button v-for="plan in plans" :key="plan.name" class="lim-plan" :disabled="upgrading" @click="handleUpgrade(plan.desktop)">
               <span v-if="plan.popular" class="lim-popular">{{ en ? 'Most popular' : '最受欢迎' }}</span>
               <strong>{{ plan.name }}</strong><span class="lim-price">{{ plan.price }}</span><span class="lim-plan-note">{{ plan.note }}</span>
             </button>
@@ -91,7 +91,7 @@ async function handleUpgrade() {
 .lim-mask{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;background:#0006;backdrop-filter:blur(8px)}
 .lim-modal{width:880px;max-width:100%;max-height:calc(100dvh - 48px);overflow:auto;border:1px solid var(--color-border-2);border-radius:22px;background:var(--color-bg-2);color:var(--color-text-1);box-shadow:0 24px 90px #0004}
 .lim-header{display:grid;grid-template-columns:130px 1fr 130px;align-items:center;gap:12px;padding:12px 14px}.lim-header h2{margin:0;text-align:center;font-size:16px;font-weight:700}.lim-close{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--color-border-2);border-radius:50%;background:var(--color-fill-1);color:var(--color-text-1);cursor:pointer}.lim-platforms{text-align:right;font-size:12px;color:var(--color-text-3)}
-.lim-content{padding:42px 48px 24px}.lim-plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.lim-plan{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-height:164px;padding:30px 22px 24px;border:1px solid var(--color-border-1);border-radius:22px;background:var(--color-bg-1);color:var(--color-text-1);font:inherit;text-align:left;box-shadow:0 8px 26px #0000000c;cursor:pointer;transition:transform .15s,box-shadow .15s}.lim-plan:hover{transform:translateY(-3px);box-shadow:0 10px 28px #ff8a0020}.lim-plan:disabled{opacity:.6;cursor:wait}.lim-plan strong{font-size:20px}.lim-price{color:#ff8a00;font-size:36px;font-weight:750;line-height:1.1}.lim-plan-note{font-size:13px;color:var(--color-text-3)}.lim-popular{position:absolute;top:-17px;left:50%;transform:translateX(-50%);padding:7px 18px;border-radius:11px;background:#ff8a00;color:#fff;font-weight:700;white-space:nowrap}
+.lim-content{padding:42px 48px 24px}.lim-plans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.lim-plan{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-height:164px;padding:30px 22px 24px;border:1px solid var(--color-border-1);border-radius:22px;background:var(--color-bg-1);color:var(--color-text-1);font:inherit;text-align:left;box-shadow:0 8px 26px #0000000c;cursor:pointer;transition:transform .15s,box-shadow .15s}.lim-plan:hover{transform:translateY(-3px);box-shadow:0 10px 28px #ff8a0020}.lim-plan:disabled{opacity:.6;cursor:wait}.lim-plan strong{font-size:20px}.lim-price{color:#ff8a00;font-size:36px;font-weight:750;line-height:1.1}.lim-plan-note{font-size:13px;color:var(--color-text-3)}.lim-popular{position:absolute;top:-17px;left:50%;transform:translateX(-50%);padding:7px 18px;border-radius:11px;background:#ff8a00;color:#fff;font-weight:700;white-space:nowrap}
 .lim-features{display:grid;grid-template-columns:1fr 1fr;column-gap:32px;row-gap:36px;margin:44px 0 34px}.lim-feature{display:flex;align-items:flex-start;gap:16px}.lim-feature>svg{flex-shrink:0;color:#ff8a00}.lim-feature h3{margin:0 0 6px;font-size:15px}.lim-feature p{margin:0;font-size:12px;line-height:1.6;color:var(--color-text-2)}.lim-note{margin:0;font-size:12px;line-height:1.6;color:var(--color-text-3)}button:focus-visible{outline:2px solid #ff8a00;outline-offset:4px}
 @media(max-width:680px){.lim-content{padding:34px 20px 20px}.lim-header{grid-template-columns:38px 1fr 38px}.lim-platforms{display:none}.lim-plans{gap:10px}.lim-plan{padding:28px 12px 18px;min-height:140px}.lim-price{font-size:28px}.lim-plan strong{font-size:17px}.lim-features{gap:24px 18px}.lim-feature{gap:10px}.lim-feature>svg{width:28px}.lim-popular{padding:6px 10px;font-size:12px}}
 @media(max-width:440px){.lim-mask{padding:12px}.lim-modal{max-height:calc(100dvh - 24px)}.lim-plans{grid-template-columns:1fr}.lim-plan{min-height:0;padding:24px}.lim-plans{gap:26px}.lim-features{grid-template-columns:1fr}}

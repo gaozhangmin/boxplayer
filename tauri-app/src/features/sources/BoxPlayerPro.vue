@@ -16,6 +16,7 @@ const copy = computed(() => language.value === 'en' ? {
   account: 'Account & purchases', periods: ['Monthly', 'Yearly', 'Lifetime'],
   units: ['/ month', '/ year', 'one-time'], offer: 'Launch offer · 30% off', other: 'Other options',
   free: 'Free', freeDetail: 'Playback, library and your own AI key',
+  desktop: 'Desktop Pro', desktopDetail: 'Lifetime access on Windows, macOS, and Linux only', buyDesktop: 'Buy Desktop Pro',
   androidDetail: 'One-time purchase · Android and Android TV only',
   benefits: [['Hosted AI', 'Use BoxPlayer’s fair-use AI allowance.'], ['Reading & discovery', 'Translate, search and identify your media with AI.'], ['Cross-platform access', 'Sign in with the same account on supported devices.'], ['Priority support', 'Get priority assistance with your Pro account.']],
   website: 'Continue to BoxPlayer', note: 'Choose your plan and review payment and renewal terms on the website.',
@@ -25,6 +26,7 @@ const copy = computed(() => language.value === 'en' ? {
   account: '账号与已购权益', periods: ['包月', '包年', '终身'],
   units: ['/ 月', '/ 年', '一次购买'], offer: '首发 7 折', other: '其他方案',
   free: '免费版', freeDetail: '播放、媒体库、自带密钥使用 AI',
+  desktop: '桌面 Pro', desktopDetail: '永久会员，仅限 Windows、macOS 和 Linux', buyDesktop: '购买桌面 Pro',
   androidDetail: '一次购买，仅适用于 Android 和 Android TV',
   benefits: [['托管 AI 额度', '使用 BoxPlayer 提供的 AI 公平使用额度。'], ['阅读与影视发现', '用 AI 翻译、搜索资源和刮削影片信息。'], ['跨设备使用', '在支持的平台登录同一账号，即可使用会员权益。'], ['优先支持', '会员账号可获得优先支持。']],
   website: '前往官网购买', note: '在官网选择方案，并在付款前确认结算价格和续费条款。',
@@ -37,11 +39,11 @@ const prices = [
 ]
 const benefitIcons = [Sparkles, BookOpen, MonitorSmartphone, Headphones]
 
-async function openPricing() {
+async function openPricing(target: 'pro' | 'desktop-pro' = 'pro') {
   opening.value = true
   error.value = ''
   try {
-    await nativeCall('open_website', { target: 'pro' })
+    await nativeCall('open_website', { target })
   } catch (cause) {
     error.value = asAppError(cause).message
   } finally {
@@ -70,6 +72,11 @@ async function openPricing() {
               <span><del>{{ price.original }}</del> · USD {{ copy.units[index] }}</span>
             </li>
           </ul>
+          <div class="desktop-offer">
+            <div><strong>{{ copy.desktop }}</strong><p>{{ copy.desktopDetail }}</p></div>
+            <b>¥90</b>
+            <Button :disabled="opening" @click="openPricing('desktop-pro')">{{ copy.buyDesktop }}<ArrowUpRight :size="15" /></Button>
+          </div>
           <h3>{{ copy.other }}</h3>
           <div class="pro-alternatives">
             <div><strong>{{ copy.free }}</strong><b>$0</b><span>{{ copy.freeDetail }}</span></div>
@@ -82,7 +89,7 @@ async function openPricing() {
             </li>
           </ul>
           <footer class="pro-checkout">
-            <Button :disabled="opening" @click="openPricing">{{ copy.website }}<ArrowUpRight :size="16" aria-hidden="true" /></Button>
+            <Button :disabled="opening" @click="openPricing()">{{ copy.website }}<ArrowUpRight :size="16" aria-hidden="true" /></Button>
             <p>{{ copy.note }}</p>
             <p v-if="error" role="alert">{{ error }}</p>
           </footer>
@@ -116,6 +123,10 @@ async function openPricing() {
 .pro-plans { margin:8px 0 20px; }
 .pro-plans li { min-height:110px; background:color-mix(in srgb,var(--primary) 6%,var(--background)); }
 .pro-price { font-size:clamp(21px,4vw,32px); font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-1px; color:var(--primary); }
+.desktop-offer { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:16px; margin:0 0 20px; border:1px solid var(--control-border); border-radius:14px; }
+.desktop-offer > div { flex:1 1 210px; }
+.desktop-offer b { font-size:24px; color:var(--primary); }
+.desktop-offer p { margin:4px 0 0; font-size:13px; color:var(--muted-text); }
 .pro-body h3 { margin:0 0 8px; font-size:14px; }
 .pro-alternatives,.pro-benefits { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 .pro-alternatives > div { display:grid; grid-template-columns:1fr auto; gap:4px; border:1px solid var(--control-border); border-radius:10px; padding:12px; font-size:14px; }

@@ -68,3 +68,5 @@ main 发起的接力由 IPC 返回处理，只有 sources 跨窗接力发事件�
 ## 会员激活平台
 
 Rust 在设备登录和读取订阅时使用 std::env::consts::OS 发送本机系统。刷新 token 后的订阅重试也会发送系统信息。 官网按购买时间保留历史权益。新购 Android 和 App Store 方案按设备筛选；官网全平台方案可在各端激活。
+
+桌面购买弹窗提供 ¥90 永久桌面 Pro，可打开官网对应商品卡。会员状态使用服务端返回的 desktop_lifetime / desktop 标识；适用系统为 Windows、macOS 和 Linux。

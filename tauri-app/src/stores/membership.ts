@@ -5,18 +5,18 @@ import { accountsList } from '@/features/sources/transport'
 import { nativeCall, asAppError, isNative } from '@/platform/native'
 import { useFileSourcesStore } from './fileSources'
 export interface Membership { accountId:string;isPro:boolean;plan:string;productId:string;entitlementScope:string;currentPeriodEnd:string|null }
-export type ProTier='standard'|'all'|'android'|'apple'
+export type ProTier='standard'|'all'|'android'|'apple'|'desktop'
 // Same product identities as Electron src/utils/boxplayerProTier.ts and the website catalog.
 const products:Record<string,ProTier>={
  'com.boxplayer.earlybird.lifetimely':'apple','com.boxplayer.lifetimely':'apple','com.ios.boxplayer.lifetimely':'apple','com.tvos.boxplayer.lifetimely':'apple','com.macos.boxplayer.lifetimely':'apple',
  'com.boxplayer.sub.year':'apple','com.boxplayer.sub.month':'apple','boxplayer.pro.monthly':'apple','boxplayer.pro.yearly':'apple','boxplayer.pro.lifetime':'apple',
- 'com.boxplayer.account.pro':'all',web_monthly:'all',web_yearly:'all',lifetime:'all',android_lifetime:'android',pro:'all',
+ 'com.boxplayer.account.pro':'all',web_monthly:'all',web_yearly:'all',lifetime:'all',android_lifetime:'android',desktop_lifetime:'desktop',pro:'all',
 }
 export function membershipTier(value?:Membership):ProTier {
  if(!value?.isPro)return 'standard'
  const lookup=(key:string)=>Object.hasOwn(products,key.trim().toLowerCase())?products[key.trim().toLowerCase()]:undefined
  const product=lookup(value.productId||'');if(product)return product
- const scope=(value.entitlementScope||'').toLowerCase();if(scope==='android')return 'android';if(scope==='apple'||scope.startsWith('apple_'))return 'apple';if(scope==='all')return 'all'
+ const scope=(value.entitlementScope||'').toLowerCase();if(scope==='desktop')return 'desktop';if(scope==='android')return 'android';if(scope==='apple'||scope.startsWith('apple_'))return 'apple';if(scope==='all')return 'all'
  return lookup(value.plan||'')||'all'
 }
 export const useMembershipStore=defineStore('membership',()=>{
@@ -48,7 +48,7 @@ export const useMembershipStore=defineStore('membership',()=>{
   finally{if(current===accountGeneration)accountsLoading.value=false}
  }
  const tier=computed(()=>membershipTier(membership.value))
- const label=computed(()=>tier.value==='android'?'BoxPlayer Pro · Android':tier.value==='apple'?'BoxPlayer Pro · Apple':'BoxPlayer Pro')
+ const label=computed(()=>tier.value==='desktop'?'BoxPlayer Pro · 桌面':tier.value==='android'?'BoxPlayer Pro · Android':tier.value==='apple'?'BoxPlayer Pro · Apple':'BoxPlayer Pro')
  return{selectedId,accounts,membership,loading,error,accountsLoading,accountsError,tier,label,select,refresh,invalidate,syncAccounts}
 })
 
