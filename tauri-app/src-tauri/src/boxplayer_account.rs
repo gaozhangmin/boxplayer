@@ -50,6 +50,9 @@ async fn api(
     bearer: Option<String>,
 ) -> Result<(u16, Value), AppError> {
     let mut headers = Headers::from([("content-type".into(), "application/json".into())]);
+    if path == "/api/me/subscription" {
+        headers.insert("X-BoxPlayer-Platform".into(), std::env::consts::OS.into());
+    }
     if let Some(token) = bearer {
         headers.insert("Authorization".into(), format!("Bearer {token}"));
     }
@@ -255,7 +258,7 @@ impl Sessions {
         cancel: CancellationToken,
         site: String,
     ) -> Result<DeviceLogin, AppError> {
-        let result = tokio::select! {_=cancel.cancelled()=>return Err(error("登录已取消")),result=api(gateway,&site,"/api/app/device/start",Some(json!({"platform":"desktop","sessionVersion":"2"})),None)=>result?};
+        let result = tokio::select! {_=cancel.cancelled()=>return Err(error("登录已取消")),result=api(gateway,&site,"/api/app/device/start",Some(json!({"platform":std::env::consts::OS,"sessionVersion":"2"})),None)=>result?};
         if result.0 != 200 {
             return Err(error("无法创建账号二维码，请稍后重试"));
         }
@@ -428,6 +431,7 @@ mod tests {
    .route("/api/app/device/exchange",post(|Json(body):Json<Value>|async move{assert_eq!(body["deviceCode"],"synthetic-private-device");Json(json!({"email":"person@example.test","accessToken":"synthetic-private-bearer","refreshToken":"synthetic-private-refresh"}))}))
    .route("/api/app/auth/refresh",post(|Json(body):Json<Value>|async move{assert_eq!(body["refreshToken"],"synthetic-private-refresh");Json(json!({"email":"person@example.test","accessToken":"synthetic-renewed","refreshToken":"synthetic-rotated"}))}))
    .route("/api/me/subscription",axum::routing::get(|headers:axum::http::HeaderMap|async move {
+       assert_eq!(headers.get("x-boxplayer-platform").unwrap().to_str().unwrap(), std::env::consts::OS);
        let valid=headers.get("authorization").and_then(|v|v.to_str().ok())==Some("Bearer synthetic-renewed");
        (if valid{axum::http::StatusCode::OK}else{axum::http::StatusCode::UNAUTHORIZED},Json(if valid{json!({"isPro":true,"plan":"android_lifetime","entitlementScope":"android","accessToken":"synthetic-do-not-expose","orderId":"synthetic-private-order"})}else{json!({"error":"invalid_auth_token"})}))
    }));
