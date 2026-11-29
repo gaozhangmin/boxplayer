@@ -12,30 +12,32 @@ const opening = ref(false)
 const error = ref('')
 const copy = computed(() => language.value === 'en' ? {
   title: 'Upgrade to BoxPlayer Pro',
-  description: 'All-platform membership for Apple, Android, Windows and Linux.',
-  account: 'Account & purchases', periods: ['Monthly', 'Yearly', 'Lifetime'],
-  units: ['/ month', '/ year', 'one-time'], offer: 'Launch offer · 30% off', other: 'Other options',
+  allPlatforms: 'All-platform Pro', description: 'One account for Windows, macOS, Linux, iPhone, iPad, Apple TV and Android devices.',
+  limited: 'Platform-specific lifetime Pro',
+  account: 'Account & purchases', periods: ['Monthly', 'Yearly', 'All-platform lifetime Pro'],
+  units: ['/ month', '/ year', 'one-time'], offer: 'Launch offer · 30% off',
   free: 'Free', freeDetail: 'Playback, library and your own AI key',
-  desktop: 'Desktop Pro', desktopDetail: 'Lifetime access on Windows, macOS, and Linux only', buyDesktop: 'Buy Desktop Pro',
-  androidDetail: 'One-time purchase · Android and Android TV only',
+  desktop: 'Desktop Pro', desktopDetail: 'Windows, macOS and Linux computers only', buyDesktop: 'Buy Desktop Pro',
+  androidDetail: 'Android phones, tablets and Android TV only',
   benefits: [['Hosted AI', 'Use BoxPlayer’s fair-use AI allowance.'], ['Reading & discovery', 'Translate, search and identify your media with AI.'], ['Cross-platform access', 'Sign in with the same account on supported devices.'], ['Priority support', 'Get priority assistance with your Pro account.']],
   website: 'Continue to BoxPlayer', note: 'Choose your plan and review payment and renewal terms on the website.',
 } : {
   title: '升级到 BoxPlayer Pro',
-  description: '全平台会员适用于 Apple、Android、Windows 和 Linux。',
-  account: '账号与已购权益', periods: ['包月', '包年', '终身'],
-  units: ['/ 月', '/ 年', '一次购买'], offer: '首发 7 折', other: '其他方案',
+  allPlatforms: '全平台 Pro', description: '同一账号可在 Windows、macOS、Linux、iPhone、iPad、Apple TV 和 Android 设备上使用。',
+  limited: '指定平台终身 Pro',
+  account: '账号与已购权益', periods: ['包月', '包年', '全平台终身 Pro'],
+  units: ['/ 月', '/ 年', '一次购买'], offer: '首发 7 折',
   free: '免费版', freeDetail: '播放、媒体库、自带密钥使用 AI',
-  desktop: '桌面 Pro', desktopDetail: '永久会员，仅限 Windows、macOS 和 Linux', buyDesktop: '购买桌面 Pro',
-  androidDetail: '一次购买，仅适用于 Android 和 Android TV',
+  desktop: '桌面 Pro', desktopDetail: '仅限 Windows、macOS 和 Linux 电脑', buyDesktop: '购买桌面 Pro',
+  androidDetail: '仅限 Android 手机、平板和 Android TV',
   benefits: [['托管 AI 额度', '使用 BoxPlayer 提供的 AI 公平使用额度。'], ['阅读与影视发现', '用 AI 翻译、搜索资源和刮削影片信息。'], ['跨设备使用', '在支持的平台登录同一账号，即可使用会员权益。'], ['优先支持', '会员账号可获得优先支持。']],
   website: '前往官网购买', note: '在官网选择方案，并在付款前确认结算价格和续费条款。',
 })
 // Corresponds to boxplayer-site PricingSection. Dollar amounts are USD in both locales.
 const prices = [
-  { current: '$1.40', original: '$2' },
-  { current: '$13.30', original: '$19' },
-  { current: '$139', original: '$199' },
+  { period: 'monthly', current: '$1.40', original: '$2' },
+  { period: 'yearly', current: '$13.30', original: '$19' },
+  { period: 'lifetime', current: '$139', original: '$199' },
 ]
 const benefitIcons = [Sparkles, BookOpen, MonitorSmartphone, Headphones]
 
@@ -63,25 +65,28 @@ async function openPricing(target: 'pro' | 'desktop-pro' = 'pro') {
         </header>
         <div class="pro-body">
           <DialogTitle class="pro-title">{{ copy.title }}</DialogTitle>
-          <DialogDescription class="pro-description">{{ copy.description }}</DialogDescription>
-          <div class="pro-offer">{{ copy.offer }}</div>
-          <ul class="pro-plans">
-            <li v-for="(price, index) in prices" :key="price.current">
-              <strong>{{ copy.periods[index] }}</strong>
-              <div class="pro-price">{{ price.current }}</div>
-              <span><del>{{ price.original }}</del> · USD {{ copy.units[index] }}</span>
-            </li>
-          </ul>
-          <div class="desktop-offer">
-            <div><strong>{{ copy.desktop }}</strong><p>{{ copy.desktopDetail }}</p></div>
-            <b>¥90</b>
-            <Button :disabled="opening" @click="openPricing('desktop-pro')">{{ copy.buyDesktop }}<ArrowUpRight :size="15" /></Button>
-          </div>
-          <h3>{{ copy.other }}</h3>
-          <div class="pro-alternatives">
-            <div><strong>{{ copy.free }}</strong><b>$0</b><span>{{ copy.freeDetail }}</span></div>
-            <div><strong>Android Pro</strong><b>¥90</b><span>{{ copy.androidDetail }}</span></div>
-          </div>
+          <section aria-labelledby="all-platform-title">
+            <div class="plan-heading"><h3 id="all-platform-title">{{ copy.allPlatforms }}</h3><span class="pro-offer">{{ copy.offer }}</span></div>
+            <DialogDescription class="pro-description">{{ copy.description }}</DialogDescription>
+            <ul class="pro-plans">
+              <li v-for="(price, index) in prices" :key="price.current" :class="{ 'all-lifetime': price.period === 'lifetime' }">
+                <strong>{{ copy.periods[index] }}</strong>
+                <div class="pro-price">{{ price.current }}</div>
+                <span><del>{{ price.original }}</del> · USD {{ copy.units[index] }}</span>
+              </li>
+            </ul>
+          </section>
+          <section aria-labelledby="limited-platform-title">
+            <h3 id="limited-platform-title">{{ copy.limited }}</h3>
+            <div class="pro-alternatives">
+              <div class="desktop-offer">
+                <strong>{{ copy.desktop }}</strong><b>¥90</b><span>{{ copy.desktopDetail }}</span>
+                <Button :disabled="opening" @click="openPricing('desktop-pro')">{{ copy.buyDesktop }}<ArrowUpRight :size="15" /></Button>
+              </div>
+              <div><strong>Android Pro</strong><b>¥90</b><span>{{ copy.androidDetail }}</span></div>
+            </div>
+          </section>
+          <p class="free-plan"><strong>{{ copy.free }} · $0</strong><span>{{ copy.freeDetail }}</span></p>
           <ul class="pro-benefits">
             <li v-for="([title, detail], index) in copy.benefits" :key="title">
               <component :is="benefitIcons[index]" :size="22" aria-hidden="true" />
@@ -123,11 +128,15 @@ async function openPricing(target: 'pro' | 'desktop-pro' = 'pro') {
 .pro-plans { margin:8px 0 20px; }
 .pro-plans li { min-height:110px; background:color-mix(in srgb,var(--primary) 6%,var(--background)); }
 .pro-price { font-size:clamp(21px,4vw,32px); font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-1px; color:var(--primary); }
-.desktop-offer { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:16px; margin:0 0 20px; border:1px solid var(--control-border); border-radius:14px; }
-.desktop-offer > div { flex:1 1 210px; }
-.desktop-offer b { font-size:24px; color:var(--primary); }
-.desktop-offer p { margin:4px 0 0; font-size:13px; color:var(--muted-text); }
-.pro-body h3 { margin:0 0 8px; font-size:14px; }
+.plan-heading { display:flex; align-items:center; gap:10px; margin-top:16px; }
+.pro-body h3 { margin:0; font-size:17px; font-weight:700; }
+.pro-description { margin:4px 0 10px; }
+.pro-plans .all-lifetime { background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); }
+.all-lifetime .pro-price,.all-lifetime span { color:inherit; }
+.pro-alternatives { margin-top:8px; }
+.pro-alternatives > div { align-content:start; }
+.desktop-offer button { grid-column:1/-1; justify-self:start; margin-top:6px; }
+.free-plan { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px; font-size:12px; color:var(--muted-text); margin:12px 0; }
 .pro-alternatives,.pro-benefits { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 .pro-alternatives > div { display:grid; grid-template-columns:1fr auto; gap:4px; border:1px solid var(--control-border); border-radius:10px; padding:12px; font-size:14px; }
 .pro-alternatives span,.pro-benefits p { grid-column:1/-1; color:var(--muted-text); font-size:12px; line-height:1.5; margin:0; }
