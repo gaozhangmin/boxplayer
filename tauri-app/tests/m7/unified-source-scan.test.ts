@@ -1,6 +1,6 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia,setActivePinia} from 'pinia'
-const env=vi.hoisted(()=>({snapshot:{schemaVersion:1,revision:0,items:[],playlists:{},series:{}},media:{revision:0,data:{music:[],books:[],notes:[],bookmarks:[],sources:[]}},list:vi.fn(),remoteList:vi.fn(),accounts:[] as import('@/features/sources/contracts').Account[],call:vi.fn()}))
+const env=vi.hoisted(()=>({snapshot:{schemaVersion:1,revision:0,items:[] as any[],playlists:{},series:{}},media:{revision:0,data:{music:[],books:[],notes:[],bookmarks:[],sources:[]}},list:vi.fn(),remoteList:vi.fn(),accounts:[] as import('@/features/sources/contracts').Account[],call:vi.fn()}))
 vi.mock('@/platform/native',()=>({isNative:()=>true,nativeCall:env.call,localSources:async()=>[{id:'local',name:'Mixed source'}],localList:env.list}))
 vi.mock('@/features/sources/drivers',()=>({driver:()=>({list:env.remoteList})}))
 vi.mock('@/features/sources/transport',()=>({accountsList:async()=>env.accounts,json:vi.fn(),request:vi.fn(),endpoint:vi.fn()}))
@@ -16,6 +16,13 @@ beforeEach(()=>{setActivePinia(createPinia());vi.clearAllMocks();env.accounts=[]
  if(cmd==='catalog_scan_cancel')return {phase:'cancelled'}
  if(cmd==='catalog_load')return structuredClone(env.snapshot)
  if(cmd==='catalog_save'||cmd==='catalog_scan_commit'){env.snapshot={...structuredClone(args.catalog),revision:env.snapshot.revision+1};return structuredClone(env.snapshot)}
+ if(cmd==='catalog_scan_commit_batch'){
+  const items=structuredClone(env.snapshot.items) as any[]
+  const index=new Map<string,number>(items.map((item,i)=>[item.id,i]))
+  for(const item of args.items){const pos=index.get(item.id);if(pos!==undefined)items[pos]=structuredClone(item);else{index.set(item.id,items.length);items.push(structuredClone(item))}}
+  env.snapshot={...env.snapshot,items,revision:env.snapshot.revision+1}
+  return {revision:env.snapshot.revision}
+ }
  if(cmd==='media_library_load')return structuredClone(env.media)
  if(cmd==='media_library_save'){env.media={revision:env.media.revision+1,data:structuredClone(args.data)};return env.media.revision}
  throw Error('Unexpected native call: '+cmd)

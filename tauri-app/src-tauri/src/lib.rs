@@ -710,6 +710,7 @@ pub fn run() {
             favorite_handoff::favorite_handoff_claim,
             favorite_handoff::favorite_handoff_complete,
             commands::catalog_scan_commit,
+            commands::catalog_scan_commit_batch,
             commands::catalog_scan_cancel,
             commands::catalog_metadata,
             commands::catalog_scrape_log,

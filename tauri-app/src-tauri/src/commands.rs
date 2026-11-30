@@ -1799,6 +1799,63 @@ fn validate_catalog_sources(state:&Backend,catalog:&crate::catalog::Catalog)->Re
     Ok(())
 }
 #[tauri::command]
+pub async fn catalog_scan_commit_batch(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    token: String,
+    expected_revision: u64,
+    items: Vec<serde_json::Value>,
+) -> Result<crate::catalog::ScanBatchCommitReceipt, AppError> {
+    ensure_catalog_scan_window(&window)?;
+    let started = std::time::Instant::now();
+    let batch_count = items.len();
+    let worker = app.clone();
+    let receipt_res = tauri::async_runtime::spawn_blocking(move || {
+        let state = worker.state::<Backend>();
+        // Collect known source IDs OUTSIDE Accounts::with_current to avoid recursive locking.
+        let allowed_source_ids: std::collections::HashSet<String> = state
+            .library
+            .sources()?
+            .into_iter()
+            .map(|source| source.id)
+            .chain(state.accounts.list()?.into_iter().map(|account| account.id))
+            .collect();
+        state.catalog_scans.save_batch(
+            &state.library,
+            &state.accounts,
+            &token,
+            expected_revision,
+            items,
+            &allowed_source_ids,
+        )
+    })
+    .await
+    .map_err(|_| AppError::new("CATALOG_SCAN_WORKER", "扫描提交线程失败", true))?;
+    match receipt_res {
+        Ok(receipt) => {
+            log::info!(
+                target: "video_scrape",
+                "[VideoScrape] native_scan_commit_batch revision={} batch={} elapsedMs={}",
+                receipt.revision,
+                batch_count,
+                started.elapsed().as_millis()
+            );
+            let _ = app.emit("catalog:changed", receipt.revision);
+            Ok(receipt)
+        }
+        Err(err) => {
+            log::warn!(
+                target: "video_scrape",
+                "[VideoScrape] native_scan_commit_batch batch={} errorCode={} elapsedMs={}",
+                batch_count,
+                safe_scrape_text(&err.code, 64),
+                started.elapsed().as_millis()
+            );
+            Err(err)
+        }
+    }
+}
+#[tauri::command]
 pub fn catalog_save(
     app: tauri::AppHandle,
     state: State<'_, Backend>,

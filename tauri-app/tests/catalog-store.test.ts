@@ -2,7 +2,7 @@ const finishMediaIndex = vi.hoisted(() => vi.fn(async () => {}))
 vi.mock('@/features/media/sourceMediaIndex',async importOriginal=>({...await importOriginal<any>(),createSourceMediaIndex:()=>({append:vi.fn(async()=>{}),finish:finishMediaIndex}),removeSourceMedia:vi.fn(async()=>{})}))
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia,setActivePinia} from 'pinia'
-import {useVideoCatalog,type VideoItem} from '@/features/library/catalog'
+import {SCAN_FLUSH_INTERVAL_MS,useVideoCatalog,type VideoItem} from '@/features/library/catalog'
 import {useSettingsStore} from '@/stores/settings'
 import {nativeCall,localList,localSources} from '@/platform/native'
 import {accountsList} from '@/features/sources/transport'
@@ -22,6 +22,15 @@ beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorag
   state.snapshot={...structuredClone(args.catalog),revision:state.snapshot.revision+1}
   if(command==='catalog_scan_commit'&&args.complete)state.leases.get(args.token).phase='committed'
   return structuredClone(state.snapshot)
+ }
+ if(command==='catalog_scan_commit_batch'){
+  const lease=state.leases.get(args.token);if(lease.phase!=='active')throw {code:'CATALOG_SCAN_CLOSED'};if(state.nativeAccount&&JSON.stringify(lease.account)!==JSON.stringify(state.nativeAccount))throw Error('native account identity changed')
+  if(args.expectedRevision!==state.snapshot.revision)throw {code:'CATALOG_CONFLICT'}
+  const items=structuredClone(state.snapshot.items)
+  const index=new Map(items.map((item:any,i:number)=>[item.id,i]))
+  for(const item of args.items){const pos=index.get(item.id);if(pos!==undefined)items[pos]=structuredClone(item);else{index.set(item.id,items.length);items.push(structuredClone(item))}}
+  state.snapshot={...state.snapshot,items,revision:state.snapshot.revision+1}
+  return {revision:state.snapshot.revision}
  }
  if(command==='catalog_metadata')return {code:404}
 })})
@@ -56,7 +65,7 @@ it('cancels a scan while listing is in flight without scraping or saving stale r
  catalog.cancelScan()
  finish({entries:[{id:'file',name:'Movie.mkv',relativePath:'Movie.mkv',isDirectory:false,playable:true,size:1}]})
  await work
- expect(vi.mocked(nativeCall).mock.calls.filter(([command])=>command==='catalog_metadata'||command==='catalog_save'||command==='catalog_scan_commit')).toEqual([])
+ expect(vi.mocked(nativeCall).mock.calls.filter(([command])=>command==='catalog_metadata'||command==='catalog_save'||command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')).toEqual([])
  expect(catalog.scanning).toBe(false)
 })
 
@@ -69,7 +78,7 @@ it('does not persist a completed scan cancelled while its final source refresh i
  const catalog=useVideoCatalog(),work=catalog.scan('s')
  for(let n=0;n<30&&!finish;n++)await Promise.resolve()
  expect(finish).toBeTypeOf('function');catalog.cancelScan();finish(folders);await work
- expect(vi.mocked(nativeCall).mock.calls.filter(([command])=>command==='catalog_scan_commit')).toEqual([])
+ expect(vi.mocked(nativeCall).mock.calls.filter(([command])=>command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')).toEqual([])
 })
 
 it('incremental rescans deduplicate file identity and preserve user progress, ratings and manual metadata',async()=>{
@@ -92,7 +101,7 @@ it('complete rescans remove missing files only from the scanned root and clean m
 })
 it('listing errors never replace the last successful catalog',async()=>{
  const {localList,localSources}=await import('@/platform/native');vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Synthetic',path:'/synthetic'}]);vi.mocked(localList).mockRejectedValue(Error('page failed'));state.snapshot.items=[video('kept')]
- const catalog=useVideoCatalog();await expect(catalog.scan('s')).rejects.toThrow('page failed');expect(state.snapshot.items).toHaveLength(1);expect(vi.mocked(nativeCall).mock.calls.some(([command])=>command==='catalog_save'||command==='catalog_scan_commit')).toBe(false)
+ const catalog=useVideoCatalog();await expect(catalog.scan('s')).rejects.toThrow('page failed');expect(state.snapshot.items).toHaveLength(1);expect(vi.mocked(nativeCall).mock.calls.some(([command])=>command==='catalog_save'||command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')).toBe(false)
  expect(catalog.error).toBe('page failed');await catalog.load();expect(catalog.error).toBe('');expect(catalog.items).toHaveLength(1);expect(catalog.items[0]).toMatchObject({sourceId:'s',fileId:'kept'})
 })
 it('incremental scans reuse successful metadata for unchanged files',async()=>{
@@ -134,7 +143,7 @@ it('persists and publishes completed batches while the next cloud page is still 
   expect(catalog.data.revision).toBe(state.snapshot.revision)
   expect(state.snapshot.playlists.mix).toEqual([missing.id])
   expect(vi.mocked(finishMediaIndex)).not.toHaveBeenCalled()
-  expect(vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='catalog_scan_commit')).toHaveLength(3) // first + 32 + page tail
+  expect(vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='catalog_scan_commit'||cmd==='catalog_scan_commit_batch')).toHaveLength(3) // first + 32 + page tail
  }finally{catalog.cancelScan();next.resolve({entries:[]});await work}
  expect(catalog.items).toHaveLength(41)
 })
@@ -167,7 +176,7 @@ it('rebases conflict retries against concurrent edits without mutating captured 
  const existing=video('Movie',{local:false,size:42,metadataSource:'tmdb',name:'Old title',catalogRoots:['root']})
  state.snapshot.items=[existing];const original=vi.mocked(nativeCall).getMockImplementation()!;let conflict=true
  vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
-  if(command==='catalog_scan_commit'&&conflict){conflict=false;state.snapshot.items[0]={...state.snapshot.items[0],name:'User title',metadataSource:'manual',favorite:false,progress:77,watched:false,personalRating:9,continueHidden:true,continueAdded:false,tracks:{audio:{ordinal:2}},catalogRoots:['root','other']};state.snapshot.revision++;throw {code:'CATALOG_CONFLICT'}}
+  if((command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')&&conflict){conflict=false;state.snapshot.items[0]={...state.snapshot.items[0],name:'User title',metadataSource:'manual',favorite:false,progress:77,watched:false,personalRating:9,continueHidden:true,continueAdded:false,tracks:{audio:{ordinal:2}},catalogRoots:['root','other']};state.snapshot.revision++;throw {code:'CATALOG_CONFLICT'}}
   return original(command,args)
  })
  const catalog=useVideoCatalog(),work=catalog.scan('s','root');await waitFor(()=>waiting)
@@ -222,19 +231,19 @@ it('publishes a batch only after its save succeeds',async()=>{
  vi.mocked(accountsList).mockResolvedValue([cloud]);const save=deferred(),next=deferred();let saving=false,waiting=false,held=false
  state.remoteList.mockImplementation(async(_a,_p,cursor)=>cursor?(waiting=true,next.promise):{entries:[entry('First')],nextCursor:'held'})
  const original=vi.mocked(nativeCall).getMockImplementation()!
- vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if(command==='catalog_scan_commit'&&!held){held=true;saving=true;await save.promise}return original(command,args)})
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if((command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')&&!held){held=true;saving=true;await save.promise}return original(command,args)})
  const catalog=useVideoCatalog(),work=catalog.scan('s','root')
  try{await waitFor(()=>saving);expect(catalog.scanCount).toBe(1);expect(catalog.items).toEqual([]);expect(state.snapshot.items).toEqual([])
   save.resolve(undefined);await waitFor(()=>waiting);expect(catalog.items.map(i=>i.fileName)).toEqual(['First.mkv']);expect(state.snapshot.items).toHaveLength(1)
  }finally{catalog.cancelScan();save.resolve(undefined);next.resolve({entries:[]});await work}
 })
 
-it('flushes an underfilled batch once discovery exceeds the 500ms interval',async()=>{
+it('flushes an underfilled batch once discovery exceeds the flush interval',async()=>{
  vi.mocked(accountsList).mockResolvedValue([cloud]);state.remoteList.mockResolvedValue({entries:[entry('First'),entry('Second'),entry('Third')]})
  let clock=1000,waiting=false;const now=vi.spyOn(Date,'now').mockImplementation(()=>clock),third=deferred(),original=vi.mocked(nativeCall).getMockImplementation()!
- vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if(command==='catalog_metadata'){if(args.query==='second')clock+=501;if(args.query==='third'){waiting=true;return third.promise}}return original(command,args)})
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if(command==='catalog_metadata'){if(args.query==='second')clock+=SCAN_FLUSH_INTERVAL_MS+1;if(args.query==='third'){waiting=true;return third.promise}}return original(command,args)})
  const catalog=useVideoCatalog(),work=catalog.scan('s','root')
- try{await waitFor(()=>waiting);expect(catalog.scanning).toBe(true);expect(catalog.items.map(i=>i.fileName)).toEqual(['First.mkv','Second.mkv']);expect(state.snapshot.items).toHaveLength(2)}finally{catalog.cancelScan();third.resolve({code:404});await work;now.mockRestore()}
+ try{await waitFor(()=>waiting&&catalog.items.length===2&&state.snapshot.items.length===2);expect(catalog.scanning).toBe(true);expect(catalog.items.map(i=>i.fileName)).toEqual(['First.mkv','Second.mkv']);expect(state.snapshot.items).toHaveLength(2)}finally{catalog.cancelScan();third.resolve({code:404});await work;now.mockRestore()}
 })
 
 it('a late cancelled scan cannot update progress, persist results or unlock a newer scan',async()=>{
@@ -252,7 +261,7 @@ it('a later save failure retains committed batches and never performs completion
  vi.mocked(accountsList).mockResolvedValue([cloud]);state.remoteList.mockImplementation(async(_a,_p,cursor)=>cursor?{entries:[entry('Second')]}:{entries:[entry('First')],nextCursor:'tail'})
  const missing=video('missing',{catalogRoots:['root']});state.snapshot.items=[missing]
  const original=vi.mocked(nativeCall).getMockImplementation()!;let saves=0
- vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if(command==='catalog_scan_commit'&&++saves===2)throw Error('disk full');return original(command,args)})
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if((command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')&&++saves===2)throw Error('disk full');return original(command,args)})
  const catalog=useVideoCatalog();await expect(catalog.scan('s','root')).rejects.toThrow('disk full')
  expect(catalog.items.map(i=>i.fileName)).toEqual(['missing','First.mkv']);expect(state.snapshot.items).toHaveLength(2)
  expect(finishMediaIndex).not.toHaveBeenCalled()
@@ -349,7 +358,7 @@ it.each(['partial','final'] as const)('late %s save acknowledgement cannot inval
  let oldCommitted=false,holdNewLoad=false,newLoadPending=false,newListingPending=false
  const original=vi.mocked(nativeCall).getMockImplementation()!
  vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
-  if(command==='catalog_scan_commit'&&args.token==='scan-0'){
+  if((command==='catalog_scan_commit'||command==='catalog_scan_commit_batch')&&args.token==='scan-0'){
    const saved=await original(command,args);oldCommitted=true;await oldReply.promise;return saved
   }
   if(command==='catalog_load'&&holdNewLoad&&!newLoadPending){newLoadPending=true;const fresh=await original(command,args);await newLoadReply.promise;return fresh}
@@ -457,4 +466,91 @@ it('skips NFO reads by default and reads NFO metadata only when nfoScrapingEnabl
  await catalog.scanFolder('s','')
  expect(vi.mocked(nativeCall).mock.calls.some(([c])=>c==='local_read_text')).toBe(true)
  expect(catalog.items[0]).toMatchObject({metadataSource:'nfo',name:'NFO Resolved Title'})
+})
+
+it('uses incremental batch commits without repeating full catalog_load on non-conflict partial flushes',async()=>{
+ vi.mocked(accountsList).mockResolvedValue([cloud])
+ const entries=Array.from({length:35},(_,n)=>entry('Item'+n))
+ state.remoteList.mockResolvedValue({entries})
+ state.snapshot.items=[video('ExistingOld',{catalogRoots:['other']})]
+ const catalog=useVideoCatalog();await catalog.scan('s','root')
+ const batchCalls=vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='catalog_scan_commit_batch')
+ expect(batchCalls.length).toBeGreaterThanOrEqual(2)
+ expect(batchCalls.every(([,args]:any)=>Array.isArray(args.items)&&args.items.every((item:VideoItem)=>item.fileName!=='ExistingOld'))).toBe(true)
+ expect(vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='catalog_load')).toHaveLength(2) // scan start + final complete commit
+ expect(catalog.items).toHaveLength(36)
+})
+
+it('resolves human folder names for opaque Aliyun drive IDs so bare TV episodes hit the season cache',async()=>{
+ const aliyun={...cloud,providerId:'aliyun' as const,name:'Aliyun Drive'}
+ vi.mocked(accountsList).mockResolvedValue([aliyun])
+ const driveId='55307005'
+ const rootDir=JSON.stringify({driveId,fileId:'root'})
+ const showDir=JSON.stringify({driveId,fileId:'season-folder-id'})
+ state.remoteList.mockImplementation(async(_a,parent)=>{
+  if(!parent)return {entries:[{id:rootDir,name:'资源盘',isDirectory:true,size:0,playable:false}]}
+  if(parent===rootDir)return {entries:[{id:showDir,name:'小猪佩奇第一季',isDirectory:true,size:0,playable:false}]}
+  if(parent===showDir)return {entries:[
+   {id:JSON.stringify({driveId,fileId:'ep1'}),name:'01 - Muddy Puddles.avi',isDirectory:false,size:100,playable:true},
+   {id:JSON.stringify({driveId,fileId:'ep2'}),name:'02 - Mr Dinosaur is Lost.avi',isDirectory:false,size:101,playable:true},
+  ]}
+  return {entries:[]}
+ })
+ const original=vi.mocked(nativeCall).getMockImplementation()!
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
+  if(command==='catalog_metadata')return {data:{tv:{id:12225,name:'小猪佩奇'},current_season:{season_number:1,episodes:[{id:1,episode_number:1,name:'Muddy Puddles'},{id:2,episode_number:2,name:'Mr Dinosaur is Lost'}]}}}
+  return original(command,args)
+ })
+ const catalog=useVideoCatalog();await catalog.scan('s')
+ const metaCalls=vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='catalog_metadata')
+ expect(metaCalls).toHaveLength(1)
+ expect(metaCalls[0]![1]).toMatchObject({kind:'tv',query:'小猪佩奇',season:1})
+ expect(catalog.items.map(item=>[item.type,item.tmdbId,item.seasonNumber,item.episodeNumber])).toEqual([['tv',12225,1,1],['tv',12225,1,2]])
+})
+
+it('forwards Aliyun SHA1 contentHash fingerprints to catalog_metadata',async()=>{
+ const aliyun={...cloud,providerId:'aliyun' as const,name:'Aliyun Drive'}
+ vi.mocked(accountsList).mockResolvedValue([aliyun])
+ state.remoteList.mockResolvedValue({entries:[
+  {id:JSON.stringify({driveId:'d1',fileId:'f1'}),name:'Dune.2021.mkv',isDirectory:false,size:123456,playable:true,contentHash:'ABC123SHA1',contentHashName:'sha1'},
+ ]})
+ const original=vi.mocked(nativeCall).getMockImplementation()!
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
+  if(command==='catalog_metadata')return {id:438631,title:'Dune',release_date:'2021-09-15'}
+  return original(command,args)
+ })
+ await useVideoCatalog().scan('s')
+ expect(vi.mocked(nativeCall)).toHaveBeenCalledWith('catalog_metadata',expect.objectContaining({
+  kind:'movie',
+  fingerprintNamespace:'aliyun:sha1',
+  fingerprint:'ABC123SHA1',
+  fileSize:123456,
+  fileName:'Dune.2021.mkv',
+ }))
+})
+
+it('runs metadata requests concurrently after the first committed item',async()=>{
+ vi.mocked(accountsList).mockResolvedValue([cloud])
+ state.remoteList.mockResolvedValue({entries:[entry('First'),entry('Alpha'),entry('Beta'),entry('Gamma')]})
+ const inFlight:string[]=[]
+ const blockers=new Map<string,ReturnType<typeof deferred>>()
+ const original=vi.mocked(nativeCall).getMockImplementation()!
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
+  if(command==='catalog_metadata'){
+   if(args.query==='first')return {id:1,title:'First',release_date:'2020-01-01'}
+   inFlight.push(args.query)
+   const gate=deferred()
+   blockers.set(args.query,gate)
+   return gate.promise
+  }
+  return original(command,args)
+ })
+ const catalog=useVideoCatalog(),work=catalog.scan('s')
+ try{
+  await waitFor(()=>inFlight.length===3)
+  expect(new Set(inFlight)).toEqual(new Set(['alpha','beta','gamma']))
+ }finally{
+  for(const gate of blockers.values())gate.resolve({code:404})
+  await work
+ }
 })

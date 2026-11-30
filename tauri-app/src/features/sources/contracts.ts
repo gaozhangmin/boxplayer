@@ -4,7 +4,7 @@ export const providers = [
 export type ProviderId = typeof providers[number][0]
 export interface Account { id: string; providerId: ProviderId; name: string; baseUrl: string; userId?: string; deviceId?: string; authOrigins: string[] }
 export interface Credentials { headers: Record<string, string>; refreshToken?: string; expiresAt?: number }
-export interface SourceEntry { id: string; name: string; isDirectory: boolean; size: number; playable: boolean; thumbnail?: string; electronModel?: {thumbnail?:string}; favorite?: boolean; serverType?: string }
+export interface SourceEntry { id: string; name: string; isDirectory: boolean; size: number; playable: boolean; thumbnail?: string; electronModel?: {thumbnail?:string}; favorite?: boolean; serverType?: string; contentHash?: string; contentHashName?: string }
 export interface SourcePage { entries: SourceEntry[]; nextCursor?: string }
 export interface ResolvedMedia { schemaVersion: 1; sourceId: string; accountId: string; fileId: string; url: string; headers: Record<string,string>; expiresAt?: number }
 export interface SourceDriver {

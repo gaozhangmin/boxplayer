@@ -25,7 +25,9 @@ export function aliDirectoryEntry(account:Account,drive:string,parent:string,val
   model=getFileInfo(account.id,input,'https://api.aliyundrive.com/v2/file/download?t='+Date.now(),drive)
   model.thumbnail=aliVideoArtwork(account,model)
  }
+ const contentHash=typeof row.content_hash==='string'&&row.content_hash.trim()?row.content_hash.trim():undefined
+ const contentHashName=typeof row.content_hash_name==='string'&&row.content_hash_name.trim()?row.content_hash_name.trim().toLowerCase():(contentHash?'sha1':undefined)
  const fileId=JSON.stringify({driveId:drive,fileId:row.file_id}),parentId=JSON.stringify({driveId:drive,fileId:parent})
  const native={...model,time:Number.isFinite(model.time)?model.time:0,drive_id:account.id,file_id:fileId,parent_file_id:parentId}
- return {id:fileId,name:model.name,isDirectory:model.isDir,size:model.size,favorite:model.starred,playable:!model.isDir&&playable(model.name),electronModel:native}
+ return {id:fileId,name:model.name,isDirectory:model.isDir,size:model.size,favorite:model.starred,playable:!model.isDir&&playable(model.name),electronModel:native,...(contentHash?{contentHash,contentHashName}:{})}
 }

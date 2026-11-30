@@ -295,7 +295,7 @@ onMounted(async () => {
       for (const request of event.payload) { if (request.kind === 'file') void run(() => playFile(request.value)); else toast.info(t('requests')) }
     })
     reportUnlisten = await listen<import('@/platform/contracts').PlayerSnapshot>('player:state', event => {void reportServer(event.payload);void videoCatalog.recordProgress(event.payload).catch(()=>{})})
-    catalogUnlisten=await listen('catalog:changed',()=>void videoCatalog.load())
+    catalogUnlisten=await listen<number>('catalog:changed',({payload})=>void videoCatalog.handleCatalogChanged(payload))
     libraryUnlisten = await listen('library:changed', () => void run(() => fileSources.refresh()))
     stopAddedLocalScan = await listen<string>('library:scan-added-local', ({ payload }) => {
       addedLocalScans.add(payload)

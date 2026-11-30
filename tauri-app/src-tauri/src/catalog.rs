@@ -3,6 +3,11 @@ use crate::{settings::AppError, storage::Library};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanBatchCommitReceipt {
+    pub revision: u64,
+}
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Catalog {
@@ -118,6 +123,104 @@ fn save_inner(library: &Library, expected: u64, mut catalog: Catalog, local: Opt
     Ok(catalog)
 }
 
+fn save_batch_inner(
+    library: &Library,
+    expected: u64,
+    items: Vec<Value>,
+    local: Option<&crate::storage::LocalSource>,
+    allowed_source_ids: &std::collections::HashSet<String>,
+) -> Result<ScanBatchCommitReceipt, AppError> {
+    let mut batch_ids = std::collections::HashSet::with_capacity(items.len());
+    for item in &items {
+        let id = item["id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| error("CATALOG_INVALID", "媒体条目缺少标识"))?;
+        if !batch_ids.insert(id) {
+            return Err(error("CATALOG_INVALID", "媒体标识重复"));
+        }
+    }
+    let next_revision = expected
+        .checked_add(1)
+        .ok_or_else(|| error("CATALOG_INVALID", "媒体库版本无效"))?;
+    let mut db = connect(library)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| error("CATALOG_STORAGE", "无法保存媒体库"))?;
+    if let Some(source) = local {
+        let path: Option<String> = tx
+            .query_row("SELECT path FROM sources WHERE id=?1", [&source.id], |row| row.get(0))
+            .optional()
+            .map_err(|_| error("CATALOG_STORAGE", "无法校验本地扫描来源"))?;
+        if path.as_deref() != Some(source.path.as_str()) {
+            return Err(error("CATALOG_SOURCE_REMOVED", "本地扫描来源已移除或替换"));
+        }
+    }
+    let revision: u64 = tx
+        .query_row("SELECT revision FROM video_catalog WHERE id=1", [], |r| r.get(0))
+        .optional()
+        .map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库版本"))?
+        .unwrap_or(0);
+    if revision != expected {
+        return Err(error("CATALOG_CONFLICT", "媒体库已更新，请刷新后重试"));
+    }
+    crate::local_journal::ensure_catalog_writable(&tx)?;
+    let previous: Option<String> = tx
+        .query_row("SELECT body FROM video_catalog WHERE id=1", [], |row| row.get(0))
+        .optional()
+        .map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库"))?;
+    let mut catalog = match previous {
+        Some(body) => serde_json::from_str::<Catalog>(&body)
+            .map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据"))?,
+        None => Catalog::default(),
+    };
+    let mut index = std::collections::HashMap::with_capacity(catalog.items.len());
+    for (pos, existing) in catalog.items.iter().enumerate() {
+        if let Some(id) = existing["id"].as_str() {
+            index.insert(id.to_owned(), pos);
+        }
+    }
+    for item in items {
+        let id = item["id"].as_str().unwrap().to_owned();
+        if let Some(&pos) = index.get(&id) {
+            catalog.items[pos] = item;
+        } else {
+            if !item["sourceId"]
+                .as_str()
+                .is_some_and(|source| allowed_source_ids.contains(source))
+            {
+                return Err(error("CATALOG_SOURCE_REMOVED", "扫描来源已移除，未写入失效结果"));
+            }
+            let pos = catalog.items.len();
+            catalog.items.push(item);
+            index.insert(id, pos);
+        }
+    }
+    if catalog.schema_version != 1
+        || catalog.items.len() > 100000
+        || !catalog.playlists.is_object()
+        || !catalog.series.is_object()
+    {
+        return Err(error("CATALOG_INVALID", "媒体库格式无效"));
+    }
+    catalog.revision = next_revision;
+    let body = serde_json::to_string(&catalog)
+        .map_err(|_| error("CATALOG_INVALID", "媒体库格式无效"))?;
+    if body.len() > 64 * 1024 * 1024 {
+        return Err(error("CATALOG_LIMIT", "媒体库数据过大"));
+    }
+    tx.execute(
+        "INSERT INTO video_catalog(id,revision,body) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",
+        params![catalog.revision, body],
+    )
+    .map_err(|_| error("CATALOG_STORAGE", "无法保存媒体库"))?;
+    tx.commit()
+        .map_err(|_| error("CATALOG_STORAGE", "无法提交媒体库"))?;
+    Ok(ScanBatchCommitReceipt {
+        revision: catalog.revision,
+    })
+}
+
 pub fn remove_source(library:&Library,source:&str)->Result<Catalog,AppError>{remove_source_transaction(library,source,false)}
 pub fn remove_local_source(library:&Library,source:&str)->Result<Catalog,AppError>{remove_source_transaction(library,source,true)}
 fn remove_source_transaction(library:&Library,source:&str,local:bool)->Result<Catalog,AppError>{
@@ -190,6 +293,36 @@ impl ScanRegistry {
     }
     pub fn save(&self,library:&Library,accounts:&crate::accounts::Accounts,token:&str,revision:u64,catalog:Catalog,complete:bool)->Result<Catalog,AppError>{
         self.commit_with(library,accounts,token,revision,catalog,complete,||{})
+    }
+    pub fn save_batch(
+        &self,
+        library: &Library,
+        accounts: &crate::accounts::Accounts,
+        token: &str,
+        revision: u64,
+        items: Vec<Value>,
+        allowed_source_ids: &std::collections::HashSet<String>,
+    ) -> Result<ScanBatchCommitReceipt, AppError> {
+        let lease = self.lease(token)?;
+        let phase = lease
+            .phase
+            .lock()
+            .map_err(|_| error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
+        if *phase != ScanPhase::Active {
+            return Err(error(
+                "CATALOG_SCAN_CLOSED",
+                "扫描已取消或完成，已拒绝迟到提交",
+            ));
+        }
+        match &lease.source {
+            // No accounts.list/other account lock acquisition is allowed inside this closure.
+            ScanSource::Remote(expected) => accounts.with_current(expected, || {
+                save_batch_inner(library, revision, items, None, allowed_source_ids)
+            }),
+            ScanSource::Local(source) => {
+                save_batch_inner(library, revision, items, Some(source), allowed_source_ids)
+            }
+        }
     }
     fn commit_with(&self,library:&Library,accounts:&crate::accounts::Accounts,token:&str,revision:u64,catalog:Catalog,complete:bool,at_commit:impl FnOnce())->Result<Catalog,AppError>{
         let lease=self.lease(token)?;
@@ -344,5 +477,48 @@ mod scan_guard_tests {
         library.connect().unwrap().execute("UPDATE sources SET path=?1 WHERE id=?2",rusqlite::params![dir.path().join("replacement").to_string_lossy(),source.id]).unwrap();
         let mut cleanup=old.clone();cleanup.items.clear();assert_eq!(scans.save(&library,&accounts,&token,old.revision,cleanup,true).unwrap_err().code,"CATALOG_SOURCE_REMOVED");
         assert_eq!(load(&library).unwrap().items.len(),1);
+    }
+    #[test]
+    fn scan_guard_save_batch_upserts_and_enforces_revision_source_lease_and_corruption(){
+        let dir=tempfile::tempdir().unwrap();
+        let library=Library::open(dir.path()).unwrap();
+        let accounts=accounts(dir.path());
+        let owner=owner(&accounts);
+        let mut initial_catalog=Catalog::default();
+        initial_catalog.items=vec![
+            serde_json::json!({"id":"keep","sourceId":owner.id,"name":"Untouched"}),
+            serde_json::json!({"id":"update","sourceId":owner.id,"name":"Before"}),
+        ];
+        initial_catalog.playlists=serde_json::json!({"fav":["keep"]});
+        initial_catalog.series=serde_json::json!({"s":["update"]});
+        let saved0=save(&library,0,initial_catalog).unwrap();
+        let allowed:std::collections::HashSet<String>=[owner.id.clone()].into_iter().collect();
+        let scans=ScanRegistry::default();
+        let token=scans.begin(&library,&accounts,&owner.id,Some(owner.clone())).unwrap();
+
+        let receipt=scans.save_batch(&library,&accounts,&token,saved0.revision,vec![
+            serde_json::json!({"id":"update","sourceId":owner.id,"name":"After"}),
+            serde_json::json!({"id":"added","sourceId":owner.id,"name":"Added"}),
+        ],&allowed).unwrap();
+        assert_eq!(receipt.revision,saved0.revision+1);
+        let after=load(&library).unwrap();
+        assert_eq!(after.revision,receipt.revision);
+        assert_eq!(after.items.len(),3);
+        assert_eq!(after.items[0]["name"],"Untouched");
+        assert_eq!(after.items[1]["name"],"After");
+        assert_eq!(after.items[2]["name"],"Added");
+        assert_eq!(after.playlists,serde_json::json!({"fav":["keep"]}));
+        assert_eq!(after.series,serde_json::json!({"s":["update"]}));
+
+        assert_eq!(scans.save_batch(&library,&accounts,&token,saved0.revision,vec![serde_json::json!({"id":"stale","sourceId":owner.id})],&allowed).unwrap_err().code,"CATALOG_CONFLICT");
+        assert_eq!(scans.save_batch(&library,&accounts,&token,receipt.revision,vec![serde_json::json!({"id":"bad-src","sourceId":"missing"})],&allowed).unwrap_err().code,"CATALOG_SOURCE_REMOVED");
+
+        let cancelled_token=scans.begin(&library,&accounts,&owner.id,Some(owner.clone())).unwrap();
+        scans.cancel(&cancelled_token).unwrap();
+        assert_eq!(scans.save_batch(&library,&accounts,&cancelled_token,receipt.revision,vec![serde_json::json!({"id":"late","sourceId":owner.id})],&allowed).unwrap_err().code,"CATALOG_SCAN_CLOSED");
+
+        let db=connect(&library).unwrap();
+        db.execute("UPDATE video_catalog SET body='broken'",[]).unwrap();
+        assert_eq!(scans.save_batch(&library,&accounts,&token,receipt.revision,vec![serde_json::json!({"id":"more","sourceId":owner.id})],&allowed).unwrap_err().code,"CATALOG_CORRUPT");
     }
 }
