@@ -3,6 +3,7 @@ vi.mock('@/features/media/sourceMediaIndex',async importOriginal=>({...await imp
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia,setActivePinia} from 'pinia'
 import {useVideoCatalog,type VideoItem} from '@/features/library/catalog'
+import {useSettingsStore} from '@/stores/settings'
 import {nativeCall,localList,localSources} from '@/platform/native'
 import {accountsList} from '@/features/sources/transport'
 import {useFileSourcesStore} from '@/stores/fileSources'
@@ -429,4 +430,31 @@ it('preserves the real cloud provider when adapting native catalog files for det
  const {nativeFile}=await import('@/features/library/adapters/libraryData')
  expect(nativeFile(video('quark-file',{local:false}))).toMatchObject({cloudType:'quark',userId:'s',driveId:'s'})
  expect(nativeFile(video('local-file'))).toMatchObject({cloudType:'local'})
+})
+it('skips NFO reads by default and reads NFO metadata only when nfoScrapingEnabled is turned on',async()=>{
+ vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Local',path:'/media'}])
+ vi.mocked(localList).mockResolvedValue({
+  sourceId:'s',relativePath:'',parentPath:null,
+  entries:[
+   {id:'v1',name:'Movie.mkv',relativePath:'Movie.mkv',isDirectory:false,size:100,modified:1,playable:true},
+   {id:'n1',name:'Movie.nfo',relativePath:'Movie.nfo',isDirectory:false,size:120,modified:1,playable:false},
+  ],
+ })
+ const original=vi.mocked(nativeCall).getMockImplementation()!
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
+  if(command==='local_read_text')return '<movie><title>NFO Resolved Title</title><year>2022</year></movie>'
+  return original(command,args)
+ })
+ const settings=useSettingsStore()
+ const catalog=useVideoCatalog()
+
+ settings.value.nfoScrapingEnabled=false
+ await catalog.scanFolder('s','')
+ expect(vi.mocked(nativeCall).mock.calls.some(([c])=>c==='local_read_text')).toBe(false)
+ expect(catalog.items[0]?.metadataSource).not.toBe('nfo')
+
+ settings.value.nfoScrapingEnabled=true
+ await catalog.scanFolder('s','')
+ expect(vi.mocked(nativeCall).mock.calls.some(([c])=>c==='local_read_text')).toBe(true)
+ expect(catalog.items[0]).toMatchObject({metadataSource:'nfo',name:'NFO Resolved Title'})
 })

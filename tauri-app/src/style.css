@@ -136,6 +136,7 @@ fieldset { padding:0; margin:0; border:0; min-width:0; }fieldset:disabled { opac
 .settings-switch-thumb { width:14px; height:14px; border-radius:50%; background:white; box-shadow:0 1px 2px #0002; transition:transform .15s; }
 .settings-switch-thumb[data-state=checked] { transform:translateX(12px); }
 .settings-card-note { padding:15px 16px; color:var(--muted-text); font-size:12px; line-height:1.7; }
+.settings-card-note.nfo-rate-limit-warning { color:#ff8800; border-top:1px solid var(--border); }
 .settings-card-note p { margin:0; }.settings-card-note p+p { margin-top:7px; }
 .settings-card .setting-row > button:not(.settings-switch) { border-radius:6px; font-size:12px; height:30px; padding:5px 11px; }
 .settings-feedback { font-size:12px; margin:14px 0 0; color:var(--muted-text); line-height:1.6; }

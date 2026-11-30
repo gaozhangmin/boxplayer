@@ -231,6 +231,8 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
               <section class="settings-section"><h2>{{en?'Accounts & library':'账号与媒体库'}}</h2><div class="settings-card">
                 <label class="setting-row"><span>{{en?'Automatically check in to Aliyun web accounts':'自动签到阿里网页账号'}}</span><SwitchRoot class="settings-switch" :model-value="!!settings.value.autoSign" @update:model-value="save({autoSign:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>
                 <label class="setting-row"><span>{{en?'Library incremental scan':'媒体库增量扫描'}}</span><span class="settings-select"><select :value="settings.value.libraryScanMinutes||0" @change="save({libraryScanMinutes:Number(($event.target as HTMLSelectElement).value)})"><option :value="0">{{en?'Off':'关闭'}}</option><option :value="15">15 {{en?'minutes':'分钟'}}</option><option :value="60">1 {{en?'hour':'小时'}}</option><option :value="1440">{{en?'Daily':'每天'}}</option></select><ChevronDown :size="14"/></span></label>
+                <label class="setting-row"><span>{{en?'Prefer NFO file metadata':'优先使用 NFO 数据'}}</span><SwitchRoot class="settings-switch" data-testid="nfo-scraping-switch" :model-value="!!settings.value.nfoScrapingEnabled" @update:model-value="save({nfoScrapingEnabled:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>
+                <div v-if="settings.value.nfoScrapingEnabled" class="settings-card-note nfo-rate-limit-warning" data-testid="nfo-scraping-warning" role="note">{{en?'Reading NFO files triggers heavy cloud rate limiting. Keeping this off is recommended.':'开启后会读取云盘/目录中的 NFO 文件，限流很厉害，建议不要开启。'}}</div>
               </div></section>
               <section class="settings-section"><h2>{{en?'Help & support':'帮助与支持'}}</h2><div class="settings-card">
                 <div class="setting-row"><span>{{en?'Help center':'帮助中心'}}</span><Button variant="outline" :disabled="settings.preview" @click="openSupport('help')"><ExternalLink :size="14"/>{{en?'Open':'打开'}}</Button></div>
@@ -239,6 +241,10 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
             </template>
             <MacPlaybackPreferences v-if="playbackMode" :mode="playbackMode" />
             <LibraryPreferences v-if="selectedPanel==='media-library'||selectedPanel==='series-versions'" :key="selectedPanel" :mode="selectedPanel==='media-library'?'library':'series'" />
+            <section v-if="selectedPanel==='media-library'" class="settings-section"><h2>{{en?'Metadata & scraping':'刮削与元数据'}}</h2><div class="settings-card">
+              <label class="setting-row"><span>{{en?'Prefer NFO file metadata':'优先使用 NFO 数据'}}</span><SwitchRoot class="settings-switch" data-testid="media-library-nfo-scraping-switch" :model-value="!!settings.value.nfoScrapingEnabled" @update:model-value="save({nfoScrapingEnabled:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>
+              <div v-if="settings.value.nfoScrapingEnabled" class="settings-card-note nfo-rate-limit-warning" data-testid="media-library-nfo-scraping-warning" role="note">{{en?'Reading NFO files triggers heavy cloud rate limiting. Keeping this off is recommended.':'开启后会读取云盘/目录中的 NFO 文件，限流很厉害，建议不要开启。'}}</div>
+            </div></section>
             <LanguagePreferences v-if="selectedPanel==='language'" />
             <DanmakuPreferences v-if="selectedPanel==='danmaku'" />
             <ShortcutsPreferences v-if="selectedPanel==='shortcuts'" />

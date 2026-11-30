@@ -5,6 +5,7 @@ import { computed,ref } from 'vue'
 import {defineStore} from 'pinia'
 import {nativeCall,isNative,localList} from '@/platform/native'
 import {useFileSourcesStore} from '@/stores/fileSources'
+import {useSettingsStore} from '@/stores/settings'
 import {driver} from '@/features/sources/drivers'
 import {serverMetadata} from '@/features/sources/serverMetadata'
 import type {PlayerSnapshot} from '@/platform/contracts'
@@ -76,7 +77,8 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
   const scanId=nextScrapeScanId(),scanStart=Date.now(),stats={discovered:0,matched:0,unmatched:0,reused:0,retryPending:0};let scanError:unknown=null
   try{await sources.refresh();const local=sources.snapshot.localFolders.some(source=>source.id===sourceId);const account=sources.accounts.find(account=>account.id===sourceId);if(!local&&!account)throw new Error('来源已移除')
    if(current!==scanGeneration)return
-   logScrapeEvent('scan_start',{scan:scanId,sourceId:safeScrapeValue(sourceId),kind:local?'local':safeScrapeValue(account?.providerId),root:safeScrapeName(rootPath||account?.name),hasHint:Boolean(metadata?.tmdbId)})
+   const nfoEnabled=Boolean(useSettingsStore().value.nfoScrapingEnabled)
+   logScrapeEvent('scan_start',{scan:scanId,sourceId:safeScrapeValue(sourceId),kind:local?'local':safeScrapeValue(account?.providerId),nfoEnabled,root:safeScrapeName(rootPath||account?.name),hasHint:Boolean(metadata?.tmdbId)})
    const sourceIdentity=()=>local?(sources.snapshot.localFolders.some(source=>source.id===sourceId)?'local':undefined):(()=>{const live=sources.accounts.find(value=>value.id===sourceId);return live?JSON.stringify([live.providerId,live.userId,live.baseUrl,live.deviceId]):undefined})()
    const identity=sourceIdentity(),stillCurrent=()=>current===scanGeneration&&sourceIdentity()===identity
    const validateSource=async()=>{if(current!==scanGeneration)return;await sources.refresh();if(current===scanGeneration&&sourceIdentity()!==identity)throw new Error('扫描期间来源已移除或账号已变化')}
@@ -217,10 +219,10 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
        scanMediaCounts.value[kind]++
        pendingMediaFiles.push({id:refId,name:row.name,parent,size:row.size,thumbnail:'thumbnail'in row?row.thumbnail:undefined})
       }
-      if(isNfoFileName(row.name)||isArtworkFileName(row.name))dirSidecarRefs.push({id:refId,name:row.name,size:row.size||0,rawRow:row})
+      if(nfoEnabled&&(isNfoFileName(row.name)||isArtworkFileName(row.name)))dirSidecarRefs.push({id:refId,name:row.name,size:row.size||0,rawRow:row})
      }
      if(Date.now()-lastMediaCommit>=500||pendingMediaFiles.length>=128)await flushMedia()
-     const dirIndex=buildDirectorySidecarIndex(dirSidecarRefs)
+     const dirIndex=nfoEnabled?buildDirectorySidecarIndex(dirSidecarRefs):undefined
      for(const row of page.entries){if(current!==scanGeneration)return;if(row.isDirectory){dirSubdirs++;const child='relativePath'in row?row.relativePath:row.id;pending.push(child);if(!parents.has(child))parents.set(child,[...(parents.get(parent)||[]),parent]);if(isSeasonDirectoryName(row.name))seasonChildren.push(child);continue}if(!row.playable||mediaIndex&&sourceMediaKind(row.name))continue
       const fileId='relativePath'in row?row.relativePath:row.id;const id=JSON.stringify([sourceId,row.id]);if(seen.has(id))continue;seen.add(id);stats.discovered++;dirVideos++
       const item:VideoItem={id,sourceId,fileId,fileName:row.name,name:row.name,type:'unmatched',local,addedAt,genres:[],size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]}
@@ -230,7 +232,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
        const info=await serverMetadata(account,row.id);Object.assign(item,info);item.metadataSource='server'
       }else{
        const {normalized,hint}=acquisitionDescriptor(row.name,parent,rootPath,metadata);item.seasonNumber=normalized.seasonNumber;item.episodeNumber=normalized.episodeNumber
-       const sidecars:MatchedVideoSidecars<SidecarRef>|undefined=(dirSidecarRefs.length||parentShowIndex)?matchDirectorySidecars(dirIndex,row.name,parentShowIndex):undefined
+       const sidecars:MatchedVideoSidecars<SidecarRef>|undefined=(nfoEnabled&&dirIndex&&(dirSidecarRefs.length||parentShowIndex))?matchDirectorySidecars(dirIndex,row.name,parentShowIndex):undefined
        let nfo:ParsedNfoMetadata|null=null
        if(sidecars&&(sidecars.videoNfo||sidecars.movieNfo||sidecars.tvshowNfo)){
         const epOrMovieNfo=await readParsedNfo(sidecars.videoNfo)
@@ -331,7 +333,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
      cursor='nextCursor'in page?page.nextCursor:undefined;if(cursor){if(cursors.has(cursor))throw new Error('来源分页重复，扫描已停止');cursors.add(cursor)}
     }while(cursor)
     logScrapeEvent('dir_list',{scan:scanId,dir:safeScrapeName(parent||rootPath),videos:dirVideos,reused:dirReused,subdirs:dirSubdirs,sidecars:dirSidecarRefs.length,elapsedMs:Date.now()-dirStart})
-    if(seasonChildren.length){
+    if(nfoEnabled&&seasonChildren.length){
      const completedIndex=buildDirectorySidecarIndex(dirSidecarRefs)
      for(const child of seasonChildren)showSidecarParents.set(child,completedIndex)
     }

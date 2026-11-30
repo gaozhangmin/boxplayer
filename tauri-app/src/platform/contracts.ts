@@ -40,6 +40,7 @@ export interface Settings {
   startHidden: boolean
   autoSign?: boolean
   libraryScanMinutes?: number
+  nfoScrapingEnabled?: boolean
   proxy?: ProxySettings
   localMcpEnabled?: boolean
   localMcpPort?: number
@@ -72,7 +73,7 @@ export interface AppUpdateProgress {
 }
 export interface OpenRequest { kind: 'file' | 'deepLink'; value: string }
 export interface PlayerProgress { schemaVersion: 1; sessionId: string; itemId: string; positionSeconds: number; durationSeconds: number; state: 'playing' | 'paused' | 'ended' }
-export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0, theme: 'system', language: 'zh-CN', metadataLanguage:'zh-CN', sidebarCollapsed: false, closeToTray: true, launchAtLogin: false, startHidden: false, proxy: {mode:'system',url:''}, serverPlayback: defaultServerPlayback(), playbackPreferences: defaultPlaybackPreferences() })
+export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0, theme: 'system', language: 'zh-CN', metadataLanguage:'zh-CN', sidebarCollapsed: false, closeToTray: true, launchAtLogin: false, startHidden: false, nfoScrapingEnabled: false, proxy: {mode:'system',url:''}, serverPlayback: defaultServerPlayback(), playbackPreferences: defaultPlaybackPreferences() })
 
 export interface LocalSource { id: string; name: string; path: string }
 export interface LocalEntry { id: string; name: string; relativePath: string; isDirectory: boolean; size: number; modified: number; playable: boolean }

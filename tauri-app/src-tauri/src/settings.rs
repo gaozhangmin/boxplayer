@@ -23,6 +23,8 @@ pub struct Settings {
     #[serde(default)]
     pub library_scan_minutes: u32,
     #[serde(default)]
+    pub nfo_scraping_enabled: bool,
+    #[serde(default)]
     pub server_playback: ServerPlaybackSettings,
     #[serde(default)]
     pub playback_preferences: PlaybackPreferences,
@@ -282,6 +284,7 @@ impl Default for Settings {
             start_hidden: false,
             auto_sign: false,
             library_scan_minutes: 0,
+            nfo_scraping_enabled: false,
             server_playback: ServerPlaybackSettings::default(),
             playback_preferences: PlaybackPreferences::default(),
             proxy: Default::default(),
@@ -302,6 +305,7 @@ pub struct SettingsPatch {
     pub start_hidden: Option<bool>,
     pub auto_sign: Option<bool>,
     pub library_scan_minutes: Option<u32>,
+    pub nfo_scraping_enabled: Option<bool>,
     pub server_playback: Option<ServerPlaybackSettings>,
     pub playback_preferences: Option<PlaybackPreferencesPatch>,
     pub proxy: Option<crate::network_proxy::ProxySettings>,
@@ -405,6 +409,9 @@ impl SettingsStore {
         if let Some(value)=patch.library_scan_minutes {
             if value!=0 && !(15..=10080).contains(&value) {return Err(AppError::new("SCAN_INTERVAL","扫描间隔须为15分钟至7天，或关闭",false));}
             next.library_scan_minutes=value;
+        }
+        if let Some(v) = patch.nfo_scraping_enabled {
+            next.nfo_scraping_enabled = v;
         }
         if let Some(value) = patch.playback_preferences { value.apply(&mut next.playback_preferences)?; }
         if let Some(value) = patch.server_playback {
@@ -708,5 +715,20 @@ mod common_player_language_tests {
         assert!(!dir.path().join("settings.json").exists());
         for language in ["en-US","zh-CN","zh-TW","ja-JP","pt-BR"]{assert!(validate_metadata_language(language).is_ok())}
         let invalid=PlaybackPreferences{auto_hide_seconds:f64::NAN,..Default::default()};assert!(invalid.validate().is_err());
+    }
+    #[test]
+    fn nfo_scraping_defaults_off_and_persists_when_enabled(){
+        let dir=tempfile::tempdir().unwrap();
+        let mut old=serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(Settings::default().nfo_scraping_enabled, false);
+        old.as_object_mut().unwrap().remove("nfoScrapingEnabled");
+        std::fs::write(dir.path().join("settings.json"),serde_json::to_vec(&old).unwrap()).unwrap();
+        let mut store=SettingsStore::open(dir.path()).unwrap();
+        assert!(!store.current.nfo_scraping_enabled);
+        let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"nfoScrapingEnabled":true})).unwrap();
+        let next=store.prepare(0,patch).unwrap();
+        store.commit(next).unwrap();
+        let reloaded=SettingsStore::open(dir.path()).unwrap();
+        assert!(reloaded.current.nfo_scraping_enabled);
     }
 }
