@@ -76,6 +76,23 @@ describe('TMM / Kodi NFO parser and sidecar matching', () => {
       episode: 4,
       genres: ['Documentary']
     })
+    expect(merged?.tmdbId).toBeUndefined()
+
+    const epWithId = parseNfoXml(`
+      <episodedetails>
+        <showtitle>Gen V</showtitle>
+        <title>God U.</title>
+        <uniqueid type="tmdb" default="true">3829025</uniqueid>
+        <year>2023</year>
+        <season>1</season>
+        <episode>1</episode>
+      </episodedetails>
+    `)
+    expect(epWithId?.title).toBe('Gen V')
+    expect(epWithId?.episodeTitle).toBe('God U.')
+    const mergedFromShowWithoutId = mergeShowAndEpisodeNfo({ kind: 'tvshow', title: 'Gen V', genres: [], studios: [] }, epWithId)
+    expect(mergedFromShowWithoutId?.tmdbId).toBeUndefined()
+    expect(mergedFromShowWithoutId?.year).toBeUndefined()
     expect(stableNfoSyntheticId('show-a')).toBeLessThan(0)
     expect(stableNfoSyntheticId('show-a')).toBe(stableNfoSyntheticId('show-a'))
     expect(stableNfoSyntheticId('show-a')).not.toBe(stableNfoSyntheticId('show-b'))

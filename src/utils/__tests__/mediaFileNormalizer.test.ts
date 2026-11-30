@@ -69,5 +69,35 @@ describe('MediaFileNormalizer', () => {
 
   it('retains every episode in a multi-episode release', () => {
     expect(normalizer.normalize('Show.S01E01-E03.mkv')).toMatchObject({ searchTitle: 'show', seasonNumber: 1, episodeNumber: 1, episodeNumbers: [1, 2, 3] })
+    expect(normalizer.normalize('Paw.Patrol.S01E44E45.Pups.Save.Ryder.1080p.mkv')).toMatchObject({
+      searchTitle: 'paw patrol',
+      seasonNumber: 1,
+      episodeNumber: 44,
+      episodeNumbers: [44, 45]
+    })
+  })
+
+  it('handles folder inheritance, promotional noise, embedded title years, and bilingual splits', () => {
+    expect(normalizer.normalize(
+      '【4K】汪汪队立大功 第七季_01.mp4',
+      '/所有文件/W 汪汪队立大功国语版(1-9季-完整版)/央配版 全25集 4K/【4K】汪汪队立大功 第七季_01.mp4'
+    )).toMatchObject({ searchTitle: '汪汪队立大功', seasonNumber: 7, episodeNumber: 1 })
+
+    expect(normalizer.normalize(
+      '13 - Peppa\'s Christmas.avi',
+      '/所有文件/【英语版】小猪佩奇第四季【公众号：手机软件资源局】/13 - Peppa\'s Christmas.avi'
+    )).toMatchObject({ searchTitle: '小猪佩奇', seasonNumber: 4, episodeNumber: 13 })
+
+    expect(normalizer.normalize('01.mp4', '/所有文件/爱情公寓S05 4K（2020）(全36集)/01.mp4')).toMatchObject({
+      searchTitle: '爱情公寓',
+      seasonNumber: 5,
+      episodeNumber: 1,
+      releaseYear: undefined
+    })
+
+    const split = normalizer.normalize('异形2.Aliens.1986.中字.1080p.mkv')
+    expect(split.searchTitles).toContain('aliens')
+    const trailingOne = normalizer.normalize('猛鬼街1.1984.mkv')
+    expect(trailingOne.searchTitles).toContain('猛鬼街')
   })
 })

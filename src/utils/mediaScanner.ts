@@ -1132,18 +1132,30 @@ export class MediaScanner {
       }
 
       if (seasonEpisode) {
+        const isEpisodeOnlyNfo = nfo?.kind === 'episodedetails'
         const tmdbId = (mediaHint?.mediaType === 'tv' || mediaHint?.mediaType === 'anime') && mediaHint.tmdbId
           ? String(mediaHint.tmdbId)
-          : nfo?.tmdbId ? String(nfo.tmdbId) : this.parseTmdbId(fileName)
-        const year = (normalized.releaseYear === undefined ? undefined : String(normalized.releaseYear)) || nfo?.year
-        const shouldUseYear = Boolean(year && !lookupName.includes(year))
+          : (!isEpisodeOnlyNfo && nfo?.tmdbId) ? String(nfo.tmdbId) : this.parseTmdbId(fileName)
+        const year = (normalized.releaseYear === undefined ? undefined : String(normalized.releaseYear))
+          || (!isEpisodeOnlyNfo ? nfo?.year : undefined)
+        const tvCandidates = tmdbId
+          ? [lookupName]
+          : [...new Set([lookupName, ...(normalized.searchTitles || []), nfo?.title, nfo?.originalTitle]
+            .filter((v): v is string => Boolean(v && v.trim())))]
 
         let tvResult = null
         let transientError: TmdbTransientError | undefined
         try {
-          tvResult = tmdbId
-            ? await this.tmdbService.searchTV(lookupName, seasonEpisode.season, shouldUseYear ? year : undefined, tmdbId, fingerprint)
-            : await this.tmdbService.searchTV(lookupName, seasonEpisode.season, shouldUseYear ? year : undefined, undefined, fingerprint, fileName)
+          for (const candidate of tvCandidates) {
+            const candidateYear = year && !candidate.includes(year) ? year : undefined
+            tvResult = tmdbId
+              ? await this.tmdbService.searchTV(candidate, seasonEpisode.season, candidateYear, tmdbId, fingerprint)
+              : await this.tmdbService.searchTV(candidate, seasonEpisode.season, candidateYear, undefined, fingerprint, fileName)
+            if (tvResult) break
+          }
+          if (!tvResult && !tmdbId && year && tvCandidates.length > 0 && !tvCandidates[0]!.includes(year)) {
+            tvResult = await this.tmdbService.searchTV(tvCandidates[0]!, seasonEpisode.season, undefined, undefined, fingerprint, fileName)
+          }
         } catch (error) {
           if (error instanceof TmdbTransientError && nfo?.title) transientError = error
           else throw error
@@ -1182,7 +1194,8 @@ export class MediaScanner {
           }
         }
         if (nfo?.title) {
-          const showTmdbId = nfo.tmdbId || stableNfoSyntheticId(`${file.driveId}|${nfo.title}|${nfo.year || ''}`)
+          const isEpisodeOnlyNfo = nfo.kind === 'episodedetails'
+          const showTmdbId = (!isEpisodeOnlyNfo && nfo.tmdbId) || stableNfoSyntheticId(`${file.driveId}|${nfo.title}|${nfo.year || ''}`)
           logScrapeEvent('nfo_fallback', {
             scan: this.activeScanId,
             file: safeScrapeName(file.name),
@@ -1269,9 +1282,16 @@ export class MediaScanner {
       let movie = null
       let transientError: TmdbTransientError | undefined
       try {
-        movie = effectiveMovieTmdbId
-          ? await this.tmdbService.getMovieByTmdbId(effectiveMovieTmdbId)
-          : await this.tmdbService.searchMovie(lookupName, effectiveYear, undefined, buildMediaFingerprint(file), file.name)
+        if (effectiveMovieTmdbId) {
+          movie = await this.tmdbService.getMovieByTmdbId(effectiveMovieTmdbId)
+        } else {
+          const movieCandidates = [...new Set([lookupName, ...(normalized.searchTitles || [])].filter(Boolean))]
+          const fp = buildMediaFingerprint(file)
+          for (const candidate of movieCandidates) {
+            movie = await this.tmdbService.searchMovie(candidate, effectiveYear, undefined, fp, file.name)
+            if (movie) break
+          }
+        }
       } catch (error) {
         if (error instanceof TmdbTransientError && nfo?.title) transientError = error
         else throw error
@@ -1590,25 +1610,22 @@ export class MediaScanner {
         // 2. 尝试通过TMDB API获取电视剧信息（对齐 Swift 的 parseAndFetchTVMetadata）
         const tmdbId = this.parseTmdbId(fileName)
         const year = normalized.releaseYear === undefined ? undefined : String(normalized.releaseYear)
-        const shouldUseYear = Boolean(year && !lookupName.includes(year))
+        const tvCandidates = tmdbId
+          ? [lookupName]
+          : [...new Set([lookupName, ...(normalized.searchTitles || [])].filter(Boolean))]
         const fingerprint = buildMediaFingerprint(file)
 
-        const tvResult = tmdbId
-          ? await this.tmdbService.searchTV(
-              lookupName,
-              seasonEpisode.season,
-              shouldUseYear ? year : undefined,
-              tmdbId,
-              fingerprint
-            )
-          : await this.tmdbService.searchTV(
-              lookupName,
-              seasonEpisode.season,
-              shouldUseYear ? year : undefined,
-              undefined,
-              fingerprint,
-              fileName
-            )
+        let tvResult = null
+        for (const candidate of tvCandidates) {
+          const candidateYear = year && !candidate.includes(year) ? year : undefined
+          tvResult = tmdbId
+            ? await this.tmdbService.searchTV(candidate, seasonEpisode.season, candidateYear, tmdbId, fingerprint)
+            : await this.tmdbService.searchTV(candidate, seasonEpisode.season, candidateYear, undefined, fingerprint, fileName)
+          if (tvResult) break
+        }
+        if (!tvResult && !tmdbId && year && tvCandidates.length > 0 && !tvCandidates[0]!.includes(year)) {
+          tvResult = await this.tmdbService.searchTV(tvCandidates[0]!, seasonEpisode.season, undefined, undefined, fingerprint, fileName)
+        }
 
         const matchedEpisode = tvResult?.current_season?.episodes?.find(
           ep => ep.episode_number === seasonEpisode.episode
