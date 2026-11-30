@@ -275,45 +275,42 @@ it('requires Trakt for the detail watchlist and persists its state only after sy
 })
 
 describe('scan progress in library toolbars',()=>{
- it.each(['home','movies/all'])('shows processed video counts and a busy refresh on %s without restarting the active scan',async route=>{
+ it.each(['home','movies/all'])('keeps a busy refresh without duplicate top scan status on %s and preserves scan state across stop',async route=>{
   const target=document.createElement('div');target.id='scan-toolbar';document.body.append(target)
   const wrapper=page(route,'#scan-toolbar');await flushPromises()
   const loads=fixture.catalog.load.mock.calls.length
-  fixture.catalog.cancelScan.mockImplementation(()=>{fixture.catalog.scanning=false})
   Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:25})
   await flushPromises()
   const toolbar=new DOMWrapper(target)
-  const status=toolbar.get('[data-testid="library-scan-status"]')
-  expect(status.text()).toContain('Cloud');expect(status.text()).toContain('已处理 25 个视频')
-  expect(status.text()).not.toMatch(/成功|已入库|刮削完成/)
+  expect(toolbar.find('[data-testid="library-scan-status"]').exists()).toBe(false)
+  expect(toolbar.find('[aria-label="停止扫描"]').exists()).toBe(false)
   expect(wrapper.find('.scan-status').exists()).toBe(false)
   const refresh=toolbar.get<HTMLButtonElement>('[aria-label="刷新"]')
   expect(refresh.attributes('aria-busy')).toBe('true');expect(refresh.element.disabled).toBe(true)
   expect(refresh.find('.media-loading-indicator').exists()).toBe(true)
   expect(fixture.catalog.scan).not.toHaveBeenCalled();expect(fixture.catalog.cancelScan).not.toHaveBeenCalled()
   await refresh.trigger('click');await flushPromises();expect(fixture.catalog.load).toHaveBeenCalledTimes(loads)
-  fixture.catalog.scanCount=401;await flushPromises();expect(status.text()).toContain('已处理 401 个视频')
-  await toolbar.get('[aria-label="停止扫描"]').trigger('click');await flushPromises()
-  expect(fixture.catalog.cancelScan).toHaveBeenCalledOnce()
+  fixture.catalog.scanning=false;await flushPromises()
   expect(toolbar.find('[data-testid="library-scan-status"]').exists()).toBe(false)
   expect(fixture.catalog.load).toHaveBeenCalledTimes(loads)
   if(route==='home'){expect(toolbar.get<HTMLButtonElement>('[aria-label="刷新"]').element.disabled).toBe(false);await toolbar.get('[aria-label="刷新"]').trigger('click');await flushPromises();expect(fixture.catalog.load).toHaveBeenCalledTimes(loads+1)}
   else expect(toolbar.find('[aria-label="刷新"]').exists()).toBe(false)
  })
- it('keeps scan state and the assistant inside the actual detail header and restores the browse toolbar on return',async()=>{
+ it('keeps busy refresh and assistant inside the detail header without duplicate scan status',async()=>{
   const target=document.createElement('div');target.id='detail-scan-toolbar';document.body.append(target)
   const wrapper=page('movies/all','#detail-scan-toolbar');await flushPromises()
   Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:401})
   await wrapper.get('.media-card').trigger('click')
   await vi.waitFor(()=>expect(wrapper.findComponent(MediaDetailPage).exists()).toBe(true));await flushPromises()
   const header=wrapper.get('.detail-header')
-  expect(header.get('[data-testid="library-scan-status"]').text()).toContain('已处理 401 个视频')
+  expect(header.find('[data-testid="library-scan-status"]').exists()).toBe(false)
+  expect(header.find('[aria-label="停止扫描"]').exists()).toBe(false)
   expect(header.get('[data-testid="media-detail-agent-handoff"]').text()).toContain('让助手搜源补全')
   expect(header.get('[aria-label="刷新"]').attributes('aria-busy')).toBe('true')
   expect(target.querySelector('[data-testid="library-scan-status"]')).toBeNull()
   expect(wrapper.find('.scan-status').exists()).toBe(false);expect(wrapper.find('.detail-agent-bar').exists()).toBe(false)
   await header.get('.detail-back').trigger('click');await flushPromises()
-  expect(target.querySelector('[data-testid="library-scan-status"]')?.textContent).toContain('已处理 401 个视频')
+  expect(target.querySelector('[data-testid="library-scan-status"]')).toBeNull()
   expect(wrapper.find('[data-testid="media-detail-agent-handoff"]').exists()).toBe(false)
   expect(fixture.catalog.cancelScan).not.toHaveBeenCalled();expect(fixture.catalog.scan).not.toHaveBeenCalled()
  })
@@ -331,13 +328,13 @@ describe('scan progress in library toolbars',()=>{
  it('provides a labelled toolbar when there is no external header target, without cancelling on unmount',async()=>{
   Object.assign(fixture.catalog,{scanning:true,scanSource:'cloud',scanCount:0})
   const wrapper=page('home');await flushPromises()
-  expect(wrapper.get('[role="toolbar"]').get('[data-testid="library-scan-status"]').text()).toContain('已处理 0 个视频')
-  expect(wrapper.get('[aria-label="停止扫描"]').element.tagName).toBe('BUTTON')
+  expect(wrapper.get('[role="toolbar"]').find('[data-testid="library-scan-status"]').exists()).toBe(false)
+  expect(wrapper.get('[role="toolbar"]').get<HTMLButtonElement>('[aria-label="刷新"]').element.disabled).toBe(true)
   wrapper.unmount();expect(fixture.catalog.cancelScan).not.toHaveBeenCalled()
  })
 })
 
-it('keeps scan controls in the mounted header across home, browse and detail, including a long source name',async()=>{
+it('keeps scan controls non-overlapping across home, browse and detail, including a long source name',async()=>{
  fixture.catalog.items[0].name='Long detail title '+ 'Long-title-'.repeat(14)
  fixture.catalog.items[0].originalMetadata={cast:[{id:101,name:'Missing actor'},{id:102,name:'Failed actor',profile_path:'https://fixture.invalid/failed.jpg'}]}
  const source=useFileSourcesStore().accounts[0]!
@@ -362,10 +359,10 @@ it('keeps scan controls in the mounted header across home, browse and detail, in
   css+='\n'+detailCss.code+'\n'+readFileSync(resolve('src/styles/glass-controls.css'),'utf8')
  }
  const save=(name:string)=>{if(prefix)writeFileSync(prefix+'-'+name+'.html',`<style>*{box-sizing:border-box}body{margin:0;font:15px Arial,sans-serif}:root{--background:#fff;--foreground:#222;--secondary:#eee;--border:#ccc;--muted-text:#888}#host{height:900px;margin-left:100px}${css}</style><div id="host">${header.html()}${wrapper.html()}</div>`)}
- expect(document.querySelector('#library-toolbar-actions [data-testid="library-scan-status"]')?.textContent).toContain('已处理 401 个视频');save('home')
+ expect(document.querySelector('#library-toolbar-actions [data-testid="library-scan-status"]')).toBeNull();save('home')
  await wrapper.setProps({route:'movies/all'});await flushPromises();save('browse')
  await wrapper.get('.media-card').trigger('click');await vi.waitFor(()=>expect(wrapper.findComponent(MediaDetailPage).exists()).toBe(true));await flushPromises()
- expect(wrapper.get('.detail-header').get('[data-testid="library-scan-status"]').text()).toContain('已处理 401 个视频')
+ expect(wrapper.get('.detail-header').find('[data-testid="library-scan-status"]').exists()).toBe(false)
  await wrapper.get('.cast-avatar img').trigger('error');await flushPromises();save('detail')
  fixture.catalog.scanning=false;await flushPromises();save('detail-idle')
  expect(fixture.catalog.cancelScan).not.toHaveBeenCalled();expect(fixture.catalog.scan).not.toHaveBeenCalled()

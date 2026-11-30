@@ -35,7 +35,7 @@ import {movieVersionItems} from './electron/seriesVersionPreferences'
 import {loadCustomSeries} from './adapters/customSeries'
 type Card=UnifiedLibraryCard
 type Row=UnifiedLibraryRow
-import {t,useLocale} from '@/features/files/electron/i18n'
+import {t} from '@/features/files/electron/i18n'
 import UnifiedFilesPage from '@/features/files/electron/UnifiedFilesPage.vue'
 import NativeFilesDialogs from '@/features/files/adapters/NativeFilesDialogs.vue'
 import traktLogo from './trakt-logo.svg'
@@ -441,17 +441,6 @@ const selectedObjectKeys=computed(()=>selected.value.map(id=>'local:'+id))
 const homeServerLoading=ref(false), homeServerContent=ref(false)
 const refreshing=computed(()=>busy.value||catalog.loading||homeServerLoading.value||catalog.scanning)
 const libraryScanning=computed(()=>catalog.scanning),metadataRefreshing=busy
-const scanLocale=useLocale()
-// scanCount counts processed videos, including unmatched/retryable metadata results.
-const scanProcessedLabel=computed(()=>{
- const {music,book}=catalog.scanMediaCounts
- if(!music&&!book)return scanLocale.value==='zh-CN'?`已处理 ${catalog.scanCount} 个视频`:`${catalog.scanCount} videos processed`
- return scanLocale.value==='zh-CN'
-  ?`已发现 ${catalog.scanCount} 个视频、${music} 首歌曲、${book} 本书`
-  :`${catalog.scanCount} videos, ${music} tracks, ${book} books found`
-})
-const scanSourceLabel=computed(()=>sourceName(catalog.scanSource))
-const scanStatusLabel=computed(()=>`${t('scan.scanning')} ${scanSourceLabel.value} · ${scanProcessedLabel.value}`)
 const detailView=ref<InstanceType<typeof MediaDetail>>()
 const detailToolbarTarget=ref<HTMLElement|null>(null)
 watch(detailView,view=>{
@@ -636,10 +625,7 @@ function finishFavoritePointer(event: PointerEvent) {
  <section id="xbybody" class="video-workspace" :class="{'library-settings-page':route==='library'}" :aria-label="title" @keydown.esc="context=undefined;menu=false">
   <UnifiedFilesPage ref="fileMenu" menus-only @select-source="id=>emit('source',id)" @open-folder="folder=>emit('folder',folder)" @server-route="(id,route)=>emit('server',id,route)" @reorder-favorites="startFavoriteReordering"/><MediaMetadataEditorModal :visible="!!editing" :item="metadataTarget" @close="editing=undefined" @save="saveOriginalMetadata"/><MediaPersonalRatingModal/><CustomMediaSeriesModal/><MediaShareModal/><TraktAccount v-if="traktVisible" :visible="traktVisible" @close="traktVisible=false" @progress="importTrakt"/>
   <Teleport to="body"><div v-if="context&&!context.item" class="source-context-dismiss" @pointerdown="context=undefined" @contextmenu.prevent="context=undefined"><div class="source-context-menu" role="menu" :style="{left:context.x+'px',top:context.y+'px'}" @pointerdown.stop><LibraryObjectActions :route="context.route==='library-shortcuts'?'library':context.route" @action="context=undefined"/></div></div></Teleport>
-  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><div v-if="libraryScanning" class="library-scan-status" role="status" aria-live="polite" aria-atomic="true" :title="scanStatusLabel" data-testid="library-scan-status">
-          <span class="library-scan-copy"><span class="library-scan-source">{{ t('scan.scanning') }} {{ scanSourceLabel }}</span><span class="library-scan-count">{{ scanProcessedLabel }}</span></span>
-          <button type="button" class="library-scan-stop" :aria-label="t('scan.stop')" @click="catalog.cancelScan">{{ t('scan.stop') }}</button>
-        </div><div v-if="isSearchPage" class="source-scope search-scopes" role="group" :aria-label="t('unified.sourceScope')"><button :class="{active:!localOnly}" @click="localOnly=false">媒体库</button><button :class="{active:localOnly}" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
+  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><div v-if="isSearchPage" class="source-scope search-scopes" role="group" :aria-label="t('unified.sourceScope')"><button :class="{active:!localOnly}" @click="localOnly=false">媒体库</button><button :class="{active:localOnly}" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
           <button :class="{ active: !localOnly }" :aria-pressed="!localOnly" @click="localOnly = false">{{ t('unified.allSources') }}</button>
           <button :class="{ active: localOnly }" :aria-pressed="localOnly" @click="localOnly = true">{{ t('unified.localFiles') }}</button>
         </div>
@@ -681,19 +667,12 @@ function finishFavoritePointer(event: PointerEvent) {
 </template></a-dropdown></div></Teleport>
   <a-modal v-model:visible="showHomeManagement" modal-class="unified-home-management-modal" :width="660" :footer="false" :closable="false" :hide-title="true" unmount-on-close :body-style="{padding:'0'}"><HomeManagement :items="managedRoutes" :groups="managementGroups" :settings="managementSettings" :placement-state="id=>placement.state(categoryRouteForHomeId(id))" @save="saveHomeSettings" @reset="placement.restoreOrder" @rename="placement.renameHome" @remove-placement="id=>placement.change(categoryRouteForHomeId(id),'remove')" @close="showHomeManagement=false"/></a-modal>
   <ContentLoading v-if="statisticsLoading" label="正在读取服务器统计"/>
-  <div v-if="libraryScanning && !toolbarTarget && !current" class="library-scan-toolbar" role="toolbar" :aria-label="t('footer.scanningMedia')"><div v-if="libraryScanning" class="library-scan-status" role="status" aria-live="polite" aria-atomic="true" :title="scanStatusLabel" data-testid="library-scan-status">
-          <span class="library-scan-copy"><span class="library-scan-source">{{ t('scan.scanning') }} {{ scanSourceLabel }}</span><span class="library-scan-count">{{ scanProcessedLabel }}</span></span>
-          <button type="button" class="library-scan-stop" :aria-label="t('scan.stop')" @click="catalog.cancelScan">{{ t('scan.stop') }}</button>
-        </div>
+  <div v-if="libraryScanning && !toolbarTarget && !current" class="library-scan-toolbar" role="toolbar" :aria-label="t('footer.scanningMedia')">
     <button type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
   </div>
 <div v-if="route==='search'&&!toolbarTarget" class="scope" aria-label="搜索范围"><button :aria-pressed="!localOnly" @click="localOnly=false">媒体库</button><button :aria-pressed="localOnly" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div>
   <Teleport v-if="toolbarReady && current && detailToolbarTarget" :to="detailToolbarTarget">
     <div class="library-detail-tools">
-      <div v-if="libraryScanning" class="library-scan-status" role="status" aria-live="polite" aria-atomic="true" :title="scanStatusLabel" data-testid="library-scan-status">
-          <span class="library-scan-copy"><span class="library-scan-source">{{ t('scan.scanning') }} {{ scanSourceLabel }}</span><span class="library-scan-count">{{ scanProcessedLabel }}</span></span>
-          <button type="button" class="library-scan-stop" :aria-label="t('scan.stop')" @click="catalog.cancelScan">{{ t('scan.stop') }}</button>
-        </div>
       <button v-if="libraryScanning" type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
       <button type="button" class="detail-agent-handoff" aria-label="让助手搜源补全 / 修复" title="让助手搜源补全 / 修复" data-testid="media-detail-agent-handoff" @click="handoffMediaDetailToAgent">
         <Sparkles :size="13" /><span>让助手搜源补全 / 修复</span>
@@ -790,11 +769,6 @@ button{font:inherit;color:inherit;cursor:pointer}
 .group-heading,.nav-children button{display:flex;align-items:center;gap:12px;border:0;background:transparent;width:100%;border-radius:9px;text-align:left;min-height:39px;padding:8px 12px}
 .group-heading{font-weight:600;margin:12px 0 4px}.group-heading span{flex:1}.group-header{display:flex;align-items:center}.group-header .group-heading{flex:1}.group-toggle{background:transparent;border:0;border-radius:50%;padding:8px}.unified-sidebar svg{color:#ff8b25;flex-shrink:0}.nav-children{padding-left:14px}.nav-children span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .unified-sidebar button:hover,.unified-sidebar .selected{background:var(--color-fill-3)}
-.library-scan-status{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--foreground)}
-.library-scan-copy{display:flex;flex-direction:column;min-width:0;max-width:180px;line-height:1.35}
-.library-scan-source{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.library-scan-count{color:var(--muted-text);white-space:nowrap}
-.library-scan-stop{flex-shrink:0;white-space:nowrap;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--secondary);color:var(--foreground);font-size:12px;cursor:pointer}
 .library-scan-toolbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--background)}
 .library-tools.is-scanning{min-width:0;max-width:100%;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 :global(#library-toolbar-actions:has(.library-tools.is-scanning)){min-width:0;max-width:100%}
@@ -802,9 +776,9 @@ button{font:inherit;color:inherit;cursor:pointer}
 .library-tools.is-scanning .source-scope{position:static;transform:none;flex-shrink:0}
 .video-workspace > .catalog-person-page{flex:1;min-height:0;overflow-y:auto}
 .library-detail-tools{display:flex;align-items:center;gap:8px;min-width:0;max-width:100%;flex-wrap:wrap}
-.library-detail-tools .detail-agent-handoff,.library-detail-tools .round-button,.library-detail-tools .library-scan-stop{height:40px}
+.library-detail-tools .detail-agent-handoff,.library-detail-tools .round-button{height:40px}
 .library-detail-tools .round-button{width:40px}
-@container library-scan-workspace (max-width:760px){.library-detail-tools .detail-agent-handoff{width:40px;padding:0;justify-content:center}.library-detail-tools .detail-agent-handoff span{display:none}.library-scan-copy{max-width:140px}}
+@container library-scan-workspace (max-width:760px){.library-detail-tools .detail-agent-handoff{width:40px;padding:0;justify-content:center}.library-detail-tools .detail-agent-handoff span{display:none}}
 
 .unified-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.unified-toolbar{height:56px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--color-border-2)}
 .unified-toolbar h1{font-size:15px;font-weight:600;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.unified-toolbar{gap:12px}.round-button{display:grid;place-items:center;border:1px solid var(--color-border-2);background:var(--color-fill-1);border-radius:50%;width:36px;height:36px;flex-shrink:0}.round-button:disabled{cursor:wait;opacity:.6}.add-source{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:20px;padding:10px 16px;background:#ff8b25;color:#fff}button:focus-visible{outline:2px solid #ff8b25;outline-offset:2px}
