@@ -22,6 +22,7 @@ import { onHideRightMenu, TestAlt, TestCtrl, TestKey, TestShift } from '../utils
 import { copyToClipboard, getFromClipboard, openExternal } from '../utils/electronhelper'
 import { bootstrapMusicLibrary, shutdownMusicLibrary } from '../utils/musicLibraryBootstrap'
 import { bootstrapMediaLibrary, shutdownMediaLibrary } from '../utils/mediaLibraryBootstrap'
+import { MediaScanner } from '../utils/mediaScanner'
 import MediaLibraryLoading from '../components/MediaLibraryLoading.vue'
 import { bootstrapBookLibrary, shutdownBookLibrary } from '../utils/bookLibraryBootstrap'
 import { QRCode as AntQRCode } from 'ant-design-vue'
@@ -104,6 +105,19 @@ watch(musicNowPlayingVisible, async (visible) => {
 })
 const bookStore = useBookLibraryStore()
 const mediaStore = useMediaLibraryStore()
+const mediaScanDeterminate = computed(
+  () => mediaStore.scanTotal > 1
+    && mediaStore.scanProgress <= mediaStore.scanTotal
+    && mediaStore.scanTotal !== mediaStore.scanProgress + 1
+)
+const mediaScanPercent = computed(() =>
+  mediaScanDeterminate.value
+    ? Math.min(100, Math.max(0, Math.round((mediaStore.scanProgress / mediaStore.scanTotal) * 100)))
+    : 0
+)
+function handleStopMediaScan() {
+  MediaScanner.getInstance().stopScan()
+}
 
 function syncAutoUpdateState(state: { status?: string; percent?: number; version?: string }) {
   const status = state.status === 'downloading' || state.status === 'downloaded' || state.status === 'error' ? state.status : 'idle'
@@ -533,6 +547,31 @@ onUnmounted(() => {
         </a-tab-pane>
       </a-tabs>
     </a-layout-content>
+    <div
+      v-if='mediaStore.isScanning'
+      class='media-scan-bottom-bar'
+      role='status'
+      aria-live='polite'
+      data-testid='media-scan-bottom-bar'
+    >
+      <div class='media-scan-meta' @click='handleMediaLibraryClick'>
+        <Video :size='14' :stroke-width='1.8' class='media-scan-spin' />
+        <span class='media-scan-title'>{{ t('footer.scanningMedia') }}</span>
+        <span class='media-scan-count'>
+          {{ mediaScanDeterminate ? `${mediaStore.scanProgress} / ${mediaStore.scanTotal}` : mediaStore.scanProgress > 0 ? `${mediaStore.scanProgress}` : t('scan.scanning') }}
+        </span>
+      </div>
+      <div class='media-scan-track' aria-hidden='true'>
+        <div
+          class='media-scan-fill'
+          :class='{ indeterminate: !mediaScanDeterminate }'
+          :style='mediaScanDeterminate ? { width: `${mediaScanPercent}%` } : undefined'
+        />
+      </div>
+      <button type='button' class='media-scan-stop-btn' @click.stop='handleStopMediaScan'>
+        {{ t('scan.stop') }}
+      </button>
+    </div>
     <a-layout-footer id='xbyfoot' draggable='false'>
       <div id='footer2'>
         <div v-if='footStore.loadingInfo' id='footLoading' class='footerBar fix' style='padding: 0 8px 0 0'>
@@ -560,18 +599,6 @@ onUnmounted(() => {
           <Music :size="14" :stroke-width="1.8" class="music-scan-spin" />
           <span class='music-scan-text'>
             {{ musicStore.scanLabel || t('music.scanningLibrary') }} · {{ musicStore.scanFound }} {{ t('music.songsUnit') }}
-          </span>
-        </div>
-        <div
-          v-if="mediaStore.isScanning && appStore.appTab !== 'media'"
-          class='footerBar fix music-scan-foot'
-          style='cursor: pointer; gap: 6px'
-          :title="`${t('footer.scanningMedia')} ${mediaStore.scanProgress}/${mediaStore.scanTotal}`"
-          @click='handleMediaLibraryClick'
-        >
-          <Video :size="14" :stroke-width="1.8" class="music-scan-spin" />
-          <span class='music-scan-text'>
-            {{ t('footer.scanningMedia') }} {{ mediaStore.scanProgress }}/{{ mediaStore.scanTotal }}
           </span>
         </div>
         <div
@@ -2434,6 +2461,88 @@ body[arco-theme='dark'] #footer2 audio::-webkit-media-controls-time-remaining-di
 @keyframes music-scan-rotate {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+.media-scan-bottom-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  min-height: 34px;
+  flex-shrink: 0;
+  background: var(--color-bg-2, #f7f8fa);
+  border-top: 1px solid var(--color-border-2, rgba(0, 0, 0, 0.08));
+  color: var(--color-text-1, #1d2129);
+  font-size: 12px;
+}
+
+.media-scan-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.media-scan-spin {
+  flex-shrink: 0;
+  color: rgb(var(--primary-6, 99, 125, 255));
+  animation: music-scan-rotate 2.4s linear infinite;
+}
+
+.media-scan-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.media-scan-count {
+  color: var(--color-text-3, #86909c);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.media-scan-track {
+  flex: 1 1 auto;
+  min-width: 80px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--color-fill-3, rgba(0, 0, 0, 0.08));
+  overflow: hidden;
+  position: relative;
+}
+
+.media-scan-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: rgb(var(--primary-6, 99, 125, 255));
+  transition: width 0.25s ease;
+}
+
+.media-scan-fill.indeterminate {
+  width: 32%;
+  position: absolute;
+  animation: media-scan-slide 1.3s ease-in-out infinite;
+}
+
+@keyframes media-scan-slide {
+  0% { left: -32%; }
+  100% { left: 100%; }
+}
+
+.media-scan-stop-btn {
+  flex-shrink: 0;
+  padding: 2px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-2, rgba(0, 0, 0, 0.14));
+  background: transparent;
+  color: var(--color-text-2, #4e5969);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.media-scan-stop-btn:hover {
+  color: rgb(var(--danger-6, 245, 63, 63));
+  border-color: rgb(var(--danger-6, 245, 63, 63));
 }
 </style>
 
