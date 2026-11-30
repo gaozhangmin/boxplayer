@@ -2494,22 +2494,38 @@ fn build_tauri_item_from_work_and_binding(
             obj.insert("watched".into(), Value::Bool(watched));
             obj.insert("progress".into(), json!(progress));
         }
-        if same_binding || !obj.contains_key("fileName") {
-            let fname = binding
-                .file_name
-                .clone()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| work.title.clone());
-            obj.insert("fileName".into(), Value::String(fname));
+        if let Some(fname) = binding.file_name.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("fileName".into(), Value::String(fname.to_owned()));
+        } else if !obj.contains_key("fileName") {
+            obj.insert("fileName".into(), Value::String(work.title.clone()));
+        }
+        if let Some(pc) = binding.pick_code.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("pickCode".into(), Value::String(pc.to_owned()));
+        } else if !same_binding {
+            obj.remove("pickCode");
+        }
+        if let Some(fh) = binding.file_hash.as_deref().filter(|s| !s.is_empty()) {
+            obj.insert("fileHash".into(), Value::String(fh.to_owned()));
+        } else if !same_binding {
+            obj.remove("fileHash");
         }
         if let Some(sz) = binding.file_size {
             obj.insert("size".into(), json!(sz));
+        } else if !same_binding {
+            obj.insert("size".into(), json!(0));
+        }
+        if let Some(dms) = binding.duration_ms.filter(|d| *d > 0) {
+            obj.insert("duration".into(), json!(dms / 1000));
         }
         if let Some(s) = binding.season_number {
             obj.insert("seasonNumber".into(), json!(s));
+        } else if !same_binding {
+            obj.remove("seasonNumber");
         }
         if let Some(e) = binding.episode_number {
             obj.insert("episodeNumber".into(), json!(e));
+        } else if !same_binding {
+            obj.remove("episodeNumber");
         }
         return Value::Object(obj);
     }
@@ -3803,8 +3819,8 @@ mod tests {
             revision: 3,
             items: vec![
                 json!({ "id": "local-1", "sourceType": "local", "title": "Local Movie" }),
-                json!({ "id": "ali-1", "sourceType": "cloud", "sourceId": "aliyun:u1", "kind": "movie", "tmdbId": "603", "title": "The Matrix", "year": 1999 }),
-                json!({ "id": "emby-2", "sourceType": "media_server", "sourceId": "emby:srv1", "kind": "series", "tmdbId": "1396", "title": "Breaking Bad", "year": 2008 }),
+                json!({ "id": "ali-1", "sourceType": "cloud", "sourceId": "aliyun:u1", "fileId": "/Movies/Matrix.mkv", "kind": "movie", "tmdbId": "603", "title": "The Matrix", "year": 1999 }),
+                json!({ "id": "emby-2", "sourceType": "media_server", "sourceId": "emby:srv1", "fileId": "emby-item-2", "kind": "series", "tmdbId": "1396", "title": "Breaking Bad", "year": 2008 }),
             ],
             playlists: json!({ "Favs": ["local-1", "ali-1"] }),
             series: json!({}),
@@ -3831,7 +3847,7 @@ mod tests {
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0].canonical_works.len(), 2);
         assert_eq!(chunks[0].collections.len(), 1);
-        assert_eq!(chunks[0].collections[0].work_keys, vec!["ali-1".to_string()]);
+        assert_eq!(chunks[0].collections[0].work_keys, vec!["movie:tmdb:603".to_string()]);
         assert_eq!(chunks[0].watch_states.len(), 1);
 
         let split = split_scraped_media_into_chunks(
