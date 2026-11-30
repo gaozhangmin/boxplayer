@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { mount } from '@vue/test-utils'
 import useCategoryPlacement, { CATEGORY_PLACEMENT_BACKUP_KEY, CATEGORY_PLACEMENT_KEY } from '@/stores/categoryPlacement'
 import useBookmarks, { CATEGORY_BOOKMARKS_KEY } from '@/stores/unifiedLibraryBookmarks'
 import useHome, { UNIFIED_HOME_PREFERENCES_KEY } from '@/stores/unifiedHomePreferences'
 import { applyCategoryHomeSettings, categoryPlacementState, categoryRouteForHomeId, changeCategoryPlacement, libraryHomeId, migrateCategoryPlacement, renameCategoryRoute } from '@/features/library/categoryPlacement'
 import { defaultHomeSettings } from '@/features/library/unifiedHomeManagement'
+import { objectMenu } from '@/features/library/workspaceMenus'
+import LibraryObjectActions from '@/features/library/electron/LibraryObjectActions.vue'
 
 const blank = () => migrateCategoryPlacement(defaultHomeSettings(), { favorites: [] })
 
@@ -150,6 +153,35 @@ describe('category placement persistence and shared consumers', () => {
     localStorage.setItem(CATEGORY_PLACEMENT_KEY, JSON.stringify(foreign))
     expect(await service.change('tv/recent', 'favorite', 'Stale dialog')).toBe(false)
     expect(service.state('tv/recent')).toMatchObject({ home: true, favorite: false })
+  })
+  it('forbids adding parent movies/tv index categories to Home while keeping favorites and child categories allowed', async () => {
+    const base = blank()
+    expect(changeCategoryPlacement(base, 'movies', 'home', 'Movies')).toBe(base)
+    expect(changeCategoryPlacement(base, 'tv', 'home', 'TV')).toBe(base)
+    const favMovies = changeCategoryPlacement(base, 'movies', 'favorite', 'Movies')
+    expect(categoryPlacementState(favMovies, 'movies')).toMatchObject({ home: false, favorite: true })
+    const homeAllMovies = changeCategoryPlacement(base, 'movies/all', 'home', 'All Movies')
+    expect(categoryPlacementState(homeAllMovies, 'movies/all')).toMatchObject({ home: true, favorite: false })
+    const homeAllTV = changeCategoryPlacement(base, 'tv/all', 'home', 'All TV')
+    expect(categoryPlacementState(homeAllTV, 'tv/all')).toMatchObject({ home: true, favorite: false })
+
+    const rejected = applyCategoryHomeSettings(base, { ...base.home, order: [...base.home.order, 'catalog:movies', 'catalog:tv'] })
+    expect(categoryPlacementState(rejected, 'movies').home).toBe(false)
+    expect(categoryPlacementState(rejected, 'tv').home).toBe(false)
+
+    expect(objectMenu('movies', false).map(e => e.id)).not.toContain('home')
+    expect(objectMenu('movies', false).map(e => e.id)).toContain('favorite')
+    expect(objectMenu('tv', false).map(e => e.id)).not.toContain('home')
+    expect(objectMenu('tv', false).map(e => e.id)).toContain('favorite')
+    expect(objectMenu('movies/all', false).map(e => e.id)).toContain('home')
+
+    const store = useCategoryPlacement()
+    store.ensureLoaded()
+    await store.change('movies', 'remove')
+    const wrapper = mount(LibraryObjectActions, { props: { route: 'movies' } })
+    expect(wrapper.text()).toContain('添加到收藏夹')
+    expect(wrapper.text()).not.toContain('添加到主页')
+    wrapper.unmount()
   })
 })
 

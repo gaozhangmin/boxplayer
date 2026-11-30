@@ -110,6 +110,10 @@ export function isIndependentCategoryRoute(address: string) {
   const route = categoryRoute(address)
   return route.startsWith('home-entry/') && !libraryHomeId(route).startsWith('local:')
 }
+export function isNavigationOnlyIndexRoute(address: string): boolean {
+  const route = categoryRoute(address)
+  return route === 'movies' || route === 'tv'
+}
 export function categoryPlacementState(snapshot: CategoryPlacementSnapshot, address: string, catalog: HomeManagementItem[] = []) {
   const route = categoryRoute(address), id = libraryHomeId(route)
   const item = catalog.find(item => item.id === id)
@@ -120,6 +124,7 @@ export function categoryPlacementState(snapshot: CategoryPlacementSnapshot, addr
 }
 export function changeCategoryPlacement(snapshot: CategoryPlacementSnapshot, address: string, action: CategoryPlacementAction, name = '', catalog: HomeManagementItem[] = [], favoriteKeys: string[] = []): CategoryPlacementSnapshot {
   const state = categoryPlacementState(snapshot, address, catalog)
+  if (action === 'home' && isNavigationOnlyIndexRoute(state.route)) return snapshot
   const independent = isIndependentCategoryRoute(state.route)
   if (action === 'home' && (independent ? state.home : state.placed)) return snapshot
   if (action === 'favorite' && (independent ? state.favorite : state.placed)) return snapshot
@@ -151,6 +156,11 @@ export function changeCategoryPlacement(snapshot: CategoryPlacementSnapshot, add
 export function applyCategoryHomeSettings(snapshot: CategoryPlacementSnapshot, settings: UnifiedHomeSettings, catalog: HomeManagementItem[] = []) {
   const next = structuredClone(snapshot)
   next.home = { order: unique(settings.order), hidden: unique(settings.hidden), titles: { ...settings.titles } }
+  for (const route of ['movies', 'tv']) {
+    if (!categoryPlacementState(snapshot, route, catalog).home && categoryPlacementState(next, route, catalog).home) {
+      next.home.hidden = unique([...next.home.hidden, libraryHomeId(route)])
+    }
+  }
   // Home management may reorder legacy dual placements, but cannot introduce a
   // new one. Checking the old state also preserves explicit default removals.
   for (const route of next.bookmarks.favorites) {

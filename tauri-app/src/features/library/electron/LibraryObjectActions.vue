@@ -3,13 +3,14 @@ import { computed } from 'vue'
 import { Play, Repeat, Shuffle, House, Star, Pencil, RefreshCw, Move, Trash2, Eye, EyeOff, ListPlus, SquareCheck, Image } from 'lucide-vue-next'
 import { t } from '@/features/files/electron/i18n'
 import useCategoryPlacement from '@/stores/categoryPlacement'
-import { isIndependentCategoryRoute } from '../categoryPlacement'
+import { isIndependentCategoryRoute, isNavigationOnlyIndexRoute } from '../categoryPlacement'
 const props = defineProps<{ route: string; toolbar?: boolean; hiddenOnHome?: boolean }>()
 const emit = defineEmits<{ action: [action: string] }>()
 const placement = useCategoryPlacement()
 const placed = computed(() => placement.state(props.route).placed)
 // Media server categories: Favorites only here; their Home shelf lives in the Add to Home sheet.
 const serverCategory = computed(() => isIndependentCategoryRoute(props.route))
+const navigationOnlyIndex = computed(() => isNavigationOnlyIndexRoute(props.route))
 const favorite = computed(() => placement.state(props.route).favorite)
 const playlist = computed(() => props.route.startsWith('playlist/'))
 const series = computed(() => props.route.startsWith('custom-series/'))
@@ -40,7 +41,7 @@ function run(action: string) { window.dispatchEvent(new CustomEvent('boxplayer:l
     </template>
     <template v-else>
       <button role="menuitem" @click="run('favorite')"><Star :size="18" />{{ t('unified.addToFavorites') }}</button>
-      <button role="menuitem" @click="run('home')"><House :size="18" />{{ t('libraryBrowse.addHome') }}</button>
+      <button v-if="!navigationOnlyIndex" role="menuitem" @click="run('home')"><House :size="18" />{{ t('libraryBrowse.addHome') }}</button>
     </template>
     <template v-if="series">
       <button v-if="!toolbar" role="menuitem" @click="run('watched')"><Eye :size="18" />{{ t('mediaServer.markWatched') }}</button>
