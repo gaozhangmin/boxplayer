@@ -164,7 +164,7 @@ defineExpose({ openMenu, play, beginReorder, finishReorder: () => { reordering.v
     <div v-if="loading" class="loading"><MediaLoadingIndicator /></div>
     <div v-else-if="error" class="library-load-error" role="alert">{{ error }} <button @click="reload">{{ t('common.retry') }}</button></div>
     <div v-else-if="tilePage && !facetPage && tiles.length" class="category-grid" :class="{ 'category-list': mode === 'list' }">
-      <button v-for="tile in tiles" :key="tile.key" class="category-tile" :data-category="tile.key" @click="emit('navigate', tile.key)" @contextmenu="openMenu($event, tile.key)"><div class="category-art"><component :is="libraryCategoryIcon(tile.key)" :size="60" :stroke-width="1.6" /></div><strong>{{ tile.title }}</strong></button>
+      <button v-for="tile in tiles" :key="tile.key" class="category-tile" :data-category="tile.key" @click="emit('navigate', tile.key)" @contextmenu="openMenu($event, tile.key)"><div class="category-art"><component :is="libraryCategoryIcon(tile.key)" :size="mode === 'list' ? 28 : 48" :stroke-width="1.6" /></div><strong>{{ tile.title }}</strong></button>
     </div>
     <div v-else-if="route === 'playlist' && !groupCards.length" class="empty-state"><ListVideo :size="100" /><h2>{{ t('media.playlist') }}</h2><p>{{ t('libraryBrowse.playlistHelp') }}</p></div>
     <UnifiedMediaRow v-else-if="row.count && (!tilePage || facetPage)" :row="row" :mode="facetPage || route === 'playlist' ? 'list' : mode" :show-more="false" :selection="selection" :reordering="reordering" @reorder="reorder" />
@@ -177,13 +177,15 @@ defineExpose({ openMenu, play, beginReorder, finishReorder: () => { reordering.v
 
 <style scoped>
 .loading{display:grid;place-items:center;min-height:56vh}
-.category-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:28px 22px}
-.category-tile{padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left;cursor:pointer;font:inherit}
-.category-art{aspect-ratio:2/3;border-radius:20px;border:1px solid var(--color-border-3);background:#242626;display:grid;place-items:center;color:#ff8000}
-.category-tile strong{display:block;margin-top:10px;font-size:16px;font-weight:500}
-.category-list{display:flex;flex-direction:column;gap:0}
-.category-list .category-tile{display:flex;align-items:center;gap:22px;padding:16px 0;border-bottom:1px solid var(--color-border-2)}
-.category-list .category-art{width:100px;flex-shrink:0}
+.category-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:26px 20px}
+.category-tile{padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left;cursor:pointer;font:inherit;min-width:0}
+.category-art{aspect-ratio:2/3;border-radius:14px;border:1px solid var(--color-border-2);background:var(--color-fill-2);display:grid;place-items:center;color:var(--primary,#ff8000);transition:border-color .15s ease,background-color .15s ease}
+.category-tile:hover .category-art{border-color:color-mix(in srgb,var(--primary,#ff8000) 45%,var(--color-border-2))}
+.category-tile strong{display:block;margin-top:10px;font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.category-list{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--color-border-2)}
+.category-list .category-tile{display:flex;align-items:center;gap:18px;padding:12px 0;border-bottom:1px solid var(--color-border-2)}
+.category-list .category-art{width:64px;border-radius:10px;flex-shrink:0}
+.category-list .category-tile strong{margin-top:0;font-size:16px;font-weight:500}
 .empty-state{min-height:56vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--color-text-3)}
 .empty-state h2{color:var(--color-text-1);font-size:30px;margin:24px 0 12px}
 .empty-state p{max-width:540px;line-height:1.6;font-size:17px}
