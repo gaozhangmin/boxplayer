@@ -20,6 +20,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
@@ -645,6 +646,8 @@ pub struct CanonicalCloudDriveEntry {
     pub provider: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
@@ -671,6 +674,8 @@ pub struct CanonicalMediaServerEntry {
     pub name: String,
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub username: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
@@ -692,6 +697,8 @@ pub struct CanonicalNetworkShareEntry {
     pub share_type: String,
     pub name: String,
     pub host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -839,6 +846,148 @@ fn non_empty_string(val: Option<&str>) -> Option<String> {
     val.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportedSourceInfo {
+    pub canonical_source_id: String,
+    pub provider_id: String,
+    pub base_url: String,
+    pub drive_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RestoredSourceBinding {
+    pub account_id: String,
+    pub provider_id: String,
+    pub base_url: String,
+    pub drive_id: Option<String>,
+}
+
+fn normalize_canonical_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Ok(mut parsed) = url::Url::parse(trimmed) else {
+        return trimmed.trim_end_matches('/').to_ascii_lowercase();
+    };
+    parsed.set_query(None);
+    parsed.set_fragment(None);
+    let _ = parsed.set_username("");
+    let _ = parsed.set_password(None);
+    parsed.to_string().trim_end_matches('/').to_owned()
+}
+
+fn normalize_share_type_canonical(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "smb" | "smbcloud" => "smb".into(),
+        "nfs" | "nfscloud" => "nfs".into(),
+        "ftp" | "ftpcloud" => "ftp".into(),
+        "sftp" => "sftp".into(),
+        "webdav" | "webdavcloud" => "webdav".into(),
+        "alist" => "alist".into(),
+        other => other.into(),
+    }
+}
+
+fn default_port_for_share(share_type: &str, tls: Option<bool>) -> u16 {
+    match share_type {
+        "smb" => 445,
+        "nfs" => 2049,
+        "ftp" => 21,
+        "sftp" => 22,
+        "webdav" | "alist" => {
+            if tls == Some(true) {
+                443
+            } else {
+                80
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn normalize_share_combined_path(share_name: Option<&str>, path: Option<&str>) -> String {
+    let s = share_name
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_owned();
+    let p = path
+        .unwrap_or("")
+        .replace('\\', "/")
+        .trim_matches('/')
+        .to_owned();
+    match (s.is_empty(), p.is_empty()) {
+        (false, false) => format!("{s}/{p}"),
+        (false, true) => s,
+        (true, false) => p,
+        (true, true) => String::new(),
+    }
+}
+
+pub fn compute_cloud_drive_canonical_id(
+    provider: &str,
+    external_user_id: Option<&str>,
+    drive_id: Option<&str>,
+    name: &str,
+) -> String {
+    let p = canonical_drive_provider(provider);
+    let u = external_user_id.map(str::trim).filter(|s| !s.is_empty());
+    let d = drive_id.map(str::trim).filter(|s| !s.is_empty());
+    match (u, d) {
+        (Some(uid), Some(did)) => format!("drive:{p}:{uid}:{did}"),
+        (Some(uid), None) => format!("drive:{p}:{uid}"),
+        (None, Some(did)) => format!("drive:{p}:{did}"),
+        (None, None) => format!("drive:{p}:{}", name.trim().to_ascii_lowercase()),
+    }
+}
+
+pub fn compute_media_server_canonical_id(
+    server_type: &str,
+    url: &str,
+    external_user_id: Option<&str>,
+    username: Option<&str>,
+) -> String {
+    let t = server_type.trim().to_ascii_lowercase();
+    let u_norm = normalize_canonical_url(url);
+    let user = external_user_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            username
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_ascii_lowercase())
+        });
+    match user {
+        Some(u) => format!("server:{t}:{u_norm}:{u}"),
+        None => format!("server:{t}:{u_norm}"),
+    }
+}
+
+pub fn compute_network_share_canonical_id(
+    share_type: &str,
+    host: &str,
+    port: Option<u16>,
+    tls: Option<bool>,
+    share_name: Option<&str>,
+    path: Option<&str>,
+) -> String {
+    let t = normalize_share_type_canonical(share_type);
+    let h = host
+        .trim()
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    let p = port.unwrap_or_else(|| default_port_for_share(&t, tls));
+    let combined = normalize_share_combined_path(share_name, path);
+    if combined.is_empty() {
+        format!("share:{t}:{h}:{p}")
+    } else {
+        format!("share:{t}:{h}:{p}:{combined}")
+    }
+}
+
 fn build_tauri_ext(account: &Account, credentials: &Credentials) -> Value {
     json!({
         "tauri": {
@@ -851,25 +1000,38 @@ fn build_tauri_ext(account: &Account, credentials: &Credentials) -> Value {
 fn try_restore_tauri_ext(
     accounts: &Accounts,
     ext: Option<&Value>,
-) -> Option<Result<usize, AppError>> {
+) -> Option<Result<(Account, Option<String>), AppError>> {
     let tauri_obj = ext?.get("tauri")?;
     let mut record: SyncedSourceRecord = serde_json::from_value(tauri_obj.clone()).ok()?;
     record.account.id = String::new();
     if is_media_server_provider(&record.account.provider_id) {
         record.account.device_id = uuid::Uuid::new_v4().to_string();
     }
-    Some(accounts.save_login(record.account, record.credentials).map(|_| 1))
+    let drive_id = non_empty_string(
+        record.credentials.provider_data["driveId"]
+            .as_str()
+            .or_else(|| record.credentials.provider_data["defaultDriveId"].as_str()),
+    );
+    Some(
+        accounts
+            .save_login(record.account, record.credentials)
+            .map(|saved| (saved, drive_id)),
+    )
 }
 
-pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSnapshot, AppError> {
+pub fn export_sources_snapshot_with_map(
+    accounts: &Accounts,
+) -> Result<(CanonicalSourcesSnapshot, HashMap<String, ExportedSourceInfo>), AppError> {
     let mut cloud_drives = Vec::new();
     let mut media_servers = Vec::new();
     let mut network_shares = Vec::new();
+    let mut source_map = HashMap::new();
 
     for mut account in accounts.list()? {
         if account.provider_id == "boxplayer" || account.provider_id == "local" {
             continue;
         }
+        let local_id = account.id.clone();
         let credentials = accounts.credentials(&account.id)?;
         // Canonical snapshot strips local DB row ID and media-server device_id.
         account.id = String::new();
@@ -886,15 +1048,32 @@ pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSn
                 .or_else(|| header_ci(&credentials.query, "X-Plex-Token").map(str::to_owned));
             let username = non_empty_string(credentials.provider_data["username"].as_str());
             let password = non_empty_string(credentials.provider_data["password"].as_str());
+            let ext_uid = non_empty_string(Some(account.user_id.as_str()));
+            let canonical_id = compute_media_server_canonical_id(
+                &account.provider_id,
+                &account.base_url,
+                ext_uid.as_deref(),
+                username.as_deref(),
+            );
+            source_map.insert(
+                local_id,
+                ExportedSourceInfo {
+                    canonical_source_id: canonical_id.clone(),
+                    provider_id: account.provider_id.clone(),
+                    base_url: account.base_url.clone(),
+                    drive_id: None,
+                },
+            );
             media_servers.push(SourceEntryEnvelope::Canonical(CanonicalMediaServerEntry {
                 server_type: account.provider_id.clone(),
                 name: account.name.clone(),
                 url: account.base_url.clone(),
+                canonical_source_id: Some(canonical_id),
                 username,
                 password,
                 token,
                 server_id: None,
-                external_user_id: non_empty_string(Some(account.user_id.as_str())),
+                external_user_id: ext_uid,
                 updated_at: None,
                 ext,
             }));
@@ -927,10 +1106,28 @@ pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSn
                 .as_ref()
                 .map(|u| u.scheme().eq_ignore_ascii_case("https"))
                 .filter(|is_tls| *is_tls);
+            let canonical_id = compute_network_share_canonical_id(
+                &account.provider_id,
+                &host,
+                port,
+                tls,
+                None,
+                path.as_deref(),
+            );
+            source_map.insert(
+                local_id,
+                ExportedSourceInfo {
+                    canonical_source_id: canonical_id.clone(),
+                    provider_id: account.provider_id.clone(),
+                    base_url: account.base_url.clone(),
+                    drive_id: None,
+                },
+            );
             network_shares.push(SourceEntryEnvelope::Canonical(CanonicalNetworkShareEntry {
                 share_type: account.provider_id.clone(),
                 name: account.name.clone(),
                 host,
+                canonical_source_id: Some(canonical_id),
                 port,
                 share_name: None,
                 path,
@@ -953,30 +1150,53 @@ pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSn
                     .as_str()
                     .or_else(|| credentials.provider_data["resourceDriveId"].as_str()),
             );
+            let canon_provider = canonical_drive_provider(&account.provider_id);
+            let ext_uid = non_empty_string(Some(account.user_id.as_str()));
+            let canonical_id = compute_cloud_drive_canonical_id(
+                &canon_provider,
+                ext_uid.as_deref(),
+                drive_id.as_deref(),
+                &account.name,
+            );
+            source_map.insert(
+                local_id,
+                ExportedSourceInfo {
+                    canonical_source_id: canonical_id.clone(),
+                    provider_id: account.provider_id.clone(),
+                    base_url: account.base_url.clone(),
+                    drive_id: drive_id.clone(),
+                },
+            );
             cloud_drives.push(SourceEntryEnvelope::Canonical(CanonicalCloudDriveEntry {
-                provider: canonical_drive_provider(&account.provider_id),
+                provider: canon_provider,
                 name: account.name.clone(),
+                canonical_source_id: Some(canonical_id),
                 url: non_empty_string(Some(account.base_url.as_str())),
                 token,
                 refresh_token: credentials.refresh_token.clone(),
                 cookie: credentials.cookie_store.clone(),
                 drive_id,
                 root_folder_id,
-                external_user_id: non_empty_string(Some(account.user_id.as_str())),
+                external_user_id: ext_uid,
                 updated_at: None,
                 ext,
             }));
         }
     }
 
-    Ok(CanonicalSourcesSnapshot {
+    let snapshot = CanonicalSourcesSnapshot {
         schema_version: SYNC_SCHEMA_VERSION,
         exported_at: Some(chrono::Utc::now().to_rfc3339()),
         device_platform: std::env::consts::OS.into(),
         cloud_drives,
         media_servers,
         network_shares,
-    })
+    };
+    Ok((snapshot, source_map))
+}
+
+pub fn export_sources_snapshot(accounts: &Accounts) -> Result<CanonicalSourcesSnapshot, AppError> {
+    Ok(export_sources_snapshot_with_map(accounts)?.0)
 }
 
 fn clean_http_base_url(raw: Option<&str>, fallback: &str) -> String {
@@ -997,19 +1217,32 @@ fn clean_http_base_url(raw: Option<&str>, fallback: &str) -> String {
 fn import_canonical_cloud_drive(
     accounts: &Accounts,
     entry: &CanonicalCloudDriveEntry,
-) -> Result<usize, AppError> {
+) -> Result<Option<(Account, Vec<String>, Option<String>)>, AppError> {
+    let recomputed_id = compute_cloud_drive_canonical_id(
+        &entry.provider,
+        entry.external_user_id.as_deref(),
+        entry.drive_id.as_deref(),
+        &entry.name,
+    );
+    let mut keys = Vec::new();
+    if let Some(cid) = non_empty_string(entry.canonical_source_id.as_deref()) {
+        keys.push(cid);
+    }
+    keys.push(recomputed_id);
+
     if let Some(res) = try_restore_tauri_ext(accounts, entry.ext.as_ref()) {
-        return res;
+        let (saved, drive_id) = res?;
+        return Ok(Some((saved, keys, drive_id.or_else(|| entry.drive_id.clone()))));
     }
     let Some(provider_id) = tauri_drive_provider(&entry.provider) else {
-        return Ok(0);
+        return Ok(None);
     };
     let base_url = clean_http_base_url(
         entry.url.as_deref(),
         default_base_url_for_provider(provider_id),
     );
     let Ok(parsed) = url::Url::parse(&base_url) else {
-        return Ok(0);
+        return Ok(None);
     };
     let origin = parsed.origin().ascii_serialization();
     let name = if entry.name.trim().is_empty() {
@@ -1022,8 +1255,9 @@ fn import_canonical_cloud_drive(
         headers.insert("Authorization".into(), format!("Bearer {token}"));
     }
     let mut pdata = serde_json::Map::new();
-    if let Some(did) = non_empty_string(entry.drive_id.as_deref()) {
-        pdata.insert("driveId".into(), Value::String(did));
+    let drive_id = non_empty_string(entry.drive_id.as_deref());
+    if let Some(did) = drive_id.as_ref() {
+        pdata.insert("driveId".into(), Value::String(did.clone()));
     }
     if let Some(rfid) = non_empty_string(entry.root_folder_id.as_deref()) {
         pdata.insert("rootFolderId".into(), Value::String(rfid));
@@ -1048,24 +1282,37 @@ fn import_canonical_cloud_drive(
         },
         ..Default::default()
     };
-    accounts.save_login(account, credentials)?;
-    Ok(1)
+    let saved = accounts.save_login(account, credentials)?;
+    Ok(Some((saved, keys, drive_id)))
 }
 
 fn import_canonical_media_server(
     accounts: &Accounts,
     entry: &CanonicalMediaServerEntry,
-) -> Result<usize, AppError> {
+) -> Result<Option<(Account, Vec<String>, Option<String>)>, AppError> {
+    let recomputed_id = compute_media_server_canonical_id(
+        &entry.server_type,
+        &entry.url,
+        entry.external_user_id.as_deref(),
+        entry.username.as_deref(),
+    );
+    let mut keys = Vec::new();
+    if let Some(cid) = non_empty_string(entry.canonical_source_id.as_deref()) {
+        keys.push(cid);
+    }
+    keys.push(recomputed_id);
+
     if let Some(res) = try_restore_tauri_ext(accounts, entry.ext.as_ref()) {
-        return res;
+        let (saved, _) = res?;
+        return Ok(Some((saved, keys, None)));
     }
     let server_type = entry.server_type.trim().to_ascii_lowercase();
     if !is_media_server_provider(&server_type) {
-        return Ok(0);
+        return Ok(None);
     }
     let base_url = clean_http_base_url(Some(&entry.url), "");
     let Ok(parsed) = url::Url::parse(&base_url) else {
-        return Ok(0);
+        return Ok(None);
     };
     let origin = parsed.origin().ascii_serialization();
     let device_id = uuid::Uuid::new_v4().to_string();
@@ -1114,16 +1361,31 @@ fn import_canonical_media_server(
         },
         ..Default::default()
     };
-    accounts.save_login(account, credentials)?;
-    Ok(1)
+    let saved = accounts.save_login(account, credentials)?;
+    Ok(Some((saved, keys, None)))
 }
 
 fn import_canonical_network_share(
     accounts: &Accounts,
     entry: &CanonicalNetworkShareEntry,
-) -> Result<usize, AppError> {
+) -> Result<Option<(Account, Vec<String>, Option<String>)>, AppError> {
+    let recomputed_id = compute_network_share_canonical_id(
+        &entry.share_type,
+        &entry.host,
+        entry.port,
+        entry.tls,
+        entry.share_name.as_deref(),
+        entry.path.as_deref(),
+    );
+    let mut keys = Vec::new();
+    if let Some(cid) = non_empty_string(entry.canonical_source_id.as_deref()) {
+        keys.push(cid);
+    }
+    keys.push(recomputed_id);
+
     if let Some(res) = try_restore_tauri_ext(accounts, entry.ext.as_ref()) {
-        return res;
+        let (saved, _) = res?;
+        return Ok(Some((saved, keys, None)));
     }
     let share_type = match entry.share_type.trim().to_ascii_lowercase().as_str() {
         "smb" | "smbcloud" => "smb",
@@ -1131,11 +1393,11 @@ fn import_canonical_network_share(
         "ftp" | "ftpcloud" => "ftp",
         "webdav" | "webdavcloud" => "webdav",
         "alist" => "alist",
-        _ => return Ok(0),
+        _ => return Ok(None),
     };
     let raw_host = entry.host.trim().trim_matches(['[', ']']);
     if raw_host.is_empty() {
-        return Ok(0);
+        return Ok(None);
     }
     let host_formatted = if raw_host.contains(':') {
         format!("[{raw_host}]")
@@ -1148,15 +1410,10 @@ fn import_canonical_network_share(
         entry.name.trim().chars().take(200).collect()
     };
 
-    let combined_path = match (
-        non_empty_string(entry.share_name.as_deref()),
-        non_empty_string(entry.path.as_deref()),
-    ) {
-        (Some(sn), Some(p)) => format!("{}/{}", sn.trim_matches('/'), p.trim_matches('/')),
-        (Some(sn), None) => sn.trim_matches('/').to_owned(),
-        (None, Some(p)) => p.trim_matches('/').to_owned(),
-        (None, None) => String::new(),
-    };
+    let combined_path = normalize_share_combined_path(
+        entry.share_name.as_deref(),
+        entry.path.as_deref(),
+    );
 
     if matches!(share_type, "smb" | "nfs" | "ftp") {
         let port = entry.port.unwrap_or(match share_type {
@@ -1164,10 +1421,7 @@ fn import_canonical_network_share(
             "nfs" => 2049,
             _ => 21,
         });
-        let root = combined_path
-            .replace('\\', "/")
-            .trim_matches('/')
-            .to_owned();
+        let root = combined_path;
         let base_url = if root.is_empty() {
             format!("{share_type}://{host_formatted}:{port}")
         } else {
@@ -1194,8 +1448,8 @@ fn import_canonical_network_share(
             }),
             ..Default::default()
         };
-        accounts.save_login(account, credentials)?;
-        return Ok(1);
+        let saved = accounts.save_login(account, credentials)?;
+        return Ok(Some((saved, keys, None)));
     }
 
     // webdav / alist
@@ -1211,7 +1465,7 @@ fn import_canonical_network_share(
         "",
     );
     let Ok(parsed) = url::Url::parse(&base_url) else {
-        return Ok(0);
+        return Ok(None);
     };
     let origin = parsed.origin().ascii_serialization();
     let mut headers = Headers::new();
@@ -1250,14 +1504,34 @@ fn import_canonical_network_share(
         },
         ..Default::default()
     };
-    accounts.save_login(account, credentials)?;
-    Ok(1)
+    let saved = accounts.save_login(account, credentials)?;
+    Ok(Some((saved, keys, None)))
 }
 
-pub fn import_sources_snapshot(
+fn register_restored_binding(
+    map: &mut HashMap<String, RestoredSourceBinding>,
+    keys: Vec<String>,
+    saved: Account,
+    drive_id: Option<String>,
+) {
+    let binding = RestoredSourceBinding {
+        account_id: saved.id.clone(),
+        provider_id: saved.provider_id.clone(),
+        base_url: saved.base_url.clone(),
+        drive_id,
+    };
+    map.insert(saved.id.clone(), binding.clone());
+    for key in keys {
+        if !key.trim().is_empty() {
+            map.insert(key, binding.clone());
+        }
+    }
+}
+
+pub fn import_sources_snapshot_with_map(
     accounts: &Accounts,
     snapshot: &CanonicalSourcesSnapshot,
-) -> Result<usize, AppError> {
+) -> Result<(usize, HashMap<String, RestoredSourceBinding>), AppError> {
     if snapshot.schema_version != SYNC_SCHEMA_VERSION {
         return Err(sync_err("SYNC_SCHEMA", "不支持的同步来源格式版本", false));
     }
@@ -1269,18 +1543,37 @@ pub fn import_sources_snapshot(
     }
 
     let mut restored = 0usize;
+    let mut source_map = HashMap::new();
     for envelope in &snapshot.cloud_drives {
         match envelope {
             SourceEntryEnvelope::Legacy(item) => {
+                let old_id = item.account.id.clone();
                 let mut account = item.account.clone();
                 account.id = String::new();
-                if accounts.save_login(account, item.credentials.clone()).is_ok() {
+                if let Ok(saved) = accounts.save_login(account, item.credentials.clone()) {
                     restored += 1;
+                    let did = non_empty_string(
+                        item.credentials.provider_data["driveId"]
+                            .as_str()
+                            .or_else(|| item.credentials.provider_data["defaultDriveId"].as_str()),
+                    );
+                    let cid = compute_cloud_drive_canonical_id(
+                        &saved.provider_id,
+                        non_empty_string(Some(saved.user_id.as_str())).as_deref(),
+                        did.as_deref(),
+                        &saved.name,
+                    );
+                    let mut keys = vec![cid];
+                    if !old_id.is_empty() {
+                        keys.push(old_id);
+                    }
+                    register_restored_binding(&mut source_map, keys, saved, did);
                 }
             }
             SourceEntryEnvelope::Canonical(entry) => {
-                if let Ok(n) = import_canonical_cloud_drive(accounts, entry) {
-                    restored += n;
+                if let Ok(Some((saved, keys, did))) = import_canonical_cloud_drive(accounts, entry) {
+                    restored += 1;
+                    register_restored_binding(&mut source_map, keys, saved, did);
                 }
             }
         }
@@ -1288,16 +1581,29 @@ pub fn import_sources_snapshot(
     for envelope in &snapshot.media_servers {
         match envelope {
             SourceEntryEnvelope::Legacy(item) => {
+                let old_id = item.account.id.clone();
                 let mut account = item.account.clone();
                 account.id = String::new();
                 account.device_id = uuid::Uuid::new_v4().to_string();
-                if accounts.save_login(account, item.credentials.clone()).is_ok() {
+                if let Ok(saved) = accounts.save_login(account, item.credentials.clone()) {
                     restored += 1;
+                    let cid = compute_media_server_canonical_id(
+                        &saved.provider_id,
+                        &saved.base_url,
+                        non_empty_string(Some(saved.user_id.as_str())).as_deref(),
+                        non_empty_string(item.credentials.provider_data["username"].as_str()).as_deref(),
+                    );
+                    let mut keys = vec![cid];
+                    if !old_id.is_empty() {
+                        keys.push(old_id);
+                    }
+                    register_restored_binding(&mut source_map, keys, saved, None);
                 }
             }
             SourceEntryEnvelope::Canonical(entry) => {
-                if let Ok(n) = import_canonical_media_server(accounts, entry) {
-                    restored += n;
+                if let Ok(Some((saved, keys, did))) = import_canonical_media_server(accounts, entry) {
+                    restored += 1;
+                    register_restored_binding(&mut source_map, keys, saved, did);
                 }
             }
         }
@@ -1305,20 +1611,34 @@ pub fn import_sources_snapshot(
     for envelope in &snapshot.network_shares {
         match envelope {
             SourceEntryEnvelope::Legacy(item) => {
+                let old_id = item.account.id.clone();
                 let mut account = item.account.clone();
                 account.id = String::new();
-                if accounts.save_login(account, item.credentials.clone()).is_ok() {
+                if let Ok(saved) = accounts.save_login(account, item.credentials.clone()) {
                     restored += 1;
+                    let mut keys = Vec::new();
+                    if !old_id.is_empty() {
+                        keys.push(old_id);
+                    }
+                    register_restored_binding(&mut source_map, keys, saved, None);
                 }
             }
             SourceEntryEnvelope::Canonical(entry) => {
-                if let Ok(n) = import_canonical_network_share(accounts, entry) {
-                    restored += n;
+                if let Ok(Some((saved, keys, did))) = import_canonical_network_share(accounts, entry) {
+                    restored += 1;
+                    register_restored_binding(&mut source_map, keys, saved, did);
                 }
             }
         }
     }
-    Ok(restored)
+    Ok((restored, source_map))
+}
+
+pub fn import_sources_snapshot(
+    accounts: &Accounts,
+    snapshot: &CanonicalSourcesSnapshot,
+) -> Result<usize, AppError> {
+    Ok(import_sources_snapshot_with_map(accounts, snapshot)?.0)
 }
 
 pub async fn upload_overwrite_at(
@@ -1451,7 +1771,7 @@ pub async fn upload_overwrite_at(
     Ok(commit_data)
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CanonicalWork {
     pub work_key: String,
@@ -1464,17 +1784,53 @@ pub struct CanonicalWork {
     pub imdb_id: Option<String>,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub poster_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rating: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genres: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub year: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
 }
 
-#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaBinding {
     pub work_key: String,
     pub canonical_source_id: String,
     pub remote_file_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season_number: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_number: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_item: Option<Value>,
 }
@@ -1528,26 +1884,255 @@ pub struct ScrapedMediaAggregate {
 }
 
 fn is_local_catalog_item(item: &Value) -> bool {
+    if item.get("local").and_then(|v| v.as_bool()) == Some(true) {
+        return true;
+    }
     let source_type = item.get("sourceType").and_then(|v| v.as_str()).unwrap_or("");
     let provider_id = item.get("providerId").and_then(|v| v.as_str()).unwrap_or("");
     let source_id = item.get("sourceId").and_then(|v| v.as_str()).unwrap_or("");
     source_type == "local" || provider_id == "local" || source_id == "local"
 }
 
+fn canonical_work_kind(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "tv" | "series" | "tvshow" => "series",
+        "movie" => "movie",
+        _ => "unmatched",
+    }
+}
+
+fn extract_tmdb_id_string(item: &Value) -> Option<String> {
+    match item.get("tmdbId") {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty() && trimmed != "0").then(|| trimmed.to_owned())
+        }
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .filter(|id| *id > 0)
+            .map(|id| id.to_string()),
+        _ => None,
+    }
+}
+
+fn extract_year_num(item: &Value) -> Option<i64> {
+    if let Some(y) = item.get("year").and_then(|v| v.as_i64()) {
+        return (y > 0).then_some(y);
+    }
+    if let Some(s) = item.get("year").and_then(|v| v.as_str()) {
+        if let Ok(y) = s.trim().parse::<i64>() {
+            return (y > 0).then_some(y);
+        }
+    }
+    item.get("releaseDate")
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.get(..4))
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|y| *y > 0)
+}
+
 fn derive_work_key(item: &Value) -> String {
     if let Some(wk) = item.get("workKey").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
         return wk.to_string();
     }
-    let kind = item
-        .get("kind")
-        .or_else(|| item.get("mediaType"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("video");
-    if let Some(tmdb) = item.get("tmdbId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-        return format!("{kind}:tmdb:{tmdb}");
+    let kind = canonical_work_kind(
+        item.get("type")
+            .or_else(|| item.get("kind"))
+            .or_else(|| item.get("mediaType"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("video"),
+    );
+    if let Some(tmdb) = extract_tmdb_id_string(item) {
+        if kind != "unmatched" {
+            return format!("{kind}:tmdb:{tmdb}");
+        }
+        return format!("movie:tmdb:{tmdb}");
     }
     let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
     format!("item:{id}")
+}
+
+fn extract_export_binding_locator(
+    item: &Value,
+    source_info: Option<&ExportedSourceInfo>,
+) -> (String, Option<String>, Option<String>) {
+    let raw_file_id = item
+        .get("fileId")
+        .or_else(|| item.get("remotePath"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let provider_id = source_info.map(|s| s.provider_id.as_str()).unwrap_or("");
+    let default_drive_id = source_info.and_then(|s| s.drive_id.clone());
+
+    if matches!(provider_id, "aliyun" | "alipan-open") {
+        if let Ok(loc) = serde_json::from_str::<Value>(&raw_file_id) {
+            if let Some(fid) = loc.get("fileId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                let did = loc
+                    .get("driveId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+                    .or(default_drive_id);
+                let path = item.get("folderPath").and_then(|v| v.as_str()).map(|p| {
+                    let fname = item.get("fileName").and_then(|f| f.as_str()).unwrap_or("");
+                    if p.trim().is_empty() || fname.is_empty() {
+                        raw_file_id.clone()
+                    } else {
+                        format!("{}/{}", p.trim_end_matches('/'), fname)
+                    }
+                });
+                return (fid.to_owned(), path, did);
+            }
+        }
+    }
+
+    if matches!(provider_id, "smb" | "nfs" | "ftp") {
+        let stripped = raw_file_id
+            .strip_prefix("network:/")
+            .unwrap_or(&raw_file_id)
+            .trim_start_matches('/');
+        let canonical_path = if stripped.is_empty() {
+            String::new()
+        } else {
+            format!("/{stripped}")
+        };
+        return (canonical_path.clone(), (!canonical_path.is_empty()).then_some(canonical_path), default_drive_id);
+    }
+
+    if provider_id == "webdav" {
+        if let Some(base) = source_info.map(|s| s.base_url.trim_end_matches('/')) {
+            if !base.is_empty() && raw_file_id.starts_with(base) {
+                let rel = &raw_file_id[base.len()..];
+                let canonical_path = if rel.starts_with('/') {
+                    rel.to_owned()
+                } else {
+                    format!("/{rel}")
+                };
+                return (raw_file_id, Some(canonical_path), default_drive_id);
+            }
+        }
+    }
+
+    let path = item
+        .get("remotePath")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .or_else(|| {
+            if raw_file_id.starts_with('/') {
+                Some(raw_file_id.clone())
+            } else {
+                None
+            }
+        });
+    (raw_file_id, path, default_drive_id)
+}
+
+fn resolve_tauri_file_id(binding: &MediaBinding, source: &RestoredSourceBinding) -> Option<String> {
+    let key = binding.remote_file_key.trim();
+    let path = binding.remote_path.as_deref().map(str::trim).unwrap_or("");
+    match source.provider_id.as_str() {
+        "smb" | "nfs" | "ftp" => {
+            let chosen = if !path.is_empty() { path } else { key };
+            let rel = chosen
+                .strip_prefix("network:/")
+                .unwrap_or(chosen)
+                .trim_start_matches('/');
+            (!rel.is_empty()).then(|| format!("network:/{rel}"))
+        }
+        "aliyun" | "alipan-open" => {
+            if key.starts_with('{') {
+                return (!key.is_empty()).then(|| key.to_owned());
+            }
+            if key.is_empty() {
+                return None;
+            }
+            if let Some(did) = binding
+                .drive_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| source.drive_id.as_deref().filter(|s| !s.trim().is_empty()))
+            {
+                Some(json!({ "driveId": did, "fileId": key }).to_string())
+            } else {
+                Some(key.to_owned())
+            }
+        }
+        "webdav" => {
+            if key.starts_with("http://") || key.starts_with("https://") {
+                return Some(key.to_owned());
+            }
+            let chosen = if !path.is_empty() { path } else { key };
+            if chosen.starts_with("http://") || chosen.starts_with("https://") {
+                return Some(chosen.to_owned());
+            }
+            if chosen.is_empty() {
+                return None;
+            }
+            let base = source.base_url.trim_end_matches('/');
+            if base.is_empty() {
+                Some(chosen.to_owned())
+            } else {
+                Some(format!("{base}/{}", chosen.trim_start_matches('/')))
+            }
+        }
+        "alist" => {
+            let chosen = if !path.is_empty() { path } else { key };
+            if chosen.is_empty() {
+                return None;
+            }
+            if chosen.starts_with('/') {
+                Some(chosen.to_owned())
+            } else {
+                Some(format!("/{chosen}"))
+            }
+        }
+        _ => {
+            let chosen = if !key.is_empty() { key } else { path };
+            (!chosen.is_empty()).then(|| chosen.to_owned())
+        }
+    }
+}
+
+fn merge_canonical_work_fields(existing: &mut CanonicalWork, incoming: CanonicalWork) {
+    if existing.title.is_empty() && !incoming.title.is_empty() {
+        existing.title = incoming.title;
+    }
+    if existing.original_title.is_none() {
+        existing.original_title = incoming.original_title;
+    }
+    if existing.release_date.is_none() {
+        existing.release_date = incoming.release_date;
+    }
+    if existing.overview.is_none() {
+        existing.overview = incoming.overview;
+    }
+    if existing.poster_url.is_none() {
+        existing.poster_url = incoming.poster_url;
+    }
+    if existing.backdrop_url.is_none() {
+        existing.backdrop_url = incoming.backdrop_url;
+    }
+    if existing.rating.is_none() {
+        existing.rating = incoming.rating;
+    }
+    if existing.genres.is_none() {
+        existing.genres = incoming.genres;
+    }
+    if existing.year.is_none() {
+        existing.year = incoming.year;
+    }
+    if existing.tmdb_id.is_none() {
+        existing.tmdb_id = incoming.tmdb_id;
+    }
+    if existing.imdb_id.is_none() {
+        existing.imdb_id = incoming.imdb_id;
+    }
+    if existing.tvdb_id.is_none() {
+        existing.tvdb_id = incoming.tvdb_id;
+    }
+    if existing.metadata.is_none() {
+        existing.metadata = incoming.metadata;
+    }
 }
 
 pub fn split_scraped_media_into_chunks(
@@ -1619,13 +2204,19 @@ pub fn split_scraped_media_into_chunks(
     Ok(chunks)
 }
 
-pub fn export_scraped_media_chunks(
+pub fn export_scraped_media_chunks_with_sources(
     catalog: &Catalog,
     resume: &[DirectVideoResume],
+    source_map: &HashMap<String, ExportedSourceInfo>,
 ) -> Result<Vec<ScrapedMediaChunk>, AppError> {
-    let mut works = Vec::new();
-    let mut bindings = Vec::new();
-    let mut exported_ids = std::collections::HashSet::new();
+    let mut work_index_by_key: HashMap<String, usize> = HashMap::new();
+    let mut works: Vec<CanonicalWork> = Vec::new();
+    let mut bindings: Vec<MediaBinding> = Vec::new();
+    let mut seen_bindings = std::collections::HashSet::new();
+    let mut item_id_to_work_key: HashMap<String, String> = HashMap::new();
+    let mut favorite_work_keys: Vec<String> = Vec::new();
+    let mut seen_favorites = std::collections::HashSet::new();
+    let mut watch_state_by_key: HashMap<String, SyncedWatchState> = HashMap::new();
 
     for item in &catalog.items {
         if is_local_catalog_item(item) {
@@ -1633,57 +2224,160 @@ pub fn export_scraped_media_chunks(
         }
         let work_key = derive_work_key(item);
         if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
-            exported_ids.insert(id.to_string());
+            item_id_to_work_key.insert(id.to_string(), work_key.clone());
         }
-        works.push(CanonicalWork {
-            work_key: work_key.clone(),
-            kind: item
-                .get("kind")
+        let kind = canonical_work_kind(
+            item.get("type")
+                .or_else(|| item.get("kind"))
                 .or_else(|| item.get("mediaType"))
                 .and_then(|v| v.as_str())
-                .unwrap_or("video")
-                .to_string(),
-            tmdb_id: item.get("tmdbId").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            tvdb_id: item.get("tvdbId").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            imdb_id: item.get("imdbId").and_then(|v| v.as_str()).map(|s| s.to_string()),
-            title: item
-                .get("title")
-                .or_else(|| item.get("name"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            year: item.get("year").and_then(|v| v.as_i64()),
-            metadata: Some(item.clone()),
-        });
-        let source_id = item
-            .get("sourceId")
-            .and_then(|v| v.as_str())
-            .unwrap_or("remote")
-            .to_string();
-        let file_key = item
-            .get("fileId")
-            .or_else(|| item.get("remotePath"))
+                .unwrap_or("movie"),
+        )
+        .to_string();
+        let tmdb_id = extract_tmdb_id_string(item);
+        let title = item
+            .get("seriesName")
+            .or_else(|| item.get("title"))
+            .or_else(|| item.get("name"))
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        bindings.push(MediaBinding {
-            work_key,
-            canonical_source_id: source_id,
-            remote_file_key: file_key,
-            source_item: None,
-        });
+        let genres = item
+            .get("genres")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|g| g.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|g| !g.is_empty());
+
+        let work = CanonicalWork {
+            work_key: work_key.clone(),
+            kind,
+            tmdb_id,
+            tvdb_id: item.get("tvdbId").and_then(|v| v.as_str()).map(str::to_owned),
+            imdb_id: item
+                .get("imdbId")
+                .and_then(|v| v.as_str())
+                .or_else(|| item["originalMetadata"]["imdbId"].as_str())
+                .map(str::to_owned),
+            title,
+            original_title: item["originalMetadata"]["originalTitle"]
+                .as_str()
+                .or_else(|| item.get("originalTitle").and_then(|v| v.as_str()))
+                .map(str::to_owned),
+            release_date: item.get("releaseDate").and_then(|v| v.as_str()).map(str::to_owned),
+            overview: item.get("overview").and_then(|v| v.as_str()).map(str::to_owned),
+            poster_url: item.get("poster").and_then(|v| v.as_str()).map(str::to_owned),
+            backdrop_url: item.get("backdrop").and_then(|v| v.as_str()).map(str::to_owned),
+            rating: item.get("rating").and_then(|v| v.as_f64()),
+            genres,
+            year: extract_year_num(item),
+            metadata: Some(item.clone()),
+        };
+        if let Some(&idx) = work_index_by_key.get(&work_key) {
+            merge_canonical_work_fields(&mut works[idx], work);
+        } else {
+            work_index_by_key.insert(work_key.clone(), works.len());
+            works.push(work);
+        }
+
+        let local_source_id = item
+            .get("sourceId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("remote");
+        let source_info = source_map.get(local_source_id);
+        let canonical_source_id = source_info
+            .map(|s| s.canonical_source_id.clone())
+            .unwrap_or_else(|| local_source_id.to_owned());
+        let (remote_file_key, remote_path, drive_id) =
+            extract_export_binding_locator(item, source_info);
+        let season_number = item.get("seasonNumber").and_then(|v| v.as_i64());
+        let episode_number = item.get("episodeNumber").and_then(|v| v.as_i64());
+        let binding_dedup_key = (
+            work_key.clone(),
+            canonical_source_id.clone(),
+            remote_file_key.clone(),
+            season_number,
+            episode_number,
+        );
+        if !remote_file_key.is_empty() && seen_bindings.insert(binding_dedup_key) {
+            bindings.push(MediaBinding {
+                work_key: work_key.clone(),
+                canonical_source_id,
+                remote_file_key,
+                remote_path,
+                file_name: item.get("fileName").and_then(|v| v.as_str()).map(str::to_owned),
+                drive_id,
+                pick_code: item.get("pickCode").and_then(|v| v.as_str()).map(str::to_owned),
+                file_hash: item.get("fileHash").and_then(|v| v.as_str()).map(str::to_owned),
+                file_size: item.get("size").and_then(|v| v.as_i64()),
+                duration_ms: item
+                    .get("duration")
+                    .and_then(|v| v.as_f64())
+                    .filter(|d| *d > 0.0)
+                    .map(|d| (d * 1000.0).round() as i64),
+                entry_type: Some("media".into()),
+                title: item.get("name").and_then(|v| v.as_str()).map(str::to_owned),
+                season_number,
+                episode_number,
+                source_item: None,
+            });
+        }
+
+        if item.get("favorite").and_then(|v| v.as_bool()) == Some(true)
+            && seen_favorites.insert(work_key.clone())
+        {
+            favorite_work_keys.push(work_key.clone());
+        }
+
+        let watched = item.get("watched").and_then(|v| v.as_bool()).unwrap_or(false);
+        let progress = item.get("progress").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if watched || progress > 0.0 {
+            let duration_ms = item
+                .get("duration")
+                .and_then(|v| v.as_f64())
+                .map(|d| (d * 1000.0).round() as i64)
+                .unwrap_or(0);
+            let clamped = progress.clamp(0.0, 1.0);
+            let position_ms = if duration_ms > 0 {
+                (duration_ms as f64 * clamped).round() as i64
+            } else {
+                0
+            };
+            watch_state_by_key.insert(
+                work_key,
+                SyncedWatchState {
+                    work_key: String::new(),
+                    position_ms,
+                    duration_ms,
+                    completed: watched || clamped >= 0.99,
+                    updated_at: 0,
+                },
+            );
+        }
     }
 
     let mut collections = Vec::new();
+    if !favorite_work_keys.is_empty() {
+        collections.push(SyncedCollection {
+            collection_key: "favorites".into(),
+            kind: "favorite".into(),
+            name: "Favorites".into(),
+            work_keys: favorite_work_keys,
+        });
+    }
     for (kind, map_val) in [("playlist", &catalog.playlists), ("series", &catalog.series)] {
         if let Some(obj) = map_val.as_object() {
             for (name, val) in obj {
                 let Some(arr) = val.as_array() else { continue };
+                let mut seen_keys = std::collections::HashSet::new();
                 let keys: Vec<String> = arr
                     .iter()
                     .filter_map(|v| v.as_str())
-                    .filter(|id| exported_ids.contains(*id))
-                    .map(|id| id.to_string())
+                    .filter_map(|id| item_id_to_work_key.get(id).cloned())
+                    .filter(|wk| seen_keys.insert(wk.clone()))
                     .collect();
                 if !keys.is_empty() {
                     collections.push(SyncedCollection {
@@ -1697,7 +2391,13 @@ pub fn export_scraped_media_chunks(
         }
     }
 
-    let mut watch_states = Vec::new();
+    let mut watch_states: Vec<SyncedWatchState> = watch_state_by_key
+        .into_iter()
+        .map(|(wk, mut ws)| {
+            ws.work_key = wk;
+            ws
+        })
+        .collect();
     for entry in resume {
         if entry.source_id == "local" {
             continue;
@@ -1720,6 +2420,13 @@ pub fn export_scraped_media_chunks(
     )
 }
 
+pub fn export_scraped_media_chunks(
+    catalog: &Catalog,
+    resume: &[DirectVideoResume],
+) -> Result<Vec<ScrapedMediaChunk>, AppError> {
+    export_scraped_media_chunks_with_sources(catalog, resume, &HashMap::new())
+}
+
 pub fn merge_scraped_media_chunks(
     chunks: &[ScrapedMediaChunk],
 ) -> Result<ScrapedMediaAggregate, AppError> {
@@ -1736,9 +2443,161 @@ pub fn merge_scraped_media_chunks(
     Ok(agg)
 }
 
-pub fn import_scraped_media_to_catalog(
+fn build_tauri_item_from_work_and_binding(
+    work: &CanonicalWork,
+    binding: &MediaBinding,
+    source: &RestoredSourceBinding,
+    file_id: &str,
+    item_id: &str,
+    is_favorite: bool,
+    watch: Option<&SyncedWatchState>,
+) -> Value {
+    let is_tv = canonical_work_kind(&work.kind) == "series"
+        || binding.season_number.is_some()
+        || binding.episode_number.is_some();
+    let media_type = if is_tv {
+        "tv"
+    } else if canonical_work_kind(&work.kind) == "movie" {
+        "movie"
+    } else {
+        "unmatched"
+    };
+    let tmdb_num = work
+        .tmdb_id
+        .as_deref()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|id| *id > 0);
+    let (watched, progress) = match watch {
+        Some(ws) => {
+            let p = if ws.completed {
+                1.0
+            } else if ws.duration_ms > 0 && ws.position_ms > 0 {
+                (ws.position_ms as f64 / ws.duration_ms as f64).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (ws.completed, p)
+        }
+        None => (false, 0.0),
+    };
+
+    if let Some(Value::Object(mut obj)) = work.metadata.clone() {
+        let same_binding = obj.get("fileId").and_then(|v| v.as_str()) == Some(file_id);
+        obj.insert("id".into(), Value::String(item_id.to_owned()));
+        obj.insert("sourceId".into(), Value::String(source.account_id.clone()));
+        obj.insert("fileId".into(), Value::String(file_id.to_owned()));
+        obj.insert("local".into(), Value::Bool(false));
+        if is_favorite {
+            obj.insert("favorite".into(), Value::Bool(true));
+        }
+        if watch.is_some() {
+            obj.insert("watched".into(), Value::Bool(watched));
+            obj.insert("progress".into(), json!(progress));
+        }
+        if same_binding || !obj.contains_key("fileName") {
+            let fname = binding
+                .file_name
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| work.title.clone());
+            obj.insert("fileName".into(), Value::String(fname));
+        }
+        if let Some(sz) = binding.file_size {
+            obj.insert("size".into(), json!(sz));
+        }
+        if let Some(s) = binding.season_number {
+            obj.insert("seasonNumber".into(), json!(s));
+        }
+        if let Some(e) = binding.episode_number {
+            obj.insert("episodeNumber".into(), json!(e));
+        }
+        return Value::Object(obj);
+    }
+
+    let file_name = binding
+        .file_name
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| binding.title.clone().filter(|s| !s.is_empty()))
+        .unwrap_or_else(|| work.title.clone());
+    let display_name = if !work.title.is_empty() {
+        work.title.clone()
+    } else {
+        file_name.clone()
+    };
+    let added_at = chrono::Utc::now().to_rfc3339();
+    let mut item = serde_json::Map::new();
+    item.insert("id".into(), Value::String(item_id.to_owned()));
+    item.insert("sourceId".into(), Value::String(source.account_id.clone()));
+    item.insert("fileId".into(), Value::String(file_id.to_owned()));
+    item.insert("fileName".into(), Value::String(file_name));
+    item.insert("name".into(), Value::String(display_name.clone()));
+    item.insert("type".into(), Value::String(media_type.to_owned()));
+    item.insert("local".into(), Value::Bool(false));
+    item.insert("addedAt".into(), Value::String(added_at));
+    item.insert(
+        "genres".into(),
+        Value::Array(
+            work.genres
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(Value::String)
+                .collect(),
+        ),
+    );
+    item.insert("size".into(), json!(binding.file_size.unwrap_or(0)));
+    if let Some(year) = work.year {
+        item.insert("year".into(), Value::String(year.to_string()));
+    }
+    if let Some(rd) = work.release_date.as_deref() {
+        item.insert("releaseDate".into(), Value::String(rd.to_owned()));
+    }
+    if let Some(r) = work.rating {
+        item.insert("rating".into(), json!(r));
+    }
+    if let Some(ov) = work.overview.as_deref() {
+        item.insert("overview".into(), Value::String(ov.to_owned()));
+    }
+    if let Some(p) = work.poster_url.as_deref() {
+        item.insert("poster".into(), Value::String(p.to_owned()));
+    }
+    if let Some(b) = work.backdrop_url.as_deref() {
+        item.insert("backdrop".into(), Value::String(b.to_owned()));
+    }
+    if let Some(dms) = binding.duration_ms.filter(|d| *d > 0) {
+        item.insert("duration".into(), json!(dms / 1000));
+    }
+    if let Some(tid) = tmdb_num {
+        item.insert("tmdbId".into(), json!(tid));
+    }
+    if is_tv {
+        if let Some(tid) = tmdb_num {
+            item.insert("seriesId".into(), Value::String(format!("series:tmdb:{tid}")));
+        }
+        item.insert("seriesName".into(), Value::String(display_name));
+        if let Some(s) = binding.season_number {
+            item.insert("seasonNumber".into(), json!(s));
+        }
+        if let Some(e) = binding.episode_number {
+            item.insert("episodeNumber".into(), json!(e));
+        }
+    }
+    if is_favorite {
+        item.insert("favorite".into(), Value::Bool(true));
+    }
+    if watch.is_some() {
+        item.insert("watched".into(), Value::Bool(watched));
+        item.insert("progress".into(), json!(progress));
+    }
+    item.insert("metadataSource".into(), Value::String("tmdb".into()));
+    Value::Object(item)
+}
+
+pub fn import_scraped_media_to_catalog_with_sources(
     library: &Library,
     aggregate: &ScrapedMediaAggregate,
+    source_map: &HashMap<String, RestoredSourceBinding>,
 ) -> Result<usize, AppError> {
     let current = catalog::load(library)?;
     let mut merged_items: Vec<Value> = current
@@ -1746,40 +2605,166 @@ pub fn import_scraped_media_to_catalog(
         .into_iter()
         .filter(is_local_catalog_item)
         .collect();
-    let mut imported_count = 0usize;
-    for work in &aggregate.canonical_works {
-        let mut item = work.metadata.clone().unwrap_or_else(|| {
-            json!({
-                "id": work.work_key,
-                "workKey": work.work_key,
-                "kind": work.kind,
-                "tmdbId": work.tmdb_id,
-                "title": work.title,
-                "year": work.year
-            })
-        });
-        if item.get("id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-            if let Some(obj) = item.as_object_mut() {
-                obj.insert("id".into(), Value::String(work.work_key.clone()));
+    let mut seen_ids: std::collections::HashSet<String> = merged_items
+        .iter()
+        .filter_map(|v| v.get("id").and_then(|id| id.as_str()).map(str::to_owned))
+        .collect();
+
+    let mut work_map: HashMap<String, CanonicalWork> = HashMap::new();
+    for w in &aggregate.canonical_works {
+        if let Some(existing) = work_map.get_mut(&w.work_key) {
+            merge_canonical_work_fields(existing, w.clone());
+        } else {
+            work_map.insert(w.work_key.clone(), w.clone());
+        }
+    }
+
+    let mut favorite_keys = std::collections::HashSet::new();
+    for col in &aggregate.collections {
+        if col.kind.eq_ignore_ascii_case("favorite") || col.kind.eq_ignore_ascii_case("collect") {
+            for wk in &col.work_keys {
+                favorite_keys.insert(wk.clone());
             }
         }
-        merged_items.push(item);
-        imported_count += 1;
     }
+    let mut watch_map: HashMap<String, &SyncedWatchState> = HashMap::new();
+    for ws in &aggregate.watch_states {
+        if !ws.work_key.starts_with("resume:") {
+            watch_map.insert(ws.work_key.clone(), ws);
+        }
+    }
+
+    let mut imported_count = 0usize;
+    let mut seen_bindings = std::collections::HashSet::new();
+    if !aggregate.media_bindings.is_empty() {
+        for binding in &aggregate.media_bindings {
+            let Some(restored_source) = source_map.get(&binding.canonical_source_id) else {
+                continue;
+            };
+            let Some(file_id) = resolve_tauri_file_id(binding, restored_source) else {
+                continue;
+            };
+            let dedup_key = (
+                binding.work_key.clone(),
+                restored_source.account_id.clone(),
+                file_id.clone(),
+                binding.season_number,
+                binding.episode_number,
+            );
+            if !seen_bindings.insert(dedup_key) {
+                continue;
+            }
+            let item_id = serde_json::to_string(&[&restored_source.account_id, &file_id])
+                .unwrap_or_else(|_| format!("{}:{file_id}", restored_source.account_id));
+            if !seen_ids.insert(item_id.clone()) {
+                continue;
+            }
+            let fallback_work = CanonicalWork {
+                work_key: binding.work_key.clone(),
+                kind: if binding.season_number.is_some() || binding.episode_number.is_some() {
+                    "series".into()
+                } else {
+                    "movie".into()
+                },
+                title: binding
+                    .title
+                    .clone()
+                    .or_else(|| binding.file_name.clone())
+                    .unwrap_or_else(|| binding.work_key.clone()),
+                ..Default::default()
+            };
+            let work = work_map.get(&binding.work_key).unwrap_or(&fallback_work);
+            let is_favorite = favorite_keys.contains(&binding.work_key);
+            let watch = watch_map.get(&binding.work_key).copied();
+            let item = build_tauri_item_from_work_and_binding(
+                work,
+                binding,
+                restored_source,
+                &file_id,
+                &item_id,
+                is_favorite,
+                watch,
+            );
+            merged_items.push(item);
+            imported_count += 1;
+        }
+    } else {
+        for work in work_map.values() {
+            let mut item = work.metadata.clone().unwrap_or_else(|| {
+                json!({
+                    "id": work.work_key,
+                    "workKey": work.work_key,
+                    "type": if canonical_work_kind(&work.kind) == "series" { "tv" } else { "movie" },
+                    "tmdbId": work.tmdb_id,
+                    "name": work.title,
+                    "local": false,
+                    "genres": [],
+                    "size": 0,
+                    "fileName": work.title,
+                    "addedAt": chrono::Utc::now().to_rfc3339(),
+                })
+            });
+            if let Some(obj) = item.as_object_mut() {
+                if let Some(old_sid) = obj.get("sourceId").and_then(|v| v.as_str()).map(str::to_owned) {
+                    if let Some(mapped) = source_map.get(&old_sid) {
+                        obj.insert("sourceId".into(), Value::String(mapped.account_id.clone()));
+                        if let Some(fid) = obj.get("fileId").and_then(|v| v.as_str()).map(str::to_owned) {
+                            if let Ok(nid) = serde_json::to_string(&[&mapped.account_id, &fid]) {
+                                obj.insert("id".into(), Value::String(nid));
+                            }
+                        }
+                    }
+                }
+                if obj.get("id").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
+                    obj.insert("id".into(), Value::String(work.work_key.clone()));
+                }
+            }
+            let item_id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+            if item_id.is_empty() || !seen_ids.insert(item_id) {
+                continue;
+            }
+            merged_items.push(item);
+            imported_count += 1;
+        }
+    }
+
+    let valid_ids: std::collections::HashSet<&str> = seen_ids.iter().map(String::as_str).collect();
+    let filter_groups = |val: Value| -> Value {
+        let Some(obj) = val.as_object() else { return json!({}) };
+        let mut out = serde_json::Map::new();
+        for (k, arr_val) in obj {
+            if let Some(arr) = arr_val.as_array() {
+                let kept: Vec<Value> = arr
+                    .iter()
+                    .filter(|v| v.as_str().map(|id| valid_ids.contains(id)).unwrap_or(false))
+                    .cloned()
+                    .collect();
+                if !kept.is_empty() {
+                    out.insert(k.clone(), Value::Array(kept));
+                }
+            }
+        }
+        Value::Object(out)
+    };
+
     let next_catalog = Catalog {
         schema_version: current.schema_version,
         revision: current.revision,
         items: merged_items,
-        playlists: current.playlists,
-        series: current.series,
+        playlists: filter_groups(current.playlists),
+        series: filter_groups(current.series),
     };
     catalog::save(library, current.revision, next_catalog)?;
 
     for ws in &aggregate.watch_states {
         if let Some(rest) = ws.work_key.strip_prefix("resume:") {
             if let Some((source_id, file_id)) = rest.split_once(':') {
+                let remapped_sid = source_map
+                    .get(source_id)
+                    .map(|b| b.account_id.as_str())
+                    .unwrap_or(source_id);
                 let entry = DirectVideoResume {
-                    source_id: source_id.to_string(),
+                    source_id: remapped_sid.to_string(),
                     file_id: file_id.to_string(),
                     title: ws.work_key.clone(),
                     position: ws.position_ms as f64 / 1000.0,
@@ -1791,6 +2776,13 @@ pub fn import_scraped_media_to_catalog(
         }
     }
     Ok(imported_count)
+}
+
+pub fn import_scraped_media_to_catalog(
+    library: &Library,
+    aggregate: &ScrapedMediaAggregate,
+) -> Result<usize, AppError> {
+    import_scraped_media_to_catalog_with_sources(library, aggregate, &HashMap::new())
 }
 
 pub async fn upload_full_overwrite_at(
@@ -1844,7 +2836,7 @@ pub async fn upload_full_overwrite_with_wrapped_at(
         }
     };
 
-    let snapshot = export_sources_snapshot(accounts)?;
+    let (snapshot, source_map) = export_sources_snapshot_with_map(accounts)?;
     let source_count =
         snapshot.cloud_drives.len() + snapshot.media_servers.len() + snapshot.network_shares.len();
     let sources_plain = serde_json::to_vec(&snapshot)
@@ -1852,7 +2844,8 @@ pub async fn upload_full_overwrite_with_wrapped_at(
 
     let catalog_data = catalog::load(library)?;
     let resume_data = library.direct_video_history()?;
-    let scraped_chunks = export_scraped_media_chunks(&catalog_data, &resume_data)?;
+    let scraped_chunks =
+        export_scraped_media_chunks_with_sources(&catalog_data, &resume_data, &source_map)?;
     let media_work_count: usize = scraped_chunks.iter().map(|c| c.canonical_works.len()).sum();
 
     let snapshot_id = uuid::Uuid::new_v4().to_string();
@@ -2462,8 +3455,9 @@ pub async fn overwrite_device(
     let (sources, scraped_chunks) =
         download_and_decrypt_chunks(&latest, &user_id, &dek_record.dek).await?;
     let aggregate = merge_scraped_media_chunks(&scraped_chunks)?;
-    let source_count = import_sources_snapshot(accounts, &sources)?;
-    let media_work_count = import_scraped_media_to_catalog(library, &aggregate)?;
+    let (source_count, source_map) = import_sources_snapshot_with_map(accounts, &sources)?;
+    let media_work_count =
+        import_scraped_media_to_catalog_with_sources(library, &aggregate, &source_map)?;
     Ok(AccountSyncRestoreResult {
         snapshot_id: latest["snapshotId"].as_str().unwrap_or("").to_owned(),
         revision: latest["revision"].as_u64().unwrap_or(0),
@@ -3116,6 +4110,250 @@ mod tests {
             Some("auth-uuid-123".into())
         );
         assert_eq!(resolve_sync_user_id(&empty, None), None);
+    }
+
+    #[test]
+    fn route_a_deduplicates_same_tmdb_multi_source_and_restores_playable_tauri_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let src_accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let ali_acc = src_accounts
+            .save_login(
+                Account {
+                    id: String::new(),
+                    provider_id: "aliyun".into(),
+                    name: "Aliyun Drive".into(),
+                    base_url: "https://openapi.alipan.com".into(),
+                    user_id: "ali_u1".into(),
+                    device_id: String::new(),
+                    auth_origins: vec!["https://openapi.alipan.com".into()],
+                },
+                Credentials {
+                    headers: Headers::from([("Authorization".into(), "Bearer ali_tok".into())]),
+                    provider_data: json!({ "driveId": "d_res_1" }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let smb_acc = src_accounts
+            .save_login(
+                Account {
+                    id: String::new(),
+                    provider_id: "smb".into(),
+                    name: "Home NAS".into(),
+                    base_url: "smb://192.168.1.50:445/Media".into(),
+                    user_id: String::new(),
+                    device_id: String::new(),
+                    auth_origins: vec![],
+                },
+                Credentials {
+                    provider_data: json!({
+                        "provider": "smb",
+                        "host": "192.168.1.50",
+                        "port": 445,
+                        "root": "Media",
+                        "username": "nas",
+                        "password": "pw",
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let (snapshot, export_map) = export_sources_snapshot_with_map(&src_accounts).unwrap();
+        let cat = Catalog {
+            schema_version: 1,
+            revision: 0,
+            items: vec![
+                json!({
+                    "id": serde_json::to_string(&["local-folder-1", "/tmp/Interstellar.mkv"]).unwrap(),
+                    "sourceId": "local-folder-1",
+                    "fileId": "/tmp/Interstellar.mkv",
+                    "fileName": "Interstellar.mkv",
+                    "name": "星际穿越",
+                    "type": "movie",
+                    "local": true,
+                    "tmdbId": 157336,
+                    "addedAt": "2026-11-30T00:00:00Z",
+                    "genres": ["科幻"],
+                    "size": 1000
+                }),
+                json!({
+                    "id": serde_json::to_string(&[&ali_acc.id, &json!({"driveId":"d_res_1","fileId":"f_ali_1"}).to_string()]).unwrap(),
+                    "sourceId": ali_acc.id,
+                    "fileId": json!({"driveId":"d_res_1","fileId":"f_ali_1"}).to_string(),
+                    "fileName": "Interstellar.4K.mkv",
+                    "name": "星际穿越",
+                    "type": "movie",
+                    "local": false,
+                    "tmdbId": 157336,
+                    "favorite": true,
+                    "watched": true,
+                    "progress": 1.0,
+                    "duration": 10140,
+                    "addedAt": "2026-11-30T00:00:00Z",
+                    "genres": ["科幻"],
+                    "size": 2000
+                }),
+                json!({
+                    "id": serde_json::to_string(&[smb_acc.id.as_str(), "network:/Movies/Interstellar.Remux.mkv"]).unwrap(),
+                    "sourceId": smb_acc.id,
+                    "fileId": "network:/Movies/Interstellar.Remux.mkv",
+                    "fileName": "Interstellar.Remux.mkv",
+                    "name": "星际穿越",
+                    "type": "movie",
+                    "local": false,
+                    "tmdbId": 157336,
+                    "addedAt": "2026-11-30T00:00:00Z",
+                    "genres": ["科幻"],
+                    "size": 3000
+                }),
+            ],
+            playlists: json!({}),
+            series: json!({}),
+        };
+
+        let chunks = export_scraped_media_chunks_with_sources(&cat, &[], &export_map).unwrap();
+        assert_eq!(chunks.len(), 1);
+        // Same TMDB ID across Aliyun + SMB -> 1 deduplicated canonicalWork + 2 distinct playable bindings; local omitted.
+        assert_eq!(chunks[0].canonical_works.len(), 1);
+        assert_eq!(chunks[0].canonical_works[0].work_key, "movie:tmdb:157336");
+        assert_eq!(chunks[0].media_bindings.len(), 2);
+        let ali_binding = chunks[0]
+            .media_bindings
+            .iter()
+            .find(|b| b.canonical_source_id == "drive:aliyun:ali_u1:d_res_1")
+            .unwrap();
+        assert_eq!(ali_binding.remote_file_key, "f_ali_1");
+        assert_eq!(ali_binding.drive_id.as_deref(), Some("d_res_1"));
+        let smb_binding = chunks[0]
+            .media_bindings
+            .iter()
+            .find(|b| b.canonical_source_id == "share:smb:192.168.1.50:445:Media")
+            .unwrap();
+        assert_eq!(smb_binding.remote_file_key, "/Movies/Interstellar.Remux.mkv");
+
+        // Import onto a fresh device that already has a local folder item with the same TMDB ID!
+        let dst_dir = tempfile::tempdir().unwrap();
+        let dst_accounts =
+            Accounts::with_vault(dst_dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let dst_library = Library::open(dst_dir.path()).unwrap();
+        catalog::save(
+            &dst_library,
+            0,
+            Catalog {
+                schema_version: 1,
+                revision: 0,
+                items: vec![json!({
+                    "id": "local-keep-1",
+                    "sourceId": "local-dst-folder",
+                    "fileId": "/Users/test/Movies/Interstellar.local.mkv",
+                    "fileName": "Interstellar.local.mkv",
+                    "name": "星际穿越",
+                    "type": "movie",
+                    "local": true,
+                    "tmdbId": 157336,
+                    "addedAt": "2026-11-30T00:00:00Z",
+                    "genres": ["科幻"],
+                    "size": 500
+                })],
+                playlists: json!({}),
+                series: json!({}),
+            },
+        )
+        .unwrap();
+
+        let (restored_sources, import_map) =
+            import_sources_snapshot_with_map(&dst_accounts, &snapshot).unwrap();
+        assert_eq!(restored_sources, 2);
+        let agg = merge_scraped_media_chunks(&chunks).unwrap();
+        let imported_bindings =
+            import_scraped_media_to_catalog_with_sources(&dst_library, &agg, &import_map).unwrap();
+        assert_eq!(imported_bindings, 2);
+
+        let loaded = catalog::load(&dst_library).unwrap();
+        assert_eq!(loaded.items.len(), 3);
+        assert!(loaded.items.iter().any(|it| it["id"] == "local-keep-1" && it["local"] == true));
+        let restored_ali = loaded
+            .items
+            .iter()
+            .find(|it| it["fileName"] == "Interstellar.4K.mkv")
+            .unwrap();
+        assert_ne!(restored_ali["sourceId"], ali_acc.id);
+        assert_eq!(
+            restored_ali["fileId"],
+            json!({"driveId": "d_res_1", "fileId": "f_ali_1"}).to_string()
+        );
+        let restored_smb = loaded
+            .items
+            .iter()
+            .find(|it| it["fileName"] == "Interstellar.Remux.mkv")
+            .unwrap();
+        assert_eq!(restored_smb["fileId"], "network:/Movies/Interstellar.Remux.mkv");
+
+        // Also test Apple/Android -> Tauri playable import (no `metadata` object in canonicalWork!)
+        let cross_dir = tempfile::tempdir().unwrap();
+        let cross_accounts =
+            Accounts::with_vault(cross_dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let cross_library = Library::open(cross_dir.path()).unwrap();
+        let apple_sources: CanonicalSourcesSnapshot = serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "cloudDrives": [{
+                "provider": "aliyun",
+                "name": "Apple Aliyun",
+                "externalUserId": "ali_u9",
+                "driveId": "d_apple",
+                "token": "tok_apple"
+            }],
+            "mediaServers": [],
+            "networkShares": []
+        }))
+        .unwrap();
+        let (_, cross_map) =
+            import_sources_snapshot_with_map(&cross_accounts, &apple_sources).unwrap();
+        let cross_chunk: ScrapedMediaChunk = serde_json::from_value(json!({
+            "schemaVersion": 1,
+            "chunkIndex": 0,
+            "totalChunks": 1,
+            "canonicalWorks": [{
+                "workKey": "series:tmdb:1399",
+                "kind": "series",
+                "tmdbId": "1399",
+                "title": "权力的游戏",
+                "year": 2011,
+                "posterUrl": "https://image.tmdb.org/t/p/w500/got.jpg"
+            }],
+            "mediaBindings": [{
+                "workKey": "series:tmdb:1399",
+                "canonicalSourceId": "drive:aliyun:ali_u9:d_apple",
+                "remoteFileKey": "f_ep_1",
+                "fileName": "Game.of.Thrones.S01E01.mkv",
+                "driveId": "d_apple",
+                "fileSize": 4200,
+                "seasonNumber": 1,
+                "episodeNumber": 1
+            }],
+            "collections": [{ "collectionKey": "favorites", "kind": "favorite", "name": "Favorites", "workKeys": ["series:tmdb:1399"] }],
+            "watchStates": [{ "workKey": "series:tmdb:1399", "positionMs": 600000, "durationMs": 3000000, "completed": false, "updatedAt": 1764417600000_u64 }]
+        }))
+        .unwrap();
+        let cross_agg = merge_scraped_media_chunks(&[cross_chunk]).unwrap();
+        let cross_imported =
+            import_scraped_media_to_catalog_with_sources(&cross_library, &cross_agg, &cross_map)
+                .unwrap();
+        assert_eq!(cross_imported, 1);
+        let cross_catalog = catalog::load(&cross_library).unwrap();
+        assert_eq!(cross_catalog.items.len(), 1);
+        let ep = &cross_catalog.items[0];
+        assert_eq!(ep["type"], "tv");
+        assert_eq!(ep["seriesId"], "series:tmdb:1399");
+        assert_eq!(ep["tmdbId"], 1399);
+        assert_eq!(ep["seasonNumber"], 1);
+        assert_eq!(ep["episodeNumber"], 1);
+        assert_eq!(ep["favorite"], true);
+        assert_eq!(
+            ep["fileId"],
+            json!({"driveId": "d_apple", "fileId": "f_ep_1"}).to_string()
+        );
     }
 
     mod hex {
