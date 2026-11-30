@@ -58,4 +58,13 @@ describe('Tauri TMM / Kodi NFO parser', () => {
     expect(matched.fanartFile?.name).toBe('fanart.jpg')
     expect(matched.thumbFile?.name).toBe('E01-thumb.png')
   })
+
+  it('does not propagate episodedetails tmdbId or year into show lookup metadata', () => {
+    const ep = parseNfoXml(`<episodedetails><showtitle>Gen V</showtitle><title>God U.</title><uniqueid type="tmdb">3829025</uniqueid><year>2023</year><season>1</season><episode>1</episode></episodedetails>`)
+    expect(ep?.title).toBe('Gen V')
+    expect(ep?.episodeTitle).toBe('God U.')
+    const merged = mergeShowAndEpisodeNfo({ kind: 'tvshow', title: 'Gen V', genres: [], studios: [] }, ep)
+    expect(merged?.tmdbId).toBeUndefined()
+    expect(merged?.year).toBeUndefined()
+  })
 })

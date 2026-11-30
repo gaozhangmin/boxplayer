@@ -195,7 +195,10 @@ export function parseNfoXml(rawXml: string): ParsedNfoMetadata | null {
   const tvdbId = uniqueIds.find(item => (item.attrs.type || '').toLowerCase() === 'tvdb')?.text
     || firstTagText(topXml, ['tvdbid'])
 
-  const title = firstTagText(topXml, ['title']) || firstTagText(topXml, ['showtitle', 'originaltitle']) || ''
+  const showTitle = firstTagText(topXml, ['showtitle'])
+  const title = kind === 'episodedetails'
+    ? (showTitle || firstTagText(topXml, ['title', 'originaltitle']) || '')
+    : (firstTagText(topXml, ['title']) || showTitle || firstTagText(topXml, ['originaltitle']) || '')
   const originalTitle = firstTagText(topXml, ['originaltitle'])
   const overview = firstTagText(topXml, ['plot', 'outline'])
   const releaseDate = firstTagText(topXml, ['premiered', 'aired', 'releasedate'])
@@ -252,15 +255,16 @@ export function mergeShowAndEpisodeNfo(
   if (!showNfo) return episodeNfo
   if (!episodeNfo) return showNfo
   if (episodeNfo.kind === 'movie' && showNfo.kind !== 'tvshow') return episodeNfo
+  const isEpisodeOnly = episodeNfo.kind === 'episodedetails'
   return {
     kind: episodeNfo.kind === 'episodedetails' ? 'tvshow' : showNfo.kind,
-    tmdbId: showNfo.tmdbId ?? episodeNfo.tmdbId,
-    imdbId: showNfo.imdbId ?? episodeNfo.imdbId,
-    tvdbId: showNfo.tvdbId ?? episodeNfo.tvdbId,
+    tmdbId: showNfo.tmdbId ?? (isEpisodeOnly ? undefined : episodeNfo.tmdbId),
+    imdbId: showNfo.imdbId ?? (isEpisodeOnly ? undefined : episodeNfo.imdbId),
+    tvdbId: showNfo.tvdbId ?? (isEpisodeOnly ? undefined : episodeNfo.tvdbId),
     title: showNfo.title || episodeNfo.title,
     originalTitle: showNfo.originalTitle || episodeNfo.originalTitle,
     overview: showNfo.overview || episodeNfo.overview,
-    year: showNfo.year || episodeNfo.year,
+    year: showNfo.year || (isEpisodeOnly ? undefined : episodeNfo.year),
     releaseDate: showNfo.releaseDate || episodeNfo.releaseDate,
     rating: showNfo.rating ?? episodeNfo.rating,
     genres: showNfo.genres.length ? showNfo.genres : episodeNfo.genres,

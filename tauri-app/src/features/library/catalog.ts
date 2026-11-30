@@ -242,8 +242,9 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
        }
        if(nfo&&item.episodeNumber===undefined&&nfo.episode&&nfo.episode>0){item.seasonNumber=nfo.season??1;item.episodeNumber=nfo.episode}
        const lookupQuery=normalized.searchTitle||nfo?.title||nfo?.originalTitle||''
-       const effectiveTmdbId=hint?String(hint.tmdbId):(nfo?.tmdbId?String(nfo.tmdbId):null)
-       const effectiveYear=hint?null:(normalized.releaseYear?String(normalized.releaseYear):(nfo?.year||null))
+       const isEpisodeOnlyNfo=nfo?.kind==='episodedetails'
+       const effectiveTmdbId=hint?String(hint.tmdbId):((!isEpisodeOnlyNfo&&nfo?.tmdbId)?String(nfo.tmdbId):null)
+       const effectiveYear=hint?null:(normalized.releaseYear?String(normalized.releaseYear):(!isEpisodeOnlyNfo?(nfo?.year||null):null))
        logScrapeEvent('file_parse',{scan:scanId,file:safeScrapeName(row.name),kind:hint?hint.mediaType:(item.episodeNumber!==undefined?'tv':(lookupQuery?'movie':'unknown')),primary:safeScrapeValue(lookupQuery),year:effectiveYear??'',season:item.seasonNumber??0,ep:item.episodeNumber??0,tmdbIdHint:effectiveTmdbId??''})
        if(lookupQuery||hint||effectiveTmdbId){
         let matchedViaTmdb=false,transientFailure=false
@@ -251,8 +252,18 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
          const isTv=hint?hint.mediaType==='tv':(item.episodeNumber!==undefined||nfo?.kind==='tvshow'||nfo?.kind==='episodedetails'&&Boolean(item.episodeNumber))
          const kind=hint?.mediaType||(isTv?'tv':'movie')
          const requestedSeason=hint?.mediaType==='tv'?hint.seasonNumber:(isTv?item.seasonNumber:undefined)
-         const payload=await cachedMetadata({kind,query:effectiveTmdbId?'':lookupQuery,year:effectiveTmdbId?null:effectiveYear,tmdbId:effectiveTmdbId,page:null,...(requestedSeason!==undefined?{season:requestedSeason}:{})})
-         const result=payload.data??payload;const info=result.tv||result
+         const candidateTitles=effectiveTmdbId?[lookupQuery]:[...new Set([lookupQuery,...(normalized.searchTitles||[]),nfo?.title,nfo?.originalTitle].filter((v):v is string=>Boolean(v&&v.trim())))]
+         let payload:Record<string,any>={code:404},result:Record<string,any>={},info:Record<string,any>|undefined
+         for(const candidate of candidateTitles){
+          const candidateYear=effectiveTmdbId||!effectiveYear||candidate.includes(effectiveYear)?null:effectiveYear
+          payload=await cachedMetadata({kind,query:effectiveTmdbId?'':candidate,year:candidateYear,tmdbId:effectiveTmdbId,page:null,...(requestedSeason!==undefined?{season:requestedSeason}:{})})
+          result=payload.data??payload;info=result.tv||result
+          if(payload.code!==404&&info?.id)break
+         }
+         if((payload.code===404||!info?.id)&&isTv&&!effectiveTmdbId&&effectiveYear&&candidateTitles.length>0&&!candidateTitles[0]!.includes(effectiveYear)){
+          payload=await cachedMetadata({kind,query:candidateTitles[0]!,year:null,tmdbId:null,page:null,...(requestedSeason!==undefined?{season:requestedSeason}:{})})
+          result=payload.data??payload;info=result.tv||result
+         }
          if(payload.code===404){/* confirmed miss */}else if(info?.id){
           if(hint&&Number(info.id)!==hint.tmdbId)throw new Error('获取元数据身份不一致')
           let inlineSeason=result.current_season||(result.season_number!==undefined&&Array.isArray(result.episodes)?result:undefined)
@@ -285,7 +296,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
         if(!matchedViaTmdb){
          if(nfo?.title){
           const isTv=nfo.kind==='tvshow'||nfo.kind==='episodedetails'||item.episodeNumber!==undefined
-          const resolvedId=nfo.tmdbId||stableNfoSyntheticId(`${sourceId}|${isTv?'tv':'movie'}|${isTv?nfo.title:id}|${nfo.year||''}`)
+          const resolvedId=(!isEpisodeOnlyNfo&&nfo.tmdbId)||stableNfoSyntheticId(`${sourceId}|${isTv?'tv':'movie'}|${isTv?nfo.title:id}|${nfo.year||''}`)
           logScrapeEvent('nfo_fallback',{scan:scanId,file:safeScrapeName(row.name),mediaType:isTv?'tv':'movie',id:resolvedId,reason:transientFailure?'tmdb_error':'tmdb_miss'})
           const posterUrl=sidecars?((await resolveLocalArtwork(sidecars.posterFile))||nfo.thumbUrl):nfo.thumbUrl
           const backdropUrl=sidecars?((await resolveLocalArtwork(sidecars.fanartFile))||nfo.fanartUrl):nfo.fanartUrl
