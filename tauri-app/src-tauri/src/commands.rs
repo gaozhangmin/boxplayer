@@ -1724,31 +1724,72 @@ fn ensure_catalog_scan_window(window:&tauri::WebviewWindow)->Result<(),AppError>
     if window.label()!="main" { return Err(AppError::new("CATALOG_SCAN_WINDOW", "仅主窗口允许管理扫描提交",false)); }
     Ok(())
 }
+fn safe_scrape_text(raw: &str, max_chars: usize) -> String {
+    let clean = crate::agent::middleware::redact_secrets(raw)
+        .replace(['\r', '\n', '\t'], " ");
+    clean.trim().chars().take(max_chars).collect()
+}
+
+#[tauri::command]
+pub fn catalog_scrape_log(level: Option<String>, message: String) {
+    let clean = safe_scrape_text(&message, 512);
+    if clean.is_empty() {
+        return;
+    }
+    if matches!(level.as_deref(), Some("warn")) {
+        log::warn!(target: "video_scrape", "[VideoScrape] {}", clean);
+    } else {
+        log::info!(target: "video_scrape", "[VideoScrape] {}", clean);
+    }
+}
+
 #[tauri::command]
 pub async fn catalog_scan_begin(window:tauri::WebviewWindow,app:tauri::AppHandle,source_id:String,expected_account:Option<crate::accounts::Account>)->Result<String,AppError>{
     ensure_catalog_scan_window(&window)?;
-    tauri::async_runtime::spawn_blocking(move||{
+    let log_source = safe_scrape_text(&source_id, 64);
+    let result = tauri::async_runtime::spawn_blocking(move||{
         let state=app.state::<Backend>();
         state.catalog_scans.begin(&state.library,&state.accounts,&source_id,expected_account)
-    }).await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描注册线程失败",true))?
+    }).await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描注册线程失败",true))?;
+    match &result {
+        Ok(_) => log::info!(target: "video_scrape", "[VideoScrape] native_scan_begin sourceId={}", log_source),
+        Err(err) => log::warn!(target: "video_scrape", "[VideoScrape] native_scan_begin sourceId={} errorCode={}", log_source, safe_scrape_text(&err.code, 64)),
+    }
+    result
 }
 #[tauri::command]
 pub async fn catalog_scan_cancel(window:tauri::WebviewWindow,app:tauri::AppHandle,token:String)->Result<crate::catalog::ScanCancelReceipt,AppError>{
     ensure_catalog_scan_window(&window)?;
-    tauri::async_runtime::spawn_blocking(move||app.state::<Backend>().catalog_scans.cancel(&token))
-        .await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描取消线程失败",true))?
+    let result = tauri::async_runtime::spawn_blocking(move||app.state::<Backend>().catalog_scans.cancel(&token))
+        .await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描取消线程失败",true))?;
+    if let Err(ref err) = result {
+        log::warn!(target: "video_scrape", "[VideoScrape] native_scan_cancel errorCode={}", safe_scrape_text(&err.code, 64));
+    }
+    result
 }
 #[tauri::command]
 pub async fn catalog_scan_commit(window:tauri::WebviewWindow,app:tauri::AppHandle,token:String,expected_revision:u64,catalog:crate::catalog::Catalog,complete:bool)->Result<crate::catalog::Catalog,AppError>{
     ensure_catalog_scan_window(&window)?;
+    let started = std::time::Instant::now();
+    let item_count = catalog.items.len();
     let worker=app.clone();
-    let saved=tauri::async_runtime::spawn_blocking(move||{
+    let saved_res=tauri::async_runtime::spawn_blocking(move||{
         let state=worker.state::<Backend>();
         // Existing-source preflight stays OUTSIDE Accounts::with_current to avoid recursive locking.
         validate_catalog_sources(&state,&catalog)?;
         state.catalog_scans.save(&state.library,&state.accounts,&token,expected_revision,catalog,complete)
-    }).await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描提交线程失败",true))??;
-    let _=app.emit("catalog:changed",saved.revision);Ok(saved)
+    }).await.map_err(|_|AppError::new("CATALOG_SCAN_WORKER","扫描提交线程失败",true))?;
+    match saved_res {
+        Ok(saved) => {
+            log::info!(target: "video_scrape", "[VideoScrape] native_scan_commit complete={} revision={} items={} elapsedMs={}", complete, saved.revision, item_count, started.elapsed().as_millis());
+            let _=app.emit("catalog:changed",saved.revision);
+            Ok(saved)
+        }
+        Err(err) => {
+            log::warn!(target: "video_scrape", "[VideoScrape] native_scan_commit complete={} items={} errorCode={} elapsedMs={}", complete, item_count, safe_scrape_text(&err.code, 64), started.elapsed().as_millis());
+            Err(err)
+        }
+    }
 }
 fn validate_catalog_sources(state:&Backend,catalog:&crate::catalog::Catalog)->Result<(),AppError>{
     let previous=crate::catalog::load(&state.library)?;
@@ -1861,7 +1902,25 @@ pub async fn catalog_metadata(
         }
     }
     let url_string: String = url.into();
+    let has_fp = fingerprint_namespace.as_deref().is_some_and(|v| !v.trim().is_empty())
+        && fingerprint.as_deref().is_some_and(|v| !v.trim().is_empty())
+        && file_size.is_some_and(|v| v > 0);
+    let safe_title = safe_scrape_text(&query, 80);
+    let by_id = tmdb_id.is_some();
     for attempt in 0..2 {
+        let req_started = std::time::Instant::now();
+        log::info!(
+            target: "video_scrape",
+            "[VideoScrape] tmdb_request kind={} byId={} title={} year={} season={} lang={} hasFp={} attempt={}",
+            kind,
+            by_id,
+            if by_id { String::new() } else { safe_title.clone() },
+            year.as_deref().unwrap_or(""),
+            season.map(|v| v.to_string()).unwrap_or_default(),
+            metadata_language,
+            has_fp,
+            attempt + 1
+        );
         let response = state
             .gateway
             .request(HttpRequest {
@@ -1875,22 +1934,77 @@ pub async fn catalog_metadata(
                 timeout_ms: Some(45000),
                 proxy: None,
             })
-            .await?;
+            .await
+            .map_err(|err| {
+                log::warn!(
+                    target: "video_scrape",
+                    "[VideoScrape] tmdb_error kind={} attempt={} retryable={} errorCode={} elapsedMs={}",
+                    kind,
+                    attempt + 1,
+                    err.retryable,
+                    safe_scrape_text(&err.code, 64),
+                    req_started.elapsed().as_millis()
+                );
+                err
+            })?;
         if response.status == 200 {
-            return serde_json::from_slice(&response.body)
-                .map_err(|_| AppError::new("METADATA_RESPONSE", "元数据响应无效", false));
+            let parsed: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
+                log::warn!(
+                    target: "video_scrape",
+                    "[VideoScrape] tmdb_error kind={} attempt={} status=200 errorCode=METADATA_RESPONSE elapsedMs={}",
+                    kind,
+                    attempt + 1,
+                    req_started.elapsed().as_millis()
+                );
+                AppError::new("METADATA_RESPONSE", "元数据响应无效", false)
+            })?;
+            let api_code = parsed.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
+            let data = parsed.get("data").unwrap_or(&parsed);
+            let inner = data.get("tv").unwrap_or(data);
+            let matched_id = inner.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            log::info!(
+                target: "video_scrape",
+                "[VideoScrape] tmdb_response kind={} status=200 apiCode={} matched={} tmdbId={} elapsedMs={}",
+                kind,
+                api_code,
+                matched_id > 0,
+                if matched_id > 0 { matched_id.to_string() } else { String::new() },
+                req_started.elapsed().as_millis()
+            );
+            return Ok(parsed);
         }
         if response.status == 404 {
+            log::info!(
+                target: "video_scrape",
+                "[VideoScrape] tmdb_response kind={} status=404 apiCode=404 matched=false elapsedMs={}",
+                kind,
+                req_started.elapsed().as_millis()
+            );
             return Ok(serde_json::json!({ "code": 404, "data": null }));
         }
-        if attempt == 0 && matches!(response.status, 429 | 502 | 503 | 504) {
-            let delay_ms = response
+        let will_retry = attempt == 0 && matches!(response.status, 429 | 502 | 503 | 504);
+        let delay_ms = if will_retry {
+            response
                 .headers
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case("retry-after"))
                 .and_then(|(_, v)| v.trim().parse::<u64>().ok())
                 .map(|secs| secs.clamp(1, 5) * 1000)
-                .unwrap_or(500);
+                .unwrap_or(500)
+        } else {
+            0
+        };
+        log::warn!(
+            target: "video_scrape",
+            "[VideoScrape] tmdb_error kind={} attempt={} status={} retryable={} retryDelayMs={} elapsedMs={}",
+            kind,
+            attempt + 1,
+            response.status,
+            will_retry,
+            delay_ms,
+            req_started.elapsed().as_millis()
+        );
+        if will_retry {
             tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             continue;
         }

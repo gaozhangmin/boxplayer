@@ -712,6 +712,7 @@ pub fn run() {
             commands::catalog_scan_commit,
             commands::catalog_scan_cancel,
             commands::catalog_metadata,
+            commands::catalog_scrape_log,
             commands::quark_poll,
             commands::quark_cancel,
             commands::guangya_sms,
