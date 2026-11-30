@@ -20,6 +20,14 @@ import { mergeScrapedMedia, scrapedMediaId } from './mediaScrapeMerge'
 import useSettingStore from '../setting/settingstore'
 import { captureMediaScrapeUnrecognized } from '../analytics/posthog'
 import {
+  logScrapeEvent,
+  nextScrapeScanId,
+  safeScrapeName,
+  safeScrapeValue,
+  scrapeArtworkKind,
+  scrapeErrorKind
+} from './videoScrapeDiagnostics'
+import {
   ARTWORK_MAX_BYTES,
   NFO_MAX_BYTES,
   buildDirectorySidecarIndex,
@@ -64,6 +72,8 @@ export class MediaScanner {
   private fileSidecarContexts = new WeakMap<DriveFileItem, FileSidecarContext>()
   private nfoParseCache = new Map<string, Promise<ParsedNfoMetadata | null>>()
   private artworkCache = new Map<string, Promise<string | undefined>>()
+  private activeScanId = ''
+  private activeScanStats = { matched: 0, unmatched: 0, reused: 0, unresolved: 0 }
 
   // 支持的视频文件扩展名
   private readonly VIDEO_EXTENSIONS = new Set([
@@ -118,11 +128,19 @@ export class MediaScanner {
 
     this.isScanning = true
     this.shouldStop = false
+    const scanId = nextScrapeScanId()
+    const scanStart = Date.now()
+    this.activeScanId = scanId
+    this.activeScanStats = { matched: 0, unmatched: 0, reused: 0, unresolved: 0 }
     this.mediaStore.setScanning(true)
     this.mediaStore.setScanProgress(0, 0)
     this.mediaStore.beginPersistenceBatch()
     this.resetPersistenceCheckpoint()
     let completed = false
+    let scanError: unknown = null
+    let totalProcessed = 0
+    let unresolvedTransientFailures = 0
+    let totalFound = 0
     let folderKey = ''
     let sourceWasExisting = false
     let previousFileIds: string[] = []
@@ -145,14 +163,29 @@ export class MediaScanner {
       previousFileIds = await DB.getMediaLibraryFolderFileIds(folderKey)
       const existingIds = new Set<string>()
       const subtitleIndex: SubtitleAssociationIndex = { files: [], folderParents: new Map() }
-      let totalProcessed = 0
-      let unresolvedTransientFailures = 0
 
       console.log('开始扫描网盘文件夹:', folder.name)
       // 与 iOS 保持一致：只有用户在设置中明确开启后，才在完整的常规刮削
       // 结束后把未匹配项交给 AI。AI 不能抢在 TMDB 匹配流程中间执行。
-      const shouldRunAIScrape = Boolean(useSettingStore().apiAIMediaScrapeEnabled && await this.canRunInternalAIScrape())
-      let totalFound = 0
+      const aiOptedIn = Boolean(useSettingStore().apiAIMediaScrapeEnabled)
+      const canInternalAi = aiOptedIn ? await this.canRunInternalAIScrape() : false
+      const shouldRunAIScrape = aiOptedIn && canInternalAi
+      logScrapeEvent('scan_start', {
+        scan: scanId,
+        kind: 'cloud',
+        driveServerId: safeScrapeValue(scanContext.driveServerId),
+        incremental: Boolean(options.incremental),
+        silent: Boolean(options.silent),
+        aiEligible: shouldRunAIScrape,
+        root: safeScrapeName(folder.name || folder.path)
+      }, { persist: true })
+      if (aiOptedIn && !canInternalAi) {
+        logScrapeEvent('ai_gate', {
+          scan: scanId,
+          eligible: false,
+          reason: 'no_pro_or_cloud_provider'
+        }, { persist: true })
+      }
       const pendingAIUnmatched: DriveFileItem[] = []
       const flushAIUnmatched = async () => {
         if (!pendingAIUnmatched.length || this.shouldStop) return
@@ -165,6 +198,7 @@ export class MediaScanner {
         ({ processed, unresolved = 0 }) => {
           totalProcessed += processed
           unresolvedTransientFailures += unresolved
+          this.activeScanStats.unresolved += unresolved
           this.mediaStore.setScanProgress(totalProcessed, totalProcessed + 1)
           this.checkpointScanPersistence(processed)
         },
@@ -179,6 +213,11 @@ export class MediaScanner {
         this.applySubtitleAssociations(folderKey, scanContext, subtitleIndex, useSettingStore().mediaLibrarySubtitleScope)
         await this.mediaStore.flushPersistence()
         if (!options.incremental) {
+          logScrapeEvent('scan_reconcile', {
+            scan: scanId,
+            executed: true,
+            keptIds: existingIds.size
+          })
           await DB.reconcileMediaLibraryFolder(folderKey, [...existingIds])
           this.mediaStore.reconcileFolderSource(folderKey, existingIds)
         }
@@ -217,6 +256,7 @@ export class MediaScanner {
         if (!options.silent) message.info('扫描已停止')
       }
     } catch (error) {
+      scanError = error
       console.error('扫描文件夹时出错:', error)
       if (folderKey && !(error instanceof MediaPersistenceError)) {
         await DB.reconcileMediaLibraryFolder(folderKey, previousFileIds).catch(() => {})
@@ -229,6 +269,20 @@ export class MediaScanner {
       // 只能等下次启动的自动扫描补齐媒体库。
       if (options.silent) throw error
     } finally {
+      logScrapeEvent('scan_finish', {
+        scan: scanId,
+        kind: 'cloud',
+        status: scanError ? 'failed' : (this.shouldStop ? 'stopped' : 'done'),
+        discovered: totalFound,
+        processed: totalProcessed,
+        matched: this.activeScanStats.matched,
+        unmatched: this.activeScanStats.unmatched,
+        reused: this.activeScanStats.reused,
+        retryPending: this.activeScanStats.unresolved,
+        elapsedMs: Date.now() - scanStart,
+        error: scrapeErrorKind(scanError)
+      }, { level: scanError ? 'warn' : 'info', persist: true })
+      this.activeScanId = ''
       this.nfoParseCache.clear()
       this.artworkCache.clear()
       this.tmdbService.endScanCache?.()
@@ -262,6 +316,7 @@ export class MediaScanner {
     if (this.shouldStop) return 0
 
     let totalFound = 0
+    const dirStart = Date.now()
     const connection = isWebDavDrive(scanContext.driveId)
       ? getWebDavConnection(getWebDavConnectionId(scanContext.driveId))
       : undefined
@@ -305,12 +360,29 @@ export class MediaScanner {
         }
       }
       const toProcess = incremental ? videoFiles.filter(f => !existingIds.has(this.getScopedDriveFileKey(f))) : videoFiles
+      const reusedInDir = videoFiles.length - toProcess.length
+      if (reusedInDir > 0) this.activeScanStats.reused += reusedInDir
+      logScrapeEvent('dir_list', {
+        scan: this.activeScanId,
+        dir: safeScrapeName(folder.name || folder.path),
+        depth,
+        videos: videoFiles.length,
+        reused: reusedInDir,
+        toProcess: toProcess.length,
+        subdirs: subFolders.length,
+        sidecars: sidecarRefs.length,
+        elapsedMs: Date.now() - dirStart
+      })
       totalFound += videoFiles.length
       for (let i = 0; i < toProcess.length && !this.shouldStop; i += 3) {
         const batch = toProcess.slice(i, i + 3)
         const { unmatched, completed, unresolved } = await this.processVideoBatchWithTransientRetry(batch, folder.name, folderKey, mediaHint)
-        if (deferUnmatchedForAI) await onAIUnmatched(unmatched)
-        else unmatched.forEach(item => this.addUnmatchedMediaItem(item, folder.name, folderKey))
+        if (deferUnmatchedForAI) {
+          await onAIUnmatched(unmatched)
+        } else {
+          this.activeScanStats.unmatched += unmatched.length
+          unmatched.forEach(item => this.addUnmatchedMediaItem(item, folder.name, folderKey))
+        }
         unresolved.forEach(item => this.addRetryPendingMediaItem(item, folder.name, folderKey))
         onProgress({ processed: batch.length, unresolved: unresolved.length })
         // 临时失败不能在完整扫描时被当作已删除文件。新文件没有持久化
@@ -323,6 +395,12 @@ export class MediaScanner {
         totalFound += await this.scrapeFolderRecursive(sub, scanContext, folderKey, existingIds, incremental, deferUnmatchedForAI, mediaHint, onProgress, onAIUnmatched, subtitleIndex, depth + 1, relativePath ? `${relativePath.replace(/\/$/, '')}/${sub.name}` : sub.name, nextShowSidecars)
       }
     } catch (error) {
+      logScrapeEvent('dir_error', {
+        scan: this.activeScanId,
+        dir: safeScrapeName(folder.name || folder.path),
+        depth,
+        error: scrapeErrorKind(error)
+      }, { level: 'warn', persist: true })
       console.error(`扫描文件夹失败: ${folder.name}`, error)
       throw error
     }
@@ -408,7 +486,14 @@ export class MediaScanner {
     this.itemsSincePersistenceCheckpoint += processed
     const now = Date.now()
     if (this.itemsSincePersistenceCheckpoint < PERSISTENCE_CHECKPOINT_ITEMS && now - this.lastPersistenceCheckpointAt < PERSISTENCE_CHECKPOINT_MS) return
+    const count = this.itemsSincePersistenceCheckpoint
+    const startedAt = Date.now()
     this.mediaStore.checkpointPersistenceBatch()
+    logScrapeEvent('commit_batch', {
+      scan: this.activeScanId,
+      count,
+      elapsedMs: Date.now() - startedAt
+    })
     this.itemsSincePersistenceCheckpoint = 0
     this.lastPersistenceCheckpointAt = now
   }
@@ -458,27 +543,37 @@ export class MediaScanner {
 
     this.isScanning = true
     this.shouldStop = false
+    const scanId = nextScrapeScanId()
+    const scanStart = Date.now()
+    this.activeScanId = scanId
+    this.activeScanStats = { matched: 0, unmatched: 0, reused: 0, unresolved: 0 }
     this.mediaStore.setScanning(true)
     this.mediaStore.setScanProgress(0, 0)
     this.mediaStore.beginPersistenceBatch()
     this.resetPersistenceCheckpoint()
     let completed = false
+    let scanError: unknown = null
     let sourceId = ''
     let sourceWasExisting = false
     let previousFileIds: string[] = []
+    let videoCount = 0
+    let processed = 0
 
     this.tmdbService.beginScanCache?.()
     try {
       sourceId = `local_${folderPath}`
       const existingFolder = this.mediaStore.folders.find(source => source.id === sourceId)
       const folderName = displayName?.trim() || existingFolder?.name || path.basename(folderPath)
+      logScrapeEvent('scan_start', {
+        scan: scanId,
+        kind: 'local',
+        root: safeScrapeName(folderName || folderPath)
+      }, { persist: true })
       const isFavorite = displayName ? true : (existingFolder?.isFavorite ?? true)
       sourceWasExisting = this.mediaStore.folders.some(source => source.id === sourceId)
       previousFileIds = await DB.getMediaLibraryFolderFileIds(sourceId)
       const seenFileIds = new Set<string>()
       this.saveLocalScanCheckpoint(folderPath, folderName)
-      let videoCount = 0
-      let processed = 0
       let sourceAdded = false
       let batch: DriveFileItem[] = []
       const processBatch = async () => {
@@ -500,6 +595,8 @@ export class MediaScanner {
         }
         const currentBatch = batch
         const { unmatched, unresolved } = await this.processVideoBatchWithTransientRetry(currentBatch, folderName, sourceId)
+        this.activeScanStats.unmatched += unmatched.length
+        this.activeScanStats.unresolved += unresolved.length
         unmatched.forEach(file => this.addUnmatchedMediaItem(file, folderName, sourceId))
         unresolved.forEach(file => this.addRetryPendingMediaItem(file, folderName, sourceId))
         processed += batch.length
@@ -521,6 +618,11 @@ export class MediaScanner {
 
       if (!this.shouldStop) {
         await this.mediaStore.flushPersistence()
+        logScrapeEvent('scan_reconcile', {
+          scan: scanId,
+          executed: true,
+          keptIds: seenFileIds.size
+        })
         await DB.reconcileMediaLibraryFolder(sourceId, [...seenFileIds])
         this.mediaStore.reconcileFolderSource(sourceId, seenFileIds)
         const mediaFolder: MediaLibraryFolder = {
@@ -546,6 +648,7 @@ export class MediaScanner {
         message.info('扫描已停止')
       }
     } catch (error) {
+      scanError = error
       console.error('扫描本地文件夹时出错:', error)
       if (sourceId && !(error instanceof MediaPersistenceError)) {
         await DB.reconcileMediaLibraryFolder(sourceId, previousFileIds).catch(() => {})
@@ -554,6 +657,19 @@ export class MediaScanner {
       }
       message.error('扫描失败: ' + (error as Error).message)
     } finally {
+      logScrapeEvent('scan_finish', {
+        scan: scanId,
+        kind: 'local',
+        status: scanError ? 'failed' : (this.shouldStop ? 'stopped' : 'done'),
+        discovered: videoCount,
+        processed,
+        matched: this.activeScanStats.matched,
+        unmatched: this.activeScanStats.unmatched,
+        retryPending: this.activeScanStats.unresolved,
+        elapsedMs: Date.now() - scanStart,
+        error: scrapeErrorKind(scanError)
+      }, { level: scanError ? 'warn' : 'info', persist: true })
+      this.activeScanId = ''
       this.nfoParseCache.clear()
       this.artworkCache.clear()
       this.tmdbService.endScanCache?.()
@@ -634,6 +750,14 @@ export class MediaScanner {
           String(e?.message || '').includes('BlockException')
         if (isRateLimited && attempt < maxRetries) {
           const delay = 1500 * Math.pow(2, attempt)
+          logScrapeEvent('dir_error', {
+            scan: this.activeScanId,
+            dir: safeScrapeName(folder.name || folder.path),
+            attempt: attempt + 1,
+            rateLimited: true,
+            delayMs: delay,
+            error: scrapeErrorKind(e)
+          }, { level: 'warn' })
           console.log(`[MediaScanner] 网盘 API 限速，${delay}ms 后重试 (${attempt + 1}/${maxRetries})`)
           await new Promise(r => setTimeout(r, delay))
           continue
@@ -864,13 +988,37 @@ export class MediaScanner {
           const stat = await context.localFs.promises.stat(ref.localPath)
           if (stat.size > NFO_MAX_BYTES) return null
           const xml = await context.localFs.promises.readFile(ref.localPath, 'utf8')
-          return parseNfoXml(xml)
+          const parsed = parseNfoXml(xml)
+          if (!parsed) {
+            logScrapeEvent('nfo_error', {
+              scan: this.activeScanId,
+              stage: 'parse_nfo',
+              file: safeScrapeName(ref.name),
+              error: 'InvalidOrUnsupportedRoot'
+            }, { level: 'warn', persist: true })
+          }
+          return parsed
         }
         if (context?.connection) {
           const xml = await readWebDavFileText(context.connection, ref.path, NFO_MAX_BYTES)
-          return parseNfoXml(xml)
+          const parsed = parseNfoXml(xml)
+          if (!parsed) {
+            logScrapeEvent('nfo_error', {
+              scan: this.activeScanId,
+              stage: 'parse_nfo',
+              file: safeScrapeName(ref.name),
+              error: 'InvalidOrUnsupportedRoot'
+            }, { level: 'warn', persist: true })
+          }
+          return parsed
         }
       } catch (error) {
+        logScrapeEvent('nfo_error', {
+          scan: this.activeScanId,
+          stage: 'read_nfo',
+          file: safeScrapeName(ref.name),
+          error: scrapeErrorKind(error)
+        }, { level: 'warn', persist: true })
         console.warn(`读取 NFO 失败 (${ref.name}):`, error)
       }
       return null
@@ -910,6 +1058,12 @@ export class MediaScanner {
           return await cacheWebDavArtwork(context.connection, ref.path, ARTWORK_MAX_BYTES)
         }
       } catch (error) {
+        logScrapeEvent('nfo_error', {
+          scan: this.activeScanId,
+          stage: 'artwork_read',
+          file: safeScrapeName(ref.name),
+          error: scrapeErrorKind(error)
+        }, { level: 'warn', persist: true })
         console.warn(`读取本地海报失败 (${ref.name}):`, error)
       }
       return undefined
@@ -935,10 +1089,47 @@ export class MediaScanner {
         ? null
         : { season: normalized.seasonNumber, episode: normalized.episodeNumber }
       const nfo = await this.resolveNfoMetadata(file, Boolean(filenameSE || mediaHint?.mediaType === 'tv' || mediaHint?.mediaType === 'anime'))
+      const sidecarCtx = this.fileSidecarContexts.get(file)
+      if (nfo || sidecarCtx?.matched.posterFile || sidecarCtx?.matched.fanartFile || sidecarCtx?.matched.thumbFile) {
+        logScrapeEvent('nfo_resolved', {
+          scan: this.activeScanId,
+          file: safeScrapeName(file.name),
+          kind: nfo ? safeScrapeValue(nfo.kind) : 'artwork_only',
+          hasTitle: Boolean(nfo?.title),
+          tmdbId: nfo?.tmdbId ? String(nfo.tmdbId) : '',
+          year: nfo?.year || '',
+          season: nfo?.season || '',
+          ep: nfo?.episode || '',
+          hasPoster: Boolean(sidecarCtx?.matched.posterFile),
+          hasFanart: Boolean(sidecarCtx?.matched.fanartFile),
+          hasThumb: Boolean(sidecarCtx?.matched.thumbFile)
+        })
+      }
       const seasonEpisode = filenameSE || (nfo?.episode && nfo.episode > 0 ? { season: nfo.season ?? 1, episode: nfo.episode } : null)
       const lookupName = normalized.searchTitle || mediaHint?.title || nfo?.title || nfo?.originalTitle || ''
+      const fingerprint = buildMediaFingerprint(file)
 
-      if (lookupName.replace(/\s/g, '').length === 0) return file
+      logScrapeEvent('file_parse', {
+        scan: this.activeScanId,
+        file: safeScrapeName(file.name),
+        kind: seasonEpisode ? 'tv' : (lookupName.replace(/\s/g, '').length > 0 ? 'movie' : 'unknown'),
+        primary: safeScrapeValue(lookupName),
+        year: normalized.releaseYear ?? nfo?.year ?? '',
+        season: seasonEpisode?.season ?? 0,
+        ep: seasonEpisode?.episode ?? 0,
+        tmdbIdHint: nfo?.tmdbId || this.parseTmdbId(fileName) || '',
+        hasFp: Boolean(fingerprint)
+      })
+
+      if (lookupName.replace(/\s/g, '').length === 0) {
+        logScrapeEvent('file_outcome', {
+          scan: this.activeScanId,
+          file: safeScrapeName(file.name),
+          status: 'unmatched',
+          reason: 'no_query'
+        })
+        return file
+      }
 
       if (seasonEpisode) {
         const tmdbId = (mediaHint?.mediaType === 'tv' || mediaHint?.mediaType === 'anime') && mediaHint.tmdbId
@@ -946,7 +1137,6 @@ export class MediaScanner {
           : nfo?.tmdbId ? String(nfo.tmdbId) : this.parseTmdbId(fileName)
         const year = (normalized.releaseYear === undefined ? undefined : String(normalized.releaseYear)) || nfo?.year
         const shouldUseYear = Boolean(year && !lookupName.includes(year))
-        const fingerprint = buildMediaFingerprint(file)
 
         let tvResult = null
         let transientError: TmdbTransientError | undefined
@@ -976,12 +1166,30 @@ export class MediaScanner {
             await this.prepareScrapedMediaItem(mediaItem)
             this.mediaStore.addOrMergeTvSeries(mediaItem)
             this.mediaStore.addToRecentlyAdded(mediaItem)
+            this.activeScanStats.matched += 1
+            logScrapeEvent('file_outcome', {
+              scan: this.activeScanId,
+              file: safeScrapeName(file.name),
+              status: 'matched',
+              mediaType: 'tv',
+              provider: 'tmdb',
+              tmdbId: mediaItem.tmdbId ?? '',
+              poster: scrapeArtworkKind(mediaItem.posterUrl),
+              backdrop: scrapeArtworkKind(mediaItem.backdropUrl)
+            })
             console.log(`✅ 电视剧: ${file.name} -> ${mediaItem.name} S${seasonEpisode.season}E${seasonEpisode.episode} (TMDB)`)
             return null
           }
         }
         if (nfo?.title) {
           const showTmdbId = nfo.tmdbId || stableNfoSyntheticId(`${file.driveId}|${nfo.title}|${nfo.year || ''}`)
+          logScrapeEvent('nfo_fallback', {
+            scan: this.activeScanId,
+            file: safeScrapeName(file.name),
+            mediaType: 'tv',
+            id: showTmdbId,
+            reason: transientError ? 'tmdb_error' : 'tmdb_miss'
+          })
           const localArt = await this.resolveFallbackArtwork(file, nfo)
           const mediaItem: MediaLibraryItem = {
             id: scrapedMediaId('tv', showTmdbId),
@@ -1028,10 +1236,27 @@ export class MediaScanner {
           await this.prepareScrapedMediaItem(mediaItem)
           this.mediaStore.addOrMergeTvSeries(mediaItem)
           this.mediaStore.addToRecentlyAdded(mediaItem)
+          this.activeScanStats.matched += 1
+          logScrapeEvent('file_outcome', {
+            scan: this.activeScanId,
+            file: safeScrapeName(file.name),
+            status: 'matched',
+            mediaType: 'tv',
+            provider: 'nfo',
+            tmdbId: showTmdbId,
+            poster: scrapeArtworkKind(mediaItem.posterUrl),
+            backdrop: scrapeArtworkKind(mediaItem.backdropUrl)
+          })
           console.log(`✅ 电视剧(NFO): ${file.name} -> ${mediaItem.name} S${seasonEpisode.season}E${seasonEpisode.episode}`)
           return null
         }
         if (transientError) throw transientError
+        logScrapeEvent('file_outcome', {
+          scan: this.activeScanId,
+          file: safeScrapeName(file.name),
+          status: 'unmatched',
+          mediaType: 'tv'
+        })
         return file
       }
 
@@ -1109,12 +1334,30 @@ export class MediaScanner {
         await this.prepareScrapedMediaItem(mediaItem)
         this.mediaStore.addOrMergeTvSeries(mediaItem)
         this.mediaStore.addToRecentlyAdded(mediaItem)
+        this.activeScanStats.matched += 1
+        logScrapeEvent('file_outcome', {
+          scan: this.activeScanId,
+          file: safeScrapeName(file.name),
+          status: 'matched',
+          mediaType: 'movie',
+          provider: 'tmdb',
+          tmdbId: movie.id,
+          poster: scrapeArtworkKind(mediaItem.posterUrl),
+          backdrop: scrapeArtworkKind(mediaItem.backdropUrl)
+        })
         console.log(`✅ 电影: ${file.name} -> ${mediaItem.name} (TMDB)`)
         return null
       }
 
       if (nfo?.title) {
         const movieTmdbId = nfo.tmdbId || stableNfoSyntheticId(this.getScopedDriveFileKey(file))
+        logScrapeEvent('nfo_fallback', {
+          scan: this.activeScanId,
+          file: safeScrapeName(file.name),
+          mediaType: 'movie',
+          id: movieTmdbId,
+          reason: transientError ? 'tmdb_error' : 'tmdb_miss'
+        })
         const localArt = await this.resolveFallbackArtwork(file, nfo)
         const mediaItem: MediaLibraryItem = {
           id: scrapedMediaId('movie', movieTmdbId),
@@ -1141,13 +1384,36 @@ export class MediaScanner {
         await this.prepareScrapedMediaItem(mediaItem)
         this.mediaStore.addOrMergeTvSeries(mediaItem)
         this.mediaStore.addToRecentlyAdded(mediaItem)
+        this.activeScanStats.matched += 1
+        logScrapeEvent('file_outcome', {
+          scan: this.activeScanId,
+          file: safeScrapeName(file.name),
+          status: 'matched',
+          mediaType: 'movie',
+          provider: 'nfo',
+          tmdbId: movieTmdbId,
+          poster: scrapeArtworkKind(mediaItem.posterUrl),
+          backdrop: scrapeArtworkKind(mediaItem.backdropUrl)
+        })
         console.log(`✅ 电影(NFO): ${file.name} -> ${mediaItem.name}`)
         return null
       }
 
       if (transientError) throw transientError
+      logScrapeEvent('file_outcome', {
+        scan: this.activeScanId,
+        file: safeScrapeName(file.name),
+        status: 'unmatched',
+        mediaType: 'movie'
+      })
       return file
     } catch (error) {
+      logScrapeEvent('file_outcome', {
+        scan: this.activeScanId,
+        file: safeScrapeName(file.name),
+        status: error instanceof TmdbTransientError ? 'retry_pending' : 'failed',
+        error: scrapeErrorKind(error)
+      }, { level: 'warn' })
       console.error(`处理文件失败: ${file.name}`, error)
       if (error instanceof TmdbTransientError || error instanceof MediaPersistenceError) throw error
       return file
@@ -1529,16 +1795,43 @@ export class MediaScanner {
         await this.prepareScrapedMediaItem(r.mediaItem)
         this.mediaStore.addOrMergeTvSeries(r.mediaItem)
         saved++
+        this.activeScanStats.matched += 1
+        logScrapeEvent('ai_item_result', {
+          scan: this.activeScanId,
+          file: safeScrapeName(r.file.name),
+          decision: 'matched',
+          type: safeScrapeValue(r.decision?.type),
+          conf: r.decision?.confidence,
+          tmdbId: r.mediaItem.tmdbId ?? ''
+        })
       } else if (r.file.driveFile && !r.error) {
         const aiOutcome = r.decision && r.decision.type !== 'unknown'
           ? 'tmdb_no_match_after_ai'
           : r.candidate ? 'candidate_rejected' : 'no_candidate'
+        this.activeScanStats.unmatched += 1
+        logScrapeEvent('ai_item_result', {
+          scan: this.activeScanId,
+          file: safeScrapeName(r.file.name),
+          decision: aiOutcome,
+          type: safeScrapeValue(r.candidate?.type ?? r.decision?.type),
+          conf: r.candidate?.confidence ?? r.decision?.confidence
+        }, { level: 'warn' })
         this.addUnmatchedMediaItem(r.file.driveFile, folderName, folderId, 'ai_no_match', aiOutcome, r.candidate || undefined)
       } else if (r.error) {
         if (r.file.driveFile) {
           if (r.retryable !== false) this.addRetryPendingMediaItem(r.file.driveFile, folderName, folderId)
-          else this.addUnmatchedMediaItem(r.file.driveFile, folderName, folderId, 'ai_no_match', 'candidate_rejected')
+          else {
+            this.activeScanStats.unmatched += 1
+            this.addUnmatchedMediaItem(r.file.driveFile, folderName, folderId, 'ai_no_match', 'candidate_rejected')
+          }
         }
+        logScrapeEvent('ai_item_result', {
+          scan: this.activeScanId,
+          file: safeScrapeName(r.file.name),
+          decision: r.retryable !== false ? 'tmdb_retry' : 'rejected',
+          retryable: r.retryable !== false,
+          error: scrapeErrorKind(r.error)
+        }, { level: 'warn' })
         console.warn(`AI/TMDB 临时失败，将在下次扫描重试: ${r.file.name}`, r.error)
       }
     }

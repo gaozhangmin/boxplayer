@@ -11,6 +11,7 @@ import { tmdbCertification } from './tmdbCertification'
 import { fetchRankingPages } from './tmdbLibraryRecommendations'
 import { mediaFileNormalizer, type NormalizedMediaFileDescriptor } from './mediaFileNormalizer'
 import type { MediaFingerprint } from './mediaFingerprint'
+import { logScrapeEvent, safeScrapeValue, scrapeErrorKind } from './videoScrapeDiagnostics'
 
 const TMDB_BASE_URL = `${Config.BOXPLAYER_API_URL.replace(/\/+$/, '')}/api/tmdb`
 const TMDB_REQUEST_TIMEOUT_MS = 45_000
@@ -24,7 +25,9 @@ export class TmdbTransientError extends Error {
 }
 
 async function fetchWithRetry(url: string, retries = 3, delayMs = 2000, timeoutMs = TMDB_REQUEST_TIMEOUT_MS, consume?: (response: Response) => Promise<void>): Promise<Response> {
+  const endpoint = url.includes('/tv') ? 'tv' : (url.includes('/movie') ? 'movie' : 'other')
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const attemptStart = Date.now()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
     let respOk = false
@@ -34,14 +37,34 @@ async function fetchWithRetry(url: string, retries = 3, delayMs = 2000, timeoutM
         resp = await fetch(url, { signal: controller.signal })
       } catch (error) {
         if (controller.signal.aborted) {
-          if (attempt < retries) {
-            await waitForRetry(delayMs * Math.pow(2, attempt))
+          const willRetry = attempt < retries
+          const waitMs = willRetry ? delayMs * Math.pow(2, attempt) : 0
+          logScrapeEvent('tmdb_error', {
+            kind: endpoint,
+            attempt: attempt + 1,
+            retryable: willRetry,
+            retryDelayMs: waitMs,
+            elapsedMs: Date.now() - attemptStart,
+            error: 'TimeoutError'
+          }, { level: 'warn', persist: !willRetry })
+          if (willRetry) {
+            await waitForRetry(waitMs)
             continue
           }
           throw new Error(`TMDB fetch timed out after ${timeoutMs}ms`)
         }
-        if (attempt < retries) {
-          await waitForRetry(delayMs * Math.pow(2, attempt))
+        const willRetry = attempt < retries
+        const waitMs = willRetry ? delayMs * Math.pow(2, attempt) : 0
+        logScrapeEvent('tmdb_error', {
+          kind: endpoint,
+          attempt: attempt + 1,
+          retryable: willRetry,
+          retryDelayMs: waitMs,
+          elapsedMs: Date.now() - attemptStart,
+          error: scrapeErrorKind(error)
+        }, { level: 'warn', persist: !willRetry })
+        if (willRetry) {
+          await waitForRetry(waitMs)
           continue
         }
         throw error
@@ -54,9 +77,19 @@ async function fetchWithRetry(url: string, retries = 3, delayMs = 2000, timeoutM
       }
 
       const retryable = resp.status === 408 || resp.status === 429 || resp.status === 500 || resp.status === 502 || resp.status === 503 || resp.status === 504
-      if (retryable && attempt < retries) {
-        const fallbackDelay = delayMs * Math.pow(2, attempt)
-        await waitForRetry(getRetryDelayMs(resp, fallbackDelay))
+      const willRetry = retryable && attempt < retries
+      const fallbackDelay = delayMs * Math.pow(2, attempt)
+      const waitMs = willRetry ? getRetryDelayMs(resp, fallbackDelay) : 0
+      logScrapeEvent('tmdb_error', {
+        kind: endpoint,
+        attempt: attempt + 1,
+        status: resp.status,
+        retryable: willRetry,
+        retryDelayMs: waitMs,
+        elapsedMs: Date.now() - attemptStart
+      }, { level: 'warn', persist: !willRetry })
+      if (willRetry) {
+        await waitForRetry(waitMs)
         continue
       }
       throw new Error(`TMDB fetch failed: ${resp.status}`)
@@ -64,7 +97,16 @@ async function fetchWithRetry(url: string, retries = 3, delayMs = 2000, timeoutM
       if (controller.signal.aborted && respOk) throw new Error(`TMDB fetch timed out after ${timeoutMs}ms`)
       if (attempt >= retries || (error instanceof Error && error.message.startsWith('TMDB fetch failed:'))) throw error
       if (controller.signal.aborted) {
-        await waitForRetry(delayMs * Math.pow(2, attempt))
+        const waitMs = delayMs * Math.pow(2, attempt)
+        logScrapeEvent('tmdb_error', {
+          kind: endpoint,
+          attempt: attempt + 1,
+          retryable: true,
+          retryDelayMs: waitMs,
+          elapsedMs: Date.now() - attemptStart,
+          error: 'BodyReadTimeout'
+        }, { level: 'warn' })
+        await waitForRetry(waitMs)
         continue
       }
       throw error
@@ -253,10 +295,26 @@ export class TmdbService {
       }
 
       let data!: MovieItemResponse
+      const reqStart = Date.now()
+      logScrapeEvent('tmdb_request', {
+        kind: 'movie',
+        byId: Boolean(tmdbId),
+        title: tmdbId ? '' : safeScrapeValue(queryName),
+        year: year || '',
+        hasFp: Boolean(fingerprint)
+      })
       await fetchWithRetry(`${TMDB_BASE_URL}/movie?${params}`, 3, 2000, TMDB_REQUEST_TIMEOUT_MS, async response => {
         data = await response.json()
       })
       const item = unwrapTmdbResponse(data)
+      logScrapeEvent('tmdb_response', {
+        kind: 'movie',
+        apiCode: data?.code ?? 0,
+        matched: Boolean(item),
+        tmdbId: item?.id ?? '',
+        resultTitle: safeScrapeValue(item?.title),
+        elapsedMs: Date.now() - reqStart
+      })
       await this.supplementCertification(item, false)
       return item
     } catch (error) {
@@ -325,10 +383,28 @@ export class TmdbService {
         }
 
         let data!: TvSeriesItemResponse
+        const reqStart = Date.now()
+        logScrapeEvent('tmdb_request', {
+          kind: 'tv',
+          byId: Boolean(tmdbId),
+          title: tmdbId ? '' : safeScrapeValue(queryName),
+          year: year || '',
+          season,
+          hasFp: Boolean(fingerprint)
+        })
         await fetchWithRetry(`${TMDB_BASE_URL}/tv?${params}`, 3, 2000, TMDB_REQUEST_TIMEOUT_MS, async response => {
           data = await response.json()
         })
         const item = unwrapTmdbResponse(data)
+        logScrapeEvent('tmdb_response', {
+          kind: 'tv',
+          apiCode: data?.code ?? 0,
+          matched: Boolean(item),
+          tmdbId: item?.id ?? '',
+          resultTitle: safeScrapeValue(item?.tv?.name),
+          episodes: item?.current_season?.episodes?.length ?? 0,
+          elapsedMs: Date.now() - reqStart
+        })
         await Promise.all([this.supplementCertification(item, true), this.supplementNetworks(item)])
         return item
       } catch (error) {
@@ -342,7 +418,9 @@ export class TmdbService {
       const normalizedTitle = queryName.trim().toLowerCase()
       const key = `tv|zh-CN|${tmdbId ? `id:${tmdbId}` : `title:${normalizedTitle}`}|s${season}|y${year || ''}`
       let request = this.scanTvRequests.get(key)
-      if (!request) {
+      if (request) {
+        logScrapeEvent('tmdb_cache_hit', { kind: 'tv', key: safeScrapeValue(key) })
+      } else {
         request = performSearch().catch(error => {
           this.scanTvRequests.delete(key)
           throw error

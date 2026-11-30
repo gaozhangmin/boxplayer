@@ -1,4 +1,5 @@
 import DebugLog from './debuglog'
+import { logScrapeEvent, safeScrapeName, safeScrapeValue, scrapeErrorKind } from './videoScrapeDiagnostics'
 import message from './message'
 import { resolveAIProviderConfig } from './bookAI'
 import { BoxPlayerMediaScrapeError, isBoxPlayerCloudProvider, scrapeMediaWithBoxPlayerCloud, type BoxPlayerCloudMediaScrapeResult } from './boxplayerCloudAI'
@@ -376,10 +377,12 @@ export async function batchScrapeMediaWithAI(files: BatchScrapeFileInfo[], folde
   }
 
   if (!cfg || !isBoxPlayerCloudProvider(cfg.providerName)) {
+    logScrapeEvent('ai_gate', { eligible: false, reason: 'non_boxplayer_cloud_provider' }, { persist: true })
     return files.map(file => ({ file }))
   }
 
   try {
+    logScrapeEvent('ai_gate', { eligible: true, count: files.length, folder: safeScrapeName(folderName) }, { persist: true })
     DebugLog.mSaveLog('info', '[BatchAIScrape] input ' + files.length + ' files, folder: ' + folderName, undefined)
     const batch = await scrapeBatchMediaWithBoxPlayerCloud(files, folderName)
     const tmdb = TmdbService.getInstance()
@@ -468,8 +471,10 @@ async function scrapeBatchMediaWithBoxPlayerCloud(files: BatchScrapeFileInfo[], 
     const ids = chunk.map((_, index) => `${start + index}:${crypto.randomUUID()}`)
     try {
       let results: BoxPlayerCloudMediaScrapeResult[] = []
+      const batchStart = Date.now()
       for (let attempt = 1; attempt <= MEDIA_SCRAPE_MAX_ATTEMPTS; attempt++) {
         if (signal?.aborted) throw new Error('AI 刮削已取消')
+        logScrapeEvent('ai_batch_start', { batch: chunkIndex + 1, size: chunk.length, attempt })
         try {
           results = await scrapeMediaWithAbortTimeout(chunk.map((file, index) => ({
             id: ids[index],
@@ -480,10 +485,20 @@ async function scrapeBatchMediaWithBoxPlayerCloud(files: BatchScrapeFileInfo[], 
         } catch (error) {
           const isRetryableError = !(error instanceof BoxPlayerMediaScrapeError) || error.retryable
           if (signal?.aborted || !isRetryableError || attempt === MEDIA_SCRAPE_MAX_ATTEMPTS) throw error
+          logScrapeEvent('ai_batch_result', {
+            batch: chunkIndex + 1,
+            attempt,
+            retryable: true,
+            willRetry: true,
+            elapsedMs: Date.now() - batchStart,
+            error: scrapeErrorKind(error)
+          }, { level: 'warn' })
           await waitForScrapeRetry(1000 * attempt, signal)
         }
       }
       const seen = new Set<number>()
+      let acceptedCount = 0
+      let rejectedCount = 0
       for (const result of results) {
         const localIndex = result.idx
         if (!Number.isInteger(localIndex) || localIndex < 0 || localIndex >= chunk.length || result.id !== ids[localIndex] || seen.has(localIndex)) throw new Error('AI 刮削返回的文件关联无效')
@@ -491,11 +506,35 @@ async function scrapeBatchMediaWithBoxPlayerCloud(files: BatchScrapeFileInfo[], 
         const index = start + localIndex
         const normalized = normalizeCloudMediaScrapeDecision(result)
         if (normalized.decision) candidates[index] = normalized.decision
-        if (normalized.usable && normalized.decision) decisions[index] = normalized.decision
+        if (normalized.usable && normalized.decision) {
+          decisions[index] = normalized.decision
+          acceptedCount += 1
+        } else {
+          rejectedCount += 1
+          logScrapeEvent('ai_item_result', {
+            file: safeScrapeName(chunk[localIndex]?.name),
+            decision: 'rejected',
+            reason: safeScrapeValue(normalized.reason),
+            conf: normalized.decision?.confidence ?? ''
+          }, { level: 'warn' })
+        }
       }
+      logScrapeEvent('ai_batch_result', {
+        batch: chunkIndex + 1,
+        outcome: 'complete',
+        accepted: acceptedCount,
+        rejected: rejectedCount,
+        elapsedMs: Date.now() - batchStart
+      }, { persist: true })
     } catch (error: any) {
       const message = error?.message || 'AI 刮削请求失败'
       const retryable = error instanceof BoxPlayerMediaScrapeError ? error.retryable : !signal?.aborted
+      logScrapeEvent('ai_batch_result', {
+        batch: chunkIndex + 1,
+        outcome: 'failed',
+        retryable,
+        error: scrapeErrorKind(error)
+      }, { level: 'warn', persist: true })
       DebugLog.mSaveWarning(`[BatchAIScrape] chunk ${chunkIndex + 1} failed: ${message}`)
       for (let index = start; index < start + chunk.length; index++) {
         errors[index] = message
