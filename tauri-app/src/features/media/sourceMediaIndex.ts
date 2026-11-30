@@ -4,7 +4,9 @@ import { isScannableBookFormat } from './electron/utils/bookReaderCapabilities'
 import useBookLibrary from './electron/store/booklibrary'
 import useMusicLibrary from './electron/store/musiclibrary'
 import { buildLibrarySourceId } from './electron/types/librarySource'
+import type { IBookItem } from './electron/types/book'
 import type { IMusicTrack } from './electron/types/music'
+import DB from './electron/utils/db'
 
 export type SourceMediaKind = 'music' | 'book'
 export interface DiscoveredMediaFile { id: string; name: string; parent: string; size: number; thumbnail?: string }
@@ -25,6 +27,26 @@ export function createSourceMediaIndex(sourceId: string, name: string, root: str
     book: buildLibrarySourceId('book', sourceId, sourceId, root),
   }
   const seen = { music: new Set<string>(), book: new Set<string>() }
+  let knownMusic: Map<string, IMusicTrack> | undefined
+  let knownBooks: Map<string, IBookItem> | undefined
+
+  async function ensureKnownMusic() {
+    if (!knownMusic) {
+      const rows = await DB.getAllMusicTracks()
+      if (!stillCurrent()) throw new Error('扫描已取消或来源已变化')
+      knownMusic = new Map(rows.map(row => [row.id, row]))
+    }
+    return knownMusic
+  }
+
+  async function ensureKnownBooks() {
+    if (!knownBooks) {
+      const rows = await DB.getAllBookItems()
+      if (!stillCurrent()) throw new Error('扫描已取消或来源已变化')
+      knownBooks = new Map(rows.map(row => [row.id, row]))
+    }
+    return knownBooks
+  }
 
   async function append(files: DiscoveredMediaFile[]) {
     const records: Record<SourceMediaKind, IMusicTrack[]> = { music: [], book: [] }
@@ -43,33 +65,47 @@ export function createSourceMediaIndex(sourceId: string, name: string, root: str
       })
     }
     if (!stillCurrent()) return
-    if (records.music.length) await music.appendTracks(records.music, stillCurrent)
+    if (records.music.length) {
+      const musicMap = await ensureKnownMusic()
+      if (!stillCurrent()) return
+      await music.appendTracks(records.music, stillCurrent, musicMap)
+    }
     if (!records.book.length || !stillCurrent()) return
-    const options = { addToLoaded: false, stillCurrent }
+    const bookMap = await ensureKnownBooks()
+    if (!stillCurrent()) return
+    const options = { addToLoaded: false, stillCurrent, existingById: bookMap }
     await books.appendBooks(records.book, options)
-    await books.loadFromDB(true)
     if (!local) return
     const enriched: IMusicTrack[] = []
-    for (const book of records.book) {
-      if (!stillCurrent()) return
-      const result = await enrichSourceBook(book, local, stillCurrent)
-      if (result !== book) enriched.push(result)
-    }
+    let nextIdx = 0
+    const workers = Array.from({ length: Math.min(4, records.book.length) }, async () => {
+      while (stillCurrent()) {
+        const idx = nextIdx++
+        if (idx >= records.book.length) break
+        const book = records.book[idx]!
+        const result = await enrichSourceBook(book, local, stillCurrent)
+        if (result !== book) enriched.push(result)
+      }
+    })
+    await Promise.all(workers)
     if (enriched.length && stillCurrent()) {
       await books.appendBooks(enriched, options)
-      await books.loadFromDB(true)
     }
   }
 
   async function finish() {
+    const changed = { music: seen.music.size > 0, book: seen.book.size > 0 }
     for (const kind of ['music', 'book'] as const) {
       if (!stillCurrent()) return
       const store = kind === 'music' ? music : books
       const id = sourceIds[kind]
       const now = Date.now()
       await store.saveSource({ id, kind, user_id: sourceId, drive_id: sourceId, folder_id: root, name, created_at: now, scanned_at: now, item_count: seen[kind].size }, stillCurrent)
-      await store.reconcileSource(id, [...seen[kind]], stillCurrent)
+      const removed = await store.reconcileSource(id, [...seen[kind]], stillCurrent)
+      if (removed > 0) changed[kind] = true
     }
+    if (stillCurrent() && changed.music) await music.loadFromDB(true)
+    if (stillCurrent() && changed.book) await books.loadFromDB(true)
   }
 
   return { append, finish }

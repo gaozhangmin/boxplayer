@@ -203,6 +203,8 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
     artworkKeyCache.set(ref.id,task);return task
    }
    const mediaIndex=account&&['jellyfin','emby','plex'].includes(account.providerId)?undefined:createSourceMediaIndex(sourceId,account?.name||sources.snapshot.localFolders.find(folder=>folder.id===sourceId)?.name||'',rootPath,stillCurrent)
+   const MEDIA_FLUSH_BATCH_SIZE=512
+   const MEDIA_FLUSH_INTERVAL_MS=5000
    let pendingMediaFiles:DiscoveredMediaFile[]=[]
    let lastMediaCommit=0
    const seenMedia=new Set<string>()
@@ -294,7 +296,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
       }
       if(nfoEnabled&&(isNfoFileName(row.name)||isArtworkFileName(row.name)))dirSidecarRefs.push({id:refId,name:row.name,size:row.size||0,rawRow:row})
      }
-     if(Date.now()-lastMediaCommit>=500||pendingMediaFiles.length>=128)await flushMedia()
+     if(pendingMediaFiles.length&&(lastMediaCommit===0||Date.now()-lastMediaCommit>=MEDIA_FLUSH_INTERVAL_MS||pendingMediaFiles.length>=MEDIA_FLUSH_BATCH_SIZE))await flushMedia()
      const dirIndex=nfoEnabled?buildDirectorySidecarIndex(dirSidecarRefs):undefined
      const pageVideos:Array<(typeof page.entries)[number]>=[]
      for(const row of page.entries){if(current!==scanGeneration)return;if(row.isDirectory){dirSubdirs++;const child='relativePath'in row?row.relativePath:row.id;pending.push(child);if(!parents.has(child))parents.set(child,[...(parents.get(parent)||[]),parent]);if(!displayPaths.has(child)){const base=displayPaths.get(parent)??'';displayPaths.set(child,local?child:(base?`${base.replace(/\/+$/,'')}/${row.name}`:row.name))}if(isSeasonDirectoryName(row.name))seasonChildren.push(child);continue}if(!row.playable||mediaIndex&&sourceMediaKind(row.name))continue

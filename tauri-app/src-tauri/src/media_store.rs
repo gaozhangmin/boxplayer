@@ -9,6 +9,24 @@ pub struct Document {
     pub revision: u64,
     pub data: Value,
 }
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct UpsertBatchReceipt {
+    pub revision: u64,
+    pub changed: bool,
+}
+#[derive(Debug, Deserialize, Default)]
+pub struct MediaLibraryBatch {
+    #[serde(default)]
+    pub music: Option<Vec<Value>>,
+    #[serde(default)]
+    pub books: Option<Vec<Value>>,
+    #[serde(default)]
+    pub notes: Option<Vec<Value>>,
+    #[serde(default)]
+    pub bookmarks: Option<Vec<Value>>,
+    #[serde(default)]
+    pub sources: Option<Vec<Value>>,
+}
 fn err(code: &'static str, msg: &str) -> AppError {
     AppError::new(code, msg, false)
 }
@@ -107,6 +125,109 @@ pub fn save(lib: &Library, expected: u64, data: Value) -> Result<Document, AppEr
         data,
     })
 }
+fn valid_row_id(row: &Value) -> Result<&str, AppError> {
+    row.get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && id.len() <= 4096)
+        .ok_or_else(|| err("MEDIA_STORE_INVALID", "媒体记录缺少标识"))
+}
+fn merge_collection(
+    data: &mut Value,
+    key: &str,
+    incoming: Vec<Value>,
+) -> Result<bool, AppError> {
+    if incoming.is_empty() {
+        return Ok(false);
+    }
+    let rows = data[key]
+        .as_array_mut()
+        .ok_or_else(|| err("MEDIA_STORE_INVALID", "媒体记录集合无效"))?;
+    let mut index_by_id = std::collections::HashMap::with_capacity(rows.len());
+    for (idx, row) in rows.iter().enumerate() {
+        index_by_id.insert(valid_row_id(row)?.to_string(), idx);
+    }
+    let mut changed = false;
+    for row in incoming {
+        let id = valid_row_id(&row)?.to_string();
+        if let Some(&idx) = index_by_id.get(&id) {
+            if rows[idx] != row {
+                rows[idx] = row;
+                changed = true;
+            }
+        } else {
+            index_by_id.insert(id, rows.len());
+            rows.push(row);
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+/// Incrementally upserts non-empty collections inside one immediate SQLite transaction.
+pub fn upsert_batch(lib: &Library, batch: MediaLibraryBatch) -> Result<UpsertBatchReceipt, AppError> {
+    let mut db = lib.connect()?;
+    prepare(&db)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|_| err("MEDIA_STORE", "无法锁定媒体库"))?;
+    let existing: Option<(u64, String)> = tx
+        .query_row(
+            "SELECT revision,body FROM media_library_document WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| err("MEDIA_STORE", "无法读取媒体版本"))?;
+    let (revision, mut data) = match existing {
+        Some((rev, body)) => {
+            let parsed = serde_json::from_str(&body)
+                .map_err(|_| err("MEDIA_STORE_CORRUPT", "音乐与阅读数据损坏，原数据已保留"))?;
+            validate(&parsed)?;
+            (rev, parsed)
+        }
+        None => (
+            0,
+            serde_json::json!({"music":[],"books":[],"notes":[],"bookmarks":[],"sources":[]}),
+        ),
+    };
+    let mut changed = false;
+    for (key, maybe_rows) in [
+        ("music", batch.music),
+        ("books", batch.books),
+        ("notes", batch.notes),
+        ("bookmarks", batch.bookmarks),
+        ("sources", batch.sources),
+    ] {
+        if let Some(rows) = maybe_rows {
+            changed |= merge_collection(&mut data, key, rows)?;
+        }
+    }
+    if !changed {
+        return Ok(UpsertBatchReceipt {
+            revision,
+            changed: false,
+        });
+    }
+    validate(&data)?;
+    let body =
+        serde_json::to_string(&data).map_err(|_| err("MEDIA_STORE_INVALID", "媒体记录编码失败"))?;
+    if body.len() > 32 * 1024 * 1024 {
+        return Err(err("MEDIA_STORE_LIMIT", "媒体库数据超过32MB"));
+    }
+    let next = revision
+        .checked_add(1)
+        .ok_or_else(|| err("MEDIA_STORE_INVALID", "媒体版本溢出"))?;
+    tx.execute(
+        "INSERT INTO media_library_document VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",
+        rusqlite::params![next, body],
+    )
+    .map_err(|_| err("MEDIA_STORE", "无法保存媒体库"))?;
+    tx.commit()
+        .map_err(|_| err("MEDIA_STORE", "无法提交媒体库"))?;
+    Ok(UpsertBatchReceipt {
+        revision: next,
+        changed: true,
+    })
+}
 fn trusted(label: &str) -> Result<(), AppError> {
     if matches!(label, "main" | "sources" | "music" | "reader" | "preview") {
         Ok(())
@@ -141,6 +262,24 @@ pub async fn media_library_save(
         .map_err(|_| err("MEDIA_STORE", "保存媒体库线程失败"))??;
     let _ = app.emit("media-library:changed", saved.revision);
     Ok(saved)
+}
+#[tauri::command]
+pub async fn media_library_upsert_batch(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    state: State<'_, Backend>,
+    batch: MediaLibraryBatch,
+) -> Result<UpsertBatchReceipt, AppError> {
+    trusted(window.label())?;
+    use tauri::Emitter;
+    let lib = state.library.clone();
+    let receipt = tauri::async_runtime::spawn_blocking(move || upsert_batch(&lib, batch))
+        .await
+        .map_err(|_| err("MEDIA_STORE", "批量保存媒体库线程失败"))??;
+    if receipt.changed {
+        let _ = app.emit("media-library:changed", receipt.revision);
+    }
+    Ok(receipt)
 }
 #[cfg(test)]
 mod tests {
@@ -218,5 +357,49 @@ mod source_tests {
         assert!(data["books"].as_array().unwrap().is_empty());
         assert_eq!(data["notes"][0]["id"], "note");
         assert!(file.is_file());
+    }
+    #[test]
+    fn upsert_batch_merges_updates_preserves_siblings_and_skips_unchanged_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::open(dir.path()).unwrap();
+        let first = upsert_batch(
+            &lib,
+            MediaLibraryBatch {
+                books: Some(vec![
+                    serde_json::json!({"id":"book-1","title":"Initial"}),
+                    serde_json::json!({"id":"book-2","title":"Keep Me"}),
+                ]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(first, UpsertBatchReceipt { revision: 1, changed: true });
+
+        let noop = upsert_batch(
+            &lib,
+            MediaLibraryBatch {
+                books: Some(vec![serde_json::json!({"id":"book-1","title":"Initial"})]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(noop, UpsertBatchReceipt { revision: 1, changed: false });
+
+        let updated = upsert_batch(
+            &lib,
+            MediaLibraryBatch {
+                books: Some(vec![serde_json::json!({"id":"book-1","title":"Updated"})]),
+                music: Some(vec![serde_json::json!({"id":"track-1","title":"Song"})]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated, UpsertBatchReceipt { revision: 2, changed: true });
+
+        let doc = load(&lib).unwrap();
+        assert_eq!(doc.revision, 2);
+        assert_eq!(doc.data["books"][0]["title"], "Updated");
+        assert_eq!(doc.data["books"][1]["title"], "Keep Me");
+        assert_eq!(doc.data["music"][0]["id"], "track-1");
     }
 }

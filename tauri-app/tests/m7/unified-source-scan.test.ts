@@ -1,6 +1,6 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import {createPinia,setActivePinia} from 'pinia'
-const env=vi.hoisted(()=>({snapshot:{schemaVersion:1,revision:0,items:[] as any[],playlists:{},series:{}},media:{revision:0,data:{music:[],books:[],notes:[],bookmarks:[],sources:[]}},list:vi.fn(),remoteList:vi.fn(),accounts:[] as import('@/features/sources/contracts').Account[],call:vi.fn()}))
+const env=vi.hoisted(()=>({snapshot:{schemaVersion:1,revision:0,items:[] as any[],playlists:{},series:{}},media:{revision:0,data:{music:[] as any[],books:[] as any[],notes:[] as any[],bookmarks:[] as any[],sources:[] as any[]}},list:vi.fn(),remoteList:vi.fn(),accounts:[] as import('@/features/sources/contracts').Account[],call:vi.fn()}))
 vi.mock('@/platform/native',()=>({isNative:()=>true,nativeCall:env.call,localSources:async()=>[{id:'local',name:'Mixed source'}],localList:env.list}))
 vi.mock('@/features/sources/drivers',()=>({driver:()=>({list:env.remoteList})}))
 vi.mock('@/features/sources/transport',()=>({accountsList:async()=>env.accounts,json:vi.fn(),request:vi.fn(),endpoint:vi.fn()}))
@@ -25,6 +25,24 @@ beforeEach(()=>{setActivePinia(createPinia());vi.clearAllMocks();env.accounts=[]
  }
  if(cmd==='media_library_load')return structuredClone(env.media)
  if(cmd==='media_library_save'){env.media={revision:env.media.revision+1,data:structuredClone(args.data)};return env.media.revision}
+  if(cmd==='media_library_upsert_batch'){
+   let changed=false
+   const data=structuredClone(env.media.data)
+  for(const key of ['music','books','notes','bookmarks','sources'] as const){
+   const incoming=args?.batch?.[key]
+   if(!Array.isArray(incoming)||!incoming.length)continue
+   const rows=data[key]!
+   const index=new Map<string,number>(rows.map((row:any,i:number)=>[row.id,i]))
+   for(const row of incoming){
+    const pos=index.get(row.id)
+    if(pos!==undefined){
+     if(JSON.stringify(rows[pos])!==JSON.stringify(row)){rows[pos]=structuredClone(row);changed=true}
+    }else{index.set(row.id,rows.length);rows.push(structuredClone(row));changed=true}
+   }
+  }
+  if(changed)env.media={revision:env.media.revision+1,data}
+  return{revision:env.media.revision,changed}
+ }
  throw Error('Unexpected native call: '+cmd)
 })})
 it('recognizes nested music and books in the same folder scrape without treating them as video',async()=>{
@@ -81,10 +99,17 @@ it('keeps visible books during progress refresh, commits atomically and never wr
  env.call.mockRejectedValueOnce(Error('temporary read failure'));await expect(books.loadFromDB(true)).rejects.toThrow('temporary read failure');expect(books.books[0]!.id).toBe(id)
  stop()
 })
-it('does not persist or broadcast an unchanged media document',async()=>{
- const DB=(await import('@/features/media/electron/utils/db')).default
+it('does not persist or broadcast an unchanged media document and ignores self-write reload events',async()=>{
+ const {default:DB,shouldReloadMediaLibrary}=await import('@/features/media/electron/utils/db')
  const book={id:'same',user_id:'local',drive_id:'local',file_id:'same.txt',file_name:'same.txt',parent_file_id:'',ext:'txt',category:'book',size:100,scanned_at:1}
- await DB.saveBookItems([book]);env.call.mockClear();await DB.saveBookItems([book]);expect(env.call.mock.calls.filter(([cmd])=>cmd==='media_library_save')).toHaveLength(0)
+ await DB.saveBookItems([book])
+ const revisionAfterFirstWrite=env.media.revision
+ expect(shouldReloadMediaLibrary(revisionAfterFirstWrite)).toBe(false)
+ expect(shouldReloadMediaLibrary(revisionAfterFirstWrite+1)).toBe(true)
+ env.call.mockClear()
+ await DB.saveBookItems([book])
+ expect(env.call.mock.calls.filter(([cmd])=>cmd==='media_library_save'||cmd==='media_library_load')).toHaveLength(0)
+ expect(env.media.revision).toBe(revisionAfterFirstWrite)
 })
 
 it('refreshes inferred EPUB metadata after an old reading timestamp but preserves manual edits and reader state',async()=>{
@@ -136,7 +161,7 @@ it('does not persist a media batch if its source changes while waiting for the d
  active=false
  readDatabase(structuredClone(env.media))
  await expect(write).rejects.toThrow('来源已变化')
- expect(env.call.mock.calls.some(([cmd])=>cmd==='media_library_save')).toBe(false)
+ expect(env.call.mock.calls.some(([cmd])=>cmd==='media_library_save'||cmd==='media_library_upsert_batch')).toBe(false)
 })
 
 it('indexes music and books from paginated Aliyun directories under the original account',async()=>{
@@ -156,4 +181,21 @@ it('indexes music and books from paginated Aliyun directories under the original
  expect(env.media.data.music).toEqual([expect.objectContaining({user_id:account.id,file_id:location('song'),parent_file_id:root})])
  expect(env.media.data.books).toEqual([expect.objectContaining({user_id:account.id,file_id:location('book'),parent_file_id:child})])
  expect(env.call.mock.calls.some(([command])=>['catalog_metadata','media_prepare'].includes(command))).toBe(false)
+})
+
+it('caches existing books per scan and defers book store reload until finish across multi-batch append',async()=>{
+ const booksStore=(await import('@/features/media/electron/store/booklibrary')).default()
+ const reloadSpy=vi.spyOn(booksStore,'loadFromDB')
+ const index=createSourceMediaIndex('cloud-books','Cloud Books','root')
+ await index.append([{id:'b1',name:'Three-Body.pdf',parent:'root',size:100}])
+ await index.append([{id:'b2',name:'Wandering-Earth.mobi',parent:'root',size:200}])
+ expect(reloadSpy).not.toHaveBeenCalled()
+ const preFinishCalls=env.call.mock.calls.map(([cmd])=>cmd)
+ expect(preFinishCalls.filter(cmd=>cmd==='media_library_load')).toHaveLength(1)
+ expect(preFinishCalls.filter(cmd=>cmd==='media_library_upsert_batch')).toHaveLength(2)
+ expect(preFinishCalls.filter(cmd=>cmd==='media_library_save')).toHaveLength(0)
+ await index.finish()
+ expect(reloadSpy).toHaveBeenCalledTimes(1)
+ expect(reloadSpy).toHaveBeenCalledWith(true)
+ expect(env.media.data.books).toHaveLength(2)
 })

@@ -294,15 +294,18 @@ const useMusicLibraryStore = defineStore('musiclibrary', () => {
     scanFound.value = found
   }
 
-  async function appendTracks(newTracks: IMusicTrack[], stillCurrent?: () => boolean) {
+  async function appendTracks(newTracks: IMusicTrack[], stillCurrent?: () => boolean, preloadedExisting?: Map<string, IMusicTrack>) {
     if (!newTracks.length) return
-    const existingById = new Map((await DB.getMusicTracksByIds(newTracks.map(track => track.id))).map(track => [track.id, track]))
+    const existingById = preloadedExisting || new Map((await DB.getMusicTracksByIds(newTracks.map(track => track.id))).map(track => [track.id, track]))
     const enriched = newTracks.map(ensureArtistTitle).map((track) => {
       const existing = existingById.get(track.id)
       if (!existing) return track
       return mergeRescannedMusicTrack(existing, track)
     })
     await DB.saveMusicTracks(enriched, stillCurrent)
+    if (preloadedExisting) {
+      for (const track of enriched) preloadedExisting.set(track.id, track)
+    }
     for (const track of enriched) {
       const index = trackPositions.get(track.id)
       if (index === undefined) {

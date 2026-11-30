@@ -547,6 +547,7 @@ pub fn run() {
             media_assets::media_release,
             media_store::media_library_load,
             media_store::media_library_save,
+            media_store::media_library_upsert_batch,
             boxplayer::boxplayer_request,
             agent::commands::agent_session_list,
             agent::commands::agent_session_create,

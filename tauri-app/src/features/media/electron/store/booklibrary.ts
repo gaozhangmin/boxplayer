@@ -10,7 +10,7 @@ import { buildShelfGroups, loadGlobalNoteTags, normalizeBookSortMode, normalizeB
 import DB from '../utils/db'
 import UserDAL from '../user/userdal'
 import AliHttp from '../aliapi/alihttp'
-import { buildExternalBookMetadataOutcomePatch, canHydrateExternalBookMetadata, lookupExternalBookMetadataResult } from '../utils/bookExternalMetadata'
+import { buildExternalBookMetadataOutcomePatch, canHydrateExternalBookMetadata, lookupExternalBookMetadataResult, type ExternalBookMetadataLookupResult } from '../utils/bookExternalMetadata'
 import DebugLog from '../utils/debuglog'
 import { parseBookMeta } from '../utils/bookFilenameMeta'
 
@@ -24,6 +24,9 @@ const LS_VIEW_MODE = 'bookLibrary.readerViewMode'
 const BOOK_THUMBNAIL_HYDRATE_LIMIT = 72
 const BOOK_THUMBNAIL_HYDRATE_CONCURRENCY = 6
 const BOOK_PAGE_SIZE = 240
+const EXTERNAL_METADATA_CONCURRENCY = 3
+const EXTERNAL_METADATA_SAVE_BATCH_SIZE = 20
+const EXTERNAL_METADATA_SAVE_INTERVAL_MS = 3000
 
 export type BookSubTab = 'shelf' | 'all' | 'authors' | 'formats' | 'folders'
 
@@ -81,6 +84,8 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
   const hydratedThumbnailIds = new Set<string>()
   const hydratedExternalMetadataIds = new Set<string>()
   const externalMetadataQueue = new Map<string, IBookItem>()
+  const externalMetadataResultCache = new Map<string, ExternalBookMetadataLookupResult>()
+  const externalMetadataInFlight = new Map<string, Promise<ExternalBookMetadataLookupResult>>()
   let externalMetadataQueueRunning = false
   let externalMetadataRetryTimer: ReturnType<typeof setTimeout> | undefined
   const notesByBookId = ref<Record<string, IBookNote[]>>({})
@@ -150,22 +155,65 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
     }, Math.max(1000, retryAt - Date.now()))
   }
 
+  function externalMetadataCacheKey(book: IBookItem): string {
+    const isbn = String(book.isbn || '').replace(/[^0-9Xx]/g, '').toLowerCase()
+    if (/^(?:97[89]\d{10}|\d{9}[\dX])$/i.test(isbn)) return `isbn:${isbn}`
+    const title = (book.title || book.file_name.replace(/\.[^.]+$/, '')).toLowerCase().replace(/[\s\p{P}\p{S}_]+/gu, '')
+    const author = (book.author || '').toLowerCase().replace(/[\s\p{P}\p{S}_]+/gu, '')
+    return `ta:${title}|${author}`
+  }
+
+  async function lookupCachedExternalMetadata(book: IBookItem): Promise<ExternalBookMetadataLookupResult> {
+    const key = externalMetadataCacheKey(book)
+    const cached = externalMetadataResultCache.get(key)
+    if (cached) return cached
+    const pending = externalMetadataInFlight.get(key)
+    if (pending) return pending
+    const task = lookupExternalBookMetadataResult(book, fetch, (message, error) => {
+      if (error || message.includes('HTTP ')) DebugLog.mSaveWarning(message, error)
+      else DebugLog.mSaveLog('info', message, undefined)
+    })
+      .then((result) => {
+        if (result.status === 'matched' || result.status === 'no-match') {
+          externalMetadataResultCache.set(key, result)
+        }
+        return result
+      })
+      .finally(() => {
+        externalMetadataInFlight.delete(key)
+      })
+    externalMetadataInFlight.set(key, task)
+    return task
+  }
+
   async function drainExternalMetadataQueue() {
     if (externalMetadataQueueRunning || externalMetadataRetryTimer) return
     externalMetadataQueueRunning = true
-    try {
-      while (externalMetadataQueue.size) {
+    const pendingSaveMap = new Map<string, IBookItem>()
+    let lastFlushAt = Date.now()
+    let retryScheduled = false
+    let flushChain = Promise.resolve()
+    const flushPendingSaves = async (force = false) => {
+      if (!pendingSaveMap.size) return
+      if (!force && pendingSaveMap.size < EXTERNAL_METADATA_SAVE_BATCH_SIZE && Date.now() - lastFlushAt < EXTERNAL_METADATA_SAVE_INTERVAL_MS) return
+      const batch = Array.from(pendingSaveMap.values())
+      pendingSaveMap.clear()
+      lastFlushAt = Date.now()
+      const work = flushChain.then(() => DB.saveBookItems(batch))
+      flushChain = work.catch(() => {})
+      await work
+    }
+    const worker = async () => {
+      while (externalMetadataQueue.size && !retryScheduled && !externalMetadataRetryTimer) {
         const next = externalMetadataQueue.entries().next().value as [string, IBookItem] | undefined
         if (!next) break
         const [id, source] = next
         externalMetadataQueue.delete(id)
         if (hydratedExternalMetadataIds.has(id) || !canHydrateExternalBookMetadata(source)) continue
         try {
-          const result = await lookupExternalBookMetadataResult(source, fetch, (message, error) => {
-            if (error || message.includes('HTTP ')) DebugLog.mSaveWarning(message, error)
-            else DebugLog.mSaveLog('info', message, undefined)
-          })
+          const result = await lookupCachedExternalMetadata(source)
           if (result.status === 'retry-later') {
+            retryScheduled = true
             externalMetadataQueue.set(id, source)
             scheduleExternalMetadataRetry(result.retryAt)
             return
@@ -175,15 +223,21 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
           if (!patch) continue
           const loadedBook = books.value.find((book) => book.id === id)
           const changed = { ...(loadedBook || source), ...patch }
-          books.value = books.value.map((book) => book.id === id ? changed : book)
-          await DB.saveBookItems([changed])
+          if (loadedBook) books.value = books.value.map((book) => book.id === id ? changed : book)
+          pendingSaveMap.set(id, changed)
+          await flushPendingSaves(false)
         } catch (error) {
+          retryScheduled = true
           externalMetadataQueue.set(id, source)
           DebugLog.mSaveWarning(`[book-metadata] ${source.file_name} 元数据补全失败，稍后重试`, error)
           scheduleExternalMetadataRetry(Date.now() + 60_000)
           return
         }
       }
+    }
+    try {
+      await Promise.all(Array.from({ length: Math.min(EXTERNAL_METADATA_CONCURRENCY, externalMetadataQueue.size) }, () => worker()))
+      await flushPendingSaves(true)
     } finally {
       externalMetadataQueueRunning = false
     }
@@ -365,10 +419,17 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
     scanFound.value = found
   }
 
-  async function appendBooks(newBooks: IBookItem[], opts: { addToLoaded?: boolean; stillCurrent?: () => boolean } = {}) {
+  async function appendBooks(newBooks: IBookItem[], opts: { addToLoaded?: boolean; stillCurrent?: () => boolean; existingById?: Map<string, IBookItem> } = {}) {
     if (!newBooks.length) return
     const existingById = new Map(books.value.map(book => [book.id, book]))
-    ;(await DB.getBookItemsByIds(newBooks.map(book => book.id))).forEach(book => existingById.set(book.id, book))
+    if (opts.existingById) {
+      for (const book of newBooks) {
+        const known = opts.existingById.get(book.id)
+        if (known) existingById.set(book.id, known)
+      }
+    } else {
+      ;(await DB.getBookItemsByIds(newBooks.map(book => book.id))).forEach(book => existingById.set(book.id, book))
+    }
     const normalized = newBooks.map(ensureBookMeta).map((book) => {
       const existing = existingById.get(book.id)
       if (!existing) return book
@@ -414,6 +475,9 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
     }).filter((book) => !book.deleted_at)
     if (!normalized.length) return
     await DB.saveBookItems(normalized, opts.stillCurrent)
+    if (opts.existingById) {
+      for (const b of normalized) opts.existingById.set(b.id, b)
+    }
     const existingByLoadedId = new Map(books.value.map((book) => [book.id, book]))
     const updates = new Map<string, IBookItem>()
     const additions: IBookItem[] = []
@@ -807,6 +871,8 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
     loadedBookRecordCount.value = 0
     hydratedThumbnailIds.clear()
     externalMetadataQueue.clear()
+    externalMetadataResultCache.clear()
+    externalMetadataInFlight.clear()
     if (externalMetadataRetryTimer) clearTimeout(externalMetadataRetryTimer)
     externalMetadataRetryTimer = undefined
     notesByBookId.value = {}

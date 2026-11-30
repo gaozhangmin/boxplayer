@@ -6,6 +6,24 @@ const backend=vi.hoisted(()=>({revision:0,data:{music:[] as any[],books:[] as an
 vi.mock('@/platform/native',()=>({nativeCall:vi.fn(async(command:string,input:any)=>{
  if(command==='media_library_load')return structuredClone({revision:backend.revision,data:backend.data})
  if(command==='media_library_save'){if(backend.fail)throw Error('disk full');expect(input.expectedRevision).toBe(backend.revision);backend.data=structuredClone(input.data);backend.revision++;return}
+ if(command==='media_library_upsert_batch'){
+  if(backend.fail)throw Error('disk full')
+  let changed=false
+  for(const key of ['music','books','notes','bookmarks','sources'] as const){
+   const incoming=input?.batch?.[key]
+   if(!Array.isArray(incoming)||!incoming.length)continue
+   const rows=backend.data[key] as any[]
+   const map=new Map(rows.map((r:any,i:number)=>[r.id,i]))
+   for(const row of incoming){
+    const idx=map.get(row.id)
+    if(idx!==undefined){
+     if(JSON.stringify(rows[idx])!==JSON.stringify(row)){rows[idx]=structuredClone(row);changed=true}
+    }else{map.set(row.id,rows.length);rows.push(structuredClone(row));changed=true}
+   }
+  }
+  if(changed)backend.revision++
+  return{revision:backend.revision,changed}
+ }
  throw Error('Unexpected command '+command)
 })}))
 afterEach(()=>vi.unstubAllGlobals())

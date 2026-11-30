@@ -2,6 +2,7 @@
 import {useErrorNotice} from '@/lib/useErrorNotice'
 import {AppWindow,PanelsTopLeft} from 'lucide-vue-next'
 import {reloadMediaLibraries} from './libraryReload'
+import {shouldReloadMediaLibrary} from '@/features/media/electron/utils/db'
 import {ref,onMounted,onUnmounted,computed,watch,nextTick} from 'vue'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {listen} from '@tauri-apps/api/event'
@@ -81,7 +82,7 @@ function mediaKey(event:Event){if(kind!=='music')return;const command=mediaSessi
 watch(()=>props.payload,value=>{if(value)void accept(value)})
 watch(()=>music.panelVisible,visible=>{if(kind==='music'&&embedded&&visible)view.value='music'})
 watch(()=>music.loadSeq,()=>{if(kind!=='music')return;if(embedded&&musicDetached.value){const track=music.pendingLoad;if(track)void nativeCall('media_window_open',{kind:'music',payload:{view:'music',track,playlist:track.playlist}}).catch(e=>{error.value=String(e)});return}if(music.pendingLoad){app.pageMusic=music.pendingLoad;if(music.loadSeq!==retainedMusicErrorSeq)error.value=''}openPlayer()})
-onMounted(async()=>{try{await sources.refresh();await installMediaWindowBridge();if(kind==='music')await nativeCall('media_hotkeys_configure',{bindings:[]}).catch(()=>{});if(kind==='music'&&!embedded)returnOff=await listen('media:music-return',()=>{void toggleMusicWindow()});dataOff=await listen('media-library:changed',()=>{clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>{if(!disposed)void reloadMediaLibraries().catch(e=>{error.value=String(e)})},250)});const stop=await listen('media:view',event=>void accept(event.payload));if(disposed){stop();return}off=stop;await accept(props.payload||(embedded?{view:kind==='music'?'musicLibrary':'bookLibrary'}:await nativeCall('media_window_state')));window.addEventListener('boxplayer:media-key',mediaKey);window.addEventListener('boxplayer:podcast',podcastOpen)}catch(e){error.value=String(e)}})
+onMounted(async()=>{try{await sources.refresh();await installMediaWindowBridge();if(kind==='music')await nativeCall('media_hotkeys_configure',{bindings:[]}).catch(()=>{});if(kind==='music'&&!embedded)returnOff=await listen('media:music-return',()=>{void toggleMusicWindow()});dataOff=await listen('media-library:changed',event=>{if(!shouldReloadMediaLibrary(event.payload))return;clearTimeout(reloadTimer);reloadTimer=setTimeout(()=>{if(!disposed)void reloadMediaLibraries().catch(e=>{error.value=String(e)})},250)});const stop=await listen('media:view',event=>void accept(event.payload));if(disposed){stop();return}off=stop;await accept(props.payload||(embedded?{view:kind==='music'?'musicLibrary':'bookLibrary'}:await nativeCall('media_window_state')));window.addEventListener('boxplayer:media-key',mediaKey);window.addEventListener('boxplayer:podcast',podcastOpen)}catch(e){error.value=String(e)}})
 onUnmounted(()=>{disposed=true;clearTimeout(reloadTimer);off?.();dataOff?.();returnOff?.();window.removeEventListener('boxplayer:media-key',mediaKey);window.removeEventListener('boxplayer:podcast',podcastOpen)})
 useErrorNotice(()=>error.value,{title:'媒体操作未完成'})
 </script>
