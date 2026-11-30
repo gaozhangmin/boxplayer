@@ -266,6 +266,31 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
           payload=await cachedMetadata({kind,query:candidateTitles[0]!,year:null,tmdbId:null,page:null,...(requestedSeason!==undefined?{season:requestedSeason}:{})})
           result=payload.data??payload;info=result.tv||result
          }
+         if((payload.code===404||!info?.id)&&isTv&&!effectiveTmdbId&&requestedSeason!==undefined&&requestedSeason>1&&item.episodeNumber&&item.episodeNumber>0){
+          const targetEpisode=item.episodeNumber
+          let splitPayload:Record<string,any>={code:404},splitResult:Record<string,any>={},splitInfo:Record<string,any>|undefined
+          const isSplitMatch=(p:Record<string,any>,r:Record<string,any>,i:Record<string,any>|undefined)=>{
+           if(p.code===404||!i?.id)return false
+           if(Number(i.number_of_seasons??i.numberOfSeasons??1)>=requestedSeason)return false
+           const s1=r.current_season||r.currentSeason||(r.season_number!==undefined&&Array.isArray(r.episodes)?r:undefined)
+           return Boolean(s1&&Array.isArray(s1.episodes)&&s1.episodes.some((ep:any)=>ep.episode_number===targetEpisode))
+          }
+          for(const candidate of candidateTitles){
+           const candidateYear=!effectiveYear||candidate.includes(effectiveYear)?null:effectiveYear
+           const tryPayload=await cachedMetadata({kind:'tv',query:candidate,year:candidateYear,tmdbId:null,page:null,season:1})
+           const tryResult=tryPayload.data??tryPayload;const tryInfo=tryResult.tv||tryResult
+           if(isSplitMatch(tryPayload,tryResult,tryInfo)){splitPayload=tryPayload;splitResult=tryResult;splitInfo=tryInfo;break}
+          }
+          if(!splitInfo&&effectiveYear&&candidateTitles.length>0&&!candidateTitles[0]!.includes(effectiveYear)){
+           const tryPayload=await cachedMetadata({kind:'tv',query:candidateTitles[0]!,year:null,tmdbId:null,page:null,season:1})
+           const tryResult=tryPayload.data??tryPayload;const tryInfo=tryResult.tv||tryResult
+           if(isSplitMatch(tryPayload,tryResult,tryInfo)){splitPayload=tryPayload;splitResult=tryResult;splitInfo=tryInfo}
+          }
+          if(splitInfo?.id){
+           payload=splitPayload;result=splitResult;info=splitInfo;item.seasonNumber=1
+           logScrapeEvent('tv_split_cour_fallback',{scan:scanId,file:safeScrapeName(row.name),requestedSeason,resolvedSeason:1,ep:targetEpisode,tmdbId:splitInfo.id})
+          }
+         }
          if(payload.code===404){/* confirmed miss */}else if(info?.id){
           if(hint&&Number(info.id)!==hint.tmdbId)throw new Error('获取元数据身份不一致')
           let inlineSeason=result.current_season||(result.season_number!==undefined&&Array.isArray(result.episodes)?result:undefined)
