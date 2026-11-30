@@ -1867,11 +1867,11 @@ pub async fn catalog_metadata(
         if let Some(page) = page {
             params.append_pair("page", &page.to_string());
         }
-        if let Some(id) = tmdb_id {
+        if let Some(id) = tmdb_id.as_deref() {
             match kind.as_str() {
-                "person" => { params.append_pair("person_id", &id); }
+                "person" => { params.append_pair("person_id", id); }
                 "person-movie-credits" | "person-tv-credits" => {}
-                _ => { params.append_pair(if season.is_some() && kind == "tv" { "id" } else { "tmdbId" }, &id); }
+                _ => { params.append_pair(if season.is_some() && kind == "tv" { "id" } else { "tmdbId" }, id); }
             }
         } else if !query.is_empty() {
             params.append_pair(if kind == "search" { "query" } else { "title" }, &query);
@@ -1879,8 +1879,8 @@ pub async fn catalog_metadata(
         if let Some(season) = season.filter(|_| kind == "tv") {
             params.append_pair("season", &season.to_string());
         }
-        if let Some(year) = year {
-            params.append_pair("year", &year);
+        if let Some(year_val) = year.as_deref() {
+            params.append_pair("year", year_val);
         }
         if let (Some(ns), Some(fp), Some(size)) = (
             fingerprint_namespace.as_deref().map(str::trim).filter(|s| !s.is_empty()),
