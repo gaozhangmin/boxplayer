@@ -2,6 +2,7 @@ import { beforeEach, afterEach,expect,it,vi } from 'vitest'
 import { mount,flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import Main from '@/entries/main/App.vue'
+import { useVideoCatalog } from '@/features/library/catalog'
 const host = vi.hoisted(() => ({ native: false, minimize: vi.fn(), toggleMaximize: vi.fn(), close: vi.fn() }))
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>host.native,nativeCall: vi.fn(async (command: string) => {
  if (['player_direct_video_history', 'agent_session_list'].includes(command)) return []
@@ -49,4 +50,24 @@ it('keeps Windows caption controls outside the Home and Files toolbars', async (
   wrapper.unmount()
   platform.mockRestore()
  }
+})
+
+it('shows the global bottom scraping progress bar across navigation and stops on click', async () => {
+ const pinia = createPinia()
+ const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [pinia] } })
+ const catalog = useVideoCatalog(pinia)
+ catalog.scanning = true
+ catalog.scanCount = 12
+ await flushPromises()
+ const bar = wrapper.find('[data-testid="global-scan-progress-bar"]')
+ expect(bar.exists()).toBe(true)
+ expect(bar.text()).toContain('已处理 12 个视频')
+ await wrapper.findAll('button').find(b => b.text() === '文件')!.trigger('click')
+ await flushPromises()
+ expect(wrapper.find('[data-testid="global-scan-progress-bar"]').exists()).toBe(true)
+ await wrapper.get('[data-testid="global-scan-progress-bar"] .global-scan-stop').trigger('click')
+ await flushPromises()
+ expect(catalog.scanning).toBe(false)
+ expect(wrapper.find('[data-testid="global-scan-progress-bar"]').exists()).toBe(false)
+ wrapper.unmount()
 })
