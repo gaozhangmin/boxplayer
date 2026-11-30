@@ -9,8 +9,16 @@ import GlobalSearchWorkspace from '@/features/intelligence/GlobalSearchWorkspace
 import DocumentAIHost from '@/features/intelligence/DocumentAIHost.vue'
 import PdfToolsHost from '@/features/intelligence/PdfToolsHost.vue'
 import type {GlobalSearchResult} from '@/features/media/electron/utils/globalSearch'
-import {defineAsyncComponent} from 'vue'
-const MediaWorkspace=defineAsyncComponent(()=>import('@/features/media/MediaWorkspace.vue').then(module=>module.default))
+import {defineAsyncComponent,h} from 'vue'
+const MediaWorkspace=defineAsyncComponent({
+ loader:()=>import('@/features/media/MediaWorkspace.vue').then(module=>module.default),
+ errorComponent:{
+  props:['error'],
+  setup(props:{error?:unknown}){
+   return ()=>h('div',{class:'error-banner',role:'alert'},`页面加载失败：${props.error instanceof Error?props.error.message:String(props.error||'未知错误')}`)
+  }
+ }
+})
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from 'vue'
 import {createNativeTransferExecutor} from '@/features/files/drive/nativeTransfers'
 import {registerTransferEntryExecutor} from '@/features/files/drive/transferEntry'
@@ -419,7 +427,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
   </AppFrame>
 </template>
 
-<style scoped>.media-content{padding:0!important;overflow:hidden!important}.media-content>.media-workspace-frame{height:100%;min-height:0}</style>
+<style scoped>.media-content{padding:0!important;overflow:hidden!important}.media-content>.media-workspace-frame{flex:1;height:100%;min-height:0}</style>
 <style scoped>.library-detail-content,.assistant-content{padding:0!important;overflow:hidden!important}</style>
 <style scoped>
 .with-window-title-bar .sidebar { padding-top: 10px; }
