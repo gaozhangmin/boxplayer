@@ -183,6 +183,14 @@ describe('category placement persistence and shared consumers', () => {
     expect(wrapper.text()).not.toContain('添加到主页')
     wrapper.unmount()
   })
+  it('lets music sit on Home and in Favorites at once and re-enables cleanly from Home management', () => {
+    const initial = migrateCategoryPlacement({ order: [], hidden: ['music'] }, { favorites: ['music'] })
+    const catalog = [{ id: 'music', title: '音乐', sourceId: 'local', available: true }]
+    expect(categoryPlacementState(initial, 'music', catalog)).toMatchObject({ home: false, favorite: true })
+    const enabled = applyCategoryHomeSettings(initial, { order: ['music'], hidden: [], titles: {} }, catalog)
+    expect(enabled.home.hidden).not.toContain('music')
+    expect(categoryPlacementState(enabled, 'music', catalog)).toMatchObject({ home: true, favorite: true })
+  })
 })
 
 // Parse the actual touched Vue scripts and client templates to catch integration

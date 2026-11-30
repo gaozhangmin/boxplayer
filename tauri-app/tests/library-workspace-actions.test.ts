@@ -457,3 +457,77 @@ it.each(['playlist/Mix', 'custom-series/Saga'])('opens %s detail with the comple
   expect.objectContaining({ id: 'One' }), expect.objectContaining({ id: 'Two' })
  ])
 })
+
+it('exposes Music in Home management, toggles it independently of Favorites, and renders the Music shelf on Home', async () => {
+ const { default: useMusicLibraryStore } = await import('@/features/media/electron/store/musiclibrary')
+ const musicStore = useMusicLibraryStore()
+ const loadSpy = vi.spyOn(musicStore, 'loadFromDB').mockResolvedValue(undefined)
+ const target = document.createElement('div')
+ target.id = 'music-home-toolbar'
+ document.body.append(target)
+ const wrapper = mount(Workspace, { props: { route: 'home', toolbarTarget: '#music-home-toolbar' }, attachTo: document.body, global: {
+  stubs: { HomeShelfViewport: { template: '<div><slot /></div>' } }
+ } })
+ wrappers.push(wrapper)
+ await flushPromises()
+
+ try {
+  const hasMusicHeading = () => wrapper.findAll('.row-heading h2').some(node => node.text() === '音乐')
+  expect(hasMusicHeading()).toBe(true)
+  expect(wrapper.text()).not.toContain('暂无内容')
+  await wrapper.findAll('.media-card').find(card => card.text().includes('打开音乐库'))!.trigger('click')
+  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['music', 'home'])
+
+  await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click')
+  await flushPromises()
+  const body = new DOMWrapper(document.body)
+  const management = body.get('[data-testid="unified-home-management"]')
+  await management.findAll('button').find(row => row.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  const musicToggle = () => management.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('音乐'))
+  expect(musicToggle()).toBeTruthy()
+  expect(musicToggle()!.classes()).not.toContain('hidden')
+  await musicToggle()!.trigger('click')
+  await management.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(hasMusicHeading()).toBe(false)
+
+  await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click')
+  await flushPromises()
+  const managementAgain = body.get('[data-testid="unified-home-management"]')
+  const editAgain = managementAgain.findAll('button').find(row => row.text() === '编辑')
+  if (editAgain) await editAgain.trigger('click')
+  await flushPromises()
+  const hiddenToggle = managementAgain.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('音乐'))!
+  expect(hiddenToggle.classes()).toContain('hidden')
+  await hiddenToggle.trigger('click')
+  await managementAgain.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(hasMusicHeading()).toBe(true)
+
+  musicStore.tracks = [{
+   id: 'local|local|song-1.flac',
+   user_id: 'local',
+   drive_id: 'local',
+   file_id: 'song-1.flac',
+   parent_file_id: '',
+   file_name: 'song-1.flac',
+   ext: 'flac',
+   size: 1024,
+   category: 'audio',
+   thumbnail: '',
+   description: '',
+   encType: '',
+   scanned_at: Date.now(),
+   title: 'Midnight Song',
+   artist: 'Test Artist',
+  }]
+  await flushPromises()
+  const trackCard = wrapper.findAll('.media-card').find(card => card.text().includes('Midnight Song'))
+  expect(trackCard).toBeTruthy()
+  await trackCard!.trigger('click')
+  expect(wrapper.emitted('media')?.at(-1)?.[0]).toMatchObject({ view: 'music', track: { title: 'Midnight Song' } })
+ } finally {
+  loadSpy.mockRestore()
+ }
+})

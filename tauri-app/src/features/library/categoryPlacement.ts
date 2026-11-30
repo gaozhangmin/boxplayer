@@ -105,10 +105,10 @@ function appendHomePlacement(snapshot: CategoryPlacementSnapshot, id: string, ca
     .filter(item => (!item.child || item.id.includes(':group:')) && isHomeItemEnabled(item, snapshot.home)).map(item => item.id)
   return [...unique([...existing, ...snapshot.home.order]).filter(key => key !== id), id]
 }
-/** Media server categories may sit on Home and in Favorites at once; local categories stay exclusive. */
+/** Media server and music categories may sit on Home and in Favorites at once; local video categories stay exclusive. */
 export function isIndependentCategoryRoute(address: string) {
   const route = categoryRoute(address)
-  return route.startsWith('home-entry/') && !libraryHomeId(route).startsWith('local:')
+  return route === 'music' || (route.startsWith('home-entry/') && !libraryHomeId(route).startsWith('local:'))
 }
 export function isNavigationOnlyIndexRoute(address: string): boolean {
   const route = categoryRoute(address)

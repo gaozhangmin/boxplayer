@@ -147,7 +147,7 @@ function navigate(next: Selection) {
 function select(key: MessageKey) { libraryPageTitle.value='';if(key==='files'){filePageTitle.value='';fileCanBack.value=false;}navigate({ key }) }
 function selectAssistant() { libraryPageTitle.value=''; navigate({ key: 'assistant' }) }
 watch(() => agentStore.openWorkspaceSignal.seq, seq => { if (seq > 0) selectAssistant() })
-function selectCatalog(route:string,origin?:'home'|'library'){libraryPageTitle.value='';if(route.startsWith('acquisition:')){agentStore.workspaceRightTab='acquisition';navigate({key:'assistant',route});return}navigate({key:origin||(route==='home'?'home':route==='favorites'?'favorites':'library'),route})}
+function selectCatalog(route:string,origin?:'home'|'library'){libraryPageTitle.value='';if(route.startsWith('acquisition:')){agentStore.workspaceRightTab='acquisition';navigate({key:'assistant',route});return}if(route==='music'){mediaPayload.value={view:'musicLibrary'};navigate({key:'home',route:'music'});return}navigate({key:origin||(route==='home'?'home':route==='favorites'?'favorites':'library'),route})}
 function selectSource(source: FileSidebarEntry) {
   if (source.kind === 'mediaServer' || source.kind === 'serverFavorite') {
     openServerSelection(source, source.serverRoute)
@@ -388,7 +388,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 
           </template>
           <KeepAlive :max="2">
-          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @source="selectSourceId" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
+          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @media="showMedia" @source="selectSourceId" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
           </KeepAlive>
         </div>
         <div

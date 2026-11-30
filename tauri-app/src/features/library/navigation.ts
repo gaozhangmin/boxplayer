@@ -4,7 +4,7 @@ export const videoLibraryRoutes=[
 ] as const
 export function libraryTitle(route:string):string{
  const title=videoLibraryRoutes.find(([id])=>id===route)?.[1];if(title)return title
- const roots:Record<string,string>={home:'主屏幕',library:'媒体库',favorites:'收藏夹',movies:'电影',tv:'电视剧',files:'文件',search:'搜索结果'}
+ const roots:Record<string,string>={home:'主屏幕',library:'媒体库',favorites:'收藏夹',movies:'电影',tv:'电视剧',music:'音乐',files:'文件',search:'搜索结果'}
  if(roots[route])return roots[route]
  const parts=route.split('/');try{const value=decodeURIComponent(parts.at(-1)||route);const labels:Record<string,string>={'rating:top30':'前 30','rating:8-10':'8–10 星','rating:1-4':'1–4 星','year:newest':'最新的','year:earlier':'更早','network:other':'其他'};return labels[value]||(/^rating:[5-7]$/.test(value)?value.slice(7)+' 星':value)}catch{return route}
 }
