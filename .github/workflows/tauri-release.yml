@@ -31,6 +31,20 @@ jobs:
             os_id: windows
             arch: x64
             runner: windows-2025
+            msys_system: CLANG64
+            msys_prefix: clang64
+            msys_arch: x86_64
+            mpv_asset: libmpv-0.41.0-r20-windows-mingw64-x86_64.tar.gz
+            mpv_sha256: 5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978
+          - target_id: windows-arm64
+            os_id: windows
+            arch: arm64
+            runner: windows-11-arm
+            msys_system: CLANGARM64
+            msys_prefix: clangarm64
+            msys_arch: aarch64
+            mpv_asset: libmpv-0.41.0-r20-windows-clangarm64-arm64.tar.gz
+            mpv_sha256: fd0a336b38064a06de5a0f11d05af98d2a0bf9da3a5cb0f5180ceb524649ca27
           - target_id: macos-arm64
             os_id: macos
             arch: arm64
@@ -158,11 +172,11 @@ jobs:
         id: msys2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: CLANG64
+          msystem: ${{ matrix.msys_system }}
           update: true
           install: >-
-            mingw-w64-clang-x86_64-mpv
-            mingw-w64-clang-x86_64-ffmpeg
+            mingw-w64-clang-${{ matrix.msys_arch }}-mpv
+            mingw-w64-clang-${{ matrix.msys_arch }}-ffmpeg
 
       - name: Configure Windows libmpv runtime
         if: matrix.os_id == 'windows'
@@ -170,23 +184,41 @@ jobs:
         working-directory: tauri-app
         run: |
           $msysRoot = "${{ steps.msys2.outputs.msys2-location }}"
+          $msysPrefix = "${{ matrix.msys_prefix }}"
           $candidates = @()
-          if ($msysRoot) { $candidates += (Join-Path $msysRoot "clang64\bin") }
-          $candidates += @("C:\msys64\clang64\bin", "D:\a\_temp\msys64\clang64\bin")
+          if ($msysRoot) { $candidates += (Join-Path $msysRoot "$msysPrefix\bin") }
+          $candidates += @("C:\msys64\$msysPrefix\bin", "D:\a\_temp\msys64\$msysPrefix\bin")
           $bin = $candidates | Where-Object { Test-Path (Join-Path $_ "libmpv-2.dll") } | Select-Object -First 1
           if (-not $bin) {
             Write-Error "libmpv-2.dll not found"
             exit 1
           }
           $runtime = Join-Path $PWD ".local/runtime/windows"
-          $readobj = Join-Path $env:ProgramFiles 'LLVM/bin/llvm-readobj.exe'
+          $readobjCandidates = @(
+            (Join-Path $env:ProgramFiles 'LLVM/bin/llvm-readobj.exe'),
+            'C:\Program Files (x86)\LLVM\bin\llvm-readobj.exe',
+            (Join-Path $bin 'llvm-readobj.exe')
+          )
+          $cmdReadobj = Get-Command llvm-readobj -ErrorAction SilentlyContinue
+          if ($cmdReadobj) { $readobjCandidates += $cmdReadobj.Source }
+          $readobj = $readobjCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $readobj) {
+            $msysInstallRoot = Split-Path (Split-Path $bin -Parent) -Parent
+            $pacman = Join-Path $msysInstallRoot "usr\bin\pacman.exe"
+            if (Test-Path $pacman) {
+              & $pacman -S --noconfirm --needed "mingw-w64-clang-${{ matrix.msys_arch }}-llvm"
+              $msysReadobj = Join-Path $bin 'llvm-readobj.exe'
+              if (Test-Path $msysReadobj) { $readobj = $msysReadobj }
+            }
+          }
+          if (-not $readobj) { throw "llvm-readobj.exe not found" }
           $release = "v0.41.0-r20"
-          $asset = "libmpv-0.41.0-r20-windows-mingw64-x86_64.tar.gz"
+          $asset = "${{ matrix.mpv_asset }}"
           $source = Join-Path $env:RUNNER_TEMP "boxplayer-soia-windows"
           New-Item -ItemType Directory -Path $source | Out-Null
           $archive = Join-Path $source $asset
           Invoke-WebRequest "https://github.com/FengZeng/mpv/releases/download/$release/$asset" -OutFile $archive
-          $expected = "5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978"
+          $expected = "${{ matrix.mpv_sha256 }}"
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
             throw "Soia runtime checksum mismatch"
           }
@@ -304,9 +336,9 @@ jobs:
               fi
               pnpm tauri build --bundles nsis --config "$win_cfg" -- --locked
               exe_src="$(ls src-tauri/target/release/bundle/nsis/*.exe | head -n 1)"
-              cp "$exe_src" "$out/boxplayer-${RELEASE_VERSION}-win-x64.exe"
+              cp "$exe_src" "$out/boxplayer-${RELEASE_VERSION}-win-${{ matrix.arch }}.exe"
               if [[ -f "${exe_src}.sig" ]]; then
-                cp "${exe_src}.sig" "$out/boxplayer-${RELEASE_VERSION}-win-x64.exe.sig"
+                cp "${exe_src}.sig" "$out/boxplayer-${RELEASE_VERSION}-win-${{ matrix.arch }}.exe.sig"
               fi
               ;;
             macos)
@@ -377,6 +409,8 @@ jobs:
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if (-not $env:WIN_CSC_LINK) {
             Write-Host "WIN_CSC_LINK not set; Windows setup remains unsigned."
@@ -384,11 +418,19 @@ jobs:
           }
           $certPath = Join-Path $env:RUNNER_TEMP "win-cert.pfx"
           [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CSC_LINK))
-          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\${{ matrix.arch }}\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) {
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          }
           if (-not $signtool) { throw "signtool.exe not found" }
-          $target = Get-ChildItem ".local/release-artifacts/boxplayer-*-win-x64.exe" | Select-Object -First 1
+          $target = Get-ChildItem ".local/release-artifacts/boxplayer-*-win-${{ matrix.arch }}.exe" | Select-Object -First 1
+          if (-not $target) { throw "Windows setup executable not found" }
           & $signtool.FullName sign /fd SHA256 /f $certPath /p $env:WIN_CSC_KEY_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $target.FullName
           if ($LASTEXITCODE -ne 0) { throw "Windows Authenticode signing failed" }
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            pnpm tauri signer sign $target.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Tauri updater signing after Authenticode failed" }
+          }
 
       - name: Upload unsigned macOS app for Universal merge
         if: matrix.os_id == 'macos'
@@ -570,6 +612,7 @@ jobs:
             'darwin-aarch64': `boxplayer-${ver}-mac-arm64.app.tar.gz`,
             'darwin-x86_64': `boxplayer-${ver}-mac-x64.app.tar.gz`,
             'windows-x86_64': `boxplayer-${ver}-win-x64.exe`,
+            'windows-aarch64': `boxplayer-${ver}-win-arm64.exe`,
             'linux-x86_64': `boxplayer-${ver}-linux-x86_64.AppImage`,
             'linux-aarch64': `boxplayer-${ver}-linux-arm64.AppImage`,
           }
