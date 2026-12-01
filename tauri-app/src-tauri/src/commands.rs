@@ -1334,8 +1334,9 @@ impl Backend {
             || {
                 let credentials = self.accounts.credentials(&request.account_id)?;
                 credentials.oauth.is_none()
-                    && !(matches!(request.provider_id.as_str(), "guangya" | "pikpak" | "189")
-                        && credentials.refresh_token.is_some())
+                    && !(credentials.refresh_token.is_some()
+                        && (matches!(request.provider_id.as_str(), "guangya" | "pikpak" | "189")
+                            || crate::oauth::default_oauth_secret(&request.provider_id).is_some()))
             }
         {
             return Ok(response);

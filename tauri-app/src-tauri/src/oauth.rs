@@ -456,6 +456,33 @@ fn refresh_form(provider_id: &str, refresh: &str, oauth: &OAuthSecret) -> String
     }
     form.finish()
 }
+pub(crate) fn default_oauth_secret(provider_id: &str) -> Option<OAuthSecret> {
+    let Ok(p) = provider(provider_id) else {
+        return None;
+    };
+    let (client_id, client_secret) =
+        crate::provider_config::client(provider_id, String::new(), None);
+    if provider_id == "115" {
+        return Some(OAuthSecret {
+            client_id: client_id.trim().into(),
+            client_secret: None,
+            token_url: p.token.into(),
+        });
+    }
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return None;
+    }
+    Some(OAuthSecret {
+        client_id: client_id.into(),
+        client_secret: if provider_id == "onedrive" {
+            None
+        } else {
+            client_secret
+        },
+        token_url: p.token.into(),
+    })
+}
 pub async fn refresh(
     accounts: &Accounts,
     gateway: &Arc<Gateway>,
@@ -499,6 +526,7 @@ pub async fn refresh(
     let oauth = old
         .oauth
         .take()
+        .or_else(|| default_oauth_secret(&account.provider_id))
         .ok_or_else(|| error("AUTH_EXPIRED", "请重新登录此来源"))?;
     let p = provider(&account.provider_id)?;
     if oauth.token_url != p.token {
@@ -510,7 +538,10 @@ pub async fn refresh(
         .ok_or_else(|| error("AUTH_EXPIRED", "此账号没有刷新令牌，请重新登录"))?;
     let form = refresh_form(&account.provider_id, &refresh, &oauth);
     let data = token(gateway, &account.provider_id, p.token, form).await?;
-    let creds = credentials(&account.provider_id, &data, oauth, old.refresh_token)?;
+    let mut creds = credentials(&account.provider_id, &data, oauth, old.refresh_token)?;
+    if creds.provider_data.is_null() && !old.provider_data.is_null() {
+        creds.provider_data = old.provider_data.clone();
+    }
     if account.provider_id == "115" {
         accounts.stage_115_refresh(&account, &previous, &creds)?;
     }

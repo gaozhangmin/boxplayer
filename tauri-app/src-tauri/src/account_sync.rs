@@ -788,7 +788,7 @@ fn canonical_drive_provider(provider_id: &str) -> String {
 
 fn tauri_drive_provider(canonical_provider: &str) -> Option<&'static str> {
     match canonical_provider.trim().to_ascii_lowercase().as_str() {
-        "aliyun" | "alipan-open" | "alipan" => Some("aliyun"),
+        "aliyun" | "alipan-open" | "alipan" => Some("alipan-open"),
         "baidu" => Some("baidu"),
         "123" | "drive123" | "cloud123" => Some("123"),
         "115" | "drive115" => Some("115"),
@@ -1165,7 +1165,8 @@ pub fn export_sources_snapshot_with_map(
                 ext,
             }));
         } else {
-            let token = extract_bearer_or_raw(&credentials.headers);
+            let token = extract_bearer_or_raw(&credentials.headers)
+                .or_else(|| credentials.query.get("access_token").cloned());
             let drive_id = non_empty_string(
                 credentials.provider_data["driveId"]
                     .as_str()
@@ -1459,9 +1460,17 @@ fn import_canonical_cloud_drive(
         let (saved, drive_id) = res?;
         return Ok(Some((saved, keys, drive_id.or_else(|| entry.drive_id.clone()))));
     }
-    let Some(provider_id) = tauri_drive_provider(&entry.provider) else {
+    let Some(mut provider_id) = tauri_drive_provider(&entry.provider) else {
         return Ok(None);
     };
+    if provider_id == "alipan-open"
+        && entry
+            .url
+            .as_deref()
+            .is_some_and(|u| u.to_ascii_lowercase().contains("aliyundrive.com"))
+    {
+        provider_id = "aliyun";
+    }
     let base_url = clean_http_base_url(
         entry.url.as_deref(),
         default_base_url_for_provider(provider_id),
@@ -1475,9 +1484,19 @@ fn import_canonical_cloud_drive(
     } else {
         entry.name.trim().chars().take(200).collect()
     };
+    let mut query = Headers::new();
     let mut headers = Headers::new();
     if let Some(token) = non_empty_string(entry.token.as_deref()) {
-        headers.insert("Authorization".into(), format!("Bearer {token}"));
+        if provider_id == "baidu" {
+            query.insert("access_token".into(), token);
+            headers.insert("User-Agent".into(), "pan.baidu.com".into());
+            headers.insert("Referer".into(), "https://pan.baidu.com/".into());
+        } else {
+            headers.insert("Authorization".into(), format!("Bearer {token}"));
+            if provider_id == "123" {
+                headers.insert("Platform".into(), "open_platform".into());
+            }
+        }
     }
     let mut pdata = serde_json::Map::new();
     let drive_id = non_empty_string(entry.drive_id.as_deref());
@@ -1496,10 +1515,16 @@ fn import_canonical_cloud_drive(
         device_id: String::new(),
         auth_origins: vec![origin],
     };
+    let refresh_token = non_empty_string(entry.refresh_token.as_deref());
+    let oauth = refresh_token
+        .as_ref()
+        .and_then(|_| crate::oauth::default_oauth_secret(provider_id));
     let credentials = Credentials {
+        query,
         headers,
-        refresh_token: non_empty_string(entry.refresh_token.as_deref()),
+        refresh_token,
         cookie_store: non_empty_string(entry.cookie.as_deref()),
+        oauth,
         provider_data: if pdata.is_empty() {
             Value::Null
         } else {
@@ -4684,13 +4709,27 @@ mod tests {
 
         let android_sources: CanonicalSourcesSnapshot = serde_json::from_value(json!({
             "schemaVersion": 1,
-            "cloudDrives": [{
-                "provider": "aliyun",
-                "name": "15558182007",
-                "externalUserId": "ali_u1",
-                "driveId": "55307005",
-                "token": "tok"
-            }],
+            "cloudDrives": [
+                {
+                    "provider": "aliyun",
+                    "name": "15558182007",
+                    "externalUserId": "ali_u1",
+                    "driveId": "55307005",
+                    "token": "tok"
+                },
+                {
+                    "provider": "baidu",
+                    "name": "Baidu",
+                    "token": "bd_tok",
+                    "refreshToken": "bd_ref"
+                },
+                {
+                    "provider": "123",
+                    "name": "123Pan",
+                    "token": "pan123_tok",
+                    "refreshToken": "pan123_ref"
+                }
+            ],
             "mediaServers": [],
             "networkShares": [],
             "favoriteFolders": [
@@ -4713,6 +4752,39 @@ mod tests {
 
         let (_, import_map) =
             import_sources_snapshot_with_map(&accounts, &android_sources).unwrap();
+        let imported_accounts = accounts.list().unwrap();
+        let ali_acc = imported_accounts
+            .iter()
+            .find(|a| a.name == "15558182007")
+            .unwrap();
+        assert_eq!(ali_acc.provider_id, "alipan-open");
+        assert_eq!(ali_acc.base_url, "https://openapi.alipan.com");
+
+        let baidu_acc = imported_accounts.iter().find(|a| a.provider_id == "baidu").unwrap();
+        let baidu_creds = accounts.credentials(&baidu_acc.id).unwrap();
+        assert_eq!(
+            baidu_creds.query.get("access_token").map(String::as_str),
+            Some("bd_tok")
+        );
+        assert_eq!(
+            baidu_creds.headers.get("User-Agent").map(String::as_str),
+            Some("pan.baidu.com")
+        );
+        assert_eq!(
+            baidu_creds.headers.get("Referer").map(String::as_str),
+            Some("https://pan.baidu.com/")
+        );
+
+        let pan123_acc = imported_accounts.iter().find(|a| a.provider_id == "123").unwrap();
+        let pan123_creds = accounts.credentials(&pan123_acc.id).unwrap();
+        assert_eq!(
+            pan123_creds.headers.get("Platform").map(String::as_str),
+            Some("open_platform")
+        );
+        assert_eq!(
+            pan123_creds.headers.get("Authorization").map(String::as_str),
+            Some("Bearer pan123_tok")
+        );
         let restored_favorites =
             resolve_restored_favorite_folders(&android_sources.favorite_folders, &import_map);
         assert_eq!(restored_favorites.len(), 2);
