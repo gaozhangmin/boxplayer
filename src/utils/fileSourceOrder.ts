@@ -15,3 +15,20 @@ export function applyFileSourceOrder(overrides: FileSourceOverrides, ids: string
   ids.forEach((id, order) => { next[id] = { ...overrides[id], order } })
   return next
 }
+
+export function isFavoriteFileSourceKey(key: string): boolean {
+  return key.startsWith('folder:') || key.startsWith('server-folder:') || key.startsWith('server-category:')
+}
+
+export function compareFileSourceCards(
+  a: { key: string; title: string },
+  b: { key: string; title: string },
+  overrides: FileSourceOverrides,
+  descending = false
+): number {
+  const orderDiff = (overrides[a.key]?.order ?? 9999) - (overrides[b.key]?.order ?? 9999)
+  if (orderDiff !== 0) return orderDiff
+  const favoriteDiff = Number(isFavoriteFileSourceKey(b.key)) - Number(isFavoriteFileSourceKey(a.key))
+  if (favoriteDiff !== 0) return favoriteDiff
+  return a.title.localeCompare(b.title) * (descending ? -1 : 1)
+}
