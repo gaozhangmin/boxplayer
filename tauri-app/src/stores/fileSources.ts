@@ -48,12 +48,15 @@ export const useFileSourcesStore = defineStore('fileSources', () => {
     drives:[...baseSnapshot.value.localFolders.filter(f=>preferences.value.favorites.some(bookmark=>bookmark.sourceId===f.id)).map(f=>({id:f.id,name:f.name,kind:'local' as const,favorites:preferences.value.favorites.filter(bookmark=>bookmark.sourceId===f.id)})),...baseSnapshot.value.drives.map(d=>({...d,name:preferences.value.names[d.id]||d.name,favorites:[...d.favorites,...preferences.value.favorites.filter(f=>f.sourceId===d.id&&!d.favorites.some(existing=>existing.id===f.id))]}))]
   }))
   // Home and Files consume the same identities, names, covers and ordering.
-  const cards = computed<FileSourceCard[]>(()=>sortSources([
-    ...snapshot.value.localFolders.filter(f=>!preferences.value.hiddenLocalRoots[f.id]).map(f=>({id:f.id,name:f.name,local:true,favorite:false,server:false,sourceId:f.id,path:''})),
-    ...accounts.value.filter(a=>a.providerId!=='boxplayer').map(a=>({id:a.id,name:a.name,local:false,favorite:false,server:['jellyfin','emby','plex'].includes(a.providerId),sourceId:a.id,path:''})),
-    ...preferences.value.favorites.filter(f=>snapshot.value.localFolders.some(s=>s.id===f.sourceId)||accounts.value.some(s=>s.id===f.sourceId)).map(f=>({...f,subtitle:!f.local&&['','/','0','root','quark_root','baidu_root'].includes(f.path)?accounts.value.find(a=>a.id===f.sourceId)?.name:undefined,favorite:true,server:false})),
-    ...serverFavorites.value.map(f=>({id:f.favoriteId,name:f.name,local:false,favorite:false,server:true,sourceId:f.sourceId,path:f.route.id||'',cover:f.favorite.cover,hiddenOnHome:f.favorite.hiddenOnHome,serverFavorite:f.favorite,serverRoute:f.route}))
-  ].map(c=>({...c,name:preferences.value.names[c.id]||c.name,cover:preferences.value.covers[c.id]||('cover'in c&&typeof c.cover==='string'?c.cover:undefined),hiddenOnHome:!!preferences.value.hiddenOnHome[c.id]||('hiddenOnHome'in c&&!!c.hiddenOnHome)})),preferences.value.sourceSort,preferences.value.descending,preferences.value.order,preferences.value.times))
+  const cards = computed<FileSourceCard[]>(()=>{
+    const rawCards: Omit<FileSourceCard, 'cover' | 'hiddenOnHome'>[] = [
+      ...snapshot.value.localFolders.filter(f=>!preferences.value.hiddenLocalRoots[f.id]).map(f=>({id:f.id,name:f.name,local:true,favorite:false,server:false,sourceId:f.id,path:''})),
+      ...accounts.value.filter(a=>a.providerId!=='boxplayer').map(a=>({id:a.id,name:a.name,local:false,favorite:false,server:['jellyfin','emby','plex'].includes(a.providerId),sourceId:a.id,path:''})),
+      ...preferences.value.favorites.filter(f=>snapshot.value.localFolders.some(s=>s.id===f.sourceId)||accounts.value.some(s=>s.id===f.sourceId)).map(f=>({...f,subtitle:!f.local&&['','/','0','root','quark_root','baidu_root'].includes(f.path)?accounts.value.find(a=>a.id===f.sourceId)?.name:undefined,favorite:true,server:false})),
+      ...serverFavorites.value.map(f=>({id:f.favoriteId,name:f.name,local:false,favorite:false,server:true,sourceId:f.sourceId,path:f.route.id||'',cover:f.favorite.cover,hiddenOnHome:f.favorite.hiddenOnHome,serverFavorite:f.favorite,serverRoute:f.route}))
+    ]
+    return sortSources(rawCards.map(c=>({...c,name:preferences.value.names[c.id]||c.name,cover:preferences.value.covers[c.id]||('cover'in c&&typeof c.cover==='string'?c.cover:undefined),hiddenOnHome:!!preferences.value.hiddenOnHome[c.id]||('hiddenOnHome'in c&&!!c.hiddenOnHome)})),preferences.value.sourceSort,preferences.value.descending,preferences.value.order,preferences.value.times,card=>card.favorite||Boolean(card.serverFavorite))
+  })
   const favoriteCards=computed(()=>cards.value.filter(card=>card.favorite||card.local||card.server))
   const homeCards=computed(()=>favoriteCards.value.filter(card=>!card.hiddenOnHome))
   function replaceSnapshot(next: FileSourcesSnapshot) { baseSnapshot.value = next }

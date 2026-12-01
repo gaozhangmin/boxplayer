@@ -12,10 +12,21 @@ export function compareTimes(a: unknown, b: unknown, descending: boolean): numbe
   if(left===undefined||right===undefined)return left===right?0:left===undefined?1:-1
   return (left-right)*(descending?-1:1)
 }
-export function sortSources<T extends {id:string;name:string}>(rows:T[],sort:SourceSort,descending:boolean,order:string[],times:Record<string,FileTimes>):T[]{
+export function sortSources<T extends {id:string;name:string}>(rows:T[],sort:SourceSort,descending:boolean,order:string[],times:Record<string,FileTimes>,isFavorite?:(row:T)=>boolean):T[]{
   const models=rows.map(row=>({name:row.name,isDir:false,size:0,time:0,row}))
   const named=(OrderDir('name',descending?'desc':'asc',models) as typeof models).map(model=>model.row)
-  return named.sort((a,b)=>sort==='manual'?(order.includes(a.id)?order.indexOf(a.id):Infinity)-(order.includes(b.id)?order.indexOf(b.id):Infinity)||0:sort==='name'?0:compareTimes(times[a.id]?.[sort],times[b.id]?.[sort],descending))
+  const ranks=new Map(order.map((id,index)=>[id,index]))
+  const favoriteCompare=(a:T,b:T)=>Number(Boolean(isFavorite?.(b)))-Number(Boolean(isFavorite?.(a)))
+  return named.sort((a,b)=>{
+    if(sort==='manual'){
+      const rankA=ranks.get(a.id),rankB=ranks.get(b.id)
+      if(rankA!==undefined||rankB!==undefined)return (rankA??Infinity)-(rankB??Infinity)
+      return favoriteCompare(a,b)
+    }
+    const favoriteOrder=favoriteCompare(a,b)
+    if(favoriteOrder!==0)return favoriteOrder
+    return sort==='name'?0:compareTimes(times[a.id]?.[sort],times[b.id]?.[sort],descending)
+  })
 }
 export function matchesFileFilter(row:{name:string;isDirectory:boolean},filter:FileFilter):boolean{
   if(row.isDirectory||filter==='all')return true

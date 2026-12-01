@@ -40,6 +40,6 @@ export function buildFileSidebarEntries(snapshot: FileSourcesSnapshot, directURL
   if (snapshot.hasDirectURLs) entries.push({ id: entryId('directURL'), title: directURLTitle, kind: 'directURL' })
   const presentation=snapshot.presentation
   const result=entries.map(entry=>{const cardId=entry.favoriteId||entry.sourceId||entry.id;return {...entry,cardId,title:presentation?.names[cardId]||entry.title,icon:entry.icon||(entry.kind!=='favorite'?providerIcon(presentation?.providerIds[entry.sourceId||'']):undefined)}})
-  if(presentation)return sortSources(result.map(entry=>({...entry,sortId:entry.id,id:entry.cardId,name:entry.title})),presentation.sort||'manual',presentation.descending,presentation.order,presentation.times||{}).map(({sortId,name,...entry})=>({...entry,id:sortId}))
+  if(presentation)return sortSources(result.map(entry=>({...entry,sortId:entry.id,id:entry.cardId,name:entry.title})),presentation.sort||'manual',presentation.descending,presentation.order,presentation.times||{},entry=>entry.kind==='favorite'||entry.kind==='serverFavorite').map(({sortId,name,...entry})=>({...entry,id:sortId}))
   return result
 }
