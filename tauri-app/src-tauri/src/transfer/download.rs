@@ -701,19 +701,15 @@ pub(super) async fn open_http(
         .build()
         .map_err(|_| failure("TRANSFER_NETWORK", "无法建立下载连接"))?;
     let mut credentials = true;
+    let mut retain_provider_headers = true;
     let mut response = None;
     for hop in 0..6 {
         let mut request = client
             .get(url.clone())
             .header("Accept-Encoding", "identity");
-        if credentials {
-            for (name, value) in &media.headers {
-                if !matches!(
-                    name.to_ascii_lowercase().as_str(),
-                    "range" | "if-range" | "accept-encoding" | "host" | "content-length"
-                ) {
-                    request = request.header(name, value);
-                }
+        for (name, value) in &media.headers {
+            if header_allowed_for_hop(name, credentials, retain_provider_headers) {
+                request = request.header(name, value);
             }
         }
         if let Some(range) = &range {
@@ -741,17 +737,56 @@ pub(super) async fn open_http(
             }
             if target.origin() != url.origin() {
                 credentials = false;
+                retain_provider_headers =
+                    retain_provider_headers && is_trusted_cdn_redirect(&url, &target);
             }
             url = target;
             continue;
         }
         if matches!(next.status().as_u16(), 401 | 403) {
-            log::warn!("download response rejected: status={} redirects={} provider_headers_retained={}", next.status().as_u16(), hop, credentials);
+            log::warn!(
+                "download response rejected: status={} redirects={} credentials_retained={} provider_headers_retained={}",
+                next.status().as_u16(),
+                hop,
+                credentials,
+                retain_provider_headers
+            );
         }
         response = Some(next);
         break;
     }
     response.ok_or_else(|| failure("TRANSFER_REDIRECT", "下载跳转次数过多"))
+}
+fn host_matches_suffix(host: &str, suffix: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host == suffix || host.ends_with(&format!(".{suffix}"))
+}
+pub(super) fn is_trusted_cdn_redirect(from: &url::Url, to: &url::Url) -> bool {
+    let (Some(from_host), Some(to_host)) = (from.host_str(), to.host_str()) else {
+        return false;
+    };
+    let from_baidu = host_matches_suffix(from_host, "baidu.com")
+        || host_matches_suffix(from_host, "baidupcs.com");
+    let to_baidu =
+        host_matches_suffix(to_host, "baidupcs.com") || host_matches_suffix(to_host, "baidu.com");
+    from_baidu && to_baidu
+}
+pub(super) fn header_allowed_for_hop(
+    name: &str,
+    same_origin: bool,
+    retain_provider_headers: bool,
+) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "range" | "if-range" | "accept-encoding" | "host" | "content-length"
+    ) {
+        return false;
+    }
+    if same_origin {
+        return true;
+    }
+    retain_provider_headers && matches!(lower.as_str(), "user-agent" | "referer")
 }
 pub(super) fn strong_etag(value: &str) -> bool {
     value.len() >= 2

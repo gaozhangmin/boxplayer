@@ -556,6 +556,34 @@ async fn unknown_length_zip_stream_is_checkpointed_only_as_a_complete_archive() 
     server.abort();
 }
 
+#[test]
+fn trusted_baidu_cdn_redirect_retains_ua_and_referer_but_strips_secrets() {
+    let pan = url::Url::parse("https://pan.baidu.com/rest/2.0/xpan/file?method=filemetas").unwrap();
+    let pcs = url::Url::parse("https://d.pcs.baidu.com/file/123").unwrap();
+    let cdn = url::Url::parse("https://qdall01.baidupcs.com/file/456").unwrap();
+    let evil = url::Url::parse("https://evil.example/file").unwrap();
+
+    assert!(is_trusted_cdn_redirect(&pan, &pcs));
+    assert!(is_trusted_cdn_redirect(&pcs, &cdn));
+    assert!(!is_trusted_cdn_redirect(&pan, &evil));
+
+    // Same-origin retains everything non-hop-by-hop.
+    assert!(header_allowed_for_hop("Authorization", true, true));
+    assert!(header_allowed_for_hop("User-Agent", true, true));
+    assert!(header_allowed_for_hop("Referer", true, true));
+
+    // Cross-origin trusted CDN retains only User-Agent and Referer, stripping secrets.
+    assert!(!header_allowed_for_hop("Authorization", false, true));
+    assert!(!header_allowed_for_hop("Cookie", false, true));
+    assert!(header_allowed_for_hop("User-Agent", false, true));
+    assert!(header_allowed_for_hop("Referer", false, true));
+
+    // Cross-origin untrusted host strips all provider headers.
+    assert!(!header_allowed_for_hop("Authorization", false, false));
+    assert!(!header_allowed_for_hop("User-Agent", false, false));
+    assert!(!header_allowed_for_hop("Referer", false, false));
+}
+
 #[tokio::test]
 async fn empty_folder_download_creates_a_directory_without_resolving_remote_bytes() {
     let dir = tempfile::tempdir().unwrap();

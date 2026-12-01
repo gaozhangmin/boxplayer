@@ -1,5 +1,5 @@
 import {readFileSync,readdirSync} from 'node:fs'
-import {resolve} from 'node:path'
+import {basename,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
 import {adapt} from './source-audit/scout-patches.mjs'
@@ -7,7 +7,7 @@ const app=fileURLToPath(new URL('..',import.meta.url)),manifest=JSON.parse(readF
 const hash=value=>createHash('sha256').update(value).digest('hex')
 const live=process.argv.includes('--live'),root=process.env.BOXPLAYER_SCOUT_SOURCE||manifest.sourceDirectory
 function inventory(root){return readdirSync(root,{withFileTypes:true}).flatMap(entry=>entry.isDirectory()?inventory(resolve(root,entry.name)):[resolve(root,entry.name)])}
-const runtime=inventory(resolve(app,'native/boxplayer/upstream')).filter(file=>!file.endsWith('/LICENSE')).sort()
+const runtime=inventory(resolve(app,'native/boxplayer/upstream')).filter(file=>basename(file)!=='LICENSE').sort()
 const declared=manifest.files.map(file=>resolve(app,file.target)).sort()
 if(new Set(declared).size!==declared.length||JSON.stringify(runtime)!==JSON.stringify(declared))throw Error('Runtime workflow inventory differs from designated source manifest')
 if(live){const current=inventory(resolve(root,'packages/workflow/src')).filter(file=>!file.includes('.test.')).sort();const expected=manifest.files.map(file=>resolve(root,file.source)).sort();if(JSON.stringify(current)!==JSON.stringify(expected))throw Error('Designated source added/removed production files; review and import the complete current tree')}

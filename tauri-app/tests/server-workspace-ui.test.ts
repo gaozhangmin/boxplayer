@@ -315,3 +315,25 @@ it('starts the selected server episode with earlier and later entries available'
  expect(play).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'second' }), episodes.map(episode => expect.objectContaining({ fileId: episode.id })))
  wrapper.unmount()
 })
+
+it('preserves the full Emby/server playlist queue when playing an item inside a playlist view', async () => {
+ const movie = normalizeItem({ Id: 'm1', Name: 'Playlist Movie', Type: 'Movie' }, false)
+ const ep = normalizeItem({ Id: 'e2', Name: 'Playlist Episode', Type: 'Episode', SeasonId: 's1' }, false)
+ vi.mocked(browseServer).mockResolvedValue({ items: [movie, ep] })
+ vi.mocked(collectPlayable).mockResolvedValue([movie, ep])
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'children', id: 'playlist:p1', title: 'My Playlist' } },
+  global: { stubs }
+ })
+ await flushPromises()
+ await wrapper.findAll('.library-card')[1]!.trigger('contextmenu')
+ await wrapper.get('[role=menu] button').trigger('click')
+ await flushPromises()
+ expect(collectEpisodeQueue).not.toHaveBeenCalled()
+ expect(collectPlayable).toHaveBeenCalledWith(account, expect.objectContaining({ kind: 'children', id: 'playlist:p1' }), expect.anything())
+ expect(play).toHaveBeenCalledWith(
+  expect.objectContaining({ fileId: 'e2' }),
+  [expect.objectContaining({ fileId: 'm1' }), expect.objectContaining({ fileId: 'e2' })]
+ )
+ wrapper.unmount()
+})

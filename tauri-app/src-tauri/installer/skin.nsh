@@ -82,9 +82,9 @@ Var BoxSetupCustomDialog
   Push $OUTDIR
   SetOutPath "$PLUGINSDIR"
   ${If} $LANGUAGE = ${LANG_SIMPCHINESE}
-    File /oname=${outname} "${BOX_SETUP_ART}/${prefix}-zh.bmp"
+    File /oname=${outname} "${BOX_SETUP_ART}\${prefix}-zh.bmp"
   ${Else}
-    File /oname=${outname} "${BOX_SETUP_ART}/${prefix}-en.bmp"
+    File /oname=${outname} "${BOX_SETUP_ART}\${prefix}-en.bmp"
   ${EndIf}
   Pop $9
   SetOutPath "$9"
@@ -93,7 +93,7 @@ Var BoxSetupCustomDialog
 !macro BoxUnpackSharedBitmap srcname outname
   Push $OUTDIR
   SetOutPath "$PLUGINSDIR"
-  File /oname=${outname} "${BOX_SETUP_ART}/${srcname}"
+  File /oname=${outname} "${BOX_SETUP_ART}\${srcname}"
   Pop $9
   SetOutPath "$9"
 !macroend

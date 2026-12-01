@@ -23,7 +23,7 @@ it('uses one original async request and confirms distinct new copies',async()=>{
  expect(vi.mocked(request).mock.calls.filter(call=>call[1]==='POST')).toHaveLength(1)
 })
 it('retains partial confirmation and resumes a single pending selection without a second POST',async()=>{
- state.pane.list.mockReset().mockResolvedValueOnce([]).mockResolvedValueOnce([targets[0]]).mockResolvedValue(targets)
+ state.pane.list.mockReset().mockResolvedValueOnce([]).mockResolvedValueOnce([targets[0]]).mockResolvedValueOnce([targets[0]]).mockResolvedValueOnce([targets[0]]).mockResolvedValueOnce([targets[0]]).mockResolvedValue(targets)
  const first=await relocateRemoteFiles(account,files,'0',true,()=>true);expect(first.success).toEqual(['42']);expect(first.failures).toHaveLength(1)
  expect(await relocateRemoteFiles(account,[files[1]!],'0',true,()=>true)).toEqual({success:['43'],failures:[]})
  expect(vi.mocked(request).mock.calls.filter(call=>call[1]==='POST')).toHaveLength(1)

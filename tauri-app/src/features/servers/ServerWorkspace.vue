@@ -173,14 +173,28 @@ function toVideo(item: ServerItem, account: Account): VideoItem { return { id: J
 async function play(target: BrowseRoute, mode: 'play' | 'loop' | 'shuffle' = 'play', item?: ServerItem, tracks?: import('./workspace').StreamSelection) {
   const account = { ...props.account }, scope = generation
   await safely(async () => {
-    const episode = item?.kind === 'episode' && item.playable ? item : undefined
+    const playlistRoute = target.id?.startsWith('playlist:')
+      ? target
+      : route.value.id?.startsWith('playlist:')
+        ? route.value
+        : route.value.kind === 'detail' && history.value.at(-1)?.id?.startsWith('playlist:')
+          ? history.value.at(-1)
+          : undefined
+    const episode = !playlistRoute && item?.kind === 'episode' && item.playable ? item : undefined
     const seasonId = seasonEpisodes.value?.some(row => row.id === episode?.id) ? selectedSeasonId.value : undefined
-    const queue = episode ? await collectEpisodeQueue(account, episode, seasonId)
-      : item?.playable ? [item]
-      : await collectPlayable(account, item?.isDirectory ? { kind: 'children', id: item.id, title: item.name } : target.kind === 'detail' ? { ...target, kind: 'children' } : target.kind === 'person' ? { ...target, kind: 'category', category: 'all', id: target.libraryId } : target, options.value)
+    const playlistItems = playlistRoute
+      ? await collectPlayable(account, { kind: 'children', id: playlistRoute.id, title: playlistRoute.title, libraryId: playlistRoute.libraryId }, options.value)
+      : undefined
+    const queue = playlistItems
+      ? (playlistItems.length ? playlistItems : item?.playable ? [item] : [])
+      : episode
+        ? await collectEpisodeQueue(account, episode, seasonId)
+        : item?.playable ? [item]
+        : await collectPlayable(account, item?.isDirectory ? { kind: 'children', id: item.id, title: item.name } : target.kind === 'detail' ? { ...target, kind: 'children' } : target.kind === 'person' ? { ...target, kind: 'category', category: 'all', id: target.libraryId } : target, options.value)
     if (scope !== generation || !isCurrentAccount(account)) return
     const rows = queue.map(row => ({ ...toVideo(row, account), tracks: row.id === item?.id ? tracks : undefined }))
-    const index = episode ? queue.findIndex(row => row.id === episode.id) : -1
+    const activeId = playlistRoute ? item?.id : episode?.id
+    const index = activeId ? queue.findIndex(row => row.id === activeId) : -1
     const selected = rows[index]
     const catalog = useVideoCatalog()
     if (selected && mode === 'play') await catalog.play(selected, rows)
