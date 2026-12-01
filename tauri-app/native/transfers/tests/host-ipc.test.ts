@@ -4,7 +4,7 @@ import {createInterface} from 'node:readline'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
 // Use the packaged native-only executable with synthetic RPC replies, never provider services.
-const triple=process.platform==='darwin'?`${process.arch==='arm64'?'aarch64':'x86_64'}-apple-darwin`:process.platform==='win32'?'x86_64-pc-windows-msvc':`${process.arch==='arm64'?'aarch64':'x86_64'}-unknown-linux-gnu`
+const triple=process.platform==='darwin'?`${process.arch==='arm64'?'aarch64':'x86_64'}-apple-darwin`:process.platform==='win32'?`${process.arch==='arm64'?'aarch64':'x86_64'}-pc-windows-msvc`:`${process.arch==='arm64'?'aarch64':'x86_64'}-unknown-linux-gnu`
 const binary=process.env.BOXPLAYER_TRANSFER_HOST_FIXTURE_BINARY||path.resolve(path.dirname(fileURLToPath(import.meta.url)),`../../../src-tauri/binaries/boxplayer-host-${triple}${process.platform==='win32'?'.exe':''}`)
 test('compiled upload host uses framed native IO and exits with the final file receipt',async()=>{
  const child=spawn(binary,['--transfer'],{stdio:['pipe','pipe','pipe']}),lines=createInterface({input:child.stdout});let stderr='',checkpoints=0,read=false;child.stderr.on('data',chunk=>{stderr+=String(chunk)})

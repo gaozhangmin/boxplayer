@@ -285,8 +285,13 @@ jobs:
           BOXPLAYER_SUBTITLE_SEARCH_API_KEY: ${{ secrets.SUBTITLE_SEARCH_API_KEY }}
         run: |
           pnpm --ignore-workspace install --frozen-lockfile
+          if [[ "${{ matrix.os_id }}" == "windows" ]]; then
+            export BOXPLAYER_TEST_POSIX_SHELL="$(cygpath -w "$(command -v sh)")"
+          fi
           pnpm typecheck
           node scripts/check-soia-upstream.mjs
+          pnpm build:boxplayer
+          pnpm build
           pnpm test
           pnpm test:boxplayer
           cargo test --locked --manifest-path src-tauri/Cargo.toml
