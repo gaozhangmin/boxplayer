@@ -24,7 +24,7 @@ jobs:
     outputs:
       release_version: ${{ steps.tag_check.outputs.release_version }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - target_id: windows-x64
@@ -138,6 +138,11 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm \
+            libfuse2t64 \
+            squashfs-tools \
+            desktop-file-utils \
+            xdg-utils \
+            libgtk-3-dev \
             libmpv-dev \
             libmpv2 \
             ffmpeg
@@ -390,7 +395,7 @@ jobs:
                 linux_cfg='{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}'
               fi
               NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
-                pnpm tauri build --bundles deb,rpm,appimage --config "$linux_cfg" -- --locked
+                pnpm tauri build --verbose --bundles deb,rpm,appimage --config "$linux_cfg" -- --locked
               deb_src="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
               dpkg-deb --field "$deb_src" Package | grep -Fx box-player-6
               rpm_src="$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1)"
