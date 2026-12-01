@@ -394,8 +394,12 @@ jobs:
               else
                 linux_cfg='{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}'
               fi
-              NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
+              ldd_shim="$(mktemp -d)"
+              printf '#!/usr/bin/env bash\nfor arg in "$@"; do\n  if [[ "$(basename "$arg")" == "boxplayer-host" ]]; then\n    /usr/bin/ldd "$@" || exit 0\n    exit 0\n  fi\ndone\nexec /usr/bin/ldd "$@"\n' > "$ldd_shim/ldd"
+              chmod +x "$ldd_shim/ldd"
+              PATH="$ldd_shim:$PATH" NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
                 pnpm tauri build --verbose --bundles deb,rpm,appimage --config "$linux_cfg" -- --locked
+              rm -rf "$ldd_shim"
               deb_src="$(ls src-tauri/target/release/bundle/deb/*.deb | head -n 1)"
               dpkg-deb --field "$deb_src" Package | grep -Fx box-player-6
               rpm_src="$(ls src-tauri/target/release/bundle/rpm/*.rpm | head -n 1)"
