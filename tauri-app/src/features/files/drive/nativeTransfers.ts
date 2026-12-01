@@ -23,7 +23,7 @@ let lastSnapshot:TransferSnapshot|undefined
 export function snapshot(){
  if(!pendingSnapshot){
   const previous=lastSnapshot
-  const request=(previous?nativeCall<TransferSnapshot|null>('transfer_snapshot_if_changed',{sequence:previous.sequence,revision:previous.config.revision,shutdownAt:previous.shutdownAt??null}):nativeCall<TransferSnapshot>('transfer_snapshot')).then(value=>{
+  const request=(previous?nativeCall<TransferSnapshot|null>('transfer_snapshot_if_changed',{sequence:previous.sequence,revision:previous.config?.revision??0,shutdownAt:previous.shutdownAt??null}):nativeCall<TransferSnapshot>('transfer_snapshot')).then(value=>{
    if(value){lastSnapshot=value;return value}
    if(previous)return previous
    throw Error('传输快照响应无效')

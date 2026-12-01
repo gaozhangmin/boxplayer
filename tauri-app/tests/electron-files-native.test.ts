@@ -89,9 +89,9 @@ it('keeps Aliyun open between web login and the second authorization and renews 
  try{
   await tick();expect(wrapper.text()).toContain('第一次扫码');expect(wrapper.emitted('connected')).toBeUndefined()
   finishWeb({sessionId:'second',imageDataUrl:'data:image/png;base64,dGVzdA=='});await tick()
-  expect(wrapper.find('.qrcodeframe').exists()).toBe(true);expect(wrapper.emitted('connected')).toBeUndefined()
+  expect(wrapper.find('.aliyun-login-qr').exists()).toBe(true);expect(wrapper.emitted('connected')).toBeUndefined()
   await vi.advanceTimersByTimeAsync(2000);await tick();expect(wrapper.emitted('connected')).toBeUndefined()
-  await wrapper.get('.qrcodeframe img').trigger('click');await tick()
+  await wrapper.get('.aliyun-login-qr img').trigger('click');await tick()
   expect(nativeCall).toHaveBeenCalledWith('alipan_renew',{sessionId:'second'});expect(vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='aliyun_begin')).toHaveLength(1)
  }finally{wrapper.unmount();vi.useRealTimers()}
 })
