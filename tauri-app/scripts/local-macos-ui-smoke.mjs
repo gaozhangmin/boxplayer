@@ -19,7 +19,7 @@ const outDir = resolve(
 const shouldBuild = process.argv.includes('--build')
 
 const require = createRequire(import.meta.url)
-const viteBin = require.resolve('vite/bin/vite.js', { paths: [tauriAppRoot] })
+const viteBin = join(dirname(require.resolve('vite/package.json', { paths: [tauriAppRoot] })), 'bin', 'vite.js')
 
 const PORT = 1428
 const BASE_URL = `http://127.0.0.1:${PORT}`

@@ -265,7 +265,7 @@ fn hash_handles_inner(ledger:&AgentLedger,accounts:&Accounts,library:&Library,ru
         if !matches!(run.status.as_str(), "planning" | "awaiting_approval") {
             return Err(AppError::new("AGENT_HASH_CANCELLED", "运行已停止，摘要未核验", false));
         }
-        if started.elapsed() > Duration::from_secs(if backend.is_some(){120}else{5}) {
+        if started.elapsed() > Duration::from_secs(if backend.is_some(){120}else{30}) {
             return Err(AppError::new("AGENT_HASH_TIMEOUT", "摘要批次超时", false));
         }
         Ok(())
