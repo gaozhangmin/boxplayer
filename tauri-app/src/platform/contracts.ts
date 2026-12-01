@@ -123,11 +123,19 @@ export interface AccountSyncUploadResult {
   recoveryKeyCreated: string | null
 }
 
+export interface AccountSyncFavoriteFolder {
+  sourceId: string
+  path: string
+  name: string
+  local: boolean
+}
+
 export interface AccountSyncRestoreResult {
   snapshotId: string
   revision: number
   sourceCount: number
   mediaWorkCount: number
+  favoriteFolders?: AccountSyncFavoriteFolder[]
 }
 
 export interface AccountSyncRollbackResult {

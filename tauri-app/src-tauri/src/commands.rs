@@ -2302,6 +2302,7 @@ pub async fn account_sync_unlock(
 pub async fn account_sync_overwrite_cloud(
     state: State<'_, Backend>,
     passphrase: Option<String>,
+    favorite_folders: Option<Vec<crate::account_sync::RestoredFavoriteFolder>>,
 ) -> Result<crate::account_sync::AccountSyncUploadResult, AppError> {
     let site = crate::provider_config::site_url()?;
     crate::account_sync::overwrite_cloud(
@@ -2310,6 +2311,7 @@ pub async fn account_sync_overwrite_cloud(
         &state.library,
         &site,
         passphrase.as_deref(),
+        favorite_folders.as_deref(),
     )
     .await
 }

@@ -15,11 +15,15 @@ import {
   isNative,
 } from '@/platform/native'
 import type { AccountSyncStatus } from '@/platform/contracts'
+import { useFileSourcesStore } from '@/stores/fileSources'
+import { useVideoCatalog } from '@/features/library/catalog'
 
 const props = defineProps<{ refreshTrigger?: number }>()
 const emit = defineEmits<{ 'open-account': [] }>()
 
 const settings = useSettingsStore()
+const sources = useFileSourcesStore()
+const catalog = useVideoCatalog()
 const en = computed(() => settings.value.language === 'en')
 
 const status = ref<AccountSyncStatus | null>(null)
@@ -138,7 +142,12 @@ async function confirmAction() {
   try {
     if (kind === 'overwrite-cloud') {
       const passphrase = uploadPassphrase.value.trim() || undefined
-      const result = await accountSyncOverwriteCloud(passphrase)
+      const remoteFavorites = sources.preferences.favorites
+        .filter(f => !f.local)
+        .map(f => ({ sourceId: f.sourceId, path: f.path, name: f.name, local: false }))
+      const result = remoteFavorites.length
+        ? await accountSyncOverwriteCloud(passphrase, remoteFavorites)
+        : await accountSyncOverwriteCloud(passphrase)
       pendingConfirm.value = null
       uploadPassphrase.value = ''
       if (result.recoveryKeyCreated) {
@@ -151,6 +160,35 @@ async function confirmAction() {
     } else if (kind === 'overwrite-device') {
       const result = await accountSyncOverwriteDevice()
       pendingConfirm.value = null
+      try {
+        await sources.refresh()
+        const restoredFavorites = (result.favoriteFolders ?? []).map(folder => ({
+          id: JSON.stringify([folder.sourceId, folder.path]),
+          sourceId: folder.sourceId,
+          path: folder.path,
+          name: folder.name,
+          local: false,
+        }))
+        const localFavorites = sources.preferences.favorites.filter(f => f.local)
+        const mergedFavorites = [...localFavorites]
+        const seenIds = new Set(mergedFavorites.map(f => f.id))
+        const nextTimes = { ...sources.preferences.times }
+        const now = Date.now()
+        for (const fav of restoredFavorites) {
+          if (!seenIds.has(fav.id)) {
+            seenIds.add(fav.id)
+            mergedFavorites.push(fav)
+          }
+          if (!nextTimes[fav.id]?.added) {
+            nextTimes[fav.id] = { ...nextTimes[fav.id], added: now }
+          }
+        }
+        sources.preferences = { ...sources.preferences, favorites: mergedFavorites, times: nextTimes }
+        if (typeof catalog.load === 'function') {
+          await catalog.load()
+        }
+        window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+      } catch { /* Non-fatal UI refresh after backend overwrite succeeded. */ }
       feedback.value = en.value
         ? `Applied cloud snapshot Rev #${result.revision} (${result.sourceCount} sources, ${result.mediaWorkCount} media).`
         : `已使用云端数据覆盖本设备（版本 #${result.revision}，${result.sourceCount} 个来源，${result.mediaWorkCount} 部已刮削媒体）。`

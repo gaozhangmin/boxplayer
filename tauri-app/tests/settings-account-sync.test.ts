@@ -6,7 +6,7 @@ import { defaultSettings } from '@/platform/contracts'
 import * as native from '@/platform/native'
 
 const events = vi.hoisted(() => ({ handlers: new Map<string, (event: { payload: unknown }) => void>() }))
-const catalogFixture = vi.hoisted(() => ({ ensureLoaded: vi.fn(), update: vi.fn() }))
+const catalogFixture = vi.hoisted(() => ({ ensureLoaded: vi.fn(), update: vi.fn(), load: vi.fn(async () => {}) }))
 
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
@@ -203,6 +203,63 @@ describe('Tauri settings sync panel', () => {
     await wrapper.get('[data-testid="account-sync-confirm-submit"]').trigger('click')
     await flushPromises()
     expect(native.accountSyncRollbackCloud).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('restores remote favorite folders while preserving local bookmarks on overwrite-device', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v),
+      removeItem: (k: string) => storage.delete(k),
+    })
+    localStorage.setItem('tauri.filePreferences', JSON.stringify({
+      favorites: [
+        { id: JSON.stringify(['local-1', '/Movies']), sourceId: 'local-1', path: '/Movies', name: 'Local', local: true },
+        { id: JSON.stringify(['stale-1', '']), sourceId: 'stale-1', path: '', name: 'Stale', local: false },
+      ],
+    }))
+    vi.mocked(native.accountSyncStatus).mockResolvedValue({
+      signedIn: true,
+      email: 'user@example.com',
+      userId: '00000000-0000-4000-8000-000000000001',
+      hasLocalDek: true,
+      localSourceCount: 1,
+      localMediaCount: 0,
+      cloudExists: true,
+      revision: 3,
+      hasRollback: false,
+      cloudSourceCount: 1,
+      cloudMediaCount: 10,
+      devicePlatform: 'android',
+      committedAt: '2026-12-01T00:00:00Z',
+      usedBytes: 4096,
+      maxSnapshotBytes: 20 * 1024 * 1024,
+      hasPassphrase: false,
+      hasRecoveryEnvelope: true,
+    })
+    vi.mocked(native.accountSyncOverwriteDevice).mockResolvedValue({
+      snapshotId: 'snap-3',
+      revision: 3,
+      sourceCount: 1,
+      mediaWorkCount: 10,
+      favoriteFolders: [
+        { sourceId: 'ali-restored', path: '', name: 'All files', local: false },
+      ],
+    })
+
+    const wrapper = await renderSync()
+    await wrapper.get('[data-testid="account-sync-overwrite-device"]').trigger('click')
+    await wrapper.get('[data-testid="account-sync-confirm-submit"]').trigger('click')
+    await flushPromises()
+
+    const saved = JSON.parse(localStorage.getItem('tauri.filePreferences') || '{}')
+    expect(saved.favorites).toEqual([
+      { id: JSON.stringify(['local-1', '/Movies']), sourceId: 'local-1', path: '/Movies', name: 'Local', local: true },
+      { id: JSON.stringify(['ali-restored', '']), sourceId: 'ali-restored', path: '', name: 'All files', local: false },
+    ])
+    expect(catalogFixture.load).toHaveBeenCalled()
+    vi.unstubAllGlobals()
     wrapper.unmount()
   })
 })
