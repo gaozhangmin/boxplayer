@@ -2673,6 +2673,24 @@ fn has_positive_episode_coords(binding: &MediaBinding) -> bool {
         || binding.episode_number.map(|n| n > 0).unwrap_or(false)
 }
 
+fn has_audio_extension(value: Option<&str>) -> bool {
+    const AUDIO_EXTENSIONS: &[&str] = &[
+        ".mp3", ".flac", ".wav", ".wma", ".aac", ".m4a", ".ogg", ".opus", ".ape", ".alac", ".aiff",
+        ".dsf", ".dff",
+    ];
+    let Some(raw) = value else {
+        return false;
+    };
+    let normalized = raw.trim().to_ascii_lowercase();
+    AUDIO_EXTENSIONS.iter().any(|ext| normalized.ends_with(ext))
+}
+
+fn is_audio_only_media(work_kind: &str, binding: &MediaBinding) -> bool {
+    work_kind.trim().eq_ignore_ascii_case("music")
+        || has_audio_extension(binding.file_name.as_deref())
+        || has_audio_extension(binding.remote_path.as_deref())
+}
+
 fn parse_tmdb_id_from_work_key(work_key: &str) -> Option<String> {
     work_key
         .strip_prefix("movie:tmdb:")
@@ -2960,6 +2978,9 @@ pub fn import_scraped_media_to_catalog_with_sources(
                 ..Default::default()
             };
             let work = work_map.get(&binding.work_key).unwrap_or(&fallback_work);
+            if is_audio_only_media(&work.kind, binding) {
+                continue;
+            }
             let is_favorite = favorite_keys.contains(&binding.work_key);
             let watch = watch_map.get(&binding.work_key).copied();
             let item = build_tauri_item_from_work_and_binding(
@@ -2976,6 +2997,9 @@ pub fn import_scraped_media_to_catalog_with_sources(
         }
     } else {
         for work in work_map.values() {
+            if work.kind.trim().eq_ignore_ascii_case("music") {
+                continue;
+            }
             let mut item = work.metadata.clone().unwrap_or_else(|| {
                 json!({
                     "id": work.work_key,
@@ -4716,6 +4740,11 @@ mod tests {
                     "kind": "series",
                     "tmdbId": "57532",
                     "title": "汪汪队立大功"
+                },
+                {
+                    "workKey": "entry:f_music_1",
+                    "kind": "music",
+                    "title": "一路向北"
                 }
             ],
             "mediaBindings": [
@@ -4741,6 +4770,16 @@ mod tests {
                     "workKey": "entry:f_unmatched_1",
                     "canonicalSourceId": "drive:aliyun:ali_u1:55307005",
                     "remoteFileKey": "f_unmatched_1",
+                    "fileName": "lesson1.mp4",
+                    "title": "Lesson 1",
+                    "driveId": "55307005",
+                    "seasonNumber": 0,
+                    "episodeNumber": 0
+                },
+                {
+                    "workKey": "entry:f_music_1",
+                    "canonicalSourceId": "drive:aliyun:ali_u1:55307005",
+                    "remoteFileKey": "f_music_1",
                     "fileName": "一路向北.wma",
                     "title": "一路向北",
                     "driveId": "55307005",
@@ -4757,6 +4796,7 @@ mod tests {
         assert_eq!(count, 3);
 
         let loaded = catalog::load(&library).unwrap();
+        assert!(!loaded.items.iter().any(|it| it["fileName"] == "一路向北.wma"));
         let movie = loaded.items.iter().find(|it| it["fileName"] == "paw_movie.mp4").unwrap();
         assert_eq!(movie["type"], "movie");
         assert!(movie.get("seriesId").is_none());
@@ -4769,7 +4809,7 @@ mod tests {
         assert_eq!(tv["seasonNumber"], 7);
         assert_eq!(tv["episodeNumber"], 21);
 
-        let unmatched = loaded.items.iter().find(|it| it["fileName"] == "一路向北.wma").unwrap();
+        let unmatched = loaded.items.iter().find(|it| it["fileName"] == "lesson1.mp4").unwrap();
         assert_eq!(unmatched["type"], "unmatched");
         assert_eq!(unmatched["metadataSource"], "filename");
         assert!(unmatched.get("seriesId").is_none());
