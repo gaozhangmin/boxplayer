@@ -54,6 +54,8 @@ it('handles Batches 2 through 4 scraping root causes cleanly', () => {
   expect(mediaFileNormalizer.normalize('[2024韩影][破墓][1080p][小玩剧].mp4')).toMatchObject({ searchTitle: '破墓', releaseYear: 2024 })
   expect(mediaFileNormalizer.normalize('Alienoid.2022.KOREAN.1080p.WEB-DL.H264.AAC-Zero.mkv')).toMatchObject({ searchTitle: 'alienoid', releaseYear: 2022 })
   expect(mediaFileNormalizer.normalize('No.71｜鬼玩人3.1992.DC.加长版.1080p.mkv')).toMatchObject({ searchTitle: '鬼玩人3', releaseYear: 1992 })
+  expect(mediaFileNormalizer.normalize('The Protector 2005 Ultimate Edition 1080p BluRay 4audio x264-Kingboot@beAst.mkv')).toMatchObject({ searchTitle: 'the protector', releaseYear: 2005 })
+  expect(mediaFileNormalizer.normalize('Blade Runner 1982 Special Edition 1080p.mkv')).toMatchObject({ searchTitle: 'blade runner', releaseYear: 1982 })
   expect(mediaFileNormalizer.normalize('No.07｜月光光心慌慌.中字.720p.mp4', '/Movies/No.07｜月光光心慌慌.中字.1978.720p/No.07｜月光光心慌慌.中字.720p.mp4')).toMatchObject({ searchTitle: '月光光心慌慌', releaseYear: 1978 })
 
   const loneWolf = mediaFileNormalizer.normalize('孤狼1.mp4', '/Movies/孤狼之血/孤狼1.mp4')
