@@ -470,10 +470,8 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
 
  try {
   const hasMusicHeading = () => wrapper.findAll('.row-heading h2').some(node => node.text() === '音乐')
-  expect(hasMusicHeading()).toBe(true)
-  expect(wrapper.text()).not.toContain('暂无内容')
-  await wrapper.findAll('.media-card').find(card => card.text().includes('打开音乐库'))!.trigger('click')
-  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['music', 'home'])
+  expect(hasMusicHeading()).toBe(false)
+  expect(wrapper.findAll('.media-card').some(card => card.text().includes('打开音乐库'))).toBe(false)
 
   await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click')
   await flushPromises()
@@ -486,6 +484,27 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   expect(musicToggle()!.classes()).not.toContain('hidden')
   await musicToggle()!.trigger('click')
   await management.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(hasMusicHeading()).toBe(false)
+
+  musicStore.tracks = [{
+   id: 'local|local|song-1.flac',
+   user_id: 'local',
+   drive_id: 'local',
+   file_id: 'song-1.flac',
+   parent_file_id: '',
+   file_name: 'song-1.flac',
+   ext: 'flac',
+   size: 1024,
+   category: 'audio',
+   thumbnail: '',
+   cover_url: 'https://imge.kugou.com/stdmusic/test.jpg',
+   description: '',
+   encType: '',
+   scanned_at: Date.now(),
+   title: 'Midnight Song',
+   artist: 'Test Artist',
+  }]
   await flushPromises()
   expect(hasMusicHeading()).toBe(false)
 
@@ -502,26 +521,9 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   await flushPromises()
   expect(hasMusicHeading()).toBe(true)
 
-  musicStore.tracks = [{
-   id: 'local|local|song-1.flac',
-   user_id: 'local',
-   drive_id: 'local',
-   file_id: 'song-1.flac',
-   parent_file_id: '',
-   file_name: 'song-1.flac',
-   ext: 'flac',
-   size: 1024,
-   category: 'audio',
-   thumbnail: '',
-   description: '',
-   encType: '',
-   scanned_at: Date.now(),
-   title: 'Midnight Song',
-   artist: 'Test Artist',
-  }]
-  await flushPromises()
   const trackCard = wrapper.findAll('.media-card').find(card => card.text().includes('Midnight Song'))
   expect(trackCard).toBeTruthy()
+  expect(trackCard!.find('img').exists()).toBe(true)
   await trackCard!.trigger('click')
   expect(wrapper.emitted('media')?.at(-1)?.[0]).toMatchObject({ view: 'music', track: { title: 'Midnight Song' } })
  } finally {
