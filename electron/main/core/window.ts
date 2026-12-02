@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import is from 'electron-is'
 import { ShowErrorAndRelaunch } from './dialog'
 import { registerStartupLock, startupLockNeedsFullScreen } from './startupLock'
+import { restoreAppIcon, selectedAppIcon, setAppIcon } from './appIcon'
 
 const DEBUGGING = !app.isPackaged && process.env.BOXPLAYER_E2E !== '1'
 const E2E_RENDERER_URL = process.env.BOXPLAYER_E2E_RENDERER_URL || ''
@@ -32,6 +33,17 @@ export const AppWindow: {
 }
 
 registerStartupLock(() => AppWindow.mainWindow)
+
+ipcMain.handle('AppIcon:get', event => {
+  const window = AppWindow.mainWindow
+  if (!window || event.senderFrame !== window.webContents.mainFrame) throw new Error('Invalid app icon request')
+  return selectedAppIcon()
+})
+ipcMain.handle('AppIcon:set', (event, value: unknown) => {
+  const window = AppWindow.mainWindow
+  if (!window || event.senderFrame !== window.webContents.mainFrame) throw new Error('Invalid app icon request')
+  return setAppIcon(window, value)
+})
 
 let timerUpload: NodeJS.Timeout | undefined
 const debounceUpload = (fn: any, wait: number) => {
@@ -109,6 +121,11 @@ export function createMainWindow() {
     }
   }
   AppWindow.mainWindow = createElectronWindow(AppWindow.winWidth, AppWindow.winHeight, true, 'main', AppWindow.winTheme)
+  try {
+    restoreAppIcon(AppWindow.mainWindow)
+  } catch {
+    console.warn('Unable to restore the selected app icon')
+  }
   if (startupLockNeedsFullScreen()) AppWindow.mainWindow.setFullScreen(true)
   else if (launchMaximized) AppWindow.mainWindow.maximize()
 

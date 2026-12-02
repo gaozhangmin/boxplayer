@@ -4,7 +4,8 @@ import useSettingStore from './settingstore'
 import MySwitch from '../layout/MySwitch.vue'
 import LimitReachedModal from './LimitReachedModal.vue'
 import { getAppNewPath, openExternal } from '../utils/electronhelper'
-import { CheckCircle2, Chrome, Code2, Crown, Github, Gift, Loader2, LogOut, Mail, RefreshCw, UserRound, ChevronRight } from 'lucide-vue-next'
+import { CheckCircle2, Chrome, Code2, Crown, Github, Gift, Loader2, Lock, LogOut, Mail, RefreshCw, UserRound, ChevronRight } from 'lucide-vue-next'
+import { allowsProAppIcons, proAppIcons, type DesktopAppIcon } from '@shared/appIcons'
 import { getPkgVersion } from '../utils/utils'
 import { modalUpdateLog } from '../utils/modal'
 import fs from 'node:fs'
@@ -38,6 +39,14 @@ const proPlan = ref('')
 const proProductId = ref('')
 const isLoggedIn = ref(false)
 const accountEmail = ref('')
+const entitlementScope = ref('')
+const hasProAppIcons = computed(() => isLoggedIn.value && allowsProAppIcons(isPro.value, entitlementScope.value))
+const appIcon = ref<DesktopAppIcon>('default')
+const iconBusy = ref(false)
+const supportsAppIcons = typeof window.WebSetAppIcon === 'function'
+const iconEnglish = computed(() => settingStore.uiLanguage === 'en-US')
+const iconChoices = [{ id: 'default', zh: '默认', en: 'Default' } as const, ...proAppIcons]
+const iconPreview = (id: DesktopAppIcon) => new URL(`app-icons/${id}.png`, document.baseURI).href
 const accountInitial = computed(() => (accountEmail.value.trim().charAt(0) || 'B').toUpperCase())
 try {
   isPro.value = localStorage.getItem('app_user_pro') === '1'
@@ -45,18 +54,20 @@ try {
   accountEmail.value = localStorage.getItem('app_user_email') || ''
   proPlan.value = localStorage.getItem('app_user_plan') || ''
   proProductId.value = localStorage.getItem('app_user_product_id') || ''
+  entitlementScope.value = localStorage.getItem('app_user_entitlement_scope') || ''
   proTier.value = resolveBoxPlayerProTier({
     signedIn: isLoggedIn.value,
     pro: isPro.value,
     plan: proPlan.value,
     productId: proProductId.value,
-    entitlementScope: localStorage.getItem('app_user_entitlement_scope') || '',
+    entitlementScope: entitlementScope.value,
   })
 } catch {}
 const showUpgradeModal = ref(false)
 
 
 onMounted(() => {
+  window.WebGetAppIcon?.().then(value => { appIcon.value = value }).catch(() => {})
   window.WebPlatformSync?.((data: { appVersion?: string }) => {
     if (typeof data?.appVersion === 'string' && data.appVersion) installedAppVersion.value = data.appVersion
   })
@@ -87,6 +98,7 @@ function handleLogout() {
   proTier.value = 'standard'
   proPlan.value = ''
   proProductId.value = ''
+  entitlementScope.value = ''
   accountEmail.value = ''
   showEmail.value = false
   codeSent.value = false
@@ -115,6 +127,7 @@ function saveLogin(email: string) {
   proTier.value = 'standard'
   proPlan.value = ''
   proProductId.value = ''
+  entitlementScope.value = ''
   localStorage.setItem('app_user_email', email)
   localStorage.setItem('app_user_authed', '1')
   accountEmail.value = email
@@ -124,22 +137,25 @@ function saveLogin(email: string) {
 
 async function syncProStatus() {
   if (!isLoggedIn.value) return false
+  const email = accountEmail.value
   try {
     const subscription = await fetchBoxPlayerSubscription()
+    if (!isLoggedIn.value || accountEmail.value !== email) return false
     isPro.value = subscription.isPro === true
     proPlan.value = subscription.plan || ''
     proProductId.value = subscription.productId || subscription.product_id || ''
+    entitlementScope.value = subscription.entitlementScope || subscription.entitlement_scope || ''
     proTier.value = resolveBoxPlayerProTier({
       signedIn: isLoggedIn.value,
       pro: isPro.value,
       plan: proPlan.value,
       productId: proProductId.value,
       source: subscription.source || '',
-      entitlementScope: subscription.entitlementScope || subscription.entitlement_scope || '',
+      entitlementScope: entitlementScope.value,
     })
     localStorage.setItem('app_user_plan', proPlan.value)
     localStorage.setItem('app_user_product_id', proProductId.value)
-    localStorage.setItem('app_user_entitlement_scope', subscription.entitlementScope || subscription.entitlement_scope || '')
+    localStorage.setItem('app_user_entitlement_scope', entitlementScope.value)
     if (isPro.value) {
       localStorage.setItem('app_user_pro', '1')
     } else {
@@ -150,6 +166,19 @@ async function syncProStatus() {
     message.error(e?.message || t('settings.syncStatus'))
   }
   return false
+}
+
+async function selectAppIcon(icon: DesktopAppIcon) {
+  if (iconBusy.value || icon === appIcon.value || !window.WebSetAppIcon) return
+  iconBusy.value = true
+  try {
+    if (icon !== 'default' && (!hasProAppIcons.value || !await syncProStatus() || !hasProAppIcons.value)) return
+    appIcon.value = await window.WebSetAppIcon(icon)
+  } catch {
+    message.error(iconEnglish.value ? 'Couldn’t change the app icon.' : '无法更换应用图标。')
+  } finally {
+    iconBusy.value = false
+  }
 }
 
 async function pollProStatusAfterPayment() {
@@ -432,6 +461,22 @@ function openSupport() {
         <a-radio tabindex='-1' value='dark'>{{ t('common.dark') }}</a-radio>
       </a-radio-group>
     </div>
+    <div v-if="supportsAppIcons" class="settingrow app-icon-setting">
+      <span class="settings-row-label">{{ iconEnglish ? 'BoxPlayer Pro Icons' : 'BoxPlayer Pro 专用图标' }}</span>
+      <div class="app-icon-choices">
+        <button v-for="icon in iconChoices" :key="icon.id" type="button"
+          :aria-pressed="appIcon === icon.id"
+          :disabled="iconBusy || (icon.id !== 'default' && !hasProAppIcons)"
+          @click="selectAppIcon(icon.id)">
+          <span class="app-icon-preview">
+            <img :src="iconPreview(icon.id)" alt="">
+            <Lock v-if="icon.id !== 'default' && !hasProAppIcons" :size="15" />
+            <CheckCircle2 v-else-if="appIcon === icon.id" :size="15" />
+          </span>
+          <span>{{ iconEnglish ? icon.en : icon.zh }}</span>
+        </button>
+      </div>
+    </div>
     <div class='settingspace'></div>
     <div class='settinghead'>{{ t('settings.hideTabs') }}</div>
     <div class='settingrow'>
@@ -521,6 +566,50 @@ function openSupport() {
 </template>
 
 <style scoped>
+.app-icon-setting {
+  align-items: flex-start;
+}
+.app-icon-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.app-icon-choices button {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 76px;
+  padding: 5px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.app-icon-choices button[aria-pressed='true'] {
+  border-color: currentColor;
+}
+.app-icon-choices button:disabled {
+  cursor: default;
+  opacity: .6;
+}
+.app-icon-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+}
+.app-icon-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.app-icon-preview svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
 .settings-app-hero {
   display: flex;
   flex-direction: column;

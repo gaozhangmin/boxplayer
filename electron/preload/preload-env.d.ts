@@ -9,6 +9,8 @@ declare namespace NodeJS {
 declare interface Window {
   Electron: any
   platform: any
+  WebGetAppIcon?: () => Promise<import('../../shared/appIcons').DesktopAppIcon>
+  WebSetAppIcon?: (icon: import('../../shared/appIcons').DesktopAppIcon) => Promise<import('../../shared/appIcons').DesktopAppIcon>
   WebStartupLock: (action: 'status' | 'unlock' | 'save' | 'disable' | 'system-unlock' | 'system-setting', current?: string, next?: string | boolean) => Promise<{ ok?: boolean; enabled?: boolean; locked?: boolean; systemUnlockAvailable?: boolean; systemUnlockEnabled?: boolean }>
   WebIsE2E: boolean
   WebE2EAllowTransfers: boolean

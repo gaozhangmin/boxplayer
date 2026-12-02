@@ -1,6 +1,8 @@
 import Electron, { ipcRenderer, webUtils } from 'electron'
 
 window.Electron = Electron
+window.WebGetAppIcon = () => ipcRenderer.invoke('AppIcon:get')
+window.WebSetAppIcon = icon => ipcRenderer.invoke('AppIcon:set', icon)
 window.WebStartupLock = (action, current, next) =>
   ipcRenderer.invoke('StartupLock:request', action, current, next)
 process.noAsar = true
