@@ -289,14 +289,23 @@ impl Library {
     }
 
     pub fn save_direct_video(&self, entry: &DirectVideoResume, finished: bool) -> Result<(), AppError> {
+        let mut db = self.connect()?;
+        let tx = db.transaction().map_err(db_error)?;
+        Self::write_direct_video(&tx, entry, finished)?;
+        tx.commit().map_err(db_error)
+    }
+
+    pub(crate) fn write_direct_video(
+        tx: &rusqlite::Transaction<'_>,
+        entry: &DirectVideoResume,
+        finished: bool,
+    ) -> Result<(), AppError> {
         if !entry.position.is_finite() || !entry.duration.is_finite() || entry.duration <= 0.0 {
             return Ok(());
         }
         if !finished && entry.position <= 0.0 {
             return Ok(());
         }
-        let mut db = self.connect()?;
-        let tx = db.transaction().map_err(db_error)?;
         if finished || entry.position / entry.duration >= 0.95 {
             tx.execute(
                 "DELETE FROM direct_video_resume WHERE source_id=?1 AND file_id=?2",
@@ -315,7 +324,7 @@ impl Library {
                 [],
             ).map_err(db_error)?;
         }
-        tx.commit().map_err(db_error)
+        Ok(())
     }
 
     pub fn direct_video_history(&self) -> Result<Vec<DirectVideoResume>, AppError> {

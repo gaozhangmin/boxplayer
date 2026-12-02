@@ -80,13 +80,20 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
 pub fn save(library: &Library, expected: u64, catalog: Catalog) -> Result<Catalog, AppError> {
     save_inner(library, expected, catalog, None, None).map(|(catalog, _)| catalog)
 }
+pub(crate) struct MediaRestore<'a> {
+    pub music: Vec<Value>,
+    pub music_complete: bool,
+    pub stale_source_ids: &'a std::collections::HashSet<String>,
+    pub resumes: Vec<(crate::storage::DirectVideoResume, bool)>,
+}
+
 pub(crate) fn save_restored(
     library: &Library,
     expected: u64,
     catalog: Catalog,
-    music: Vec<Value>,
+    restore: MediaRestore<'_>,
 ) -> Result<Option<u64>, AppError> {
-    save_inner(library, expected, catalog, None, Some(music)).map(|(_, revision)| revision)
+    save_inner(library, expected, catalog, None, Some(restore)).map(|(_, revision)| revision)
 }
 
 fn save_inner(
@@ -94,7 +101,7 @@ fn save_inner(
     expected: u64,
     mut catalog: Catalog,
     local: Option<&crate::storage::LocalSource>,
-    restored_music: Option<Vec<Value>>,
+    restored: Option<MediaRestore<'_>>,
 ) -> Result<(Catalog, Option<u64>), AppError> {
     validate(&catalog)?;
     catalog.revision = expected
@@ -133,8 +140,13 @@ fn save_inner(
         serde_json::from_str::<Catalog>(&body).map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据"))?;
     }
     tx.execute("INSERT INTO video_catalog(id,revision,body) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",params![catalog.revision,body]).map_err(|_|error("CATALOG_STORAGE","无法保存媒体库"))?;
-    let music_revision = if let Some(music) = restored_music {
-        let receipt = crate::media_store::restore_music(&tx, music)?;
+    let music_revision = if let Some(restore) = restored {
+        let receipt = crate::media_store::restore_music(
+            &tx, restore.music, restore.music_complete, restore.stale_source_ids,
+        )?;
+        for (entry, completed) in restore.resumes {
+            Library::write_direct_video(&tx, &entry, completed)?;
+        }
         receipt.changed.then_some(receipt.revision)
     } else {
         None

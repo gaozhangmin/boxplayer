@@ -85,7 +85,7 @@ pub const PROVIDERS: &[&str] = &[
     "plex",
     "boxplayer",
 ];
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Account {
     pub id: String,
@@ -99,14 +99,14 @@ pub struct Account {
     /// Exact origins authorized to receive these credentials, never suffix matches.
     pub auth_origins: Vec<String>,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OAuthSecret {
     pub client_id: String,
     pub client_secret: Option<String>,
     pub token_url: String,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Credentials {
     #[serde(default)]
@@ -312,7 +312,9 @@ impl Accounts {
     ) -> Result<Account, AppError> {
         // Serialize identity lookup + publication so simultaneous logins cannot create duplicates.
         let _login = self.login_write.lock().map_err(|_| invalid())?;
-        if !account.user_id.is_empty() {
+        let network_share = crate::network_share::supported(&account.provider_id)
+            || matches!(account.provider_id.as_str(), "webdav" | "alist");
+        if !account.user_id.is_empty() || network_share {
             let base = Url::parse(&account.base_url)
                 .map_err(|_| invalid())?
                 .to_string()

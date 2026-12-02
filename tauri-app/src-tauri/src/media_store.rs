@@ -191,6 +191,8 @@ pub fn upsert_batch(lib: &Library, batch: MediaLibraryBatch) -> Result<UpsertBat
 pub(crate) fn restore_music(
     tx: &rusqlite::Transaction<'_>,
     tracks: Vec<Value>,
+    music_complete: bool,
+    stale_source_ids: &std::collections::HashSet<String>,
 ) -> Result<UpsertBatchReceipt, AppError> {
     update_in_transaction(tx, |data| {
         let previous = data["music"].as_array().expect("validated music collection");
@@ -215,7 +217,8 @@ pub(crate) fn restore_music(
                 } else {
                     next.push(existing.clone());
                 }
-            } else if existing["account_sync_restored"].as_bool() != Some(true)
+            } else if !existing["user_id"].as_str().is_some_and(|id| stale_source_ids.contains(id))
+                && (!music_complete || existing["account_sync_restored"].as_bool() != Some(true))
             {
                 next.push(existing.clone());
             }

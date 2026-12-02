@@ -463,7 +463,7 @@ impl Sessions {
         }
         let account = accounts.save_login(account, credentials)?;
         if let Some(dek) = unwrapped_dek {
-            let _ = crate::account_sync::save_local_dek(accounts, &dek.dek, dek.key_version);
+            let _ = crate::account_sync::save_local_dek(accounts, text(&data, "userId"), &dek.dek, dek.key_version);
         }
         sessions.remove(id);
         session.cancel.cancel();
