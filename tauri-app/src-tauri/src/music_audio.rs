@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{mpsc, Mutex, OnceLock},
+    sync::{atomic::{AtomicU64, Ordering}, mpsc, Mutex, OnceLock},
     time::Duration,
 };
 use tauri::{Manager, State};
@@ -51,8 +51,25 @@ pub struct Input {
     pub property_value: Option<String>,
     pub next_session_id: Option<String>,
 }
+enum LoadIntent {
+    Primary(u64),
+    Prepared { owner: String, revision: u64 },
+}
+
+impl LoadIntent {
+    fn prepared_owner(&self, latest_primary: u64) -> Result<Option<(&str, u64)>, AppError> {
+        match self {
+            Self::Primary(revision) if *revision == latest_primary => Ok(None),
+            Self::Primary(_) => Err(err("SESSION_STALE", "音乐播放会话已变化")),
+            Self::Prepared { owner, revision } => Ok(Some((owner.as_str(), *revision))),
+        }
+    }
+}
+
+static LATEST_PRIMARY_LOAD: AtomicU64 = AtomicU64::new(0);
+
 enum Request {
-    Load(String, String, String, Option<(String,u64)>, mpsc::Sender<Result<(), AppError>>),
+    Load(String, String, String, LoadIntent, mpsc::Sender<Result<(), AppError>>),
     PrepareVersion(String, mpsc::Sender<Result<u64, AppError>>),
     Control(Input, mpsc::Sender<Result<(), AppError>>),
     Status(mpsc::Sender<Status>),
@@ -103,9 +120,10 @@ fn handle(app: &tauri::AppHandle) -> Result<mpsc::Sender<Request>, AppError> {
                 previous = now;
                 match request {
                     Some(Request::Stop) => break,
-                    Some(Request::Load(label,id, url, prepared_owner, reply)) => {
+                    Some(Request::Load(label, id, url, intent, reply)) => {
                         let result=if owns_music_window(&label,crate::media_windows::music_is_detached()) {
-                            owner.load(id, &url, prepared_owner.as_ref().map(|(id,revision)|(id.as_str(),*revision)))
+                            intent.prepared_owner(LATEST_PRIMARY_LOAD.load(Ordering::Relaxed))
+                                .and_then(|prepared_owner| owner.load(id, &url, prepared_owner))
                         }else{Err(err("SESSION_STALE","音乐播放窗口已变化"))};
                         if let Err(error)=&result {log::warn!("Music load failed: owner={} code={}",label,error.code);}
                         let _ = reply.send(result);
@@ -227,21 +245,33 @@ pub async fn music_audio_load(
     {
         return Err(err("MUSIC_OWNER", "音乐窗口或会话无效"));
     }
+    if !owns_music_window(window.label(), crate::media_windows::music_is_detached()) {
+        return Err(err("SESSION_STALE", "音乐播放窗口已变化"));
+    }
+    let preparing = prepare.unwrap_or(false);
+    // Record selection order before media ownership lookup can yield.
+    let primary_revision = if preparing {
+        None
+    } else {
+        Some(LATEST_PRIMARY_LOAD.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
+    };
     let tx = handle(&app)?;
-    let prepared_owner = if prepare.unwrap_or(false) {
+    let intent = if let Some(revision) = primary_revision {
+        LoadIntent::Primary(revision)
+    } else {
         let id = owner_session_id.filter(|id| !id.is_empty() && id.len() <= 128).ok_or_else(||err("MUSIC_OWNER", "预载音乐会话无效"))?;
         let (send,recv) = mpsc::channel();
         tx.send(Request::PrepareVersion(id.clone(),send)).map_err(|_|err("MUSIC_AUDIO","音乐线程已退出"))?;
         let revision = tauri::async_runtime::spawn_blocking(move||recv.recv_timeout(Duration::from_secs(5))).await
             .map_err(|_|err("MUSIC_AUDIO","预载线程失败"))?.map_err(|_|err("MUSIC_AUDIO","预载请求超时"))??;
-        Some((id,revision))
-    } else { None };
+        LoadIntent::Prepared { owner: id, revision }
+    };
     let path = owned_music_path(window.label(), &state.gateway, &url).await.map_err(|error| {
         log::warn!("Music load source failed: owner={} code={}",window.label(),error.code);
         error
     })?;
     let (send, recv) = mpsc::channel();
-    tx.send(Request::Load(window.label().to_owned(),session_id, path, prepared_owner, send))
+    tx.send(Request::Load(window.label().to_owned(),session_id, path, intent, send))
         .map_err(|_| err("MUSIC_AUDIO", "音乐线程已退出"))?;
     tauri::async_runtime::spawn_blocking(move || recv.recv_timeout(Duration::from_secs(10)))
         .await
@@ -300,6 +330,17 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ignores_an_old_primary_load_that_reaches_the_worker_after_a_new_selection() {
+        let first = LoadIntent::Primary(1);
+        let latest = LoadIntent::Primary(2);
+        assert!(first.prepared_owner(1).unwrap().is_none());
+        assert!(latest.prepared_owner(2).unwrap().is_none());
+        assert_eq!(first.prepared_owner(2).unwrap_err().code, "SESSION_STALE");
+
+        let prepared = LoadIntent::Prepared { owner: "latest".into(), revision: 7 };
+        assert_eq!(prepared.prepared_owner(2).unwrap(), Some(("latest", 7)));
+    }
     #[test]
     fn only_the_current_music_window_can_replace_the_native_session() {
         assert!(owns_music_window("main",false));assert!(!owns_music_window("main",true));
