@@ -19,7 +19,7 @@
 
 </div>
 
-> **Tauri 首版正在准备中。** 本页实屏展示开发版，Agent 和相关能力仍在整合。正式支持的平台、功能和安装包请查看 [首版发布跟踪 #540](https://github.com/gaozhangmin/boxplayer/issues/540)。
+> **Tauri 桌面版已发布。** [v6.0.0 正式版](https://github.com/gaozhangmin/boxplayer/releases/tag/v6.0.0)提供 Windows 10/11、Linux 和 macOS 安装包。本页截图来自 Tauri 开发版。
 
 ## 下载
 
@@ -27,10 +27,11 @@
 | --- | --- |
 | iPhone、iPad、Mac、Apple TV | [App Store](https://apps.apple.com/us/app/boxplayer/id6739804060) |
 | Android 手机、平板、Android TV | [BoxPlayer 官网](https://xbyvideohub.com/) |
-| Windows、Linux、macOS 桌面端 | [GitHub Releases · 已发布桌面版本](https://github.com/gaozhangmin/boxplayer/releases) |
-| Tauri 桌面开发版 | [首版发布跟踪](https://github.com/gaozhangmin/boxplayer/issues/540) · [本地启动](#tauri-桌面端) |
+| Windows 10/11、Linux、macOS 桌面端 | [GitHub Releases](https://github.com/gaozhangmin/boxplayer/releases/latest) · [本地开发](#tauri-桌面端) |
 
 各客户端支持的来源、格式和功能以对应版本为准。
+
+Windows 和 Linux 用户从 Electron 5.x 迁移时，请从发布页安装 **BoxPlayer 6**。新版使用独立的应用标识和数据目录，可与旧版并存。Tauri 后续更新从「设置 → 关于」检查，点击更新后开始下载和安装。「反馈与工单支持」会打开[官网工单页](https://boxplayer.cc/support/)。
 
 ## 快速开始
 
@@ -108,7 +109,7 @@ pnpm tauri dev
 
 | 想了解什么 | 入口 |
 | --- | --- |
-| 首版什么时候可用 | [Tauri 首版发布跟踪](https://github.com/gaozhangmin/boxplayer/issues/540) |
+| 获取正式安装包 | [Tauri 桌面发布页](https://github.com/gaozhangmin/boxplayer/releases/latest) |
 | 来源与扫描如何接入 | [来源与扫描](docs/subsystems/media-library.md) · [服务商适配](docs/subsystems/providers.md) |
 | 桌面播放如何工作 | [播放、原生网关与字幕](docs/subsystems/playback.md) |
 | 如何开发和调试 Tauri | [桌面开发指南](tauri-app/README.md) · [迁移进度](docs/tauri-migration/progress.md) |

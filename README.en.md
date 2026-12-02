@@ -19,7 +19,7 @@ Watch movies and shows, listen to music, and read on computers, phones, tablets,
 
 </div>
 
-> **The first Tauri release is in preparation.** The screenshots show the development app, where the Agent and related features are still being integrated. See the [first-release tracker #540](https://github.com/gaozhangmin/boxplayer/issues/540) for platform support, features, and installers.
+> **The Tauri desktop app is available.** The [v6.0.0 release](https://github.com/gaozhangmin/boxplayer/releases/tag/v6.0.0) includes installers for Windows 10/11, Linux, and macOS. The screenshots show the Tauri development app.
 
 ## Download
 
@@ -27,10 +27,11 @@ Watch movies and shows, listen to music, and read on computers, phones, tablets,
 | --- | --- |
 | iPhone, iPad, Mac, Apple TV | [App Store](https://apps.apple.com/us/app/boxplayer/id6739804060) |
 | Android phones and tablets, Android TV | [BoxPlayer website](https://xbyvideohub.com/) |
-| Windows, Linux, and macOS desktop | [GitHub Releases · Published desktop builds](https://github.com/gaozhangmin/boxplayer/releases) |
-| Tauri desktop development app | [First-release tracker](https://github.com/gaozhangmin/boxplayer/issues/540) · [Run locally](#tauri-desktop) |
+| Windows 10/11, Linux, and macOS desktop | [GitHub Releases](https://github.com/gaozhangmin/boxplayer/releases/latest) · [Run locally](#tauri-desktop) |
 
 Supported sources, formats, and features vary by client and version.
+
+To move from Electron 5.x on Windows or Linux, install **BoxPlayer 6** from the release page. It uses a separate application identity and data directory, so both versions can coexist. For future Tauri updates, check **Settings → About** and select **Update** to start the download and installation. **Feedback & support tickets** opens the [support page](https://boxplayer.cc/en/support/).
 
 ## Quick start
 
@@ -108,7 +109,7 @@ The development app uses a dedicated Tauri data directory. Run `pnpm typecheck` 
 
 | Topic | Where to look |
 | --- | --- |
-| First Tauri release | [Release tracker](https://github.com/gaozhangmin/boxplayer/issues/540) |
+| Desktop installers | [Tauri desktop releases](https://github.com/gaozhangmin/boxplayer/releases/latest) |
 | Sources and scanning | [Source and scanning integration](docs/subsystems/media-library.md) · [Provider adapters](docs/subsystems/providers.md) |
 | Desktop playback | [Playback, native gateway, and subtitles](docs/subsystems/playback.md) |
 | Tauri development and debugging | [Desktop development guide](tauri-app/README.md) · [Migration progress](docs/tauri-migration/progress.md) |
