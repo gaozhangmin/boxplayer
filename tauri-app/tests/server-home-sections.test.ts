@@ -2,13 +2,19 @@ import {beforeEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
-import {browseServer} from '@/features/servers/workspace'
+import {browseServer,normalizeItem,type ServerPage} from '@/features/servers/workspace'
 import {preferenceKey,readPreferences} from '@/features/servers/preferences'
+import {serverArtwork} from '@/features/sources/serverMetadata'
+vi.mock('@/features/sources/serverMetadata',async original=>({
+ ...await original<typeof import('@/features/sources/serverMetadata')>(),serverArtwork:vi.fn()
+}))
 vi.mock('@/features/servers/workspace',async original=>({...await original<typeof import('@/features/servers/workspace')>(),browseServer:vi.fn(async(_account,route)=>({items:route.kind==='root'?[{id:'lib',name:'Library',isDirectory:true}]:[{id:'movie',name:'Film',kind:'movie',year:'2026',genres:[],isDirectory:false,playable:true}]}))}))
 vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({playMany:vi.fn()})}))
 vi.mock('@/features/sources/mediaServer',async original=>({...await original<typeof import('@/features/sources/mediaServer')>(),serverFavorite:vi.fn()}))
 const account={id:'server',providerId:'jellyfin' as const,name:'Living Room',baseUrl:'https://server.test',authOrigins:['https://server.test'],userId:'user'}
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks()})
+const viewportStub={template:'<div><slot/></div>'}
+function media(id:string,name:string){return normalizeItem({Id:id,Name:name,Type:'Movie'},false)}
 it('keeps source cards and hidden favorites available on Favorites while Home respects hiding',async()=>{
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:[],favorites:[{key:'hidden',title:'Hidden',hiddenOnHome:true,route:{kind:'category',category:'movies',title:'Movies'}}]}))
  const wrapper=mount(ServerHomeSections,{props:{accounts:[account],favoritesOnly:true},global:{plugins:[createPinia()],stubs:{ServerArtwork:true,SourceCardMenu:true,SourceManager:true,ServerRating:true,ServerShare:true}}});await flushPromises()
@@ -22,7 +28,7 @@ it('Home row management changes Home independently of category favorites',async(
  expect(readPreferences(account.id).home).toContain('movies');expect(readPreferences(account.id).favorites).toEqual([])
  expect(browseServer).toHaveBeenCalledWith(account,{kind:'root',title:'媒体库'},expect.objectContaining({limit:100}));wrapper.unmount()
 })
-it('does not restart an unchanged account refresh and releases loading on the shared deadline', async () => {
+it('does not restart an unchanged account refresh and releases loading on the discovery deadline', async () => {
  vi.useFakeTimers()
  const browse = vi.mocked(browseServer)
  browse.mockImplementationOnce((_account,_route,options) => new Promise((_resolve,reject) => {
@@ -83,7 +89,8 @@ it('keeps failed server requests in shelves with a retry instead of a top-level 
  expect(browse).toHaveBeenCalledTimes(3)
  finishRetry()
  await flushPromises()
- expect(browse).toHaveBeenCalledTimes(4)
+ expect(browse).toHaveBeenCalledTimes(3)
+ expect(browse.mock.calls.at(-1)?.[1].category).toBe('latest')
  expect(wrapper.find('.home-refresh-spinner').exists()).toBe(false)
  wrapper.unmount()
 })
@@ -113,4 +120,109 @@ it('loads sections for the unified lead even when per-account rows are disabled'
  expect(browse.mock.calls.map(call=>call[1].category)).toEqual([undefined,'resume','latest'])
  expect(wrapper.get('.lead').text()).toBe('resume Resume')
  wrapper.unmount()
+})
+
+it('shows ready shelves while another server and a sibling shelf are still loading', async () => {
+ const slow={...account,id:'slow',name:'Slow Room',baseUrl:'https://slow.test'}
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['latest','nextup'],favorites:[]}))
+ localStorage.setItem(preferenceKey(slow.id),JSON.stringify({version:1,home:['latest'],favorites:[]}))
+ const browse=vi.mocked(browseServer)
+ vi.useFakeTimers()
+ browse.mockImplementation(async (source,route)=>{
+  if(source.id===slow.id||route.category==='nextup') return new Promise<ServerPage>(()=>{})
+  return {items:route.kind==='root'?[]:[media('fast','Already available')]}
+ })
+ const wrapper=mount(ServerHomeSections,{props:{accounts:[account,slow],hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:viewportStub}
+ }})
+ try{
+  await flushPromises()
+  expect(wrapper.text()).toContain('Already available')
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([true])
+  expect(wrapper.find('.home-refresh-spinner').exists()).toBe(true)
+  await vi.advanceTimersByTimeAsync(12000)
+  expect(wrapper.text()).toContain('Already available')
+  expect(wrapper.text()).toContain('服务器请求超时')
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([false])
+ }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
+})
+
+it('starts built-in reads during discovery and gives a discovered library its full deadline', async () => {
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['latest','library:lib'],favorites:[]}))
+ const browse=vi.mocked(browseServer)
+ const library=normalizeItem({Id:'lib',Name:'Library',Type:'CollectionFolder',IsFolder:true},false,true)
+ vi.useFakeTimers()
+ browse.mockImplementation(async (_account,route)=>{
+  if(route.kind==='root'){
+   await new Promise(resolve=>setTimeout(resolve,10000))
+   return {items:[library]}
+  }
+  if(route.id===library.id){
+   await new Promise(resolve=>setTimeout(resolve,5000))
+   return {items:[media('library-film','Discovered library film')]}
+  }
+  return {items:[media('latest','Latest film')]}
+ })
+ const wrapper=mount(ServerHomeSections,{props:{accounts:[account],hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:viewportStub}
+ }})
+ try{
+  await flushPromises()
+  expect(wrapper.text()).toContain('Latest film')
+  expect(browse.mock.calls).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(12000)
+  expect(browse.mock.calls.some(([,route])=>route.id===library.id)).toBe(true)
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([true])
+  expect(wrapper.find('.shelf-error').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(wrapper.text()).toContain('Discovered library film')
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([false])
+ }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
+})
+
+it('keeps existing cards after a failed refresh and drops late results from the old endpoint', async () => {
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['latest'],favorites:[]}))
+ const browse=vi.mocked(browseServer)
+ const replacement={...account,baseUrl:'https://replacement.test'}
+ let phase='initial'
+ let resolveLate!: (page:ServerPage)=>void
+ const late=new Promise<ServerPage>(resolve=>{resolveLate=resolve})
+ browse.mockImplementation(async (source,route)=>{
+  if(route.kind==='root')return {items:[]}
+  if(source.baseUrl===replacement.baseUrl)return {items:[media('replacement','New endpoint movie')]}
+  if(phase==='offline')throw new Error('Cannot connect')
+  if(phase==='late')return late
+  return {items:[{...media('original','Cached movie'),imagePath:'Items/original/Images/Primary'}]}
+ })
+ const revoke=vi.fn()
+ vi.stubGlobal('URL',class extends URL {static revokeObjectURL=revoke})
+ vi.mocked(serverArtwork).mockResolvedValue('blob:cached-poster')
+ const visibleViewportStub={...viewportStub,mounted(){(this as unknown as {$emit: (name:string,visible:boolean)=>void}).$emit('visible',true)}}
+ const wrapper=mount(ServerHomeSections,{props:{accounts:[account],hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:visibleViewportStub}
+ }})
+ try{
+  await flushPromises()
+  expect(wrapper.text()).toContain('Cached movie')
+  expect(wrapper.get('img[alt="Cached movie"]').attributes('src')).toBe('blob:cached-poster')
+  phase='offline'
+  window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+  await flushPromises()
+  expect(wrapper.text()).toContain('Cached movie')
+  expect(wrapper.find('button[aria-label="重试"]').exists()).toBe(true)
+  expect(wrapper.get('img[alt="Cached movie"]').attributes('src')).toBe('blob:cached-poster')
+  expect(revoke).not.toHaveBeenCalled()
+  phase='late'
+  await wrapper.get('button[aria-label="重试"]').trigger('click')
+  const oldSignal=browse.mock.calls.at(-1)?.[2]?.signal
+  await wrapper.setProps({accounts:[replacement]})
+  await flushPromises()
+  expect(oldSignal?.aborted).toBe(true)
+  expect(wrapper.text()).toContain('New endpoint movie')
+  expect(wrapper.text()).not.toContain('Cached movie')
+  expect(revoke).toHaveBeenCalledWith('blob:cached-poster')
+  resolveLate({items:[media('late','Old endpoint movie')]})
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Old endpoint movie')
+ }finally{wrapper.unmount();browse.mockReset();vi.unstubAllGlobals()}
 })

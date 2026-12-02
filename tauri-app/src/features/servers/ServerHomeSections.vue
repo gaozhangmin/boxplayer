@@ -9,7 +9,7 @@ import {serverFavorite} from '../sources/mediaServer'
 import {serverArtwork} from '../sources/serverMetadata'
 import {deleteServerMedia} from '../sources/playlists'
 import {generalPreferences} from '../library/displayPreferences'
-import {nativeCall} from '@/platform/native'
+import {asAppError,nativeCall} from '@/platform/native'
 import WorkspaceContextMenu from '../library/WorkspaceContextMenu.vue'
 import type {MenuEntry} from '../library/workspaceMenus'
 import {readPreferences,writePreferences,preferenceKey,type ServerPreferences,type Favorite} from './preferences'
@@ -28,11 +28,21 @@ import type {UnifiedLibraryRow} from '../library/electron/types'
 import ServerArtwork from './ServerArtwork.vue'
 const props=defineProps<{accounts:Account[];manager?:boolean;favoritesOnly?:boolean;hideFavorites?:boolean;unifiedLead?:boolean;hasLocalResume?:boolean}>()
 const emit=defineEmits<{navigate:[accountId:string,route:BrowseRoute];items:[items:HomeManagementItem[]];loading:[value:boolean];content:[visible:boolean];leadKind:[kind:'resume'|'latest']}>()
-interface ServerHome{account:Account;preferences:ServerPreferences;libraries:ServerItem[];rows:{key:string;title:string;route:BrowseRoute;items:ServerItem[];error?:string}[];error?:string}
+interface HomeChoice { key: string; title: string; route: BrowseRoute }
+interface HomeRow extends HomeChoice { items: ServerItem[]; error?: string; loading: boolean }
+interface ServerHome {
+ account: Account
+ preferences: ServerPreferences
+ libraries: ServerItem[]
+ rows: HomeRow[]
+ discovering: boolean
+ error?: string
+}
 const navigation=useLibraryNavigation(),sources=useFileSourcesStore(),sourceManager=ref(false),reordering=ref(false)
-const servers=ref<ServerHome[]>([]),loading=ref(false)
+const servers=ref<ServerHome[]>([])
+const loading=computed(()=>servers.value.some(server=>server.discovering || server.rows.some(row=>row.loading)))
 watch(() => loading.value && props.accounts.length > 0, value => emit('loading', value), { immediate: true })
-watch(() => servers.value.some(server => !!server.error || server.rows.some(row => !!row.error || row.items.length > 0)),
+watch(() => servers.value.some(server => !!server.error || server.rows.some(row => row.loading || !!row.error || row.items.length > 0)),
   visible => emit('content', visible), { immediate: true })
 
 const sourceContext=ref<{id:string;x:number;y:number}>(),ratingItem=ref<ServerItem>(),ratingAccount=ref(''),shareItem=ref<ServerItem>()
@@ -73,52 +83,159 @@ async function removeItem(){const target=deleting.value;if(!target)return;busy.v
 function savePrompt(){const value=prompt.value;if(!value)return;if(value.kind!=='cover'&&!value.value.trim())return;if(value.kind==='cover'&&(/^https?:|^\/\//i.test(value.value))){error.value='请选择此服务器中的封面路径';return}const preferences=readPreferences(value.server.account.id);save(value.server,{...preferences,favorites:value.kind==='add'?[...preferences.favorites.filter(favorite=>favorite.key!==value.favorite.key),{...value.favorite,title:value.value.trim()}]:preferences.favorites.map(favorite=>favorite.key===value.favorite.key?{...favorite,...(value.kind==='rename'?{title:value.value.trim()}:{cover:value.value.trim()})}:favorite)});prompt.value=undefined}
 const orderedServers=computed(()=>[...servers.value].sort((a,b)=>{const order=sources.preferences.order,ai=order.indexOf(a.account.id),bi=order.indexOf(b.account.id);return (ai<0?99999:ai)-(bi<0?99999:bi)}))
 function moveSource(id:string,offset:number){const order=sources.cards.map(card=>card.id),index=order.indexOf(id),target=index+offset;if(index<0||target<0||target>=order.length)return;[order[index],order[target]]=[order[target]!,order[index]!];sources.reorder(order)}
-const artwork=ref<Record<string,string>>({}),pendingArtwork=new Set<string>(),visibleShelves=new Set<string>()
+const artwork=ref<Record<string,string>>({})
+const pendingArtwork=new Map<string,number>(),visibleShelves=new Set<string>()
 function clearArtwork(){for(const value of Object.values(artwork.value))URL.revokeObjectURL(value);artwork.value={};pendingArtwork.clear()}
-async function visibleArtwork(server:ServerHome,row:ServerHome['rows'][number],visible:boolean){const shelfKey=server.account.id+':'+row.key;if(!visible){visibleShelves.delete(shelfKey);return}visibleShelves.add(shelfKey);const attempt=generation;for(const item of row.items){const key=server.account.id+':'+item.id;if(!item.imagePath||artwork.value[key]||pendingArtwork.has(key))continue;pendingArtwork.add(key);try{const url=await serverArtwork(server.account,row.key==='resume'?item.backdropPath||item.imagePath:item.imagePath);if(attempt!==generation)URL.revokeObjectURL(url);else artwork.value={...artwork.value,[key]:url}}catch{}finally{pendingArtwork.delete(key)}}}
+function artworkPath(row: HomeRow,item: ServerItem) {
+ return row.key==='resume' ? item.backdropPath||item.imagePath : item.imagePath
+}
+function artworkKey(account: Account,path: string|undefined) {
+ return JSON.stringify([account.id,account.providerId,account.baseUrl,account.userId,path])
+}
+function pruneArtwork() {
+ const entries=Object.entries(artwork.value)
+ if(!entries.length)return
+ const retained=new Set(servers.value.flatMap(server=>server.rows.flatMap(row=>
+  row.items.map(item=>artworkKey(server.account,artworkPath(row,item))))))
+ const next=Object.fromEntries(entries.filter(([key,url])=>{
+  if(retained.has(key))return true
+  URL.revokeObjectURL(url)
+  return false
+ }))
+ if(Object.keys(next).length!==entries.length)artwork.value=next
+}
+async function visibleArtwork(server: ServerHome, row: HomeRow, visible: boolean) {
+ const shelfKey=server.account.id+':'+row.key
+ if(!visible){visibleShelves.delete(shelfKey);return}
+ if(!servers.value.includes(server))return
+ visibleShelves.add(shelfKey)
+ const attempt=generation
+ const items=row.items
+ for(const item of items){
+  if(attempt!==generation||items!==row.items||!server.rows.includes(row))return
+  const path=artworkPath(row,item)
+  const key=artworkKey(server.account,path)
+  if(!path||artwork.value[key]||pendingArtwork.has(key))continue
+  pendingArtwork.set(key,attempt)
+  try{
+   const url=await serverArtwork(server.account,path)
+   const stillUsed=server.rows.some(shelf=>shelf.items.some(entry=>artworkPath(shelf,entry)===path))
+   if(attempt!==generation||!stillUsed)URL.revokeObjectURL(url)
+   else artwork.value={...artwork.value,[key]:url}
+  }catch{}finally{if(pendingArtwork.get(key)===attempt)pendingArtwork.delete(key)}
+ }
+}
 onUnmounted(clearArtwork)
 const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
-function originalServerRow(server:ServerHome,row:ServerHome['rows'][number]):UnifiedLibraryRow{return {key:row.key==='resume'?'resume':server.account.id+':'+row.key,title:row.title+' - '+server.account.name,landscape:row.key==='resume'||!server.preferences.portrait,error:row.error,retry:load,more:()=>emit('navigate',server.account.id,row.route),cards:row.items.map(item=>({key:server.account.id+':'+item.id,title:item.name,sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},duration:item.duration,image:artwork.value[server.account.id+':'+item.id],rating:item.rating,overview:item.overview,progress:item.progress,action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),posterMenu:{server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,disabled:['playlist',...(!item.playable?['download' as const]:[])],action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)}}}))}}
+function originalServerRow(server:ServerHome,row:ServerHome['rows'][number]):UnifiedLibraryRow{return {key:row.key==='resume'?'resume':server.account.id+':'+row.key,title:row.title+' - '+server.account.name,landscape:row.key==='resume'||!server.preferences.portrait,error:row.error,loading:row.loading&&!row.error,retry:()=>retryRow(server,row),more:()=>emit('navigate',server.account.id,row.route),cards:row.items.map(item=>({key:server.account.id+':'+item.id,title:item.name,sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},duration:item.duration,image:artwork.value[artworkKey(server.account,artworkPath(row,item))],rating:item.rating,overview:item.overview,progress:item.progress,action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),posterMenu:{server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,disabled:['playlist',...(!item.playable?['download' as const]:[])],action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)}}}))}}
 let generation=0
 let homeLoad:AbortController|undefined
-const homeLoadTimeoutMs=12000
-function choices(server:ServerHome){return [...categories.map(category=>({key:category.id,title:category.title,route:{kind:'category' as const,category:category.id,title:category.title}})),...server.libraries.map(library=>({key:'library:'+library.id,title:library.name,route:serverItemRoute(library)}))]}
-async function load(){
- const current=++generation
- homeLoad?.abort()
- clearArtwork()
- const controller=new AbortController()
- homeLoad=controller
- const signal=controller.signal
- const timer=setTimeout(()=>controller.abort(),homeLoadTimeoutMs)
- const message=(cause:unknown)=>signal.aborted?'服务器请求超时，可以重试':(cause as Error).message
- loading.value=true
+const homeRequestTimeoutMs=12000
+const standardChoices: HomeChoice[] = categories.map(category=>({
+ key:category.id,title:category.title,route:{kind:'category',category:category.id,title:category.title}
+}))
+function choices(server: ServerHome): HomeChoice[] {
+ return [...standardChoices,...server.libraries.map(library=>({
+  key:'library:'+library.id,title:library.name,route:serverItemRoute(library)
+ }))]
+}
+
+function selectedRows(server: ServerHome): HomeRow[] {
+ if(props.manager||props.favoritesOnly)return []
+ const available=choices(server)
+ const keys=new Set([...server.preferences.home,...(props.unifiedLead?['resume','latest']:[])])
+ return [...keys].flatMap(key=>{
+  const choice=available.find(option=>option.key===key)
+  if(!choice)return []
+  const row=server.rows.find(previous=>previous.key===key)
+  return row ? Object.assign(row,choice) : {...choice,items:[],loading:false}
+ })
+}
+
+async function homeRequest(account: Account, route: BrowseRoute, limit: number, session: AbortSignal) {
+ const request=new AbortController()
+ const cancel=()=>request.abort(session.reason)
+ if(session.aborted)throw session.reason
+ session.addEventListener('abort',cancel,{once:true})
+ const timeout=setTimeout(()=>request.abort(new Error('服务器请求超时，可以重试')),homeRequestTimeoutMs)
  try{
-  const values=await Promise.all(props.accounts.filter(account=>['jellyfin','emby','plex'].includes(account.providerId)).map(async(account)=>{
-   const previous=servers.value.find(server=>server.account.id===account.id&&server.account.baseUrl===account.baseUrl&&server.account.userId===account.userId)
-   const server:ServerHome={account,preferences:readPreferences(account.id),libraries:previous?.libraries||[],rows:[]}
-   try{server.libraries=(await browseServer(account,{kind:'root',title:'媒体库'},{limit:100,signal})).items}
-   catch(cause){server.error=message(cause)}
-   if(!props.manager&&!props.favoritesOnly){
-    const available=choices(server)
-    server.rows=await Promise.all([...new Set([...server.preferences.home,...(props.unifiedLead?['resume','latest']:[])])].flatMap(key=>available.find(choice=>choice.key===key)||[]).map(async(choice)=>{
-     try{return {...choice,items:(await browseServer(account,choice.route,{limit:24,signal})).items}}
-     catch(cause){return {...choice,items:previous?.rows.find(row=>row.key===choice.key)?.items||[],error:message(cause)}}
-    }))
-   }
-   return server
-  }))
-  if(current===generation){
-   servers.value=values
-   for(const server of values)for(const row of server.rows)if(visibleShelves.has(server.account.id+':'+row.key))void visibleArtwork(server,row,true)
-  }
- }catch(cause){
-  if(current===generation)error.value=message(cause)
+  const aborted=new Promise<never>((_,reject)=>{
+   request.signal.addEventListener('abort',()=>reject(request.signal.reason),{once:true})
+  })
+  return await Promise.race([browseServer(account,route,{limit,signal:request.signal}),aborted])
  }finally{
-  clearTimeout(timer)
-  if(current===generation){homeLoad=undefined;loading.value=false}
+  clearTimeout(timeout)
+  session.removeEventListener('abort',cancel)
  }
+}
+
+async function loadRow(server: ServerHome, row: HomeRow, session: AbortSignal) {
+ if(row.loading||session.aborted||!servers.value.includes(server)||!server.rows.includes(row))return
+ row.loading=true
+ try{
+  const result=await homeRequest(server.account,row.route,24,session)
+  if(session.aborted||!server.rows.includes(row))return
+  row.items=result.items
+  row.error=undefined
+  pruneArtwork()
+  if(visibleShelves.has(server.account.id+':'+row.key))void visibleArtwork(server,row,true)
+ }catch(cause){
+  if(!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
+ }finally{row.loading=false}
+}
+
+async function discover(server: ServerHome, session: AbortSignal) {
+ if(server.discovering||session.aborted||!servers.value.includes(server))return
+ server.discovering=true
+ try{
+  const result=await homeRequest(server.account,{kind:'root',title:'媒体库'},100,session)
+  if(session.aborted)return
+  server.libraries=result.items
+  server.error=undefined
+ }catch(cause){
+  if(!session.aborted)server.error=asAppError(cause).message
+ }finally{server.discovering=false}
+ if(session.aborted)return
+ server.rows=selectedRows(server)
+ pruneArtwork()
+ await Promise.all(server.rows.filter(row=>row.key.startsWith('library:')).map(row=>loadRow(server,row,session)))
+}
+
+function retryRow(server: ServerHome,row: HomeRow) {
+ if(homeLoad)void loadRow(server,row,homeLoad.signal)
+}
+function retryDiscovery(server: ServerHome) {
+ if(homeLoad)void discover(server,homeLoad.signal)
+}
+
+async function load() {
+ generation++
+ homeLoad?.abort()
+ pendingArtwork.clear()
+ homeLoad=new AbortController()
+ const session=homeLoad.signal
+ const previous=servers.value
+ servers.value=props.accounts.filter(account=>['jellyfin','emby','plex'].includes(account.providerId)).map(account=>{
+  const cached=previous.find(server=>server.account.id===account.id &&
+   server.account.providerId===account.providerId &&
+   server.account.baseUrl===account.baseUrl &&
+   server.account.userId===account.userId)
+  const server: ServerHome = {
+   account,preferences:readPreferences(account.id),libraries:cached?.libraries??[],
+   rows:cached?.rows.map(row=>({...row,loading:false}))??[],
+   discovering:false,error:cached?.error
+  }
+  server.rows=selectedRows(server)
+  return server
+ })
+ pruneArtwork()
+ // Built-in categories already have their routes. Discovered library rows
+ // get their own timeout when their routes are available.
+ await Promise.all(servers.value.flatMap(server=>[
+  discover(server,session),
+  ...server.rows.filter(row=>!row.key.startsWith('library:')).map(row=>loadRow(server,row,session))
+ ]))
 }
 function save(server:ServerHome,value:ServerPreferences){try{writePreferences(server.account.id,value);server.preferences=value;window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed',{detail:server.account.id}))}catch(cause){server.error=(cause as Error).message}}
 function toggle(server:ServerHome,key:string,checked:boolean){save(server,{...server.preferences,home:checked?[...new Set([...server.preferences.home,key])]:server.preferences.home.filter(value=>value!==key)})}
@@ -144,12 +261,12 @@ watch(leadSources, sources => {
 }, { flush:'post' })
 function shownRows(server: ServerHome) {
  return server.rows.filter(row=> {
-  if (!props.unifiedLead) return row.items.length || row.error
+  if (!props.unifiedLead) return row.items.length || row.error || row.loading
   if (row.key==='resume' || row.key==='latest' && leadKind.value==='latest') return row.error && !row.items.length
-  return server.preferences.home.includes(row.key) && (row.items.length || row.error)
+  return server.preferences.home.includes(row.key) && (row.items.length || row.error || row.loading)
  })
 }
-watch([()=>JSON.stringify(props.accounts.map(account=>[account.id,account.baseUrl,account.userId])),()=>props.manager,()=>props.favoritesOnly,()=>props.unifiedLead],()=>void load(),{immediate:true})
+watch([()=>JSON.stringify(props.accounts.map(account=>[account.id,account.providerId,account.baseUrl,account.userId])),()=>props.manager,()=>props.favoritesOnly,()=>props.unifiedLead],()=>void load(),{immediate:true})
 function refresh(event?:Event){if(event instanceof StorageEvent&&!event.key?.startsWith('boxplayer:server-workspace:'))return;void load()}
 onMounted(()=>{window.addEventListener('storage',refresh);window.addEventListener('boxplayer:server-home-changed',refresh)})
 onUnmounted(()=>{generation++;homeLoad?.abort();window.removeEventListener('storage',refresh);window.removeEventListener('boxplayer:server-home-changed',refresh)})
@@ -159,12 +276,12 @@ useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
  <div class="server-home-sections" :aria-busy="busy"><div v-if="deleting" class="server-prompt-mask"><form role="dialog" aria-label="删除服务器媒体" @submit.prevent="removeItem"><h3>删除 {{deleting.item.name}}？</h3><p>此操作会请求媒体服务器删除媒体文件。</p><button :disabled="busy" type="submit">确认删除</button><button :disabled="busy" type="button" @click="deleting=undefined">取消</button></form></div><SourceCardMenu v-if="sourceContext" :source-id="sourceContext.id" :x="sourceContext.x" :y="sourceContext.y" @close="sourceContext=undefined" @reorder="reordering=true;sourceContext=undefined" @reauthorize="sourceManager=true;sourceContext=undefined"/><SourceManager v-if="sourceManager" @close="sourceManager=false" @saved="sources.refresh();sourceManager=false"/><ServerRating v-if="ratingItem" :account-id="ratingAccount" :item="ratingItem" @close="ratingItem=undefined"/><ServerShare v-if="shareItem" :item="shareItem" @close="shareItem=undefined"/><WorkspaceContextMenu v-if="context" :x="context.x" :y="context.y" :entries="menuEntries" label="服务器分类菜单" @action="action" @close="context=undefined"/><div v-if="prompt" class="server-prompt-mask"><form role="dialog" @submit.prevent="savePrompt"><h3>{{prompt.kind==='add'?'添加到收藏夹':prompt.kind==='rename'?'重命名收藏夹':'选择封面'}}</h3><input v-model="prompt.value" :aria-label="prompt.kind!=='cover'?'名称':'服务器封面路径'"/><button type="submit">保存</button><button type="button" @click="prompt=undefined">取消</button></form></div>
   <slot v-if="unifiedLead" name="lead" :kind="leadKind" :cards="leadCards" />
   <template v-for="server in orderedServers" :key="server.account.id">
-   <section v-if="manager" class="server-home-manager"><h3>{{server.account.name}}</h3><p v-if="server.error" role="alert">{{server.error}} <button @click="load">重试</button></p><label v-for="choice in choices(server)" :key="choice.key"><input type="checkbox" :checked="server.preferences.home.includes(choice.key)" @change="toggle(server,choice.key,($event.target as HTMLInputElement).checked)"/><span>{{choice.title}}</span><button aria-label="上移" @click.prevent="move(server,choice.key,-1)">↑</button><button aria-label="下移" @click.prevent="move(server,choice.key,1)">↓</button></label></section>
+   <section v-if="manager" class="server-home-manager"><h3>{{server.account.name}}</h3><p v-if="server.error" role="alert">{{server.error}} <button :disabled="server.discovering" @click="retryDiscovery(server)">重试</button></p><label v-for="choice in choices(server)" :key="choice.key"><input type="checkbox" :checked="server.preferences.home.includes(choice.key)" @change="toggle(server,choice.key,($event.target as HTMLInputElement).checked)"/><span>{{choice.title}}</span><button aria-label="上移" @click.prevent="move(server,choice.key,-1)">↑</button><button aria-label="下移" @click.prevent="move(server,choice.key,1)">↓</button></label></section>
    <template v-else>
     <section v-if="!hideFavorites" class="server-home-favorites"><header><h2>{{server.account.name}}</h2><button @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})">查看全部</button></header><div class="server-home-cards"><div role="button" tabindex="0" class="server-source-card" @contextmenu.prevent="sourceContext={id:server.account.id,x:$event.clientX,y:$event.clientY}" @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})"><span class="source-symbol">▣</span><strong>{{server.account.name}}</strong><span v-if="reordering"><button aria-label="前移来源" @click.stop="moveSource(server.account.id,-1)">↑</button><button aria-label="后移来源" @click.stop="moveSource(server.account.id,1)">↓</button><button @click.stop="reordering=false">完成</button></span></div><button v-for="favorite in server.preferences.favorites.filter(favorite=>favoritesOnly||!favorite.hiddenOnHome)" :key="favorite.key" @click="emit('navigate',server.account.id,favorite.route)" @contextmenu.prevent="openMenu($event,server,favorite.route,undefined,favorite)"><div class="favorite-art"><ServerArtwork v-if="favorite.cover" :account="server.account" :path="favorite.cover" :alt="favorite.title"/><span v-else>☆</span></div><strong>{{favorite.title}}</strong></button></div></section>
-    <UnifiedMediaRow v-if="server.error && !server.rows.some(row => row.error)" :retrying="loading"
-      :row="{ key: server.account.id, title: server.account.name, cards: [], error: server.error, retry: load, more: () => emit('navigate', server.account.id, { kind: 'root', title: '媒体库' }) }" />
-    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>visibleArtwork(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait"><UnifiedMediaRow :row="originalServerRow(server,row)" :retrying="loading"/></HomeShelfViewport></template>
+    <UnifiedMediaRow v-if="server.error && !server.rows.some(row => row.error)" :retrying="server.discovering"
+      :row="{ key: server.account.id, title: server.account.name, cards: [], error: server.error, retry: () => retryDiscovery(server), more: () => emit('navigate', server.account.id, { kind: 'root', title: '媒体库' }) }" />
+    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>visibleArtwork(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait"><UnifiedMediaRow :row="originalServerRow(server,row)" :retrying="row.loading"/></HomeShelfViewport></template>
 
    </template>
   </template>
