@@ -897,37 +897,43 @@ fn run_worker(
                         let selected_subtitle = selection.and_then(|tracks| tracks.subtitle.as_ref());
                         let external_id = selected_subtitle.and_then(|track| track.external_id.as_ref())
                             .map(|id| format!("{}:subtitle:{id}", queue[index].media.file_id));
-                        for (subtitle_index, subtitle) in queue[index]
-                            .subtitles
-                            .iter()
-                            .chain(remote_subtitles.iter())
-                            .enumerate()
-                        {
-                            let url = if subtitle.media.url.starts_with("file://") {
+                        let mut sidecar_added = false;
+                        for subtitle in queue[index].subtitles.iter().chain(remote_subtitles.iter()) {
+                            let is_local = subtitle.media.url.starts_with("file://");
+                            let prepared = if is_local {
                                 url::Url::parse(&subtitle.media.url)
                                     .ok()
                                     .and_then(|u| u.to_file_path().ok())
                                     .map(|p| p.to_string_lossy().into_owned())
                                     .ok_or_else(|| {
                                         AppError::new("SUBTITLE_URL", "Invalid subtitle URL", false)
-                                    })?
+                                    })
                             } else {
-                                let url = tauri::async_runtime::block_on(
+                                tauri::async_runtime::block_on(
                                     gateway.register(subtitle.media.clone()),
-                                )?;
-                                proxies.urls.push(url.clone());
-                                url
+                                )
                             };
-                            mpv.command(&[
+                            let Ok(url) = prepared else {
+                                log::warn!("Optional subtitle source could not be resolved");
+                                continue;
+                            };
+                            let result = mpv.command(&[
                                 "sub-add",
                                 &url,
-                                if external_id.as_ref().map_or(selected_subtitle.is_none() && subtitle_index == 0, |id| *id == subtitle.media.file_id) {
+                                if external_id.as_ref().map_or(selected_subtitle.is_none() && !sidecar_added, |id| *id == subtitle.media.file_id) {
                                     "select"
                                 } else {
                                     "auto"
                                 },
                                 &subtitle.title,
-                            ])?;
+                            ]);
+                            if result.is_err() {
+                                if !is_local { tauri::async_runtime::block_on(gateway.revoke(&url)); }
+                                log::warn!("Optional subtitle could not be added");
+                                continue;
+                            }
+                            if !is_local { proxies.urls.push(url); }
+                            sidecar_added = true;
                         }
                         if let Some(selection) = recovery_tracks.take() {
                             selection.restore(&mut mpv)?

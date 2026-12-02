@@ -80,6 +80,7 @@ import useMusicLibraryStore from '@/features/media/electron/store/musiclibrary'
 import {categoryRouteForHomeId,libraryHomeId,type CategoryPlacementAction} from './categoryPlacement'
 import {visibleHomeItems,withFixedHomeMenus,type HomeManagementItem,type UnifiedHomeSettings,type HomeManagementGroup,type HomeManagementNode,moveHomeItem,isHomeItemEnabled,orderedHomeItems} from './unifiedHomeManagement'
 import {useFileSourcesStore} from '@/stores/fileSources'
+import {playSource} from '@/features/sources/drivers'
 import {supportsSourceShare,createSourceShare} from '@/features/sources/share'
 import {serverFavorite} from '@/features/sources/mediaServer'
 import {endpoint,request} from '@/features/sources/transport'
@@ -545,9 +546,11 @@ const directResumeCards = computed<UnifiedLibraryCard[]>(() => generalPreference
   duration: entry.duration,
   playbackPosition: entry.position,
   sortValues: { title: entry.title, addedAt: entry.updatedAt },
-  action: () => void run(() => nativeCall('player_open_source_queue', {
-   accountId: entry.sourceId, entries: [{ fileId: entry.fileId, title: entry.title }], index: 0
-  }))
+  action: () => void run(() => {
+   const account = sources.accounts.find(source => source.id === entry.sourceId)
+   if (!account) throw Error('来源账号不存在')
+   return playSource(account, {id: entry.fileId, name: entry.title, isDirectory: false, size: 0, playable: true})
+  })
  })) : [])
 const leadKind = ref<'resume'|'latest'>('latest')
 function homeCardTimestamp(card: UnifiedLibraryCard) {

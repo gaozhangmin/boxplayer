@@ -313,7 +313,14 @@ onMounted(async () => {
       void run(async () => {
         let media = null
         try {
-          const account = fileSources.accounts.find(a => a.id === event.payload.accountId && a.id === event.payload.sourceId)
+          const { accountId, sourceId } = event.payload
+          if (accountId !== sourceId) return
+          let account = fileSources.accounts.find(a => a.id === accountId)
+          // A source saved in the Sources window can be played before main regains focus.
+          if (!account) {
+            await fileSources.refresh()
+            account = fileSources.accounts.find(a => a.id === accountId)
+          }
           if (account) media = await driver(account).resolve(account, { id: event.payload.fileId, name: '', isDirectory: false, size: 0, playable: true })
         } catch {
           // The requester handles an unavailable refresh (including optional
