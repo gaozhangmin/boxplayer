@@ -16,6 +16,8 @@
 
 Windows NSIS 安装器内置英文和简体中文，启动时可选择语言。整体采用浅冰蓝与纯白无边框窗口（`380u × 236u`）配合自绘视觉图与圆角蓝色主按钮（由 `tauri-app/scripts/generate-windows-installer-assets.py` 生成 24-bit BMP）：默认首页为「极速安装」并附带许可/隐私协议勾选与「自定义安装」入口；自定义安装页支持路径编辑、目录选择弹窗及「同意协议 / 创建桌面快捷方式 / 加入开机自启」选项；进度页、完成页与重装维护页沿用统一浅色视觉并保留 NSIS 进度日志与一键启动；卸载和静默更新沿用固定在 Tauri CLI 2.12.4 的上游模板。模板和素材位于 `tauri-app/src-tauri/installer/`，升级 Tauri CLI 时对照上游 NSIS 模板核对安装、升级和卸载行为。
 
+macOS Dock 与 Finder 使用 `tauri-app/src-tauri/icons/icon.icns`，Tauri 的 macOS 开发运行也从同一 ICNS 加载应用图标。2026-12-02 起母版为同目录的 `icon-macos.png`，1024 × 1024 画布内的圆角底板约占宽高的 79%，四边保留透明留白。更新时由母版生成 16、32、128、256、512 点的 1×、2× PNG，再用 `iconutil -c icns` 生成 ICNS。Windows ICO 与 Linux PNG 单独维护。
+
 Linux deb 使用 `tauri-app/src-tauri/linux/boxplayer.desktop`，通过 `Exec` 的 `%u` 把浏览器交给桌面入口的 OAuth 回调 URL 传给应用。QA 校验安装包中生成的桌面入口。
 
 ### Release publication authorization
