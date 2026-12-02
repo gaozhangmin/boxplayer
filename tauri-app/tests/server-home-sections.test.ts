@@ -66,9 +66,25 @@ it('keeps failed server requests in shelves with a retry instead of a top-level 
  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
  expect(wrapper.text()).not.toContain('root timeout')
  expect(wrapper.get('.shelf-error').text()).toContain('shelf timeout')
- await wrapper.get('button[aria-label="重试"]').trigger('click')
+ let finishRetry!: () => void
+ const retryPending = new Promise<void>(resolve => { finishRetry = resolve })
+ browse.mockImplementationOnce(async () => {
+  await retryPending
+  return {items:[]}
+ })
+ const retry = wrapper.get<HTMLButtonElement>('button[aria-label="重试"]')
+ expect(retry.find('.home-refresh-arrow').exists()).toBe(true)
+ await retry.trigger('click')
+ expect(retry.element.disabled).toBe(true)
+ expect(retry.attributes('aria-busy')).toBe('true')
+ expect(retry.find('.home-refresh-spinner').exists()).toBe(true)
+ expect(wrapper.get('.shelf-error').text()).toContain('shelf timeout')
+ await retry.trigger('click')
+ expect(browse).toHaveBeenCalledTimes(3)
+ finishRetry()
  await flushPromises()
  expect(browse).toHaveBeenCalledTimes(4)
+ expect(wrapper.find('.home-refresh-spinner').exists()).toBe(false)
  wrapper.unmount()
 })
 

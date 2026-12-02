@@ -7,6 +7,7 @@ import {computed,onMounted,onUnmounted,onActivated,onDeactivated,ref,watch,toRaw
 import {Film,Folder,Play,Library,Star,Eye,EyeOff,Grid2X2,List,RefreshCw,MoreHorizontal,ChevronLeft,ChevronDown,ArrowDown,ArrowUp,Search,Sparkles,Plus,X} from 'lucide-vue-next'
 import { useAgentStore } from '@/features/netdisk-agent/state/useAgentStore'
 import UnifiedMediaRow from './electron/UnifiedMediaRow.vue'
+import HomeRefreshIndicator from './HomeRefreshIndicator.vue'
 import type {UnifiedLibraryRow,UnifiedLibraryCard} from './electron/types'
 import FavoriteArtwork from './FavoriteArtwork.vue'
 import HomeManagement from './electron/UnifiedHomeManagement.vue'
@@ -629,7 +630,11 @@ function finishFavoritePointer(event: PointerEvent) {
           <button :class="{ active: !localOnly }" :aria-pressed="!localOnly" @click="localOnly = false">{{ t('unified.allSources') }}</button>
           <button :class="{ active: localOnly }" :aria-pressed="localOnly" @click="localOnly = true">{{ t('unified.localFiles') }}</button>
         </div>
-        <button v-if="section === 'home' || libraryScanning" class="round-button" :disabled="refreshing" :aria-label="t('common.refresh')" :aria-busy="refreshing" @click="refresh()"><MediaLoadingIndicator v-if="refreshing" :size="18" /><RefreshCw v-else :size="18" /></button>
+        <button v-if="section === 'home' || libraryScanning" class="round-button" :disabled="refreshing" :aria-label="t('common.refresh')" :aria-busy="refreshing" @click="refresh()">
+          <HomeRefreshIndicator v-if="section === 'home'" :size="18" :busy="refreshing" />
+          <MediaLoadingIndicator v-else-if="refreshing" :size="18" />
+          <RefreshCw v-else :size="18" />
+        </button>
         <button v-if="section === 'home'" class="round-button" data-testid="unified-manage-home" :aria-label="t('media.manager')" @click="showHomeManagement = true"><List :size="18" /></button>
         <button v-if="section === 'home'" class="round-button" aria-label="Trakt" title="Trakt" @click="showTraktAccount = true"><TraktAvatar v-if="traktStatus.connected" :src="traktAccount?.avatar" :size="32" /><img v-else :src="traktLogo" alt="Trakt" width="26" height="26" /></button>
         <button v-if="(isCategoryPage || isServerRootPage || isFolderPage || section === 'files') && !isGenreIndexPage && !isLibrarySettingsPage && !isSearchPage" class="round-button" :aria-label="collectionMode === 'grid' ? t('mediaServer.listView') : t('mediaServer.gridView')" @click="collectionMode = collectionMode === 'grid' ? 'list' : 'grid'"><Grid2X2 v-if="collectionMode === 'grid'" :size="18" /><List v-else :size="18" /></button>

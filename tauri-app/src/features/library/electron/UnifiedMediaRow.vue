@@ -3,7 +3,8 @@ import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import { generalPreferences } from './seriesVersionPreferences'
 import MediaPosterPlaceholder from './MediaPosterPlaceholder.vue'
 import PosterRatingBadge from './PosterRatingBadge.vue'
-import { Star, RefreshCw, Ban, ChevronRight } from 'lucide-vue-next'
+import { Star, Ban, ChevronRight } from 'lucide-vue-next'
+import HomeRefreshIndicator from '../HomeRefreshIndicator.vue'
 import { computed, nextTick, ref, onMounted, onUnmounted, watch } from 'vue'
 import { virtualCardRange } from './virtualCardRange'
 import WatchedIndicator from './WatchedIndicator.vue'
@@ -14,7 +15,9 @@ import { t } from '@/features/files/electron/i18n'
 import { detailBackdropUrl } from './mediaArtwork'
 import { categoryBannerStyle, categoryNetworkLogo } from './categoryBannerTheme'
 
-const props = withDefaults(defineProps<{ row: UnifiedLibraryRow; mode?: 'horizontal' | 'grid' | 'list'; showMore?: boolean; showMoreAction?: boolean; selection?: string[]; reordering?: boolean }>(), { mode: 'horizontal', showMore: true, showMoreAction: true, reordering: false })
+const props = withDefaults(defineProps<{ row: UnifiedLibraryRow; mode?: 'horizontal' | 'grid' | 'list'; showMore?: boolean; showMoreAction?: boolean; retrying?: boolean; selection?: string[]; reordering?: boolean }>(), { mode: 'horizontal', showMore: true, showMoreAction: true, reordering: false })
+const refreshing = computed(() => !!(props.retrying || props.row.loading))
+
 function playbackTime(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds))
   const minutes = Math.floor(whole / 60)
@@ -102,7 +105,16 @@ const failedImages = ref(new Set<string>())
   <section class="home-row" :class="[`mode-${mode}`, { 'playlist-reordering': reordering }]">
     <div v-if="showMore" class="row-heading">
       <h2>{{ row.title }}</h2>
-      <button v-if="row.retry && (row.error || row.loading)" :disabled="row.loading" :aria-label="t('common.retry')" @click="row.retry"><RefreshCw :size="24" :class="{ 'shelf-refreshing': row.loading }" /></button>
+      <button
+        v-if="row.retry && (row.error || row.loading)"
+        type="button"
+        :disabled="refreshing"
+        :aria-busy="refreshing"
+        :aria-label="t(refreshing ? 'common.loading' : 'common.retry')"
+        @click="row.retry"
+      >
+        <HomeRefreshIndicator :size="24" :busy="refreshing" />
+      </button>
       <button v-else-if="showMoreAction" @click="row.more">{{ t('mediaServer.seeAllPlain') }}</button>
     </div>
     <ContentLoading v-if="row.loading && !itemCount" class="shelf-status" />
@@ -148,9 +160,6 @@ const failedImages = ref(new Set<string>())
 
 <style scoped>
 .virtual-spacer { grid-column: 1 / -1; width: 100%; flex-shrink: 0; pointer-events: none; }
-.shelf-refreshing { animation: shelf-spin 1s linear infinite; }
-@keyframes shelf-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .shelf-refreshing { animation: none; } }
 .home-poster-popup{position:fixed;z-index:1100;border:1px solid var(--color-border-3);border-radius:12px;box-shadow:0 8px 24px #0003;overflow:hidden}
 .home-row { margin-bottom: 26px; }
 .resume-time { position: absolute; z-index: 3; right: 8px; bottom: 10px; padding: 3px 7px; border-radius: 6px; background: #000c; color: white; font-size: 12px; font-variant-numeric: tabular-nums; }
