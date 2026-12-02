@@ -1,4 +1,8 @@
 import type { MediaServerPlaybackQuality, MediaServerPlaybackCompatibility, MediaServerCustomDeviceProfile } from '@/features/sources/playbackQuality'
+export type StandardIconFamily = 'dark' | 'light' | 'invertedDark' | 'invertedLight'
+export type StandardIconColor = 'Blue' | 'Green' | 'Orange' | 'Red' | 'Yellow'
+export type AppIcon = StandardIconFamily | `${StandardIconFamily}${Exclude<StandardIconColor, 'Green'>}`
+  | 'default' | 'amberCinema' | 'auroraPrism' | 'vinyl' | 'celadon' | 'porcelain'
 export type Theme = 'system' | 'light' | 'dark'
 export type Language = 'zh-CN' | 'en'
 export interface ServerPlaybackSettings { quality: MediaServerPlaybackQuality; compatibility: MediaServerPlaybackCompatibility; customProfile: MediaServerCustomDeviceProfile }
@@ -32,6 +36,7 @@ export interface Settings {
   schemaVersion: 1
   revision: number
   theme: Theme
+  appIcon?: AppIcon
   language: Language
   metadataLanguage?: string
   sidebarCollapsed: boolean

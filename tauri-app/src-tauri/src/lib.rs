@@ -1,5 +1,7 @@
 mod accounts;
 mod app_update;
+#[cfg(target_os = "macos")]
+mod app_icon;
 mod favorite_handoff;
 mod agent;
 mod transfer_entry;
@@ -158,14 +160,51 @@ fn settings_get(state: State<'_, ShellState>) -> Result<Settings, AppError> {
     Ok(state.store.lock().map_err(|_| poisoned())?.current.clone())
 }
 #[tauri::command]
-fn settings_update(
+async fn settings_update(
     app: tauri::AppHandle,
-    state: State<'_, ShellState>,
     expected_revision: u64,
     patch: SettingsPatch,
 ) -> Result<Settings, AppError> {
+    #[cfg(target_os = "macos")]
+    if patch.app_icon.is_some_and(settings::AppIcon::requires_pro) {
+        let backend = app.state::<commands::Backend>();
+        if !boxplayer_account::can_select_pro_app_icon(&backend.gateway, &backend.accounts).await? {
+            return Err(AppError::new(
+                "APP_ICON_PRO_REQUIRED",
+                "This icon requires BoxPlayer Pro for desktop",
+                false,
+            ));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    if patch.app_icon.is_some() {
+        return Err(AppError::new(
+            "APP_ICON_UNSUPPORTED",
+            "Dock icon selection is available on macOS",
+            false,
+        ));
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(commit_settings(&handle, expected_revision, patch));
+    })
+    .map_err(|_| platform_error("Unable to schedule settings update"))?;
+    receiver.await.map_err(|_| platform_error("Unable to finish settings update"))?
+}
+
+fn commit_settings(
+    app: &tauri::AppHandle,
+    expected_revision: u64,
+    patch: SettingsPatch,
+) -> Result<Settings, AppError> {
+    let state = app.state::<ShellState>();
     let mut store = state.store.lock().map_err(|_| poisoned())?;
     let next = store.prepare(expected_revision, patch)?;
+    #[cfg(target_os = "macos")]
+    let icon = (next.app_icon != store.current.app_icon)
+        .then(|| app_icon::PreparedIcon::new(next.app_icon))
+        .transpose()?;
     let previous_autostart = store.current.launch_at_login;
     let changed_autostart = next.launch_at_login != previous_autostart;
     if changed_autostart {
@@ -193,6 +232,10 @@ fn settings_update(
             return Err(error);
         }
     };
+    #[cfg(target_os = "macos")]
+    if let Some(icon) = icon {
+        icon.apply();
+    }
     network_proxy::configure(saved.proxy.clone());
     for window in app.webview_windows().values() {
         if let Err(error) = window.set_theme(theme(saved.theme)) {
@@ -956,6 +999,18 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             match event {
+                tauri::RunEvent::Ready => {
+                    let state = app.state::<ShellState>();
+                    let Ok(store) = state.store.lock() else {
+                        return;
+                    };
+                    if !store.current.app_icon.is_default() {
+                        match app_icon::PreparedIcon::new(store.current.app_icon) {
+                            Ok(icon) => icon.apply(),
+                            Err(error) => log::warn!("Unable to restore the Dock icon: {}", error.code),
+                        }
+                    }
+                }
                 tauri::RunEvent::Reopen { .. } => show_main(app),
                 tauri::RunEvent::Opened { urls } => accept_open(
                     app,

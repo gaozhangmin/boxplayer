@@ -49,6 +49,35 @@ describe('settings view', () => {
     expect(wrapper.get('[data-testid="theme-dark"]').attributes('aria-checked')).toBe('true')
     wrapper.unmount()
   })
+  it('changes and resets the macOS Dock choice while locking Pro icons for free accounts', async () => {
+    const wrapper = await render()
+    const option = (id: string) => wrapper.get(`[data-testid="app-icon-${id}"]`)
+    const groups = wrapper.findAll('.app-icon-group')
+    expect(groups.map(group => group.findAll('button').length)).toEqual([1, 5, 5, 5, 5, 5])
+    expect(groups[5].findAll('button').every(button => 'disabled' in button.attributes())).toBe(true)
+    expect(option('default').attributes('aria-pressed')).toBe('true')
+    expect(option('celadon').attributes()).toHaveProperty('disabled')
+    await option('celadon').trigger('click')
+    expect(native.updateSettings).not.toHaveBeenCalled()
+    await option('invertedDark').trigger('click')
+    await flushPromises()
+    expect(native.updateSettings).toHaveBeenCalledWith(0, { appIcon: 'invertedDark' })
+    expect(option('invertedDark').attributes('aria-pressed')).toBe('true')
+    await option('default').trigger('click')
+    await flushPromises()
+    expect(native.updateSettings).toHaveBeenCalledWith(1, { appIcon: 'default' })
+    wrapper.unmount()
+  })
+
+  it('omits the Dock picker on non-macOS desktops', async () => {
+    vi.mocked(native.runtimeInfo).mockResolvedValue({
+      schemaVersion: 1, platform: 'windows', dataDirectory: '/dev-only', version: '0.1.0', pendingOpen: [],
+    })
+    const wrapper = await render()
+    expect(wrapper.find('.app-icon-picker').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('disables editable settings in browser preview and states the limit', async () => {
     vi.mocked(native.isNative).mockReturnValue(false)
     const wrapper = await render()

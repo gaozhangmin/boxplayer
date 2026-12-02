@@ -11,6 +11,8 @@ pub struct Settings {
     pub schema_version: u32,
     pub revision: u64,
     pub theme: Theme,
+    #[serde(default, skip_serializing_if = "AppIcon::is_default")]
+    pub app_icon: AppIcon,
     pub language: Language,
     #[serde(default="default_metadata_language")]
     pub metadata_language: String,
@@ -256,6 +258,48 @@ impl ServerPlaybackSettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AppIcon {
+    #[default]
+    Default,
+    Light,
+    Dark,
+    InvertedLight,
+    InvertedDark,
+    DarkBlue,
+    DarkOrange,
+    DarkRed,
+    DarkYellow,
+    LightBlue,
+    LightOrange,
+    LightRed,
+    LightYellow,
+    InvertedDarkBlue,
+    InvertedDarkOrange,
+    InvertedDarkRed,
+    InvertedDarkYellow,
+    InvertedLightBlue,
+    InvertedLightOrange,
+    InvertedLightRed,
+    InvertedLightYellow,
+    AmberCinema,
+    AuroraPrism,
+    Vinyl,
+    Celadon,
+    Porcelain,
+}
+impl AppIcon {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Default
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn requires_pro(self) -> bool {
+        matches!(self, Self::AmberCinema | Self::AuroraPrism | Self::Vinyl | Self::Celadon | Self::Porcelain)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Theme {
@@ -276,6 +320,7 @@ impl Default for Settings {
             schema_version: 1,
             revision: 0,
             theme: Theme::System,
+            app_icon: AppIcon::Default,
             language: Language::ZhCn,
             metadata_language: default_metadata_language(),
             sidebar_collapsed: false,
@@ -297,6 +342,7 @@ impl Default for Settings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
+    pub app_icon: Option<AppIcon>,
     pub language: Option<Language>,
     pub metadata_language: Option<String>,
     pub sidebar_collapsed: Option<bool>,
@@ -386,6 +432,9 @@ impl SettingsStore {
         let mut next = self.current.clone();
         if let Some(v) = patch.theme {
             next.theme = v;
+        }
+        if let Some(icon) = patch.app_icon {
+            next.app_icon = icon;
         }
         if let Some(v) = patch.language {
             next.language = v;
@@ -515,6 +564,29 @@ mod tests {
             "REVISION_CONFLICT"
         );
     }
+    #[test]
+    fn app_icon_defaults_for_legacy_settings_and_persists_until_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::open(dir.path()).unwrap();
+        store.commit(Settings::default()).unwrap();
+        let path = dir.path().join("settings.json");
+        assert!(!fs::read_to_string(&path).unwrap().contains("appIcon"));
+        assert_eq!(SettingsStore::open(dir.path()).unwrap().current.app_icon, AppIcon::Default);
+
+        let patch = serde_json::from_value(serde_json::json!({ "appIcon": "auroraPrism" })).unwrap();
+        let next = store.prepare(0, patch).unwrap();
+        store.commit(next).unwrap();
+        let mut reopened = SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(reopened.current.app_icon, AppIcon::AuroraPrism);
+        let next = reopened.prepare(1, SettingsPatch {
+            app_icon: Some(AppIcon::Default),
+            ..Default::default()
+        }).unwrap();
+        reopened.commit(next).unwrap();
+        assert_eq!(SettingsStore::open(dir.path()).unwrap().current.app_icon, AppIcon::Default);
+        assert!(serde_json::from_value::<SettingsPatch>(serde_json::json!({ "appIcon": "/tmp/custom.png" })).is_err());
+    }
+
     #[test]
     fn failed_save_does_not_change_memory() {
         let dir = tempfile::tempdir().unwrap();
