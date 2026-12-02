@@ -243,6 +243,7 @@ describe('Tauri settings sync panel', () => {
       revision: 3,
       sourceCount: 1,
       mediaWorkCount: 10,
+      musicTrackCount: 433,
       favoriteFolders: [
         { sourceId: 'ali-restored', path: '', name: 'All files', local: false },
       ],
@@ -259,6 +260,7 @@ describe('Tauri settings sync panel', () => {
       { id: JSON.stringify(['ali-restored', '']), sourceId: 'ali-restored', path: '', name: 'All files', local: false },
     ])
     expect(catalogFixture.load).toHaveBeenCalled()
+    expect(wrapper.text()).toMatch(/433 (tracks|首音乐)/)
     vi.unstubAllGlobals()
     wrapper.unmount()
   })

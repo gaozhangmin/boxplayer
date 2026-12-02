@@ -140,6 +140,7 @@ export interface AccountSyncRestoreResult {
   revision: number
   sourceCount: number
   mediaWorkCount: number
+  musicTrackCount?: number
   favoriteFolders?: AccountSyncFavoriteFolder[]
 }
 

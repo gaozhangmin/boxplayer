@@ -2332,6 +2332,9 @@ pub async fn account_sync_overwrite_device(
     .await?;
     let _ = app.emit("library:changed", ());
     let _ = app.emit("catalog:changed", ());
+    if let Some(revision) = result.music_revision {
+        let _ = app.emit("media-library:changed", revision);
+    }
     Ok(result)
 }
 

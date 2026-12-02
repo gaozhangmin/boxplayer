@@ -2701,7 +2701,7 @@ fn has_positive_episode_coords(binding: &MediaBinding) -> bool {
 fn has_audio_extension(value: Option<&str>) -> bool {
     const AUDIO_EXTENSIONS: &[&str] = &[
         ".mp3", ".flac", ".wav", ".wma", ".aac", ".m4a", ".ogg", ".opus", ".ape", ".alac", ".aiff",
-        ".dsf", ".dff",
+        ".dsf", ".dff", ".aif", ".ac3", ".dts",
     ];
     let Some(raw) = value else {
         return false;
@@ -2710,10 +2710,69 @@ fn has_audio_extension(value: Option<&str>) -> bool {
     AUDIO_EXTENSIONS.iter().any(|ext| normalized.ends_with(ext))
 }
 
+fn is_audio_work(kind: &str) -> bool {
+    matches!(kind.trim().to_ascii_lowercase().as_str(), "music" | "audio" | "song" | "track")
+}
+
 fn is_audio_only_media(work_kind: &str, binding: &MediaBinding) -> bool {
-    work_kind.trim().eq_ignore_ascii_case("music")
-        || has_audio_extension(binding.file_name.as_deref())
-        || has_audio_extension(binding.remote_path.as_deref())
+    is_audio_work(work_kind)
+        || [
+            binding.file_name.as_deref(),
+            binding.remote_path.as_deref(),
+            Some(binding.remote_file_key.as_str()),
+        ]
+        .into_iter()
+        .any(has_audio_extension)
+}
+
+fn restored_music_track(
+    work: &CanonicalWork,
+    binding: &MediaBinding,
+    source: &RestoredSourceBinding,
+    file_id: &str,
+    item_id: &str,
+) -> Value {
+    let file_name = binding.file_name.as_deref().filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            [binding.remote_path.as_deref(), Some(binding.remote_file_key.as_str())]
+                .into_iter()
+                .flatten()
+                .find(|path| has_audio_extension(Some(path)))
+                .and_then(|path| path.rsplit(['/','\\']).next())
+        })
+        .unwrap_or(&work.title);
+    let title = binding.title.as_deref().filter(|title| !title.trim().is_empty())
+        .or_else(|| (!work.title.trim().is_empty()).then_some(work.title.as_str()))
+        .unwrap_or(file_name);
+    let parent = binding.remote_path.as_deref()
+        .and_then(|path| path.rsplit_once('/'))
+        .map(|(parent, _)| parent)
+        .unwrap_or_default();
+    let ext = file_name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+    let mut track = json!({
+        "id": item_id,
+        "user_id": source.account_id,
+        "drive_id": source.account_id,
+        "file_id": file_id,
+        "parent_file_id": parent,
+        "parent_path": parent,
+        "file_name": file_name,
+        "ext": ext,
+        "size": binding.file_size.unwrap_or_default().max(0),
+        "category": "audio",
+        "title": title,
+        "duration_ms": binding.duration_ms.filter(|ms| *ms > 0),
+        "scanned_at": chrono::Utc::now().timestamp_millis(),
+        "account_sync_restored": true,
+    });
+    if let Some(metadata) = work.metadata.as_ref() {
+        for field in ["artist", "album", "album_artist", "genre"] {
+            if let Some(value) = metadata[field].as_str().filter(|value| !value.trim().is_empty()) {
+                track[field] = json!(value);
+            }
+        }
+    }
+    track
 }
 
 fn parse_tmdb_id_from_work_key(work_key: &str) -> Option<String> {
@@ -2923,6 +2982,20 @@ pub fn import_scraped_media_to_catalog_with_sources(
     aggregate: &ScrapedMediaAggregate,
     source_map: &HashMap<String, RestoredSourceBinding>,
 ) -> Result<usize, AppError> {
+    restore_scraped_media(library, aggregate, source_map).map(|restored| restored.video_count)
+}
+
+struct RestoredMedia {
+    video_count: usize,
+    music_count: usize,
+    music_revision: Option<u64>,
+}
+
+fn restore_scraped_media(
+    library: &Library,
+    aggregate: &ScrapedMediaAggregate,
+    source_map: &HashMap<String, RestoredSourceBinding>,
+) -> Result<RestoredMedia, AppError> {
     let current = catalog::load(library)?;
     let mut merged_items: Vec<Value> = current
         .items
@@ -2959,6 +3032,8 @@ pub fn import_scraped_media_to_catalog_with_sources(
     }
 
     let mut imported_count = 0usize;
+    let mut music_tracks = Vec::new();
+    let mut music_ids = std::collections::HashSet::new();
     let mut seen_bindings = std::collections::HashSet::new();
     if !aggregate.media_bindings.is_empty() {
         for binding in &aggregate.media_bindings {
@@ -2980,9 +3055,6 @@ pub fn import_scraped_media_to_catalog_with_sources(
             }
             let item_id = serde_json::to_string(&[&restored_source.account_id, &file_id])
                 .unwrap_or_else(|_| format!("{}:{file_id}", restored_source.account_id));
-            if !seen_ids.insert(item_id.clone()) {
-                continue;
-            }
             let has_ep_coords = has_positive_episode_coords(binding);
             let fallback_kind = if binding.work_key.starts_with("series:") || has_ep_coords {
                 "series"
@@ -3004,6 +3076,12 @@ pub fn import_scraped_media_to_catalog_with_sources(
             };
             let work = work_map.get(&binding.work_key).unwrap_or(&fallback_work);
             if is_audio_only_media(&work.kind, binding) {
+                if music_ids.insert(item_id.clone()) {
+                    music_tracks.push(restored_music_track(work, binding, restored_source, &file_id, &item_id));
+                }
+                continue;
+            }
+            if !seen_ids.insert(item_id.clone()) {
                 continue;
             }
             let is_favorite = favorite_keys.contains(&binding.work_key);
@@ -3022,7 +3100,7 @@ pub fn import_scraped_media_to_catalog_with_sources(
         }
     } else {
         for work in work_map.values() {
-            if work.kind.trim().eq_ignore_ascii_case("music") {
+            if is_audio_work(&work.kind) {
                 continue;
             }
             let mut item = work.metadata.clone().unwrap_or_else(|| {
@@ -3089,7 +3167,8 @@ pub fn import_scraped_media_to_catalog_with_sources(
         playlists: filter_groups(current.playlists),
         series: filter_groups(current.series),
     };
-    catalog::save(library, current.revision, next_catalog)?;
+    let music_count = music_tracks.len();
+    let music_revision = catalog::save_restored(library, current.revision, next_catalog, music_tracks)?;
 
     for ws in &aggregate.watch_states {
         if let Some(rest) = ws.work_key.strip_prefix("resume:") {
@@ -3110,7 +3189,7 @@ pub fn import_scraped_media_to_catalog_with_sources(
             }
         }
     }
-    Ok(imported_count)
+    Ok(RestoredMedia { video_count: imported_count, music_count, music_revision })
 }
 
 pub fn import_scraped_media_to_catalog(
@@ -3514,6 +3593,9 @@ pub struct AccountSyncRestoreResult {
     pub revision: u64,
     pub source_count: usize,
     pub media_work_count: usize,
+    pub music_track_count: usize,
+    #[serde(skip)]
+    pub music_revision: Option<u64>,
     #[serde(default)]
     pub favorite_folders: Vec<RestoredFavoriteFolder>,
 }
@@ -3799,13 +3881,14 @@ pub async fn overwrite_device(
     let aggregate = merge_scraped_media_chunks(&scraped_chunks)?;
     let (source_count, source_map) = import_sources_snapshot_with_map(accounts, &sources)?;
     let favorite_folders = resolve_restored_favorite_folders(&sources.favorite_folders, &source_map);
-    let media_work_count =
-        import_scraped_media_to_catalog_with_sources(library, &aggregate, &source_map)?;
+    let restored = restore_scraped_media(library, &aggregate, &source_map)?;
     Ok(AccountSyncRestoreResult {
         snapshot_id: latest["snapshotId"].as_str().unwrap_or("").to_owned(),
         revision: latest["revision"].as_u64().unwrap_or(0),
         source_count,
-        media_work_count,
+        media_work_count: restored.video_count,
+        music_track_count: restored.music_count,
+        music_revision: restored.music_revision,
         favorite_folders,
     })
 }
@@ -4862,10 +4945,44 @@ mod tests {
         }))
         .unwrap();
 
-        let agg = merge_scraped_media_chunks(&[android_chunk]).unwrap();
-        let count =
-            import_scraped_media_to_catalog_with_sources(&library, &agg, &import_map).unwrap();
-        assert_eq!(count, 3);
+        let mut agg = merge_scraped_media_chunks(&[android_chunk]).unwrap();
+        let ali_source = "drive:aliyun:ali_u1:55307005";
+        let remote_audio = MediaBinding {
+            work_key: "entry:outside-music-kind".into(),
+            canonical_source_id: ali_source.into(),
+            remote_file_key: "music/second.FLAC".into(),
+            ..Default::default()
+        };
+        agg.media_bindings.extend([remote_audio.clone(), remote_audio]);
+        agg.media_bindings.push(MediaBinding {
+            work_key: "entry:missing-source".into(),
+            canonical_source_id: "missing".into(),
+            remote_file_key: "unknown.mp3".into(),
+            ..Default::default()
+        });
+        let before = crate::media_store::upsert_batch(&library, crate::media_store::MediaLibraryBatch {
+            music: Some(vec![json!({"id":"local-track","user_id":"local"})]),
+            books: Some(vec![json!({"id":"keep-book"})]),
+            ..Default::default()
+        }).unwrap();
+
+        let restored = restore_scraped_media(&library, &agg, &import_map).unwrap();
+        assert_eq!(restored.video_count, 3);
+        assert_eq!(restored.music_count, 2);
+        assert_eq!(restored.music_revision, Some(before.revision + 1));
+        let music = crate::media_store::load(&library).unwrap();
+        assert_eq!(music.data["music"].as_array().unwrap().len(), 3);
+        assert_eq!(music.data["books"][0]["id"], "keep-book");
+        let restored_track = music.data["music"].as_array().unwrap().iter()
+            .find(|row| row["file_name"] == "一路向北.wma").unwrap();
+        assert_eq!(restored_track["user_id"], ali_acc.id);
+        assert_eq!(restored_track["drive_id"], ali_acc.id);
+        assert_eq!(restored_track["title"], "一路向北");
+        assert_eq!(restored_track["file_id"], json!({"driveId":"55307005","fileId":"f_music_1"}).to_string());
+
+        let repeated = restore_scraped_media(&library, &agg, &import_map).unwrap();
+        assert_eq!(repeated.music_revision, None);
+        assert_eq!(crate::media_store::load(&library).unwrap().data, music.data);
 
         let loaded = catalog::load(&library).unwrap();
         assert!(!loaded.items.iter().any(|it| it["fileName"] == "一路向北.wma"));
@@ -4885,6 +5002,22 @@ mod tests {
         assert_eq!(unmatched["type"], "unmatched");
         assert_eq!(unmatched["metadataSource"], "filename");
         assert!(unmatched.get("seriesId").is_none());
+
+        let mut remapped = import_map.clone();
+        remapped.get_mut(ali_source).unwrap().account_id = "new-restored-account".into();
+        restore_scraped_media(&library, &agg, &remapped).unwrap();
+        let after = crate::media_store::load(&library).unwrap();
+        let tracks = after.data["music"].as_array().unwrap();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(tracks.iter().filter(|row| row["user_id"] == "new-restored-account").count(), 2);
+        assert!(tracks.iter().any(|row| row["id"] == "local-track"));
+        assert_eq!(after.data["books"][0]["id"], "keep-book");
+
+        // A corrupt music document must roll back the video write in the same transaction.
+        let video_revision = catalog::load(&library).unwrap().revision;
+        library.connect().unwrap().execute("UPDATE media_library_document SET body='broken'", []).unwrap();
+        assert_eq!(restore_scraped_media(&library, &agg, &remapped).err().unwrap().code, "MEDIA_STORE_CORRUPT");
+        assert_eq!(catalog::load(&library).unwrap().revision, video_revision);
 
         // Verify export round-trip for favorite folders.
         let (_, export_map) = export_sources_snapshot_with_map(&accounts).unwrap();

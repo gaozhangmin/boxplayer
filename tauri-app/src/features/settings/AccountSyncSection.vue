@@ -190,8 +190,8 @@ async function confirmAction() {
         window.dispatchEvent(new Event('boxplayer:server-home-changed'))
       } catch { /* Non-fatal UI refresh after backend overwrite succeeded. */ }
       feedback.value = en.value
-        ? `Applied cloud snapshot Rev #${result.revision} (${result.sourceCount} sources, ${result.mediaWorkCount} media).`
-        : `已使用云端数据覆盖本设备（版本 #${result.revision}，${result.sourceCount} 个来源，${result.mediaWorkCount} 部已刮削媒体）。`
+        ? `Applied cloud snapshot Rev #${result.revision} (${result.sourceCount} sources, ${result.mediaWorkCount} video entries, ${result.musicTrackCount ?? 0} tracks).`
+        : `已使用云端数据覆盖本设备（版本 #${result.revision}，${result.sourceCount} 个来源，${result.mediaWorkCount} 条视频，${result.musicTrackCount ?? 0} 首音乐）。`
       toast.success(feedback.value)
     } else if (kind === 'rollback') {
       const result = await accountSyncRollbackCloud()

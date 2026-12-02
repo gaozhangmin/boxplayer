@@ -78,9 +78,24 @@ pub fn validate(catalog: &Catalog) -> Result<(), AppError> {
     Ok(())
 }
 pub fn save(library: &Library, expected: u64, catalog: Catalog) -> Result<Catalog, AppError> {
-    save_inner(library, expected, catalog, None)
+    save_inner(library, expected, catalog, None, None).map(|(catalog, _)| catalog)
 }
-fn save_inner(library: &Library, expected: u64, mut catalog: Catalog, local: Option<&crate::storage::LocalSource>) -> Result<Catalog, AppError> {
+pub(crate) fn save_restored(
+    library: &Library,
+    expected: u64,
+    catalog: Catalog,
+    music: Vec<Value>,
+) -> Result<Option<u64>, AppError> {
+    save_inner(library, expected, catalog, None, Some(music)).map(|(_, revision)| revision)
+}
+
+fn save_inner(
+    library: &Library,
+    expected: u64,
+    mut catalog: Catalog,
+    local: Option<&crate::storage::LocalSource>,
+    restored_music: Option<Vec<Value>>,
+) -> Result<(Catalog, Option<u64>), AppError> {
     validate(&catalog)?;
     catalog.revision = expected
         .checked_add(1)
@@ -118,9 +133,15 @@ fn save_inner(library: &Library, expected: u64, mut catalog: Catalog, local: Opt
         serde_json::from_str::<Catalog>(&body).map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据"))?;
     }
     tx.execute("INSERT INTO video_catalog(id,revision,body) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",params![catalog.revision,body]).map_err(|_|error("CATALOG_STORAGE","无法保存媒体库"))?;
+    let music_revision = if let Some(music) = restored_music {
+        let receipt = crate::media_store::restore_music(&tx, music)?;
+        receipt.changed.then_some(receipt.revision)
+    } else {
+        None
+    };
     tx.commit()
         .map_err(|_| error("CATALOG_STORAGE", "无法提交媒体库"))?;
-    Ok(catalog)
+    Ok((catalog, music_revision))
 }
 
 fn save_batch_inner(
@@ -330,8 +351,8 @@ impl ScanRegistry {
         if *phase!=ScanPhase::Active { return Err(error("CATALOG_SCAN_CLOSED", "扫描已取消或完成，已拒绝迟到提交")); }
         let saved=match &lease.source {
             // No accounts.list/other account lock acquisition is allowed inside this closure.
-            ScanSource::Remote(expected)=>accounts.with_current(expected,||{at_commit();save_inner(library,revision,catalog,None)}),
-            ScanSource::Local(source)=>{at_commit();save_inner(library,revision,catalog,Some(source))},
+            ScanSource::Remote(expected)=>accounts.with_current(expected,||{at_commit();save_inner(library,revision,catalog,None,None).map(|(catalog, _)| catalog)}),
+            ScanSource::Local(source)=>{at_commit();save_inner(library,revision,catalog,Some(source),None).map(|(catalog, _)| catalog)},
         }?;
         if complete { *phase=ScanPhase::Committed; }
         Ok(saved)

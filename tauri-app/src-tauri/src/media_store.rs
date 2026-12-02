@@ -165,10 +165,75 @@ fn merge_collection(
 /// Incrementally upserts non-empty collections inside one immediate SQLite transaction.
 pub fn upsert_batch(lib: &Library, batch: MediaLibraryBatch) -> Result<UpsertBatchReceipt, AppError> {
     let mut db = lib.connect()?;
-    prepare(&db)?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|_| err("MEDIA_STORE", "无法锁定媒体库"))?;
+    let receipt = update_in_transaction(&tx, |data| {
+        let mut changed = false;
+        for (key, maybe_rows) in [
+            ("music", batch.music),
+            ("books", batch.books),
+            ("notes", batch.notes),
+            ("bookmarks", batch.bookmarks),
+            ("sources", batch.sources),
+        ] {
+            if let Some(rows) = maybe_rows {
+                changed |= merge_collection(data, key, rows)?;
+            }
+        }
+        Ok(changed)
+    })?;
+    tx.commit()
+        .map_err(|_| err("MEDIA_STORE", "无法提交媒体库"))?;
+    Ok(receipt)
+}
+
+pub(crate) fn restore_music(
+    tx: &rusqlite::Transaction<'_>,
+    tracks: Vec<Value>,
+) -> Result<UpsertBatchReceipt, AppError> {
+    update_in_transaction(tx, |data| {
+        let previous = data["music"].as_array().expect("validated music collection");
+        let mut remaining = tracks.into_iter()
+            .map(|track| Ok((valid_row_id(&track)?.to_owned(), track)))
+            .collect::<Result<std::collections::BTreeMap<_, _>, AppError>>()?;
+        let mut next = Vec::with_capacity(previous.len() + remaining.len());
+        for existing in previous {
+            if let Some(mut incoming) = remaining.remove(valid_row_id(existing)?) {
+                if existing["account_sync_restored"].as_bool() == Some(true) {
+                    if let (Some(restored), Some(saved)) = (incoming.as_object_mut(), existing.as_object()) {
+                        for (field, value) in saved {
+                            if !value.is_null() {
+                                restored.entry(field.clone()).or_insert_with(|| value.clone());
+                            }
+                        }
+                        if let Some(scanned_at) = saved.get("scanned_at") {
+                            restored.insert("scanned_at".into(), scanned_at.clone());
+                        }
+                    }
+                    next.push(incoming);
+                } else {
+                    next.push(existing.clone());
+                }
+            } else if existing["account_sync_restored"].as_bool() != Some(true)
+            {
+                next.push(existing.clone());
+            }
+        }
+        next.extend(remaining.into_values());
+        if *previous == next {
+            return Ok(false);
+        }
+        data["music"] = Value::Array(next);
+        Ok(true)
+    })
+}
+
+fn update_in_transaction(
+    tx: &rusqlite::Transaction<'_>,
+    update: impl FnOnce(&mut Value) -> Result<bool, AppError>,
+) -> Result<UpsertBatchReceipt, AppError> {
+    prepare(tx)?;
     let existing: Option<(u64, String)> = tx
         .query_row(
             "SELECT revision,body FROM media_library_document WHERE id=1",
@@ -189,19 +254,7 @@ pub fn upsert_batch(lib: &Library, batch: MediaLibraryBatch) -> Result<UpsertBat
             serde_json::json!({"music":[],"books":[],"notes":[],"bookmarks":[],"sources":[]}),
         ),
     };
-    let mut changed = false;
-    for (key, maybe_rows) in [
-        ("music", batch.music),
-        ("books", batch.books),
-        ("notes", batch.notes),
-        ("bookmarks", batch.bookmarks),
-        ("sources", batch.sources),
-    ] {
-        if let Some(rows) = maybe_rows {
-            changed |= merge_collection(&mut data, key, rows)?;
-        }
-    }
-    if !changed {
+    if !update(&mut data)? {
         return Ok(UpsertBatchReceipt {
             revision,
             changed: false,
@@ -221,8 +274,6 @@ pub fn upsert_batch(lib: &Library, batch: MediaLibraryBatch) -> Result<UpsertBat
         rusqlite::params![next, body],
     )
     .map_err(|_| err("MEDIA_STORE", "无法保存媒体库"))?;
-    tx.commit()
-        .map_err(|_| err("MEDIA_STORE", "无法提交媒体库"))?;
     Ok(UpsertBatchReceipt {
         revision: next,
         changed: true,
