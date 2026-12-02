@@ -307,14 +307,31 @@ impl Accounts {
     }
     pub fn save_login(
         &self,
+        account: Account,
+        credentials: Credentials,
+    ) -> Result<Account, AppError> {
+        self.save_login_inner(account, credentials, false)
+    }
+
+    pub(crate) fn save_synced_login(
+        &self,
+        account: Account,
+        credentials: Credentials,
+    ) -> Result<Account, AppError> {
+        let network_share = crate::network_share::supported(&account.provider_id)
+            || matches!(account.provider_id.as_str(), "webdav" | "alist");
+        self.save_login_inner(account, credentials, network_share)
+    }
+
+    fn save_login_inner(
+        &self,
         mut account: Account,
         credentials: Credentials,
+        match_anonymous: bool,
     ) -> Result<Account, AppError> {
         // Serialize identity lookup + publication so simultaneous logins cannot create duplicates.
         let _login = self.login_write.lock().map_err(|_| invalid())?;
-        let network_share = crate::network_share::supported(&account.provider_id)
-            || matches!(account.provider_id.as_str(), "webdav" | "alist");
-        if !account.user_id.is_empty() || network_share {
+        if !account.user_id.is_empty() || match_anonymous {
             let base = Url::parse(&account.base_url)
                 .map_err(|_| invalid())?
                 .to_string()

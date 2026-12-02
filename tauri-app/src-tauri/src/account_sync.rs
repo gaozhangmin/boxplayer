@@ -1050,7 +1050,7 @@ fn try_restore_tauri_ext(
     );
     Some(
         accounts
-            .save_login(record.account, record.credentials)
+            .save_synced_login(record.account, record.credentials)
             .map(|saved| (saved, drive_id)),
     )
 }
@@ -1543,7 +1543,7 @@ fn import_canonical_cloud_drive(
         },
         ..Default::default()
     };
-    let saved = accounts.save_login(account, credentials)?;
+    let saved = accounts.save_synced_login(account, credentials)?;
     Ok(Some((saved, keys, drive_id)))
 }
 
@@ -1622,7 +1622,7 @@ fn import_canonical_media_server(
         },
         ..Default::default()
     };
-    let saved = accounts.save_login(account, credentials)?;
+    let saved = accounts.save_synced_login(account, credentials)?;
     Ok(Some((saved, keys, None)))
 }
 
@@ -1709,7 +1709,7 @@ fn import_canonical_network_share(
             }),
             ..Default::default()
         };
-        let saved = accounts.save_login(account, credentials)?;
+        let saved = accounts.save_synced_login(account, credentials)?;
         return Ok(Some((saved, keys, None)));
     }
 
@@ -1765,7 +1765,7 @@ fn import_canonical_network_share(
         },
         ..Default::default()
     };
-    let saved = accounts.save_login(account, credentials)?;
+    let saved = accounts.save_synced_login(account, credentials)?;
     Ok(Some((saved, keys, None)))
 }
 
@@ -1809,8 +1809,9 @@ fn apply_sources_snapshot<T>(
         .filter(|account| account.provider_id != "boxplayer" && account.provider_id != "local")
         .map(|account| accounts.credentials(&account.id).map(|credentials| (account.id.clone(), (account, credentials))))
         .collect::<Result<HashMap<_, _>, _>>()?;
+    let mut source_map = HashMap::new();
     let result = (|| {
-        let (count, source_map) = stage_sources_snapshot(accounts, snapshot)?;
+        let count = stage_sources_snapshot(accounts, snapshot, &mut source_map)?;
         let retained: std::collections::HashSet<&str> = source_map.values()
             .map(|source| source.account_id.as_str()).collect();
         if snapshot.favorite_folders.iter().any(|folder| !source_map.contains_key(&folder.canonical_source_id)) {
@@ -1818,19 +1819,21 @@ fn apply_sources_snapshot<T>(
         }
         let stale = previous.keys().filter(|id| !retained.contains(id.as_str())).cloned().collect();
         let media = apply_media(&source_map, &stale)?;
-        Ok((count, source_map, media, stale))
+        Ok((count, media, stale))
     })();
     match result {
-        Ok((count, source_map, media, stale)) => {
+        Ok((count, media, stale)) => {
             for id in stale {
                 accounts.remove(&id)?;
             }
             Ok((count, source_map, media))
         }
         Err(error) => {
+            let touched: std::collections::HashSet<&str> = source_map.values()
+                .map(|source| source.account_id.as_str()).collect();
             let rollback = (|| {
                 for current in accounts.list()? {
-                    if current.provider_id == "boxplayer" || current.provider_id == "local" {
+                    if !touched.contains(current.id.as_str()) {
                         continue;
                     }
                     if let Some((old, credentials)) = previous.get(&current.id) {
@@ -1852,9 +1855,9 @@ fn apply_sources_snapshot<T>(
 fn stage_sources_snapshot(
     accounts: &Accounts,
     snapshot: &CanonicalSourcesSnapshot,
-) -> Result<(usize, HashMap<String, RestoredSourceBinding>), AppError> {
+    source_map: &mut HashMap<String, RestoredSourceBinding>,
+) -> Result<usize, AppError> {
     let mut restored = 0usize;
-    let mut source_map = HashMap::new();
     for envelope in &snapshot.cloud_drives {
         match envelope {
             SourceEntryEnvelope::Legacy(item) => {
@@ -1862,7 +1865,7 @@ fn stage_sources_snapshot(
                 let mut account = item.account.clone();
                 account.id = String::new();
                 {
-                    let saved = accounts.save_login(account, item.credentials.clone())?;
+                    let saved = accounts.save_synced_login(account, item.credentials.clone())?;
                     restored += 1;
                     let did = non_empty_string(
                         item.credentials.provider_data["driveId"]
@@ -1879,7 +1882,7 @@ fn stage_sources_snapshot(
                     if !old_id.is_empty() {
                         keys.push(old_id);
                     }
-                    register_restored_binding(&mut source_map, keys, saved, did);
+                    register_restored_binding(source_map, keys, saved, did);
                 }
             }
             SourceEntryEnvelope::Canonical(entry) => {
@@ -1887,7 +1890,7 @@ fn stage_sources_snapshot(
                     .ok_or_else(|| sync_err("SYNC_UNSUPPORTED_SOURCE", "此设备无法恢复快照中的网盘", false))?;
                 {
                     restored += 1;
-                    register_restored_binding(&mut source_map, keys, saved, did);
+                    register_restored_binding(source_map, keys, saved, did);
                 }
             }
         }
@@ -1900,7 +1903,7 @@ fn stage_sources_snapshot(
                 account.id = String::new();
                 account.device_id = uuid::Uuid::new_v4().to_string();
                 {
-                    let saved = accounts.save_login(account, item.credentials.clone())?;
+                    let saved = accounts.save_synced_login(account, item.credentials.clone())?;
                     restored += 1;
                     let cid = compute_media_server_canonical_id(
                         &saved.provider_id,
@@ -1912,7 +1915,7 @@ fn stage_sources_snapshot(
                     if !old_id.is_empty() {
                         keys.push(old_id);
                     }
-                    register_restored_binding(&mut source_map, keys, saved, None);
+                    register_restored_binding(source_map, keys, saved, None);
                 }
             }
             SourceEntryEnvelope::Canonical(entry) => {
@@ -1920,7 +1923,7 @@ fn stage_sources_snapshot(
                     .ok_or_else(|| sync_err("SYNC_UNSUPPORTED_SOURCE", "此设备无法恢复快照中的媒体服务器", false))?;
                 {
                     restored += 1;
-                    register_restored_binding(&mut source_map, keys, saved, did);
+                    register_restored_binding(source_map, keys, saved, did);
                 }
             }
         }
@@ -1932,13 +1935,13 @@ fn stage_sources_snapshot(
                 let mut account = item.account.clone();
                 account.id = String::new();
                 {
-                    let saved = accounts.save_login(account, item.credentials.clone())?;
+                    let saved = accounts.save_synced_login(account, item.credentials.clone())?;
                     restored += 1;
                     let mut keys = Vec::new();
                     if !old_id.is_empty() {
                         keys.push(old_id);
                     }
-                    register_restored_binding(&mut source_map, keys, saved, None);
+                    register_restored_binding(source_map, keys, saved, None);
                 }
             }
             SourceEntryEnvelope::Canonical(entry) => {
@@ -1946,12 +1949,12 @@ fn stage_sources_snapshot(
                     .ok_or_else(|| sync_err("SYNC_UNSUPPORTED_SOURCE", "此设备无法恢复快照中的网络共享", false))?;
                 {
                     restored += 1;
-                    register_restored_binding(&mut source_map, keys, saved, did);
+                    register_restored_binding(source_map, keys, saved, did);
                 }
             }
         }
     }
-    Ok((restored, source_map))
+    Ok(restored)
 }
 
 pub fn import_sources_snapshot(
@@ -4863,11 +4866,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let accounts = Accounts::with_vault(directory.path(), Box::<MemoryVault>::default()).unwrap();
         let library = Library::open(directory.path()).unwrap();
-        let (_, _, restored) = apply_sources_snapshot(&accounts, &sources, |map, stale| {
+        let (_, first_map, restored) = apply_sources_snapshot(&accounts, &sources, |map, stale| {
             restore_scraped_media_with_music_policy(&library, &aggregate, map, true, stale)
         }).unwrap();
         assert_eq!(restored.video_count, 3);
         assert_eq!(restored.music_count, 2);
+        let (_, second_map) = import_sources_snapshot_with_map(&accounts, &sources).unwrap();
+        assert_eq!(first_map, second_map);
         let stored = crate::media_store::load(&library).unwrap();
         let tracks = stored.data["music"].as_array().unwrap();
         assert_eq!(tracks.len(), 2);
