@@ -1,5 +1,5 @@
 import {existsSync,readFileSync} from 'node:fs'
-import {join,resolve} from 'node:path'
+import {dirname,join,resolve} from 'node:path'
 export function requireDevelopmentIdentity(identity){
  if(typeof identity!=='string'||!identity.trim()||identity.trim().startsWith('-')||/[\r\n\0]/.test(identity))throw Error('macOS native dev requires a stable signing identity: set APPLE_SIGNING_IDENTITY or .local/macos-signing.json')
  return identity.trim()
@@ -68,7 +68,12 @@ export function developmentRunnerEnvironment({root,args,platform,nodePath,runner
  rejectConfiguredRunner({root,env,cli})
  if(forwarded.some(arg=>arg==='--config'||arg.startsWith('--config=')))throw Error('Forwarded Cargo --config can override signing; use Tauri --config before the first -- instead')
  if(!runnerPath||/\s/.test(runnerPath))throw Error('Signed dev launcher requires a path without whitespace')
- const result={BOXPLAYER_DEV_NODE:nodePath,BOXPLAYER_DEV_RUNNER_SCRIPT:join(root,'scripts/macos-dev-runner.sh'),BOXPLAYER_DEV_SIGNER:join(root,'scripts/sign-development-executable.mjs')}
+ const result={
+  BOXPLAYER_DEV_NODE:nodePath,
+  BOXPLAYER_DEV_RUNNER_SCRIPT:join(root,'scripts/macos-dev-runner.sh'),
+  BOXPLAYER_DEV_SIGNER:join(root,'scripts/sign-development-executable.mjs'),
+  BOXPLAYER_DEV_LAUNCHER:join(dirname(runnerPath),'BoxPlayer'),
+ }
  for(const target of ['AARCH64_APPLE_DARWIN','X86_64_APPLE_DARWIN']){
   const key=`CARGO_TARGET_${target}_RUNNER`
   if(env[key])throw Error('Remove the custom Cargo target runner before using signed macOS dev')

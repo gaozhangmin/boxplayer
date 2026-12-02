@@ -12,6 +12,7 @@ it('configures both Darwin runners only for macOS native dev, regardless of targ
  expect(result.CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER).toBe(options.runnerPath)
  expect(result.CARGO_TARGET_X86_64_APPLE_DARWIN_RUNNER).toBe(options.runnerPath)
  expect(result.BOXPLAYER_DEV_NODE).toBe(process.execPath)
+ expect(result.BOXPLAYER_DEV_LAUNCHER).toBe(join('/tmp/signed-dev-fixture','BoxPlayer'))
  expect(developmentRunnerEnvironment({...options,args:['dev','--release']})).toEqual(result)
  expect(developmentRunnerEnvironment({...options,args:['dev','--','--target','x86_64-apple-darwin']})).toEqual(result)
  expect(developmentRunnerEnvironment({...options,env:{...options.env,CARGO_BUILD_TARGET:'x86_64-apple-darwin'}})).toEqual(result)
@@ -54,15 +55,20 @@ it('signs with the configured identity and effective identifier, then verifies',
 it('preserves spaced app arguments and never launches after a signer failure',()=>{
  const fixture=mkdtempSync(join(tmpdir(),'dev runner spaces-'))
  try{
-  const signer=join(fixture,'signer.mjs'),app=join(fixture,'app.sh'),trace=join(fixture,'trace')
+  mkdirSync(join(fixture,'target'))
+  const signer=join(fixture,'signer.mjs'),app=join(fixture,'target','boxplayer'),trace=join(fixture,'trace'),launcher=join(fixture,'BoxPlayer')
   writeFileSync(signer,'import {appendFileSync} from "node:fs";appendFileSync(process.env.TRACE,"sign\\n");process.exit(Number(process.env.FAIL||0))')
-  writeFileSync(app,'#!/bin/sh\nprintf "run:%s\\n" "$1" >> "$TRACE"\n',{mode:0o700})
+  writeFileSync(app,'#!/bin/sh\nprintf "run:%s:%s\\n" "${0##*/}" "$1" >> "$TRACE"\n',{mode:0o700})
   const shell=process.env.BOXPLAYER_TEST_POSIX_SHELL||(process.platform==='win32'?'sh':'/bin/sh')
   const shellPath=(path:string)=>process.platform==='win32'?path.replaceAll('\\','/'):path
-  const args=[shellPath(join(root,'scripts/macos-dev-runner.sh')),shellPath(app),'literal $() with spaces']
-  const invoke=(fail:string)=>spawnSync(shell,args,{env:{...process.env,TRACE:shellPath(trace),FAIL:fail,BOXPLAYER_DEV_NODE:shellPath(process.execPath),BOXPLAYER_DEV_SIGNER:shellPath(signer)},encoding:'utf8'})
+  const args=[shellPath(join(root,'scripts/macos-dev-runner.sh')),'target/boxplayer','literal $() with spaces']
+  const invoke=(fail:string)=>spawnSync(shell,args,{cwd:fixture,env:{...process.env,TRACE:shellPath(trace),FAIL:fail,BOXPLAYER_DEV_NODE:shellPath(process.execPath),BOXPLAYER_DEV_SIGNER:shellPath(signer),BOXPLAYER_DEV_LAUNCHER:shellPath(launcher)},encoding:'utf8'})
   const failed=invoke('7');expect(failed.error).toBeUndefined();expect(failed.status,failed.stderr).toBe(7);expect(readFileSync(trace,'utf8')).toBe('sign\n')
-  writeFileSync(trace,'');expect(invoke('0').status).toBe(0);expect(readFileSync(trace,'utf8')).toBe('sign\nrun:literal $() with spaces\n')
+  const launchTrace='sign\nrun:BoxPlayer:literal $() with spaces\n'
+  writeFileSync(trace,'')
+  expect(invoke('0').status).toBe(0)
+  expect(invoke('0').status).toBe(0)
+  expect(readFileSync(trace,'utf8')).toBe(launchTrace.repeat(2))
  }finally{rmSync(fixture,{recursive:true,force:true})}
 })
 
