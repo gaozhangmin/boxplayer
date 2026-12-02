@@ -3,14 +3,15 @@ import { Check, LockKeyhole } from 'lucide-vue-next'
 import { appIconGroups } from './appIcons'
 import type { AppIcon } from '@/platform/contracts'
 
-defineProps<{ selected: AppIcon; english: boolean; saving: boolean; hasPro: boolean }>()
+defineProps<{ selected: AppIcon; english: boolean; saving: boolean; hasPro: boolean; dock?: boolean }>()
 defineEmits<{ select: [icon: AppIcon] }>()
 </script>
 
 <template>
   <fieldset class="app-icon-picker" :disabled="saving">
     <legend>{{ english ? 'App icon' : '应用图标' }}</legend>
-    <p>{{ english ? 'Choose an icon for the macOS Dock.' : '选择显示在 macOS 程序坞中的图标。' }}</p>
+    <p v-if="dock">{{ english ? 'Choose an icon for the macOS Dock.' : '选择显示在 macOS 程序坞中的图标。' }}</p>
+    <p v-else>{{ english ? 'Choose an icon for the BoxPlayer window.' : '选择 BoxPlayer 窗口的图标。' }}</p>
     <section v-for="group in appIconGroups" :key="group.id" class="app-icon-group">
       <h3 v-if="group.en">{{ english ? group.en : group.zh }}</h3>
       <div class="app-icon-grid">

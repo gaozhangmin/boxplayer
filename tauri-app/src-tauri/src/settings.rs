@@ -294,7 +294,6 @@ impl AppIcon {
         *self == Self::Default
     }
 
-    #[cfg(target_os = "macos")]
     pub fn requires_pro(self) -> bool {
         matches!(self, Self::AmberCinema | Self::AuroraPrism | Self::Vinyl | Self::Celadon | Self::Porcelain)
     }

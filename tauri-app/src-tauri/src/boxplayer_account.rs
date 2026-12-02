@@ -138,7 +138,6 @@ pub struct Subscription {
     current_period_end: Option<String>,
 }
 impl Subscription{pub(crate) fn allows_cloud_ai(&self)->bool{self.is_pro}}
-#[cfg(target_os = "macos")]
 pub(crate) async fn can_select_pro_app_icon(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,

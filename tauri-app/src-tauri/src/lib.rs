@@ -1,6 +1,5 @@
 mod accounts;
 mod app_update;
-#[cfg(target_os = "macos")]
 mod app_icon;
 mod favorite_handoff;
 mod agent;
@@ -165,7 +164,6 @@ async fn settings_update(
     expected_revision: u64,
     patch: SettingsPatch,
 ) -> Result<Settings, AppError> {
-    #[cfg(target_os = "macos")]
     if patch.app_icon.is_some_and(settings::AppIcon::requires_pro) {
         let backend = app.state::<commands::Backend>();
         if !boxplayer_account::can_select_pro_app_icon(&backend.gateway, &backend.accounts).await? {
@@ -175,14 +173,6 @@ async fn settings_update(
                 false,
             ));
         }
-    }
-    #[cfg(not(target_os = "macos"))]
-    if patch.app_icon.is_some() {
-        return Err(AppError::new(
-            "APP_ICON_UNSUPPORTED",
-            "Dock icon selection is available on macOS",
-            false,
-        ));
     }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let handle = app.clone();
@@ -201,9 +191,13 @@ fn commit_settings(
     let state = app.state::<ShellState>();
     let mut store = state.store.lock().map_err(|_| poisoned())?;
     let next = store.prepare(expected_revision, patch)?;
-    #[cfg(target_os = "macos")]
-    let icon = (next.app_icon != store.current.app_icon)
-        .then(|| app_icon::PreparedIcon::new(next.app_icon))
+    let icons = (next.app_icon != store.current.app_icon)
+        .then(|| -> Result<_, AppError> {
+            Ok((
+                app_icon::PreparedIcon::new(next.app_icon)?,
+                app_icon::PreparedIcon::new(store.current.app_icon)?,
+            ))
+        })
         .transpose()?;
     let previous_autostart = store.current.launch_at_login;
     let changed_autostart = next.launch_at_login != previous_autostart;
@@ -216,9 +210,20 @@ fn commit_settings(
         };
         result.map_err(|_| platform_error("Unable to change launch-at-login registration"))?;
     }
-    let saved = match store.commit(next) {
+    let saved = (|| {
+        if let Some((icon, _)) = &icons {
+            icon.apply(app)?;
+        }
+        store.commit(next)
+    })();
+    let saved = match saved {
         Ok(saved) => saved,
         Err(error) => {
+            if let Some((_, previous)) = &icons {
+                if let Err(rollback) = previous.apply(app) {
+                    log::warn!("Unable to restore the previous app icon: {}", rollback.code);
+                }
+            }
             if changed_autostart {
                 let rollback = if previous_autostart {
                     app.autolaunch().enable()
@@ -232,10 +237,6 @@ fn commit_settings(
             return Err(error);
         }
     };
-    #[cfg(target_os = "macos")]
-    if let Some(icon) = icon {
-        icon.apply();
-    }
     network_proxy::configure(saved.proxy.clone());
     for window in app.webview_windows().values() {
         if let Err(error) = window.set_theme(theme(saved.theme)) {
@@ -997,7 +998,6 @@ pub fn run() {
                     }
                 }
             }
-            #[cfg(target_os = "macos")]
             match event {
                 tauri::RunEvent::Ready => {
                     let state = app.state::<ShellState>();
@@ -1005,13 +1005,16 @@ pub fn run() {
                         return;
                     };
                     if !store.current.app_icon.is_default() {
-                        match app_icon::PreparedIcon::new(store.current.app_icon) {
-                            Ok(icon) => icon.apply(),
-                            Err(error) => log::warn!("Unable to restore the Dock icon: {}", error.code),
+                        if let Err(error) = app_icon::PreparedIcon::new(store.current.app_icon)
+                            .and_then(|icon| icon.apply(app))
+                        {
+                            log::warn!("Unable to restore the app icon: {}", error.code);
                         }
                     }
                 }
+                #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => show_main(app),
+                #[cfg(target_os = "macos")]
                 tauri::RunEvent::Opened { urls } => accept_open(
                     app,
                     urls.into_iter().filter_map(|url| {

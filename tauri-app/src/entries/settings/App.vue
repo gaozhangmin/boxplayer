@@ -131,8 +131,9 @@ const activePanel=computed(()=>panels.find(panel=>panel.id===selectedPanel.value
 const en=computed(()=>settings.value.language==='en')
 async function close() { if(isNative()) {try {await getCurrentWindow().close()} catch(e) {toast.error(asAppError(e).message)}} }
 const info = ref<RuntimeInfo>()
+const supportsAppIcons = computed(() => ['macos', 'windows', 'linux'].includes(info.value?.platform ?? ''))
 const selectedAppIcon = computed(() => settings.value.appIcon ?? 'default')
-const settingsBrandIcon = computed(() => info.value?.platform === 'macos'
+const settingsBrandIcon = computed(() => supportsAppIcons.value
   ? (appIcons.find(icon => icon.id === selectedAppIcon.value) ?? appIcons[0]).src
   : '/app-icon.png')
 async function save(patch: SettingsPatch) { try { await settings.save(patch); toast.success(t('saved')) } catch (e) { toast.error(asAppError(e).message) } }
@@ -237,8 +238,9 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
                 <label class="setting-row"><span>{{en?'Interface language':'界面语言'}}</span><span class="settings-select"><select :value="settings.value.language" data-testid="language" @change="save({ language: ($event.target as HTMLSelectElement).value as Language })"><option value="zh-CN">简体中文</option><option value="en">English</option></select><ChevronDown :size="14"/></span></label>
                 <div class="setting-row"><span>{{t('theme')}}</span><div class="settings-segment" role="radiogroup" :aria-label="t('theme')"><button v-for="option in ([{value:'system',label:t('system'),icon:Monitor},{value:'light',label:t('light'),icon:Sun},{value:'dark',label:t('dark'),icon:Moon}] as const)" :key="option.value" type="button" role="radio" :aria-checked="settings.value.theme===option.value" :data-testid="'theme-'+option.value" @click="save({theme:option.value as Theme})"><component :is="option.icon" :size="15"/>{{option.label}}</button></div></div>
                 <AppIconPreferences
-                  v-if="info?.platform === 'macos'"
+                  v-if="supportsAppIcons"
                   :selected="selectedAppIcon"
+                  :dock="info?.platform === 'macos'"
                   :english="en"
                   :saving="settings.saving"
                   :has-pro="proIcons"

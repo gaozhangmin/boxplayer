@@ -95,9 +95,9 @@ Rust 在设备登录和读取订阅时使用 std::env::consts::OS 发送本机�
 - 新增 [entitlements.mac.plist](../../tauri-app/src-tauri/entitlements.mac.plist) 启用 `hardenedRuntime`；新增正式发版流水线 [tauri-release.yml](../../.github/workflows/tauri-release.yml)（Windows NSIS x64 / macOS arm64 DMG 签名与 notarization / Linux x64 `.deb`・`.rpm`・`.AppImage`，接入全部 24 个生产配置 Secrets，并强制以 GitHub Release Draft 收尾待人工发布）。
 - 当前仍未执行的发布门槛：CI 上的三平台实际 Release 打包/签名公证（`tauri-release.yml`）、应用内自动更新（`tauri-plugin-updater` 尚未接入）、macOS arm64+x64 Universal/Linux arm64、真实网盘/媒体库端到端联调（M9）及官网下载与更新日志同步。
 
-## 2026-12-02 macOS Dock 图标
+## 2026-12-03 桌面应用图标
 
-通用设置的外观区可选择默认图标、四组各五色图标或琥珀影院、复古唱片、口袋放映机、街机、录像带五款 Pro 图标。选择保存到本机设置，启动时恢复，旧设置缺少该字段时沿用默认图标。新选 Pro 图标由原生端校验 BoxPlayer 账号的桌面或全平台权益。更换图标只更新运行中应用的 Dock 图标和设置预览。一份已保存的图标选择可以离线恢复。
+macOS、Windows、Linux 在通用设置的外观区均可选择默认图标、四组各五色图标或琥珀影院、复古唱片、口袋放映机、街机、录像带五款 Pro 图标。新选 Pro 图标由原生端校验桌面或全平台权益。选择保存到本机设置，启动时可离线恢复，旧设置缺少字段时沿用默认图标。macOS 更新 Dock 图标，Windows 和 Linux 更新运行中的主窗口图标，安装包及系统启动器继续使用打包图标。
 
 ## 2026-12-03：恢复云端音乐
 
