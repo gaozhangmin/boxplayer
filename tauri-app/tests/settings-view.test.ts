@@ -5,6 +5,8 @@ import App from '@/entries/settings/App.vue'
 import { defaultSettings, defaultPlaybackPreferences } from '@/platform/contracts'
 import * as native from '@/platform/native'
 import { resetSystemFontsCache } from '@/features/settings/systemFonts'
+import { useMembershipStore } from '@/stores/membership'
+import { useFileSourcesStore } from '@/stores/fileSources'
 import { accountsList } from '@/features/sources/transport'
 const events = vi.hoisted(() => ({ handlers: new Map<string, (event: { payload: unknown }) => void>() }))
 const catalogFixture = vi.hoisted(() => ({ ensureLoaded: vi.fn(), update: vi.fn() }))
@@ -31,8 +33,7 @@ beforeEach(() => {
   vi.mocked(native.getSettings).mockResolvedValue(defaultSettings())
   vi.mocked(native.runtimeInfo).mockResolvedValue({ schemaVersion: 1, platform: 'macos', dataDirectory: '/dev-only', version: '0.1.0', pendingOpen: [] })
 })
-async function render(stubs: Record<string, any> = {}) {
-  const pinia = createPinia()
+async function render(stubs: Record<string, any> = {}, pinia = createPinia()) {
   const wrapper = mount(App, { global: { plugins: [pinia], stubs } })
   const { useSettingsStore } = await import('@/stores/settings')
   await useSettingsStore(pinia).initialize()
@@ -40,6 +41,22 @@ async function render(stubs: Record<string, any> = {}) {
   return wrapper
 }
 describe('settings view', () => {
+  it('shows membership and account as separate settings rows', async () => {
+    const pinia = createPinia()
+    const wrapper = await render({}, pinia)
+    const rows = () => wrapper.findAll('.settings-membership-row')
+    expect(rows().map(row => row.text())).toEqual(['BoxPlayer Pro解锁 Pro', '登录'])
+
+    const account = { id: 'settings-fixture', providerId: 'boxplayer' as const,
+      name: 'fixture@example.test', baseUrl: '', authOrigins: [] }
+    useFileSourcesStore(pinia).accounts = [account]
+    useMembershipStore(pinia).membership = { accountId: account.id, isPro: true,
+      plan: '', productId: 'desktop_lifetime', entitlementScope: 'desktop', currentPeriodEnd: null }
+    await flushPromises()
+    expect(rows().map(row => row.text())).toEqual(['桌面 Pro查看订阅', '账号fixture@example.test'])
+    wrapper.unmount()
+  })
+
   it('persists the selected theme through the Rust boundary', async () => {
     vi.mocked(native.updateSettings).mockResolvedValue({ ...defaultSettings(), revision: 1, theme: 'dark' })
     const wrapper = await render()

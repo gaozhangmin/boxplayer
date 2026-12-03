@@ -33,6 +33,14 @@ import { asAppError, checkAppUpdate, installAppUpdate, isNative, onAppUpdateProg
 import type { AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
 const settings = useSettingsStore()
 const membership = useMembershipStore()
+const settingsAccount = computed(() => membership.accounts.find(account => account.id === membership.selectedId))
+const membershipTitle = computed(() => ({
+  standard: 'BoxPlayer Pro',
+  all: en.value ? 'All-platform Pro' : '全平台 Pro',
+  desktop: en.value ? 'Desktop Pro' : '桌面 Pro',
+  apple: 'Apple Pro',
+  android: 'Android Pro',
+})[membership.tier])
 const proIcons = computed(() => membership.tier === 'all' || membership.tier === 'desktop')
 const { t } = useI18n()
 const migrationResult=ref('')
@@ -129,6 +137,17 @@ const collapsed=ref(false)
 const providerPanel=computed(()=>selectedPanel.value==='providers'||selectedPanel.value==='add-provider')
 const activePanel=computed(()=>panels.find(panel=>panel.id===selectedPanel.value)!)
 const en=computed(()=>settings.value.language==='en')
+const membershipAction = computed(() => {
+  if (membership.loading || membership.accountsLoading) return en.value ? 'Loading' : '加载中'
+  if (membership.membership?.isPro || membership.error || membership.accountsError) {
+    return en.value ? 'View plan' : '查看订阅'
+  }
+  return en.value ? 'Unlock Pro' : '解锁 Pro'
+})
+const settingsAccountTitle = computed(() => settingsAccount.value || membership.accountsLoading || membership.accountsError
+  ? (en.value ? 'Account' : '账号')
+  : (en.value ? 'Sign in' : '登录'))
+
 async function close() { if(isNative()) {try {await getCurrentWindow().close()} catch(e) {toast.error(asAppError(e).message)}} }
 const info = ref<RuntimeInfo>()
 const supportsAppIcons = computed(() => ['macos', 'windows', 'linux'].includes(info.value?.platform ?? ''))
@@ -204,6 +223,18 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
         <WindowBar :controls="false" class="settings-brand-header"><div class="settings-brand-title"><img :src="settingsBrandIcon" alt="" width="25" height="25"/><strong v-if="!collapsed">BoxPlayer</strong><button class="settings-collapse" :aria-label="collapsed?t('expand'):t('collapse')" @click="collapsed=!collapsed"><component :is="collapsed?ChevronsRight:ChevronsLeft" :size="17"/></button></div></WindowBar>
         <button class="settings-back" :title="t('back')" @click="close"><ArrowLeft :size="17"/><span v-if="!collapsed">{{t('back')}}</span></button>
         <div v-if="!collapsed" class="settings-nav-caption">{{t('settings')}}</div>
+        <div v-if="!collapsed" class="settings-membership-rows">
+          <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
+            <strong>{{ membershipTitle }}</strong>
+            <span>{{ membershipAction }}</span>
+            <ChevronRight :size="14" aria-hidden="true" />
+          </button>
+          <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
+            <strong>{{ settingsAccountTitle }}</strong>
+            <span v-if="settingsAccount" :title="settingsAccount.name">{{ settingsAccount.name }}</span>
+            <ChevronRight :size="14" aria-hidden="true" />
+          </button>
+        </div>
         <nav :aria-label="t('preferences')">
           <div v-for="group in panelGroups" :key="group.id" class="settings-nav-group" :data-testid="'settings-group-' + group.id">
             <div v-if="group.zh && !collapsed" class="settings-nav-group-title">{{ en ? group.en : group.zh }}</div>
@@ -378,3 +409,16 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
     </div>
   </AppFrame>
 </template>
+
+<style scoped>
+.settings-membership-rows { display: grid; gap: 6px; padding: 0 10px 12px; }
+.settings-membership-row {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 40px; padding: 8px 12px; border-radius: 24px;
+  background: color-mix(in srgb, currentColor 7%, transparent); text-align: start;
+}
+.settings-membership-row:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.settings-membership-row strong { margin-inline-end: auto; }
+.settings-membership-row svg { flex: none; opacity: .65; }
+.settings-membership-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .76; }
+</style>
