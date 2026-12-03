@@ -229,25 +229,25 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
         <WindowBar :controls="false" class="settings-brand-header"><div class="settings-brand-title"><img :src="settingsBrandIcon" alt="" width="25" height="25"/><strong v-if="!collapsed">BoxPlayer</strong><button class="settings-collapse" :aria-label="collapsed?t('expand'):t('collapse')" @click="collapsed=!collapsed"><component :is="collapsed?ChevronsRight:ChevronsLeft" :size="17"/></button></div></WindowBar>
         <button class="settings-back" :title="t('back')" @click="close"><ArrowLeft :size="17"/><span v-if="!collapsed">{{t('back')}}</span></button>
         <div v-if="!collapsed" class="settings-nav-caption">{{t('settings')}}</div>
-        <div v-if="!collapsed" class="settings-membership-rows">
-          <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
-            <span class="settings-membership-icon" :class="{ 'is-pro': membership.tier !== 'standard' }" aria-hidden="true">
-              <component :is="membership.tier === 'standard' ? LockKeyhole : Trophy" :size="15" />
-            </span>
-            <div class="settings-membership-copy">
-              <strong>{{ membershipTitle }}</strong>
-              <small v-if="membershipPeriodLabel">{{ membershipPeriodLabel }}</small>
-            </div>
-            <span>{{ membershipAction }}</span>
-            <ChevronRight :size="14" aria-hidden="true" />
-          </button>
-          <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
-            <strong>{{ settingsAccountTitle }}</strong>
-            <span v-if="settingsAccount" :title="settingsAccount.name">{{ settingsAccount.name }}</span>
-            <ChevronRight :size="14" aria-hidden="true" />
-          </button>
-        </div>
         <nav :aria-label="t('preferences')">
+          <div v-if="!collapsed" class="settings-membership-rows">
+            <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
+              <span class="settings-membership-icon" :class="{ 'is-pro': membership.tier !== 'standard' }" aria-hidden="true">
+                <component :is="membership.tier === 'standard' ? LockKeyhole : Trophy" :size="15" />
+              </span>
+              <div class="settings-membership-copy">
+                <strong>{{ membershipTitle }}</strong>
+                <small v-if="membershipPeriodLabel">{{ membershipPeriodLabel }}</small>
+              </div>
+              <span>{{ membershipAction }}</span>
+              <ChevronRight :size="14" aria-hidden="true" />
+            </button>
+            <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
+              <strong>{{ settingsAccountTitle }}</strong>
+              <span v-if="settingsAccount" :title="settingsAccount.name">{{ settingsAccount.name }}</span>
+              <ChevronRight :size="14" aria-hidden="true" />
+            </button>
+          </div>
           <div v-for="group in panelGroups" :key="group.id" class="settings-nav-group" :data-testid="'settings-group-' + group.id">
             <div v-if="group.zh && !collapsed" class="settings-nav-group-title">{{ en ? group.en : group.zh }}</div>
             <div v-else-if="group.zh && collapsed" class="settings-nav-group-divider" aria-hidden="true" />
@@ -423,7 +423,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
 </template>
 
 <style scoped>
-.settings-membership-rows { display: grid; gap: 6px; padding: 0 10px 12px; }
+.settings-membership-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; }
 .settings-membership-row {
   display: flex; align-items: center; gap: 8px;
   min-height: 40px; padding: 8px 12px; border-radius: 24px;
