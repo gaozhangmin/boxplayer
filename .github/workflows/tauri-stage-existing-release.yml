@@ -1,0 +1,94 @@
+name: Stage existing Tauri release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Run ID of the Tauri Desktop Release build
+        required: true
+        type: string
+      tag:
+        description: Release tag of the existing draft
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: tauri-stage-existing-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: ${{ inputs.source_run }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify build provenance and all six architecture jobs
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
+          commit=$(jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed") | .head_sha' <<<"$run")
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json targetCommitish,isDraft,isPrerelease |
+            jq -e --arg commit "$commit" '.targetCommitish==$commit and .isDraft and (.isPrerelease|not)'
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100")
+          for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64; do
+            jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[]; .name==$target and .conclusion=="success")' <<<"$jobs"
+          done
+
+      - name: Download release packages from the original run
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          pattern: boxplayer-release-*
+          merge-multiple: true
+          path: packages
+
+      - name: Generate update manifest and upload to verified draft
+        working-directory: packages
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          tag = os.environ['RELEASE_TAG']
+          version = tag[1:]
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          suffixes = {
+              'darwin-aarch64': 'mac-arm64.app.tar.gz',
+              'darwin-x86_64': 'mac-x64.app.tar.gz',
+              'windows-x86_64': 'win-x64.exe',
+              'windows-aarch64': 'win-arm64.exe',
+              'linux-x86_64': 'linux-x86_64.AppImage',
+              'linux-aarch64': 'linux-arm64.AppImage',
+          }
+          platforms = {}
+          for target, suffix in suffixes.items():
+              name = f'boxplayer-{version}-{suffix}'
+              if not Path(name).is_file():
+                  raise SystemExit(f'Missing installer or update package: {name}')
+              signature = Path(f'{name}.sig').read_text().strip()
+              if not signature:
+                  raise SystemExit(f'Missing updater signature: {name}')
+              platforms[target] = {'url': f'{base}/{name}', 'signature': signature}
+          for arch in ('arm64', 'x64'):
+              name = f'boxplayer-{version}-mac-{arch}.dmg'
+              if not Path(name).is_file():
+                  raise SystemExit(f'Missing macOS installer: {name}')
+          manifest = {
+              'version': version, 'notes': f'BoxPlayer {tag}',
+              'pub_date': datetime.now(timezone.utc).isoformat(), 'platforms': platforms,
+          }
+          Path('latest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+          PY
+          sha256sum boxplayer-* LICENSE THIRD_PARTY_NOTICES.md latest.json > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber ./*
