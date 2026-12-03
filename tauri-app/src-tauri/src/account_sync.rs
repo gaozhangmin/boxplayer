@@ -3659,9 +3659,11 @@ pub struct AccountSyncRollbackResult {
 }
 
 fn count_local_syncable_state(accounts: &Accounts, library: &Library) -> Result<(usize, usize), AppError> {
-    let sources = export_sources_snapshot(accounts)?;
-    let source_count =
-        sources.cloud_drives.len() + sources.media_servers.len() + sources.network_shares.len();
+    // Querying status must remain available when an old source credential
+    // cannot be read. Only export needs to unlock provider credentials.
+    let source_count = accounts.list()?.iter()
+        .filter(|account| account.provider_id != "boxplayer" && account.provider_id != "local")
+        .count();
     let catalog_data = catalog::load(library)?;
     let media_count = catalog_data
         .items
@@ -3907,7 +3909,9 @@ pub async fn overwrite_cloud(
     )
     .await?;
 
-    let (source_count, media_work_count) = count_local_syncable_state(accounts, library)?;
+    let (_, media_work_count) = count_local_syncable_state(accounts, library)?;
+    let exported = export_sources_snapshot(accounts)?;
+    let source_count = exported.cloud_drives.len() + exported.media_servers.len() + exported.network_shares.len();
     Ok(AccountSyncUploadResult {
         snapshot_id: committed["snapshotId"].as_str().unwrap_or("").to_owned(),
         revision: committed["revision"].as_u64().unwrap_or(expected_revision + 1),
@@ -4029,6 +4033,22 @@ mod tests {
             self.0.lock().unwrap().remove(id);
             Ok(())
         }
+    }
+
+    #[test]
+    fn local_sync_status_does_not_require_source_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        accounts.save_login(Account {
+            id: String::new(), provider_id: "webdav".into(), name: "Existing share".into(),
+            base_url: "https://example.test".into(), user_id: String::new(),
+            device_id: String::new(), auth_origins: vec!["https://example.test".into()],
+        }, Credentials::default()).unwrap();
+        // Reopen metadata with a vault that cannot read the saved credentials.
+        let locked = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let library = Library::open(dir.path()).unwrap();
+        assert!(export_sources_snapshot(&locked).is_err());
+        assert_eq!(count_local_syncable_state(&locked, &library).unwrap(), (1, 0));
     }
 
     fn from_hex(hex_str: &str) -> Vec<u8> {
