@@ -297,7 +297,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
               </div></section>
               <section class="settings-section"><h2>{{en?'Help & support':'帮助与支持'}}</h2><div class="settings-card">
                 <div class="setting-row"><span>{{en?'Help center':'帮助中心'}}</span><Button variant="outline" :disabled="settings.preview" @click="openSupport('help')"><ExternalLink :size="14"/>{{en?'Open':'打开'}}</Button></div>
-                <div class="setting-row"><span>{{en?'Feedback & support tickets':'反馈与工单支持'}}</span><Button variant="outline" :disabled="settings.preview" @click="openSupport('feedback')"><ExternalLink :size="14"/>{{en?'Open support page':'打开支持页面'}}</Button></div>
+                <div class="setting-row"><span>{{en?'Support Tickets':'工单支持'}}</span><Button variant="outline" :disabled="settings.preview" @click="openSupport('feedback')"><ExternalLink :size="14"/>{{en?'Open support page':'打开支持页面'}}</Button></div>
               </div></section>
             </template>
             <MacPlaybackPreferences v-if="playbackMode" :mode="playbackMode" />
