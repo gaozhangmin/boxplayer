@@ -425,7 +425,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
 .settings-membership-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; }
 .settings-membership-row {
   display: flex; align-items: center; gap: 8px;
-  min-height: 40px; padding: 8px 12px; border-radius: 24px;
+  min-height: var(--settings-row-min-height); padding: 4px 12px; border-radius: 24px;
   background: color-mix(in srgb, currentColor 7%, transparent); text-align: start;
 }
 .settings-membership-row:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
@@ -437,7 +437,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
 }
 .settings-membership-icon.is-pro { background: #ab5412; }
 .settings-membership-icon svg { opacity: 1; }
-.settings-membership-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.settings-membership-copy { flex: 1; min-width: 0; display: grid; gap: 2px; line-height: 1.2; }
 .settings-membership-copy small { opacity: .76; }
 .settings-membership-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .76; }
 </style>

@@ -84,7 +84,7 @@ h1 { font-size: 29px; font-weight: 650; letter-spacing: -1px; margin: 0; }
 .settings-layout { flex:1; min-height:0; display:grid; grid-template-columns:200px minmax(0,1fr); --settings-sidebar: #f5f5f7; --settings-selected: #e5e5e9; }
 .dark .settings-layout { --settings-sidebar: #242427; --settings-selected: #38383d; }
 .settings-layout.settings-collapsed { grid-template-columns:64px minmax(0,1fr); }
-.settings-nav { display:flex; flex-direction:column; min-height:0; background:var(--settings-sidebar); border-right:1px solid var(--border); }
+.settings-nav { --settings-row-min-height:48px; display:flex; flex-direction:column; min-height:0; background:var(--settings-sidebar); border-right:1px solid var(--border); }
 .settings-nav .settings-brand-header { height:80px; min-height:80px; padding:31px 16px 12px; }
 .settings-brand-title { display:flex; align-items:center; gap:9px; font-size:14px; white-space:nowrap; }
 .settings-brand-title img { border-radius:6px; }
@@ -97,7 +97,7 @@ h1 { font-size: 29px; font-weight: 650; letter-spacing: -1px; margin: 0; }
 .settings-nav-group + .settings-nav-group { margin-top:10px; }
 .settings-nav-group-title { font-size:11px; font-weight:600; color:var(--muted-text); padding:6px 10px 4px; letter-spacing:.02em; }
 .settings-nav-group-divider { height:1px; background:var(--border); margin:6px 10px; }
-.settings-tab { display:flex; align-items:center; gap:10px; width:100%; min-height:30px; padding:5px 9px; margin-bottom:2px; border:0; border-radius:6px; background:transparent; color:inherit; text-align:left; font-size:13px; line-height:20px; }
+.settings-tab { display:flex; align-items:center; gap:10px; width:100%; min-height:var(--settings-row-min-height); padding:5px 9px; margin-bottom:2px; border:0; border-radius:6px; background:transparent; color:inherit; text-align:left; font-size:13px; line-height:20px; }
 .settings-tab svg { flex:none; color:color-mix(in srgb,var(--foreground) 70%,transparent); }
 .settings-tab.tint-blue .settings-tab-icon { color:#3b82f6; }
 .settings-tab.tint-purple .settings-tab-icon { color:#a855f7; }
