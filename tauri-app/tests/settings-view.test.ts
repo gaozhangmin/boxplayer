@@ -53,7 +53,15 @@ describe('settings view', () => {
     useMembershipStore(pinia).membership = { accountId: account.id, isPro: true,
       plan: '', productId: 'desktop_lifetime', entitlementScope: 'desktop', currentPeriodEnd: null }
     await flushPromises()
-    expect(rows().map(row => row.text())).toEqual(['桌面 Pro查看订阅', '账号fixture@example.test'])
+    expect(rows().map(row => row.text())).toEqual(['桌面 Pro终身查看订阅', '账号fixture@example.test'])
+    expect(rows()[0].get('.settings-membership-icon').classes()).toContain('is-pro')
+    const membership = useMembershipStore(pinia)
+    for (const [productId, expected] of [['web_yearly', '包年'], ['web_monthly', '包月'], ['com.boxplayer.account.pro', '']] as const) {
+      membership.membership = { accountId: account.id, isPro: true, plan: '',
+        productId, entitlementScope: 'all', currentPeriodEnd: null }
+      await flushPromises()
+      expect(rows()[0].find('small').exists() ? rows()[0].get('small').text() : '').toBe(expected)
+    }
     wrapper.unmount()
   })
 

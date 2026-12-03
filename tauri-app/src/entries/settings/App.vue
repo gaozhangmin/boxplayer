@@ -2,7 +2,7 @@
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink } from 'lucide-vue-next'
+import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole } from 'lucide-vue-next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { toast } from 'vue-sonner'
@@ -27,7 +27,7 @@ import AppFrame from '@/components/AppFrame.vue'
 import WindowBar from '@/components/WindowBar.vue'
 import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
-import { useMembershipStore } from '@/stores/membership'
+import { membershipBillingPeriod, useMembershipStore } from '@/stores/membership'
 import { useI18n } from '@/lib/i18n'
 import { asAppError, checkAppUpdate, installAppUpdate, isNative, onAppUpdateProgress, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
 import type { AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
@@ -137,6 +137,12 @@ const collapsed=ref(false)
 const providerPanel=computed(()=>selectedPanel.value==='providers'||selectedPanel.value==='add-provider')
 const activePanel=computed(()=>panels.find(panel=>panel.id===selectedPanel.value)!)
 const en=computed(()=>settings.value.language==='en')
+const membershipPeriodLabel = computed(() => {
+  const period = membershipBillingPeriod(membership.membership)
+  if (!period) return ''
+  return (en.value ? { lifetime: 'Lifetime', yearly: 'Yearly', monthly: 'Monthly' }
+    : { lifetime: '终身', yearly: '包年', monthly: '包月' })[period]
+})
 const membershipAction = computed(() => {
   if (membership.loading || membership.accountsLoading) return en.value ? 'Loading' : '加载中'
   if (membership.membership?.isPro || membership.error || membership.accountsError) {
@@ -225,7 +231,13 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
         <div v-if="!collapsed" class="settings-nav-caption">{{t('settings')}}</div>
         <div v-if="!collapsed" class="settings-membership-rows">
           <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
-            <strong>{{ membershipTitle }}</strong>
+            <span class="settings-membership-icon" :class="{ 'is-pro': membership.tier !== 'standard' }" aria-hidden="true">
+              <component :is="membership.tier === 'standard' ? LockKeyhole : Trophy" :size="15" />
+            </span>
+            <div class="settings-membership-copy">
+              <strong>{{ membershipTitle }}</strong>
+              <small v-if="membershipPeriodLabel">{{ membershipPeriodLabel }}</small>
+            </div>
             <span>{{ membershipAction }}</span>
             <ChevronRight :size="14" aria-hidden="true" />
           </button>
@@ -420,5 +432,13 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
 .settings-membership-row:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
 .settings-membership-row strong { margin-inline-end: auto; }
 .settings-membership-row svg { flex: none; opacity: .65; }
+.settings-membership-row .settings-membership-icon {
+  display: grid; place-items: center; flex: none; width: 26px; height: 26px;
+  border-radius: 8px; color: white; background: #61656d; opacity: 1;
+}
+.settings-membership-icon.is-pro { background: #ab5412; }
+.settings-membership-icon svg { opacity: 1; }
+.settings-membership-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.settings-membership-copy small { opacity: .76; }
 .settings-membership-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .76; }
 </style>

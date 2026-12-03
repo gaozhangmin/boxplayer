@@ -19,6 +19,21 @@ export function membershipTier(value?:Membership):ProTier {
  const scope=(value.entitlementScope||'').toLowerCase();if(scope==='desktop')return 'desktop';if(scope==='android')return 'android';if(scope==='apple'||scope.startsWith('apple_'))return 'apple';if(scope==='all')return 'all'
  return lookup(value.plan||'')||'all'
 }
+type BillingPeriod = 'lifetime' | 'yearly' | 'monthly'
+const periods = new Map<string, BillingPeriod>([
+  ...['com.boxplayer.earlybird.lifetimely', 'com.boxplayer.lifetimely', 'com.ios.boxplayer.lifetimely',
+    'com.tvos.boxplayer.lifetimely', 'com.macos.boxplayer.lifetimely', 'boxplayer.pro.lifetime',
+    'lifetime', 'desktop_lifetime', 'android_lifetime'].map(id => [id, 'lifetime'] as const),
+  ...['com.boxplayer.sub.year', 'boxplayer.pro.yearly', 'web_yearly', 'yearly'].map(id => [id, 'yearly'] as const),
+  ...['com.boxplayer.sub.month', 'boxplayer.pro.monthly', 'web_monthly', 'monthly'].map(id => [id, 'monthly'] as const),
+])
+export function membershipBillingPeriod(value?: Membership): BillingPeriod | undefined {
+  if (!value?.isPro) return undefined
+  const productId = value.productId?.trim().toLowerCase()
+  if (productId === 'com.boxplayer.account.pro' || productId === 'pro') return undefined
+  return periods.get(productId) ?? periods.get(value.plan?.trim().toLowerCase())
+}
+
 export const useMembershipStore=defineStore('membership',()=>{
  const sources=useFileSourcesStore(),selectedId=ref(''),membership=ref<Membership>(),loading=ref(false),error=ref('')
  const accounts=computed(()=>sources.accounts.filter(a=>a.providerId==='boxplayer'))
