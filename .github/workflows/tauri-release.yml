@@ -1,4 +1,4 @@
-name: Tauri Desktop Release (6.0.0)
+name: Tauri Desktop Release
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       tag:
         description: Release tag (must match or start with v + tauri.conf.json version)
         required: true
-        default: v6.0.0
+        default: v6.0.1
         type: string
       prerelease:
         description: Mark GitHub Release draft as prerelease
@@ -672,6 +672,7 @@ jobs:
             gh release upload "$TAG" --repo "${{ github.repository }}" --clobber ./*
           else
             gh release create "$TAG" --repo "${{ github.repository }}" \
+              --target "$GITHUB_SHA" \
               --title "BoxPlayer ${TAG}" \
               --notes "BoxPlayer ${TAG} desktop release draft (pending manual verification & publish)." \
               --draft ${PRERELEASE_FLAG} \

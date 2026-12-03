@@ -1,6 +1,6 @@
 {
   "name": "boxplayer",
-  "version": "6.0.0",
+  "version": "6.0.1",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
