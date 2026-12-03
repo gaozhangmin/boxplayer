@@ -49,3 +49,14 @@ it('rejects nonlocal platform metadata before saving anything',async()=>{
  await expect(persistLocalMusic([{...track('bad'),user_id:'qq'}],save)).rejects.toThrow()
  expect(save).not.toHaveBeenCalled()
 })
+
+it('reloads an already visited empty library after a cloud restore without losing songs',async()=>{
+ vi.stubGlobal('localStorage',{getItem:()=>null,setItem:()=>{}})
+ backend.data={music:[],books:[],notes:[],bookmarks:[],sources:[]};backend.revision=0;backend.fail=false
+ setActivePinia(createPinia());const store=useLibrary();await store.loadFromDB()
+ expect(store.totalCount).toBe(0)
+ backend.data.music=[{id:'restored',file_name:'song.flac',user_id:'cloud',drive_id:'drive',file_id:'file',title:'Song',artist:'Artist',scanned_at:1}]
+ backend.revision++
+ await store.loadFromDB(true)
+ expect(store.totalCount).toBe(1);expect(store.tracks[0]?.file_id).toBe('file')
+})

@@ -700,7 +700,8 @@ function homeTone(i: number): string {
 }
 
 onMounted(async () => {
-  await musicStore.loadFromDB()
+  // Cloud restore can complete while this page is unmounted and miss its event listener.
+  await musicStore.loadFromDB(true)
   if (musicStore.subTab === 'artists' || musicStore.subTab === 'albums' || musicStore.subTab === 'folders') await musicStore.loadAllTracks()
   const users = await UserDAL.GetUserListFromDB().catch(() => [])
   scanAccounts.value = users.filter((u) => !!u?.user_id && !!u?.access_token)

@@ -130,7 +130,53 @@ use crate::vault::SystemVault;
 pub struct Accounts {
     db: Mutex<Connection>,
     login_write: Mutex<()>,
+    restore_active: std::sync::atomic::AtomicBool,
     vault: Box<dyn Vault>,
+}
+// Recovery keeps slot references, never decrypts unrelated old credentials.
+pub(crate) struct RestoreCheckpoint<'a> {
+    accounts: &'a Accounts,
+    previous: std::collections::HashMap<String, (String, Option<String>, Option<(String, String)>)>,
+}
+impl RestoreCheckpoint<'_> {
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &String> { self.previous.keys() }
+    pub(crate) fn rollback(&self, touched: &std::collections::HashSet<String>) -> Result<(), AppError> {
+        let db = self.accounts.db.lock().map_err(|_| invalid())?;
+        db.execute_batch("BEGIN IMMEDIATE").map_err(database)?;
+        let result = (|| {
+            for id in touched {
+                db.execute("INSERT OR IGNORE INTO pending_vault_deletions SELECT slot FROM credential_slots WHERE id=?1", [id]).map_err(database)?;
+                db.execute("INSERT OR IGNORE INTO pending_vault_deletions SELECT candidate_slot FROM pending_refresh WHERE id=?1", [id]).map_err(database)?;
+                db.execute("DELETE FROM pending_refresh WHERE id=?1", [id]).map_err(database)?;
+                db.execute("DELETE FROM credential_slots WHERE id=?1", [id]).map_err(database)?;
+                if let Some((metadata, slot, pending)) = self.previous.get(id) {
+                    db.execute("INSERT OR REPLACE INTO accounts VALUES(?1,?2)", params![id,metadata]).map_err(database)?;
+                    if let Some(slot) = slot {
+                        db.execute("INSERT INTO credential_slots VALUES(?1,?2)", params![id,slot]).map_err(database)?;
+                        db.execute("DELETE FROM pending_vault_deletions WHERE slot=?1", [slot]).map_err(database)?;
+                    }
+                    if let Some((source, candidate)) = pending {
+                        db.execute("INSERT INTO pending_refresh VALUES(?1,?2,?3)", params![id,source,candidate]).map_err(database)?;
+                        db.execute("DELETE FROM pending_vault_deletions WHERE slot IN (?1,?2)", params![source,candidate]).map_err(database)?;
+                    }
+                } else {
+                    db.execute("DELETE FROM accounts WHERE id=?1", [id]).map_err(database)?;
+                }
+            }
+            db.execute_batch("COMMIT").map_err(database)
+        })();
+        if result.is_err() { let _ = db.execute_batch("ROLLBACK"); }
+        result
+    }
+}
+impl Drop for RestoreCheckpoint<'_> {
+    fn drop(&mut self) {
+        if let Ok(db) = self.accounts.db.lock() {
+            self.accounts.restore_active.store(false, std::sync::atomic::Ordering::Release);
+            // OS cleanup failures remain queued for next startup; published data is valid.
+            let _ = self.accounts.cleanup(&db);
+        }
+    }
 }
 fn invalid() -> AppError {
     AppError::new("ACCOUNT_INVALID", "账号配置无效", false)
@@ -162,6 +208,7 @@ impl Accounts {
         let store = Self {
             db: Mutex::new(db),
             login_write: Mutex::new(()),
+            restore_active: std::sync::atomic::AtomicBool::new(false),
             vault,
         };
         {
@@ -169,6 +216,23 @@ impl Accounts {
             let _ = store.cleanup(&db);
         }
         Ok(store)
+    }
+    pub(crate) fn restore_checkpoint(&self) -> Result<RestoreCheckpoint<'_>, AppError> {
+        let db = self.db.lock().map_err(|_| invalid())?;
+        let mut stmt = db.prepare("SELECT a.id,a.metadata,c.slot,p.source_slot,p.candidate_slot FROM accounts a LEFT JOIN credential_slots c ON c.id=a.id LEFT JOIN pending_refresh p ON p.id=a.id").map_err(database)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<String>>(4)?))).map_err(database)?;
+        let mut previous = std::collections::HashMap::new();
+        for row in rows {
+            let (id,metadata,slot,source,candidate) = row.map_err(database)?;
+            let account: Account = serde_json::from_str(&metadata).map_err(|_| invalid())?;
+            if account.provider_id != "boxplayer" && account.provider_id != "local" {
+                previous.insert(id, (metadata,slot,source.zip(candidate)));
+            }
+        }
+        if self.restore_active.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return Err(AppError::new("SYNC_BUSY", "正在恢复账号数据，请稍后重试", true));
+        }
+        Ok(RestoreCheckpoint { accounts: self, previous })
     }
     pub fn list(&self) -> Result<Vec<Account>, AppError> {
         let db = self.db.lock().map_err(|_| invalid())?;
@@ -386,6 +450,8 @@ impl Accounts {
         })
     }
     fn cleanup(&self, db: &Connection) -> Result<(), AppError> {
+        // A cloud restore keeps the old opaque slots alive until commit or rollback.
+        if self.restore_active.load(std::sync::atomic::Ordering::Acquire) { return Ok(()); }
         let mut stmt = db
             .prepare("SELECT slot FROM pending_vault_deletions")
             .map_err(database)?;
