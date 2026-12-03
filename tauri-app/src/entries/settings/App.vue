@@ -46,13 +46,13 @@ const { t } = useI18n()
 const migrationResult=ref('')
 async function inspect(){try{const result=await inspectMigration();if(result)migrationResult.value=`${result.sourceVersion} · `+Object.entries(result.tables).map(([name,count])=>`${name}: ${count}`).join(' · ')}catch(error){toast.error(asAppError(error).message)}}
 
-// Keep the common settings first and AI & Intelligence immediately below them.
 const panelGroups = [
   {
     id: 'base',
     zh: '',
     en: '',
     items: [
+      { id: 'sync', zh: '同步', en: 'Sync', icon: RefreshCw, tint: 'teal' },
       { id: 'general', label: 'general' as const, icon: SlidersHorizontal, tint: 'gray' },
       { id: 'language', zh: '语言', en: 'Language', icon: Languages, tint: 'blue' },
     ],
@@ -92,7 +92,6 @@ const panelGroups = [
     zh: '其他',
     en: 'Others',
     items: [
-      { id: 'sync', zh: '同步', en: 'Sync', icon: RefreshCw, tint: 'teal' },
       { id: 'media-library', zh: '媒体库', en: 'Media library', icon: Film, tint: 'red' },
       { id: 'series-versions', zh: '系列与版本', en: 'Series & versions', icon: Layers, tint: 'teal' },
       { id: 'account', zh: '账号', en: 'Account', icon: CircleUserRound, tint: 'blue' },

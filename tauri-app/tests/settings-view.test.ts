@@ -152,18 +152,18 @@ it('opens Add provider directly from sidebar into its own full content route',as
 
 
 const orderedPanels = [
-  'general', 'language',
+  'sync', 'general', 'language',
   'providers', 'add-provider', 'ai',
   'player', 'shortcuts',
   'video', 'audio', 'subtitle', 'danmaku',
-  'sync', 'media-library', 'series-versions', 'account',
+  'media-library', 'series-versions', 'account',
   'launch', 'network', 'transfers', 'migration', 'storage', 'about',
 ] as const
 const macPanels = ['account','player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
 async function navigate(wrapper: Awaited<ReturnType<typeof render>>, panel: string) {
  await wrapper.get(`[data-testid="settings-nav-${panel}"]`).trigger('click'); await flushPromises()
 }
-it('puts AI navigation directly after common settings and mounts all panels',async()=>{
+it('puts sync first, keeps AI after common settings, and mounts all panels',async()=>{
  const wrapper=await render()
  expect(wrapper.findAll('.settings-nav .settings-tab').map(button=>button.attributes('data-testid')?.replace('settings-nav-',''))).toEqual([...orderedPanels])
  expect(wrapper.findAll('.settings-nav-group-title').map(el=>el.text())).toEqual(['AI 与智能','播放器','音视频','其他','桌面与网络'])
