@@ -94,12 +94,12 @@ describe('settings view', () => {
     wrapper.unmount()
   })
 
-  it('omits the Dock picker on non-macOS desktops', async () => {
+  it.each(['windows', 'linux'] as const)('shows the app icon picker on %s', async (platform) => {
     vi.mocked(native.runtimeInfo).mockResolvedValue({
-      schemaVersion: 1, platform: 'windows', dataDirectory: '/dev-only', version: '0.1.0', pendingOpen: [],
+      schemaVersion: 1, platform, dataDirectory: '/dev-only', version: '0.1.0', pendingOpen: [],
     })
     const wrapper = await render()
-    expect(wrapper.find('.app-icon-picker').exists()).toBe(false)
+    expect(wrapper.find('.app-icon-picker').exists()).toBe(true)
     wrapper.unmount()
   })
 
