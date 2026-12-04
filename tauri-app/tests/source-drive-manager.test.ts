@@ -183,7 +183,7 @@ describe('direct Electron PanRight in the Tauri source browser',()=>{
   const wrapper=mount(SourceDriveManager,{props:{sourceId:source.id,name:source.name},global});await flushPromises()
   await getDrivePane().more();await flushPromises();expect(getDrivePane().store.ListDataShow).toHaveLength(2)
   const file=getDrivePane().store.ListDataShow.find(file=>file.file_id==='movie')!
-  await getDrivePane().action('open',[file]);expect(playSource).toHaveBeenCalledWith(source,expect.objectContaining({id:'movie'}),expect.any(Array))
+  await getDrivePane().action('open',[file]);expect(playSource).toHaveBeenCalledWith(source,expect.objectContaining({id:'movie'}),expect.any(Array),expect.any(Function))
   await getDrivePane().load(source.id,'folder',true);await flushPromises();expect(getDrivePane().tree.PanHistoryCount).toBe(1)
   await getDrivePane().load(source.id,'back',false);await flushPromises();expect(getDrivePane().tree.PanHistoryCount).toBe(0)
   expect(remoteList.mock.calls.map(call=>[call[0].id,call[1],call[2]])).toEqual([[source.id,'',undefined],[source.id,'','page2'],[source.id,'folder',undefined],[source.id,'',undefined]])

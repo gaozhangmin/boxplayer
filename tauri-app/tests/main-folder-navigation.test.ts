@@ -44,7 +44,7 @@ it('opens a right-side local root card and resets the heading when returning to 
  expect(wrapper.get('.unified-toolbar h1').text()).toBe('Videos')
  await wrapper.get('[data-sidebar-root="files"] .group-heading').trigger('click');await flushPromises()
  expect(wrapper.getComponent(FileBrowser).props('source')).toBeUndefined()
- expect(wrapper.get('.unified-toolbar h1').text()).toBe('网盘与文件');wrapper.unmount()
+ expect(wrapper.get('.unified-toolbar h1').text()).toBe('文件与来源');wrapper.unmount()
 })
 
 it('returns a folder opened directly from the sidebar to Files before Home',async()=>{
@@ -59,7 +59,7 @@ it('returns a folder opened directly from the sidebar to Files before Home',asyn
  expect(wrapper.getComponent(FileBrowser).element).not.toBe(directory)
  await wrapper.get('.unified-toolbar .back-button').trigger('click')
  expect(wrapper.getComponent(FileBrowser).props('source')).toBeUndefined()
- expect(wrapper.get('.unified-toolbar h1').text()).toBe('网盘与文件')
+ expect(wrapper.get('.unified-toolbar h1').text()).toBe('文件与来源')
  await wrapper.get('.unified-toolbar .back-button').trigger('click')
  expect(wrapper.findComponent(FileBrowser).exists()).toBe(false)
  wrapper.unmount()

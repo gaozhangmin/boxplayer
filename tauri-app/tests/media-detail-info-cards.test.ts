@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { compileStyleAsync, parse } from 'vue/compiler-sfc'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -61,7 +62,7 @@ it('passes the newly selected audio stream through the real server detail playba
   ] }] }, false)
   const wrapper = mount(ServerDetail, {
     props: { item, account: { id: 'fixture-server', providerId: 'emby', name: 'Fixture', baseUrl: 'https://fixture.invalid', authOrigins: [] }, children: [], similar: [], menuEntries: [] },
-    global: { stubs: { MediaDetailPage: { name: 'DetailShell', emits: ['play'], template: '<main class="media-detail"><button data-test-play @click="$emit(\'play\')">Play</button><slot /></main>' }, ServerArtwork: true, MediaSourceRatings: true } },
+    global: { plugins: [createPinia()], stubs: { MediaDetailPage: { name: 'DetailShell', emits: ['play'], template: '<main class="media-detail"><button data-test-play @click="$emit(\'play\')">Play</button><slot /></main>' }, ServerArtwork: true, MediaSourceRatings: true } },
   })
   wrappers.push(wrapper)
   const audio = wrapper.findAll('.detail-media-card-audio')

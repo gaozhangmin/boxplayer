@@ -66,9 +66,10 @@ it.each(['grid', 'list'])('renders catalog posters and keeps folder navigation f
   vi.mocked(driver).mockReturnValue({ list, resolve: vi.fn() })
   const wrapper = mount(FileBrowser, { global: { plugins: [pinia] } })
   await flushPromises()
-  const favoriteCard = wrapper.findAll('.file-source-card').find(card => card.text() === '资源盘')!
-  await favoriteCard.trigger('click')
   const favoriteId = JSON.stringify([account.id, root])
+  const favoriteCard = wrapper.findAll('.file-source-card').find(card => card.attributes('data-source-key') === 'folder:' + favoriteId)!
+  expect(favoriteCard.get('strong').text()).toBe('资源盘')
+  await favoriteCard.trigger('click')
   expect(wrapper.emitted('openFolder')).toEqual([[{ sourceId: account.id, path: root, local: false, favoriteId }]])
 
   const source = buildFileSidebarEntries(sources.snapshot, '').find(entry => entry.favoriteId === favoriteId)!

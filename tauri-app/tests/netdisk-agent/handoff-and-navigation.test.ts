@@ -309,12 +309,12 @@ describe('netdisk-agent handoff and sidebar integration (NA-P1.5 / NA-P1.6)', ()
     expect(sidebarNav.find('[data-testid="sidebar-netdisk-agent"]').exists()).toBe(false)
     const sectionTitles = sidebarNav.findAll('.group-heading, .nav-section-title, nav button').map(b => b.text().trim())
     expect(sectionTitles).toContain('媒体库')
-    expect(sectionTitles).toContain('文件')
+    expect(sectionTitles).toContain('文件与来源')
     expect(wrapper.find('[data-testid="sidebar-netdisk-agent"]').exists()).toBe(false)
     expect(wrapper.find('aside.sidebar').text()).not.toContain('网盘助手')
 
     // Switch to Files view and verify the retained toolbar button + Cmd/Ctrl+I.
-    await wrapper.findAll('nav button').find(b => b.text().trim() === '文件')!.trigger('click')
+    await wrapper.findAll('nav button').find(b => b.text().trim() === '文件与来源')!.trigger('click')
     await flushPromises()
 
     const agentStore = useAgentStore()
