@@ -4,7 +4,7 @@ import useSettingStore from './settingstore'
 import MySwitch from '../layout/MySwitch.vue'
 import LimitReachedModal from './LimitReachedModal.vue'
 import { getAppNewPath, openExternal } from '../utils/electronhelper'
-import { CheckCircle2, Chrome, Code2, Crown, Github, Gift, Loader2, Lock, LogOut, Mail, RefreshCw, UserRound, ChevronRight } from 'lucide-vue-next'
+import { CheckCircle2, Chrome, Code2, Crown, Github, Gift, Loader2, Lock, LogOut, Mail, RefreshCw, UserRound, ChevronRight, ChevronDown } from 'lucide-vue-next'
 import { allowsProAppIcons, proAppIcons, type DesktopAppIcon } from '@shared/appIcons'
 import { getPkgVersion } from '../utils/utils'
 import { modalUpdateLog } from '../utils/modal'
@@ -45,7 +45,7 @@ const appIcon = ref<DesktopAppIcon>('default')
 const iconBusy = ref(false)
 const supportsAppIcons = typeof window.WebSetAppIcon === 'function'
 const iconEnglish = computed(() => settingStore.uiLanguage === 'en-US')
-const iconChoices = [{ id: 'default', zh: '默认', en: 'Default' } as const, ...proAppIcons]
+const iconChoices = proAppIcons
 const iconPreview = (id: DesktopAppIcon) => new URL(`app-icons/${id}.png`, document.baseURI).href
 const accountInitial = computed(() => (accountEmail.value.trim().charAt(0) || 'B').toUpperCase())
 try {
@@ -462,20 +462,27 @@ function openSupport() {
       </a-radio-group>
     </div>
     <div v-if="supportsAppIcons" class="settingrow app-icon-setting">
-      <span class="settings-row-label">{{ iconEnglish ? 'BoxPlayer Pro Icons' : 'BoxPlayer Pro 专用图标' }}</span>
-      <div class="app-icon-choices">
-        <button v-for="icon in iconChoices" :key="icon.id" type="button"
-          :aria-pressed="appIcon === icon.id"
-          :disabled="iconBusy || (icon.id !== 'default' && !hasProAppIcons)"
-          @click="selectAppIcon(icon.id)">
-          <span class="app-icon-preview">
-            <img :src="iconPreview(icon.id)" alt="">
-            <Lock v-if="icon.id !== 'default' && !hasProAppIcons" :size="15" />
-            <CheckCircle2 v-else-if="appIcon === icon.id" :size="15" />
-          </span>
-          <span>{{ iconEnglish ? icon.en : icon.zh }}</span>
+      <div class="app-icon-heading">
+        <span class="settings-row-label">{{ iconEnglish ? 'App icon' : '应用图标' }}</span>
+        <button type="button" class="app-icon-default" :disabled="iconBusy" :aria-pressed="appIcon === 'default'" @click="selectAppIcon('default')">
+          <span>{{ appIcon === 'default' ? (iconEnglish ? 'Default' : '默认') : (iconEnglish ? 'Restore default' : '恢复默认') }}</span>
+          <span class="app-icon-status"><CheckCircle2 v-if="appIcon === 'default'" :size="15" /></span>
         </button>
       </div>
+      <details class="app-icon-group" open>
+        <summary>{{ iconEnglish ? 'BoxPlayer Pro Icons' : 'BoxPlayer Pro 专用图标' }}<ChevronDown :size="15" /></summary>
+        <div class="app-icon-choices">
+          <button v-for="icon in iconChoices" :key="icon.id" type="button"
+            :aria-pressed="appIcon === icon.id" :disabled="iconBusy || !hasProAppIcons" @click="selectAppIcon(icon.id)">
+            <span class="app-icon-preview"><img :src="iconPreview(icon.id)" alt=""></span>
+            <span>{{ iconEnglish ? icon.en : icon.zh }}</span>
+            <span class="app-icon-status">
+              <CheckCircle2 v-if="appIcon === icon.id" :size="15" />
+              <Lock v-else-if="!hasProAppIcons" :size="15" />
+            </span>
+          </button>
+        </div>
+      </details>
     </div>
     <div class='settingspace'></div>
     <div class='settinghead'>{{ t('settings.hideTabs') }}</div>
@@ -567,7 +574,8 @@ function openSupport() {
 
 <style scoped>
 .app-icon-setting {
-  align-items: flex-start;
+  align-items: stretch;
+  flex-direction: column;
 }
 .app-icon-choices {
   display: flex;
@@ -586,9 +594,14 @@ function openSupport() {
   border-radius: 8px;
   cursor: pointer;
 }
-.app-icon-choices button[aria-pressed='true'] {
-  border-color: currentColor;
-}
+.app-icon-heading { display:flex; align-items:start; justify-content:space-between; width:100%; }
+.app-icon-default { display:grid; justify-items:center; gap:4px; border:0; background:transparent; color:inherit; cursor:pointer; }
+.app-icon-group { width:100%; }
+.app-icon-group summary { display:flex; align-items:center; justify-content:space-between; padding:12px 0; cursor:pointer; list-style:none; }
+.app-icon-group summary::-webkit-details-marker { display:none; }
+.app-icon-group:not([open]) summary svg { transform:rotate(-90deg); }
+.app-icon-status { display:flex; height:16px; justify-content:center; color:var(--color-primary-light-4); }
+.app-icon-choices button:focus-visible,.app-icon-default:focus-visible,.app-icon-group summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .app-icon-choices button:disabled {
   cursor: default;
   opacity: .6;
@@ -604,11 +617,6 @@ function openSupport() {
   width: 100%;
   height: 100%;
   object-fit: contain;
-}
-.app-icon-preview svg {
-  position: absolute;
-  right: 0;
-  bottom: 0;
 }
 .settings-app-hero {
   display: flex;
