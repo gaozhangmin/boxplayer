@@ -34,13 +34,7 @@ import type { AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Them
 const settings = useSettingsStore()
 const membership = useMembershipStore()
 const settingsAccount = computed(() => membership.accounts.find(account => account.id === membership.selectedId))
-const membershipTitle = computed(() => ({
-  standard: 'BoxPlayer Pro',
-  all: en.value ? 'All-platform Pro' : '全平台 Pro',
-  desktop: en.value ? 'Desktop Pro' : '桌面 Pro',
-  apple: 'Apple Pro',
-  android: 'Android Pro',
-})[membership.tier])
+const membershipTitle = 'BoxPlayer Pro'
 // The subscription API already evaluates access for this device; tier is a purchase badge.
 const proIcons = computed(() => membership.membership?.isPro === true)
 const { t } = useI18n()

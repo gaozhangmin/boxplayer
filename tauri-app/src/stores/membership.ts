@@ -63,7 +63,7 @@ export const useMembershipStore=defineStore('membership',()=>{
   finally{if(current===accountGeneration)accountsLoading.value=false}
  }
  const tier=computed(()=>membershipTier(membership.value))
- const label=computed(()=>tier.value==='desktop'?'BoxPlayer Pro · 桌面':tier.value==='android'?'BoxPlayer Pro · Android':tier.value==='apple'?'BoxPlayer Pro · Apple':'BoxPlayer Pro')
+ const label=computed(()=>'BoxPlayer Pro')
  return{selectedId,accounts,membership,loading,error,accountsLoading,accountsError,tier,label,select,refresh,invalidate,syncAccounts}
 })
 

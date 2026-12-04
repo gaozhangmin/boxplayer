@@ -134,7 +134,7 @@ const messages = {
     "seriesVersions.seriesVersionSmallest": "优先较小文件",
 
     'membership.upgradeHeadline': '升级到专业版\n启用更多精彩功能', 'membership.manage': '管理会员', 'membership.learnMore': '了解更多', 'membership.scanLogin': '扫码登录', 'membership.qrExpired': '二维码已过期，请重试', 'membership.scope.android': 'Android 手机 · 平板 · 电视', 'membership.scope.apple': 'Apple 设备间使用', 'membership.scope.all': '全平台使用',
-    'membership.badge.standard': '普通用户', 'membership.badge.all': '全平台 Pro', 'membership.badge.android': 'Android Pro', 'membership.badge.apple': 'Apple Pro',
+    'membership.badge.standard': '普通用户', 'membership.badge.all': 'BoxPlayer Pro', 'membership.badge.android': 'BoxPlayer Pro', 'membership.badge.apple': 'BoxPlayer Pro',
     'membership.active': 'Pro 会员 · 权益已启用',
     'playlist.errorTitle': '发生错误', 'playlist.errorMessage': '访问被拒绝。您的帐户凭据无效或访问被暂时阻止。', 'playlist.errorClose': '关闭', 'posterMenu.removePlaylistItem': '从播放列表中删除',
     'unified.hideFavoriteOnHome': '在主屏幕隐藏',
@@ -740,7 +740,7 @@ const messages = {
     "seriesVersions.seriesVersionSmallest": "Prefer smaller files",
 
     'membership.upgradeHeadline': 'Upgrade to Pro\nUnlock more possibilities', 'membership.manage': 'Manage membership', 'membership.learnMore': 'Learn more', 'membership.scanLogin': 'Scan to sign in', 'membership.qrExpired': 'QR code expired. Try again.', 'membership.scope.android': 'Android phone · tablet · TV', 'membership.scope.apple': 'Use across Apple devices', 'membership.scope.all': 'Use across all platforms',
-    'membership.badge.standard': 'Standard', 'membership.badge.all': 'All platforms Pro', 'membership.badge.android': 'Android Pro', 'membership.badge.apple': 'Apple Pro',
+    'membership.badge.standard': 'Standard', 'membership.badge.all': 'BoxPlayer Pro', 'membership.badge.android': 'BoxPlayer Pro', 'membership.badge.apple': 'BoxPlayer Pro',
     'membership.active': 'Pro member · Active',
     'playlist.errorTitle': 'An error occurred', 'playlist.errorMessage': 'Access was denied. Your account credentials may be invalid or access may be temporarily blocked.', 'playlist.errorClose': 'Close', 'posterMenu.removePlaylistItem': 'Remove from Playlist',
     'unified.hideFavoriteOnHome': 'Hide on Home',
