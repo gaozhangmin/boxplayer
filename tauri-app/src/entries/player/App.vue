@@ -18,6 +18,7 @@ import { resolvePlayerShortcut } from '@/features/player/shortcutPreferences'
 import { useI18n } from '@/lib/i18n'
 import { useSettingsStore } from '@/stores/settings'
 import { asAppError, isNative, openFile, playFile } from '@/platform/native'
+import type { PlaybackStats } from '@/platform/contracts'
 import type { BoxPlayer } from '@/vendor/soia/types/media'
 import type { MediaInfo } from '@/vendor/soia/mock/mediaInfo'
 import '@/vendor/soia/styles/app-theme.css'
@@ -84,7 +85,43 @@ const primaryShortcutSubtitles = computed(() => {
   return [{ id: 0, title: 'Off', lang: '', selected: !available.some(track => track.selected) }, ...available]
 })
 const subtitles = computed(() => [{ id: 0, track_type: 'sub', title: 'Off', selected: !tracks.value.some(track => track.track_type === 'sub' && track.selected) }, ...tracks.value.filter(track => track.track_type === 'sub')])
-const video = computed<BoxPlayer[]>(() => [{ id: 1, track_type: 'video', title: '', selected: true, w: snapshot.value?.videoWidth, h: snapshot.value?.videoHeight }])
+const infoOpen = ref(false)
+const playbackStats = ref<PlaybackStats | null>(null)
+watch(
+  [infoOpen, () => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId,
+    () => !!active.value && snapshot.value?.state !== 'loading'],
+  ([open, sessionId, sourceId, itemId, ready], _, onCleanup) => {
+    playbackStats.value = null
+    if (!open || !ready || !sessionId || !sourceId || !itemId || !isNative()) return
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    onCleanup(() => {
+      cancelled = true
+      clearTimeout(timer)
+    })
+    const refresh = async () => {
+      const result = await nativeCall<PlaybackStats | null>('player_panel_stats', { sessionId, sourceId, itemId }).catch(() => null)
+      if (cancelled) return
+      playbackStats.value = result
+      timer = setTimeout(refresh, 1000)
+    }
+    void refresh()
+  },
+)
+const statsRows = computed(() => {
+  const value = playbackStats.value
+  if (!value) return []
+  return [
+    { label: t('playerOutputDrops'), value: value.outputDroppedFrames },
+    { label: t('playerDecoderDrops'), value: value.decoderDroppedFrames },
+    { label: t('playerAvSync'), value: value.avSyncSeconds == null ? null : `${Math.round(value.avSyncSeconds * 1000)} ms` },
+  ].filter(row => row.value != null)
+})
+const video = computed<BoxPlayer[]>(() => (snapshot.value?.tracks || [])
+  .filter(track => track.kind === 'video' && !track.albumart)
+  .map(track => ({ ...track, track_type: 'video', lang: track.language,
+    w: track.width || snapshot.value?.videoWidth, h: track.height || snapshot.value?.videoHeight,
+    fps: track.selected ? playbackStats.value?.videoFps ?? undefined : undefined })))
 const info = computed<MediaInfo | null>(() => snapshot.value ? { title: snapshot.value.title, path: snapshot.value.title, container: '', size: '', duration: formatTime(snapshot.value.duration), badges: [], video: { codec: '', resolution: `${snapshot.value.videoWidth} × ${snapshot.value.videoHeight}`, fps: '', bitRate: '', color: '', aspect: '' }, audio: { codec: '', channels: '', sampleRate: '', language: '' }, subtitles: subtitles.value.map(track => track.title) } : null)
 const isMac = /mac|darwin/i.test(navigator.userAgent)
 const hasLinuxSystemControls = /Linux/i.test(navigator.platform)
@@ -99,7 +136,6 @@ function showOsd(message: string) {
   if (osdTimer) clearTimeout(osdTimer)
   osdTimer = setTimeout(() => { osdMessage.value = '' }, 1400)
 }
-const infoOpen = ref(false)
 const castOpen = ref(false)
 const playbackPinned = ref(false)
 const settingsRequest = ref(0)
@@ -300,7 +336,7 @@ function key(event: KeyboardEvent) {
       void control('nextChapter'); showOsd('后一章'); break
     case 'previousChapter':
       void control('previousChapter'); showOsd('前一章'); break
-    case 'info': infoOpen.value = !infoOpen.value; break
+    case 'info': infoOpen.value = !infoOpen.value; wake(); break
     case 'advancedOptions': settingsRequest.value++; break
     case 'fullscreen': void toggleFullscreen(); break
     case 'pictureInPicture': void toggleMiniMode(); break
@@ -326,7 +362,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
     <div class="soia-container" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'electron-playing': active, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @click.self="wake">
       <DanmakuOverlay :comments="danmaku" :position="snapshot?.position||0" :playing="!paused" :speed="snapshot?.speed||1" :enabled="danmakuEnabled" :filter="danmakuFilter" :presentation="danmakuPresentation"/>
       <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
-      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" hide-playlist :is-playlist-open="false" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="0" hwdec-current="" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" @window-error="error = asAppError($event).message" />
+      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" hide-playlist :is-playlist-open="false" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="playbackStats?.videoBitrate ?? 0" :hwdec-current="playbackStats?.hardwareDecoder ?? ''" :stats-rows="statsRows" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" @window-error="error = asAppError($event).message" />
       <ContentLoading v-if="waitingForVideo" class="soia-loading" :label="t('loadingVideo')" />
       <p v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
       <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>

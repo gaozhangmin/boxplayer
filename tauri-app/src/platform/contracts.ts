@@ -86,6 +86,14 @@ export interface LocalSource { id: string; name: string; path: string }
 export interface LocalEntry { id: string; name: string; relativePath: string; isDirectory: boolean; size: number; modified: number; playable: boolean }
 export interface LocalListing { sourceId: string; relativePath: string; parentPath: string | null; scanExcluded?: boolean; entries: LocalEntry[] }
 export interface PlayerTrack { id: number; kind: string; title: string; language: string; codec?: string; selected: boolean; width?: number; height?: number; albumart?: boolean }
+export interface PlaybackStats {
+  videoBitrate: number | null
+  videoFps: number | null
+  hardwareDecoder: string | null
+  outputDroppedFrames: number | null
+  decoderDroppedFrames: number | null
+  avSyncSeconds: number | null
+}
 export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'

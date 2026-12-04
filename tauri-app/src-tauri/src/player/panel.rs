@@ -49,6 +49,29 @@ pub(crate) struct Chapter {
     title: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlaybackStats {
+    pub video_bitrate: Option<f64>,
+    pub video_fps: Option<f64>,
+    pub hardware_decoder: Option<String>,
+    pub output_dropped_frames: Option<u64>,
+    pub decoder_dropped_frames: Option<u64>,
+    pub av_sync_seconds: Option<f64>,
+}
+
+pub(super) fn playback_stats(mpv: &Mpv) -> PlaybackStats {
+    let count = |key: &str| mpv.json(key).and_then(|value| value.as_u64());
+    PlaybackStats {
+        video_bitrate: mpv.number("video-bitrate").filter(|value| *value > 0.0),
+        video_fps: mpv.number("container-fps").filter(|value| *value > 0.0),
+        hardware_decoder: mpv.string("hwdec-current").filter(|value| !value.is_empty()),
+        output_dropped_frames: count("frame-drop-count"),
+        decoder_dropped_frames: count("decoder-frame-drop-count"),
+        av_sync_seconds: mpv.number("avsync"),
+    }
+}
+
 pub(super) fn chapters(mpv: &Mpv) -> Vec<Chapter> {
     let Some(serde_json::Value::Array(items)) = mpv.json("chapter-list") else {
         return vec![];
@@ -215,6 +238,18 @@ fn authorize(window: &WebviewWindow) -> Result<(), AppError> {
             false,
         ))
     }
+}
+
+#[tauri::command]
+pub(crate) async fn player_panel_stats(
+    state: State<'_, Backend>,
+    window: WebviewWindow,
+    session_id: String,
+    source_id: String,
+    item_id: String,
+) -> Result<Option<PlaybackStats>, AppError> {
+    authorize(&window)?;
+    state.player.panel_stats(session_id, source_id, item_id).await
 }
 
 #[tauri::command]

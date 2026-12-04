@@ -179,6 +179,12 @@ pub struct Control {
 enum Message {
     Control(Control),
     Panel { session: String, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
+    PanelStats {
+        session: String,
+        source: String,
+        item: String,
+        reply: tokio::sync::oneshot::Sender<Option<panel::PlaybackStats>>,
+    },
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Resize(u32, u32),
     Reconcile(mpsc::Sender<Result<(), AppError>>),
@@ -315,6 +321,20 @@ impl Player {
         drop(guard);
         receive.recv_timeout(Duration::from_secs(5))
             .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器设置未确认", true))?
+    }
+    async fn panel_stats(
+        &self, session: String, source: String, item: String,
+    ) -> Result<Option<panel::PlaybackStats>, AppError> {
+        let (reply, received) = tokio::sync::oneshot::channel();
+        {
+            let guard = self.worker.lock().unwrap();
+            let Some(worker) = guard.as_ref() else { return Ok(None) };
+            worker.sender.send(Message::PanelStats { session, source, item, reply })
+                .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        }
+        tokio::time::timeout(Duration::from_secs(2), received).await
+            .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器未响应", true))?
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))
     }
     async fn switch_stream(
         &self,
@@ -713,6 +733,12 @@ fn run_worker(
                     } else {
                         panel::apply(&mut mpv, &state, request, &mut capture_captions)
                     };
+                    let _ = reply.send(result);
+                }
+                Message::PanelStats { session, source, item, reply } => {
+                    let result = (loaded && session == state.session_id
+                        && source == state.source_id && item == state.item_id)
+                        .then(|| panel::playback_stats(&mpv));
                     let _ = reply.send(result);
                 }
                 Message::SwitchStream { expected, replacement, reply } => {

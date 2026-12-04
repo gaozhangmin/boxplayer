@@ -406,6 +406,41 @@ it('uses the live shortcut resolver, respects exact modifiers/input exclusions, 
   expect(view.findComponent({ name: 'PlayerHeader' }).props('isInfoOpen')).toBe(false)
 })
 
+it('samples the current player only while playback info is open and ignores stale samples', async () => {
+  let finishFirst: ((value: unknown) => void) | undefined
+  vi.mocked(native.nativeCall).mockImplementation(async (command, args) => {
+    if (command !== 'player_panel_stats') return
+    if (args?.itemId === 'video-a') return new Promise(resolve => { finishFirst = resolve })
+    return {
+      videoBitrate: 1_234_000, videoFps: 23.976, hardwareDecoder: 'videotoolbox',
+      outputDroppedFrames: 0, decoderDroppedFrames: 2, avSyncSeconds: -0.012,
+    }
+  })
+  const track = { id: 2, kind: 'video', title: '', language: '', codec: 'hevc', selected: true, width: 640, height: 360 }
+  vi.mocked(native.playerState).mockResolvedValue({ ...initial, tracks: [track] })
+  const view = await render()
+  expect(native.nativeCall).not.toHaveBeenCalledWith('player_panel_stats', expect.anything())
+  keyboard('KeyI')
+  await flushPromises()
+  expect(native.nativeCall).toHaveBeenCalledWith('player_panel_stats', {
+    sessionId: 'session-a', sourceId: 'source-a', itemId: 'video-a',
+  })
+  host.listeners.get('player:state')!({ payload: { ...initial, itemId: 'video-b', sequence: 2, tracks: [track] } })
+  await flushPromises()
+  const panel = view.get('.top-bar__info-panel')
+  expect(panel.text()).toContain('HW(videotoolbox)')
+  expect(panel.text()).toContain('23.976 fps')
+  expect(panel.text()).toContain('1.2 Mbps')
+  expect(panel.text()).toContain('渲染丢帧0')
+  expect(panel.text()).toContain('音画偏差-12 ms')
+  finishFirst?.({ videoBitrate: 99_000_000, hardwareDecoder: 'no' })
+  await flushPromises()
+  expect(panel.text()).not.toContain('99.0 Mbps')
+  keyboard('Escape')
+  await flushPromises()
+  expect(view.find('.top-bar__info-panel').exists()).toBe(false)
+})
+
 it('executes all 22 macOS-aligned shortcuts against real player controls and window commands', async () => {
   const baseSnapshot = {
     schemaVersion: 1 as const,

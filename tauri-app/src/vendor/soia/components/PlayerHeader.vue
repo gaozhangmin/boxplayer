@@ -35,6 +35,7 @@ const props = defineProps<{
     isPlaying: boolean;
     videoBitrate: number;
     hwdecCurrent: string;
+    statsRows?: { label: string; value: string | number | null }[];
     playbackSpeed: number;
     videoTracks: BoxPlayer[];
     audioTracks: BoxPlayer[];
@@ -530,7 +531,8 @@ const formatDecoder = (track?: BoxPlayer) => {
 
 const formatHwdecCurrent = (value?: string) => {
     const normalized = value?.trim().toLowerCase() ?? "";
-    if (!normalized || normalized === "no") {
+    if (!normalized) return null;
+    if (normalized === "no") {
         return "SW";
     }
     return `HW(${value?.trim() ?? ""})`;
@@ -542,7 +544,8 @@ const playbackLine = computed(() => {
     const progress = duration > 0 ? currentTime / duration : 0;
     const state = props.isPlaying ? "Playing" : "Paused";
     const hwdec = formatHwdecCurrent(props.hwdecCurrent);
-    return `${state} | ${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)} (${formatPercent(progress)}) | ${props.playbackSpeed.toFixed(2)}x | ${hwdec}`;
+    return [state, `${formatPlaybackTime(currentTime)} / ${formatPlaybackTime(duration)} (${formatPercent(progress)})`,
+        `${props.playbackSpeed.toFixed(2)}x`, hwdec].filter(Boolean).join(" | ");
 });
 
 const videoCodecLine = computed(() => {
@@ -1121,6 +1124,12 @@ watch(
                 <div class="info-panel__section">
                     <div class="info-panel__label">Playback</div>
                     <div class="info-panel__value">{{ playbackLine }}</div>
+                    <div v-if="props.statsRows?.length" class="info-panel__kv">
+                        <template v-for="row in props.statsRows" :key="row.label">
+                            <div class="info-panel__kv-key">{{ row.label }}</div>
+                            <div class="info-panel__kv-value">{{ row.value }}</div>
+                        </template>
+                    </div>
                     <div
                         v-if="configuredActiveShaderNames.length > 0"
                         class="info-panel__value info-panel__value--shader info-panel__value--shader-row"

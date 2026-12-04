@@ -26,6 +26,9 @@ async fn libmpv_decodes_header_authenticated_http_after_403_and_loads_separate_s
         .insert("authorization".into(), "Bearer subtitle-account".into());
     let sub_url = gateway.register(subtitle).await.unwrap();
     let mut mpv = ffi::Mpv::new(&runtime, None).unwrap();
+    let idle_stats = panel::playback_stats(&mpv);
+    assert!(idle_stats.video_fps.is_none());
+    assert!(idle_stats.hardware_decoder.is_none());
     mpv.command(&["loadfile", &url]).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut loaded = false;
@@ -60,6 +63,9 @@ async fn libmpv_decodes_header_authenticated_http_after_403_and_loads_separate_s
     mpv.set("pause", "no").unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(mpv.number("time-pos").unwrap_or(0.0) >= 1.0);
+    let playing_stats = panel::playback_stats(&mpv);
+    assert!(playing_stats.video_fps.is_some_and(|fps| fps > 0.0));
+    assert!(playing_stats.hardware_decoder.is_some());
     drop(mpv);
     gateway.revoke(&url).await;
     gateway.revoke(&sub_url).await;
