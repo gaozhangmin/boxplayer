@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 
@@ -43,9 +43,11 @@ def destination(channel, message):
     if channel == "discord":
         webhook = os.environ.get("DISCORD_RELEASE_WEBHOOK", "").strip()
         parts = urlsplit(webhook)
-        if parts.netloc != "discord.com" or parts.scheme != "https" or not re.fullmatch(r"/api/webhooks/\d+/[\w-]+", parts.path) or parts.query or parts.fragment:
+        if parts.netloc != "discord.com" or parts.scheme != "https" or not re.fullmatch(r"/api/webhooks/\d+/[\w-]+", parts.path) or parts.fragment:
             raise ValueError("Discord webhook is missing or invalid")
-        return webhook + "?wait=true", {"content": message, "allowed_mentions": {"parse": []}}
+        query = [(key, value) for key, value in parse_qsl(parts.query) if key != "wait"]
+        query.append(("wait", "true"))
+        return urlunsplit(parts._replace(query=urlencode(query))), {"content": message, "allowed_mentions": {"parse": []}}
 
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -57,12 +59,19 @@ def destination(channel, message):
 
 
 def send(channel, url, payload):
-    request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    request = Request(url, data=json.dumps(payload).encode(), method="POST", headers={
+        "Content-Type": "application/json", "User-Agent": "BoxPlayer-Release-Notifier",
+    })
     try:
         with urlopen(request, timeout=30) as response:
             result = json.load(response)
     except HTTPError as error:
-        raise ValueError(f"{channel} returned HTTP {error.code}") from None
+        try:
+            code = json.loads(error.read(4096)).get("code")
+        except (ValueError, OSError, AttributeError):
+            code = None
+        detail = f" (API code {code})" if isinstance(code, int) else ""
+        raise ValueError(f"{channel} returned HTTP {error.code}{detail}") from None
     except (URLError, TimeoutError, OSError, ValueError):
         raise ValueError(f"{channel} did not return a delivery receipt. Check the channel before retrying.") from None
     if channel == "discord":
