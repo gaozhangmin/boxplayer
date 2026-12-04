@@ -270,6 +270,109 @@ pub async fn network_share_read_text(
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 #[tauri::command]
+pub async fn local_video_playlist_entries(
+    state: State<'_, Backend>,
+    source_id: String,
+    relative_path: String,
+) -> Result<Vec<RemoteQueueEntry>, AppError> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        local_playlist_snapshot(&library, &source_id, &relative_path)
+    })
+    .await
+    .map_err(|_| AppError::new("LOCAL_OPEN", "无法读取本地清单", true))?
+}
+
+fn local_playlist_snapshot(
+    library: &storage::Library,
+    source_id: &str,
+    relative_path: &str,
+) -> Result<Vec<RemoteQueueEntry>, AppError> {
+    let root = library.resolve(source_id, "")?;
+    let manifest = library.resolve(source_id, relative_path)?;
+    let invalid = || AppError::new("LOCAL_PATH", "播放列表路径无效", false);
+    let parent = manifest.parent().ok_or_else(invalid)?;
+    if !crate::video_playlist::matches(&manifest) || !manifest.is_file() {
+        return Err(invalid());
+    }
+
+    crate::video_playlist::read(&manifest, parent)?
+        .into_iter()
+        .map(|entry| {
+            let relative = entry.path.strip_prefix(&root).map_err(|_| invalid())?;
+            let parts = relative
+                .iter()
+                .map(|part| part.to_str().ok_or_else(invalid))
+                .collect::<Result<Vec<_>, _>>()?;
+            let title = entry.title.unwrap_or_else(|| {
+                parts.last().copied().unwrap_or_default().to_owned()
+            });
+            Ok(RemoteQueueEntry { file_id: parts.join("/"), title, subtitles: Vec::new() })
+        })
+        .collect()
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteVideoPlaylistSnapshot {
+    manifest_id: String,
+    name: String,
+    entries: Vec<RemoteQueueEntry>,
+}
+
+#[tauri::command]
+pub(crate) async fn remote_video_playlist_snapshot(
+    address: String,
+) -> Result<RemoteVideoPlaylistSnapshot, AppError> {
+    let url = crate::video_playlist::remote_url(address.trim())?;
+    if !crate::video_playlist::matches(Path::new(url.path())) {
+        return Err(AppError::new("VIDEO_PLAYLIST_FORMAT", "请输入 M3U 或 M3U8 清单地址", false));
+    }
+    let entries = crate::video_playlist::read_remote_manifest(&url)
+        .await?
+        .ok_or_else(|| AppError::new(
+            "VIDEO_PLAYLIST_HLS", "这是 HLS 串流清单，请通过原串流地址播放", false,
+        ))?
+        .into_iter()
+        .map(|entry| RemoteQueueEntry {
+            file_id: entry.url.to_string(), title: entry.title, subtitles: Vec::new(),
+        })
+        .collect();
+    Ok(RemoteVideoPlaylistSnapshot {
+        manifest_id: storage::identity(url.as_str()),
+        name: crate::video_playlist::remote_name(&url).to_owned(),
+        entries,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn saved_local_video_playlist_uses_authorized_relative_paths_and_reopens_without_manifest() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("sources");
+    let media = root.join("Media");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("first.mkv"), b"").unwrap();
+    std::fs::write(media.join("second.mp4"), b"").unwrap();
+    std::fs::write(root.join("outside.mp4"), b"").unwrap();
+    let manifest = media.join("videos.m3u");
+    std::fs::write(&manifest, "#EXTM3U\n#EXTINF:5,Second title\nsecond.mp4\n../outside.mp4\nfirst.mkv").unwrap();
+    let library = storage::Library::open(&temp.path().join("database")).unwrap();
+    let source = library.add_source(&root).unwrap();
+
+    let entries = local_playlist_snapshot(&library, &source.id, "Media/videos.m3u").unwrap();
+    assert_eq!(entries[0].title, "Second title");
+    assert_eq!(entries.iter().map(|entry| entry.file_id.as_str()).collect::<Vec<_>>(),
+               ["Media/second.mp4", "Media/first.mkv"]);
+    std::fs::remove_file(manifest).unwrap();
+    for entry in entries {
+        let path = library.resolve(&source.id, &entry.file_id).unwrap();
+        assert!(local_item(&path, &source.id).is_ok());
+    }
+    assert!(local_playlist_snapshot(&library, "unregistered", "Media/videos.m3u").is_err());
+}
+
+#[tauri::command]
 pub async fn source_video_playlist_references(
     state: State<'_, Backend>,
     account_id: String,
@@ -547,7 +650,12 @@ pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(),
 
 #[tauri::command]
 pub async fn player_open_video_url(app: tauri::AppHandle, address: String) -> Result<(), AppError> {
-    let queue = crate::video_playlist::load_remote(address.trim()).await?.into_iter().map(|entry| {
+    let entries = crate::video_playlist::load_remote(address.trim()).await?;
+    start(app, public_video_queue(entries), 0).await
+}
+
+fn public_video_queue(entries: Vec<crate::video_playlist::RemoteEntry>) -> Vec<PlayItem> {
+    entries.into_iter().map(|entry| {
         let url = entry.url.to_string();
         PlayItem {
             direct_file: false,
@@ -559,8 +667,24 @@ pub async fn player_open_video_url(app: tauri::AppHandle, address: String) -> Re
             subtitles: Vec::new(),
             tracks: None,
         }
-    }).collect();
-    start(app, queue, 0).await
+    }).collect()
+}
+
+#[tauri::command]
+pub async fn player_open_saved_web_playlist(app: tauri::AppHandle, entries: Vec<RemoteQueueEntry>) -> Result<(), AppError> {
+    if entries.is_empty() || entries.len() > 500 {
+        return Err(AppError::new("QUEUE_INVALID", "播放列表无效或超过500项", false));
+    }
+    let entries = entries.into_iter()
+        .map(|entry| {
+            let url = crate::video_playlist::remote_url(&entry.file_id)?;
+            if entry.title.len() > 2048 || !entry.subtitles.is_empty() {
+                return Err(AppError::new("QUEUE_INVALID", "播放列表条目无效", false));
+            }
+            Ok(crate::video_playlist::RemoteEntry { url, title: entry.title })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    start(app, public_video_queue(entries), 0).await
 }
 #[tauri::command]
 pub async fn player_open_remote(
@@ -632,7 +756,7 @@ fn validate_subtitle_identity(
 pub fn player_show_main(app: tauri::AppHandle) {
     crate::show_main(&app);
 }
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemoteQueueEntry {
     file_id: String,
@@ -640,7 +764,7 @@ pub struct RemoteQueueEntry {
     #[serde(default)]
     subtitles: Vec<RemoteSubtitleEntry>,
 }
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct RemoteSubtitleEntry{file_id:String,title:String}
 #[tauri::command]

@@ -33,20 +33,28 @@ fn accepts_url(url: &Url) -> bool {
         && url.password().is_none()
 }
 
-pub(crate) async fn load_remote(address: &str) -> Result<Vec<RemoteEntry>, AppError> {
+pub(crate) fn remote_url(address: &str) -> Result<Url, AppError> {
     let invalid = || AppError::new("VIDEO_URL", "请输入有效的 HTTP 或 HTTPS 播放地址", false);
     let url = Url::parse(address).map_err(|_| invalid())?;
     if !accepts_url(&url) || address.len() > 4096 {
         return Err(invalid());
     }
-    let hls_or_video = || RemoteEntry {
+    Ok(url)
+}
+
+pub(crate) async fn load_remote(address: &str) -> Result<Vec<RemoteEntry>, AppError> {
+    let url = remote_url(address)?;
+    let single_video = || vec![RemoteEntry {
         title: remote_name(&url).to_owned(),
         url: url.clone(),
-    };
+    }];
     if !matches(Path::new(url.path())) {
-        return Ok(vec![hls_or_video()]);
+        return Ok(single_video());
     }
+    Ok(read_remote_manifest(&url).await?.unwrap_or_else(single_video))
+}
 
+pub(crate) async fn read_remote_manifest(url: &Url) -> Result<Option<Vec<RemoteEntry>>, AppError> {
     let unavailable = || AppError::new("VIDEO_PLAYLIST_NETWORK", "无法读取远程播放列表", true);
     let client = crate::network_proxy::builder()
         .timeout(Duration::from_secs(12))
@@ -86,10 +94,10 @@ pub(crate) async fn load_remote(address: &str) -> Result<Vec<RemoteEntry>, AppEr
             false,
         )
     })?;
-    Ok(parse_remote(text, &base)?.unwrap_or_else(|| vec![hls_or_video()]))
+    parse_remote(text, &base)
 }
 
-fn remote_name(url: &Url) -> &str {
+pub(crate) fn remote_name(url: &Url) -> &str {
     url.path_segments()
         .and_then(|mut path| path.next_back())
         .filter(|value| !value.is_empty())

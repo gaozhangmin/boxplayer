@@ -3,7 +3,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import SavedVideoPlaylists from '@/features/files/SavedVideoPlaylists.vue'
 import { nativeCall } from '@/platform/native'
-import { removeVideoPlaylist, savedVideoPlaylists, saveVideoPlaylist } from '@/features/sources/savedVideoPlaylists'
+import { removeVideoPlaylist, savedVideoPlaylists, saveVideoPlaylist, type VideoPlaylistSource } from '@/features/sources/savedVideoPlaylists'
+import type { LocalEntry } from '@/platform/contracts'
 import type { Account, SourceEntry } from '@/features/sources/contracts'
 
 const fixture = vi.hoisted(() => ({ list: vi.fn() }))
@@ -17,14 +18,19 @@ const file = (name: string, id = `network:/Media/${name}`): SourceEntry => ({
   id, name, size: 16, isDirectory: false, playable: /\.mkv$/.test(name),
 })
 
-function render(rows: SourceEntry[]) {
+function render(rows: (SourceEntry | LocalEntry)[], source: VideoPlaylistSource = account) {
   return mount(SavedVideoPlaylists, {
-    props: { account, rows, folder: 'network:/Media' },
+    props: { source, rows, folder: 'network:/Media' },
     global: {
       plugins: [createPinia()],
       stubs: {
         'a-modal': { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
         'a-button': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
+        'a-input': {
+          props: ['modelValue'],
+          emits: ['update:modelValue'],
+          template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+        },
       },
     },
   })
@@ -81,5 +87,63 @@ it('reopens an imported NAS list without its manifest and keeps titles, order an
       ],
     })
     expect(vi.mocked(nativeCall).mock.calls.filter(([command]) => command === 'source_video_playlist_references')).toHaveLength(1)
+  } finally { reopening.unmount() }
+})
+
+it('imports a local manifest under its source and reopens by relative file identity', async () => {
+  const manifest = { ...file('Films.m3u', 'unrelated-ui-id'), relativePath: 'Film lists/Films.m3u' }
+  const source = { localSourceId: 'library' }
+  const entries = [{ fileId: 'Film lists/Second.mkv', title: 'Second film', subtitles: [] }]
+  vi.mocked(nativeCall).mockResolvedValueOnce(entries)
+  const importing = render([manifest], source)
+  await importing.get('.playlist-trigger').trigger('click')
+  await importing.findAll('button').find(button => button.text() === manifest.name)!.trigger('click')
+  await flushPromises()
+  importing.unmount()
+  expect(nativeCall).toHaveBeenCalledWith('local_video_playlist_entries', {
+    sourceId: source.localSourceId, relativePath: manifest.relativePath,
+  })
+  expect(savedVideoPlaylists({ localSourceId: 'another authorization' })).toEqual([])
+
+  const reopening = render([], source)
+  try {
+    await reopening.get('.playlist-trigger').trigger('click')
+    await reopening.findAll('button').find(button => button.text() === 'Films.m3u · 1')!.trigger('click')
+    await flushPromises()
+    expect(nativeCall).toHaveBeenLastCalledWith('player_open_catalog_queue', {
+      entries: [{ ...entries[0], sourceId: source.localSourceId, local: true }],
+      index: 0, loopPlayback: false,
+    })
+  } finally { reopening.unmount() }
+})
+
+it('saves an HTTP snapshot, reports an HLS import error and reopens without fetching the manifest', async () => {
+  const list = { manifestId: 'hash', name: 'Films.m3u', entries: [
+    { fileId: 'https://example.invalid/b.m3u8?token=1', title: 'B', subtitles: [] },
+    { fileId: 'https://example.invalid/a.mp4', title: 'A', subtitles: [] },
+  ] }
+  vi.mocked(nativeCall).mockResolvedValueOnce(list).mockRejectedValueOnce({
+    code: 'VIDEO_PLAYLIST_HLS', message: 'This is an HLS stream',
+  })
+  const source = { web: true } as const
+  const importing = render([], source)
+  await importing.get('.playlist-trigger').trigger('click')
+  await importing.get('input').setValue('https://example.invalid/Films.m3u')
+  await importing.get('form').trigger('submit')
+  await flushPromises()
+  await importing.get('input').setValue('https://example.invalid/live.m3u8')
+  await importing.get('form').trigger('submit')
+  await flushPromises()
+  expect(importing.get('[role=alert]').text()).toBe('This is an HLS stream')
+  expect(savedVideoPlaylists(source)).toEqual([list])
+  importing.unmount()
+
+  const reopening = render([], source)
+  try {
+    await reopening.get('.playlist-trigger').trigger('click')
+    await reopening.findAll('button').find(button => button.text() === 'Films.m3u · 2')!.trigger('click')
+    await flushPromises()
+    expect(nativeCall).toHaveBeenLastCalledWith('player_open_saved_web_playlist', { entries: list.entries })
+    expect(nativeCall).toHaveBeenCalledTimes(3)
   } finally { reopening.unmount() }
 })

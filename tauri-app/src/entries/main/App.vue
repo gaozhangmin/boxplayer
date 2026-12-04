@@ -56,6 +56,7 @@ import { buildFileSidebarEntries, type FileSidebarEntry } from '@/features/files
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { t as tScan, useLocale as useScanLocale } from '@/features/files/electron/i18n'
 import { asAppError, isNative, openFile, openWebsite, openWindow, showContextMenu, playFile, nativeCall } from '@/platform/native'
+import SavedVideoPlaylists from '@/features/files/SavedVideoPlaylists.vue'
 function openTransfers(){void run(()=>openWindow('sources','transfers'))}
 const settings = useSettingsStore()
 const { t } = useI18n()
@@ -507,6 +508,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
         <Button type="submit" :disabled="openingVideoUrl || !videoUrl.trim()">{{ playUrlLabel }}</Button>
         <p v-if="videoUrlError" role="alert">{{ videoUrlError }}</p>
       </form>
+      <SavedVideoPlaylists :source="{web:true}" />
     </ElectronModal>
     <BoxPlayerPro v-if="showPro" @close="closePro" @account="openProAccount" />
     <BoxPlayerAccount v-if="showBoxPlayerAccount" @close="showBoxPlayerAccount=false"/>

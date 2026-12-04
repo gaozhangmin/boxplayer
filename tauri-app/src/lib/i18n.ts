@@ -4,6 +4,7 @@ const messages = {
   'zh-CN': {
     trailers: '预告片', specialFeatures: '花絮',
     savedM3uPlaylists: 'M3U 播放列表', importM3uPlaylist: '从当前目录导入', noSavedM3uPlaylists: '暂无已保存的列表', removeSavedM3uPlaylist: '移除播放列表',
+    m3uAddress: 'M3U 播放列表网址', m3uImport: '导入',
     playerOutputDrops: '渲染丢帧', playerDecoderDrops: '解码丢帧', playerAvSync: '音画偏差',
     skipRecapSegment: '跳过前情提要',
     aiProviders:'模型与供应商', addAiProvider:'添加供应商', aiSettings: 'AI 与媒体获取', musicSeparateWindow: '独立窗口', musicReturnMain: '返回主窗口', musicWaitForLoad: '请等待音乐载入后再切换窗口',
@@ -17,6 +18,7 @@ const messages = {
   en: {
     trailers: 'Trailers', specialFeatures: 'Special features',
     savedM3uPlaylists: 'M3U playlists', importM3uPlaylist: 'Import from this folder', noSavedM3uPlaylists: 'No saved playlists', removeSavedM3uPlaylist: 'Remove playlist',
+    m3uAddress: 'M3U playlist URL', m3uImport: 'Import',
     playerOutputDrops: 'Output frame drops', playerDecoderDrops: 'Decoder frame drops', playerAvSync: 'A/V sync difference',
     skipRecapSegment: 'Skip recap',
     aiProviders:'Models & providers', addAiProvider:'Add provider', aiSettings: 'AI & acquisition', musicSeparateWindow: 'Separate window', musicReturnMain: 'Return to main window', musicWaitForLoad: 'Wait for the track to load before switching windows',

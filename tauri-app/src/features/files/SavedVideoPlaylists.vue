@@ -2,19 +2,24 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ListVideo, Play, Trash2 } from 'lucide-vue-next'
 import { useI18n } from '@/lib/i18n'
-import { asAppError } from '@/platform/native'
+import { asAppError, nativeCall } from '@/platform/native'
 import { driver } from '@/features/sources/drivers'
-import type { Account, SourceEntry } from '@/features/sources/contracts'
-import { isMountedPlaylist, openMountedPlaylistQueue, resolveMountedPlaylist } from '@/features/sources/mountedPlaylist'
-import { removeVideoPlaylist, savedVideoPlaylists, saveVideoPlaylist, type SavedVideoPlaylist } from '@/features/sources/savedVideoPlaylists'
+import type { SourceEntry } from '@/features/sources/contracts'
+import type { LocalEntry } from '@/platform/contracts'
+import { isMountedPlaylist, openMountedPlaylistQueue, resolveMountedPlaylist, type MountedPlaylistEntry } from '@/features/sources/mountedPlaylist'
+import { removeVideoPlaylist, savedVideoPlaylists, saveVideoPlaylist, type SavedVideoPlaylist, type VideoPlaylistSource } from '@/features/sources/savedVideoPlaylists'
 
-const props = defineProps<{ account: Account; rows: SourceEntry[]; folder: string }>()
+const props = defineProps<{ source: VideoPlaylistSource; rows?: (SourceEntry | LocalEntry)[]; folder?: string }>()
 const { t } = useI18n()
 const visible = ref(false)
 const busy = ref(false)
 const error = ref('')
 const saved = ref<SavedVideoPlaylist[]>([])
-const available = computed(() => props.rows.filter(entry => isMountedPlaylist(props.account, entry)))
+const address = ref('')
+const available = computed(() => (props.rows ?? []).filter(entry => {
+  if ('localSourceId' in props.source) return !entry.isDirectory && /\.m3u8?$/i.test(entry.name)
+  return !('web' in props.source) && isMountedPlaylist(props.source, entry)
+}))
 let request = 0
 
 function close() {
@@ -23,26 +28,26 @@ function close() {
   visible.value = false
 }
 
-watch([() => props.account.id, () => props.account.providerId, () => props.account.baseUrl, () => props.account.userId, () => props.folder], close)
+watch([() => JSON.stringify(props.source), () => props.folder], close)
 onBeforeUnmount(close)
 
 function show() {
   visible.value = true
   error.value = ''
-  try { saved.value = savedVideoPlaylists(props.account) }
+  try { saved.value = savedVideoPlaylists(props.source) }
   catch (failure) { error.value = asAppError(failure).message }
 }
 
-async function run(action: (current: () => boolean, account: Account) => Promise<void>) {
+async function run(action: (current: () => boolean, source: VideoPlaylistSource) => Promise<void>) {
   if (busy.value) return
   const generation = ++request
-  const account = { ...props.account }
+  const source = { ...props.source }
   const current = () => visible.value && generation === request
   busy.value = true
   error.value = ''
   try {
-    await action(current, account)
-    if (current()) saved.value = savedVideoPlaylists(account)
+    await action(current, source)
+    if (current()) saved.value = savedVideoPlaylists(source)
   } catch (failure) {
     if (current()) error.value = asAppError(failure).message
   } finally {
@@ -50,18 +55,43 @@ async function run(action: (current: () => boolean, account: Account) => Promise
   }
 }
 
-function importList(entry: SourceEntry) {
-  return run(async (current, account) => {
-    const resolved = await resolveMountedPlaylist(account, entry, driver(account), current)
-    if (resolved && current()) {
-      saveVideoPlaylist(account, { manifestId: entry.id, name: entry.name, entries: resolved })
+function importList(entry: SourceEntry | LocalEntry) {
+  return run(async (current, source) => {
+    const manifestId = 'relativePath' in entry ? entry.relativePath : entry.id
+    if ('web' in source) return
+    const entries = 'localSourceId' in source
+      ? await nativeCall<MountedPlaylistEntry[]>('local_video_playlist_entries', {
+        sourceId: source.localSourceId, relativePath: manifestId,
+      })
+      : await resolveMountedPlaylist(source, entry, driver(source), current)
+    if (entries && current()) saveVideoPlaylist(source, { manifestId, name: entry.name, entries })
+  })
+}
+
+function importWeb() {
+  const url = address.value.trim()
+  if (!url) return
+  return run(async (current, source) => {
+    const list = await nativeCall<SavedVideoPlaylist>('remote_video_playlist_snapshot', { address: url })
+    if (current()) {
+      saveVideoPlaylist(source, list)
+      address.value = ''
     }
   })
 }
 
 function play(list: SavedVideoPlaylist) {
-  return run(async (current, account) => {
-    await openMountedPlaylistQueue(account.id, list.entries)
+  return run(async (current, source) => {
+    if ('web' in source) {
+      await nativeCall('player_open_saved_web_playlist', { entries: list.entries })
+    } else if ('localSourceId' in source) {
+      await nativeCall('player_open_catalog_queue', {
+        entries: list.entries.map(entry => ({ ...entry, sourceId: source.localSourceId, local: true })),
+        index: 0, loopPlayback: false,
+      })
+    } else {
+      await openMountedPlaylistQueue(source.id, list.entries)
+    }
     if (current()) close()
   })
 }
@@ -79,6 +109,11 @@ function remove(list: SavedVideoPlaylist) {
   <a-modal :visible="visible" :title="t('savedM3uPlaylists')" :footer="false" @cancel="close">
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="playlist-lists">
+      <form v-if="'web' in source" class="saved-playlist-row" @submit.prevent="importWeb">
+        <a-input v-model="address" inputmode="url" :placeholder="t('m3uAddress')" :aria-label="t('m3uAddress')"
+          :disabled="busy" :max-length="4096" />
+        <a-button html-type="submit" :disabled="busy || !address.trim()">{{ t('m3uImport') }}</a-button>
+      </form>
       <section v-if="available.length">
         <h3>{{ t('importM3uPlaylist') }}</h3>
         <a-button v-for="entry in available" :key="entry.id" long :disabled="busy" @click="importList(entry)">
