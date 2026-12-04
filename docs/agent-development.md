@@ -1,20 +1,24 @@
 # 开发、执行与工程约束
 
+## 2026-12-04 维护范围
+
+Electron 已停止维护：不修改业务代码，不开发、修复、构建、运行验证或发布；仅按需只读追溯历史。桌面端工作统一使用 Tauri（macOS/Windows/Linux）。 本文件后续涉及 Electron 的旧命令、开发和 E2E 步骤仅作历史记录，不再执行。
+
 本文承接原 `AGENTS.md` 的完整相关段落。源码路径以仓库根目录解释；版本、旧机器路径及历史验证仅为当时记录，不能当成当前发行状态。
 
 ## 问题反馈默认检查所有平台
 
-- 用户每次反馈问题或要求修复时，默认分别检查 Electron（Windows/macOS/Linux）、Tauri 桌面端、Android 手机/平板/TV、Apple iOS/iPadOS/macOS/tvOS，无需用户再次声明所有平台。
+- 用户每次反馈问题或要求修复时，默认分别检查 Tauri 桌面端（Windows/macOS/Linux）、Android 手机/平板/TV、Apple iOS/iPadOS/macOS/tvOS，无需用户再次声明所有平台。
 - 按各平台实际支持的功能检查对应实现及共享数据影响；不把手机端功能套到 TV。tvOS 和 Android TV 不支持添加本地文件夹，此类问题检查是否错误暴露入口或占位项，不新增本地文件夹能力。
-- 分别检查四个客户端 checkout 并修复实际发现的同类问题；交付区分代码检查、实际运行验证及未覆盖范围。
+- 分别检查三个维护中的客户端 checkout 并修复实际发现的同类问题；交付区分代码检查、实际运行验证及未覆盖范围。
 - 本地设备占位父项只用于已存储共享等来源管理入口；支持本地文件夹的平台，主页和文件首页应显示用户添加的实际文件夹。
 - 仓库按兄弟目录 `boxplayer`、`boxplayer-tauri`、`BoxPlayer_Android`、`XbyVideoHub` 定位，并核对 remote；其他机器按实际路径定位。
 
 ## “All Platforms” Scope
 
-- When the user says “all platforms” (`所有平台`), inspect all four client checkouts: `../boxplayer`, `../boxplayer-tauri`, `../BoxPlayer_Android`, and `../XbyVideoHub`.
-- Implement Electron in `../boxplayer`, Tauri in `../boxplayer-tauri/tauri-app`, Android phone/tablet/TV in `../BoxPlayer_Android`, and native Apple platforms in `../XbyVideoHub`.
-- Inspect and modify each repository independently. Do not assume a change in one repository propagates to the other two.
+- When the user says “all platforms” (`所有平台`), inspect the three maintained client checkouts: `../boxplayer-tauri`, `../BoxPlayer_Android`, and `../XbyVideoHub`.
+- Implement Tauri in `../boxplayer-tauri/tauri-app`, Android phone/tablet/TV in `../BoxPlayer_Android`, and native Apple platforms in `../XbyVideoHub`.
+- Inspect and modify each maintained repository independently. Do not assume a change in one repository propagates to the other two.
 
 ## Quick reference
 
