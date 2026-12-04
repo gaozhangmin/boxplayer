@@ -15,12 +15,39 @@ on:
         type: boolean
 
 concurrency:
-  group: tauri-release-${{ github.ref_name }}
+  group: tauri-release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
+  prepare-release-notes:
+    name: Verify notes for the exact source and previous stable release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Render reviewed release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          baseline=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          python3 scripts/tauri-release-notes.py render --base-tag "$baseline" --source "$GITHUB_SHA" \
+            --tag "$RELEASE_TAG" > "$RUNNER_TEMP/tauri-release-notes.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-release-notes
+          path: ${{ runner.temp }}/tauri-release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+
   build-release:
     name: Build Tauri Release (${{ matrix.target_id }})
+    needs: prepare-release-notes
     outputs:
       release_version: ${{ steps.tag_check.outputs.release_version }}
     strategy:
@@ -83,10 +110,12 @@ jobs:
         id: tag_check
         shell: bash
         working-directory: tauri-app
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
           pkg_ver="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
           expected_tag="v${pkg_ver}"
-          input_tag="${{ inputs.tag }}"
+          input_tag="$INPUT_TAG"
           if [[ "$input_tag" != "$expected_tag" && "$input_tag" != "${expected_tag}-"* ]]; then
             echo "Tag ${input_tag} does not match tauri.conf.json version ${pkg_ver}" >&2
             exit 1
@@ -603,6 +632,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: tauri-release-notes
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
           path: artifacts
           pattern: boxplayer-release-*
           merge-multiple: true
@@ -613,6 +646,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.build-release.outputs.release_version }}
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_REPO: ${{ github.repository }}
+          RELEASE_NOTES: ${{ runner.temp }}/tauri-release-notes.md
         shell: bash
         run: |
           cd artifacts
@@ -643,7 +677,7 @@ jobs:
           if (Object.keys(platforms).length > 0) {
             const manifest = {
               version: ver,
-              notes: `BoxPlayer ${tag}`,
+              notes: fs.readFileSync(process.env.RELEASE_NOTES, 'utf8').replace(/^<!-- tauri-release-notes: .* -->\n\n/, ''),
               pub_date: new Date().toISOString(),
               platforms,
             }
@@ -658,23 +692,24 @@ jobs:
             sha_inputs+=(latest.json)
           fi
           sha256sum "${sha_inputs[@]}" > SHA256SUMS.txt
-          TAG="${{ inputs.tag }}"
+          TAG="$RELEASE_TAG"
           PRERELEASE_FLAG=""
           if [[ "${{ inputs.prerelease }}" == "true" ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            is_draft="$(gh release view "$TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft)"
-            if [[ "$is_draft" != "true" ]]; then
-              echo "Refusing to modify existing public release $TAG" >&2
+            if ! gh release view "$TAG" --repo "$RELEASE_REPO" --json isDraft,targetCommitish | \
+              jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'; then
+              echo "Release $TAG must be a draft for this exact source" >&2
               exit 1
             fi
+            gh release edit "$TAG" --repo "$RELEASE_REPO" --notes-file "$RELEASE_NOTES"
             gh release upload "$TAG" --repo "${{ github.repository }}" --clobber ./*
           else
             gh release create "$TAG" --repo "${{ github.repository }}" \
               --target "$GITHUB_SHA" \
               --title "BoxPlayer ${TAG}" \
-              --notes "BoxPlayer ${TAG} desktop release draft (pending manual verification & publish)." \
+              --notes-file "$RELEASE_NOTES" \
               --draft ${PRERELEASE_FLAG} \
               ./*
           fi

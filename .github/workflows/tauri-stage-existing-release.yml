@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: tauri-stage-existing-release-${{ inputs.tag }}
+  group: tauri-release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
@@ -42,6 +42,14 @@ jobs:
             jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[]; .name==$target and .conclusion=="success")' <<<"$jobs"
           done
 
+      - name: Download source-verified release notes from the original run
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: tauri-release-notes
+          path: ${{ runner.temp }}
+
       - name: Download release packages from the original run
         uses: actions/download-artifact@v4
         with:
@@ -53,6 +61,8 @@ jobs:
 
       - name: Generate update manifest and upload to verified draft
         working-directory: packages
+        env:
+          RELEASE_NOTES: ${{ runner.temp }}/tauri-release-notes.md
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -85,10 +95,12 @@ jobs:
               if not Path(name).is_file():
                   raise SystemExit(f'Missing macOS installer: {name}')
           manifest = {
-              'version': version, 'notes': f'BoxPlayer {tag}',
+              'version': version,
+              'notes': Path(os.environ['RELEASE_NOTES']).read_text(encoding='utf-8').partition('\n\n')[2],
               'pub_date': datetime.now(timezone.utc).isoformat(), 'platforms': platforms,
           }
           Path('latest.json').write_text(json.dumps(manifest, indent=2) + '\n')
           PY
           sha256sum boxplayer-* LICENSE THIRD_PARTY_NOTICES.md latest.json > SHA256SUMS.txt
+          gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --notes-file "$RELEASE_NOTES"
           gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber ./*

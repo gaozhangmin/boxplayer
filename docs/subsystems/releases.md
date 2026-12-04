@@ -2,7 +2,7 @@
 
 本文承接原 `AGENTS.md` 的完整相关段落。源码路径以仓库根目录解释；版本、旧机器路径及历史验证仅为当时记录，不能当成当前发行状态。
 
-发布前从真实二进制/渠道核对状态。TestFlight 成功上传也须记录独立 `testflight` 官网日志，不能标成 App Store 上架；这替代旧条目中 TF 不记录的限制。
+发布前从实际二进制和渠道核对状态。Apple TestFlight 的官网补录按用户明确指定的版本执行，记录为 `testflight`。
 
 此处继承的 Electron 自动发布授权只在原平台和范围内有效，不授权 Tauri 公开发行或覆盖正式产物。
 
@@ -19,6 +19,31 @@ Windows NSIS 安装器内置英文和简体中文，启动时可选择语言。�
 macOS Dock 与 Finder 使用 `tauri-app/src-tauri/icons/icon.icns`，Tauri 的 macOS 开发运行也从同一 ICNS 加载应用图标。2026-12-02 起母版为同目录的 `icon-macos.png`，1024 × 1024 画布内的圆角底板约占宽高的 79%，四边保留透明留白。更新时由母版生成 16、32、128、256、512 点的 1×、2× PNG，再用 `iconutil -c icns` 生成 ICNS。Windows ICO 与 Linux PNG 单独维护。
 
 Linux deb 使用 `tauri-app/src-tauri/linux/boxplayer.desktop`，通过 `Exec` 的 `%u` 把浏览器交给桌面入口的 OAuth 回调 URL 传给应用。QA 校验安装包中生成的桌面入口。
+
+## 跨会话发布说明
+
+每次用户可感知的改动在提交正文末尾添加一条 `Release-Note` 尾注。类型选 `added`、`changed` 或 `fixed`。例如 `Release-Note: fixed - 恢复桌面首页的服务器播放列表操作`。纯内部变更写 `Release-Note: none`，合并和 squash 时保留原尾注。
+
+发布代理先从 GitHub 核对上一正式版标签和实际候选提交，再运行：
+
+```sh
+python3 scripts/tauri-release-notes.py collect --base <上一正式版标签> --source <候选提交>
+```
+
+报告列出完整提交范围、各项尾注和缺少尾注的提交。查阅未记录提交、最终源码差异及子模块变动，合并重复项目，删除已回退的变化。将审核后的三语说明写入 `release-notes/tauri-<标签>.json`，字段包含 `tag`、`base_tag`、`base_commit`、`diff_sha256` 和 `notes`。`notes` 用 `zh-Hans`、`zh-Hant`、`en-US` 保存 Markdown。先提交源码再采集范围，最后提交说明文件，源码指纹会忽略这些版本说明文件本身。
+
+Tauri 发布 CI 以 GitHub 上一正式版为基线，验证源码指纹后才开始打包。GitHub Release 草稿和 `latest.json` 复用同一份三语说明，包恢复流程复用原构建所验证的说明。官网发布代理使用同一份审核内容生成官网分组记录。
+
+## 正式发布通知
+
+GitHub Release 的 `published` 事件启动 Tauri 的 Discord 和 Telegram 通知。两个频道独立运行，以版本标签和频道保存发送回执。流程只处理带安装包和更新清单的已发布正式版。通过 GitHub Actions 自带令牌完成公开发布时，发布代理显式调用同一通知工作流。
+
+```sh
+gh workflow run tauri-release-announcement.yml --ref main -f tag=<已发布标签> -F verify_only=true
+gh workflow run tauri-release-announcement.yml --ref main -f tag=<已发布标签> -F verify_only=false
+```
+
+第一条核对版本、说明、频道配置和已有发送回执。第二条用于已获授权的群通知或补发，只发送没有回执的频道。遇到缺少确认回执的网络错误，先核对群里是否已收到，再决定重试。
 
 ### Release publication authorization
 
