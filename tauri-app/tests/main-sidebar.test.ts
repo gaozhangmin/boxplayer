@@ -7,8 +7,8 @@ import useHome from '@/stores/unifiedHomePreferences'
 it('keeps Home, Library and Files as three selectable sibling roots, and sources below Files', async () => {
   const wrapper = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'library', entries: [{ id: 'local-a', sourceId: 'a', kind: 'localFolder', title: 'testVideo' }] }, global: { plugins: [createPinia()] } })
   const roots = wrapper.get('nav').element.children
-  expect(Array.from(roots).map(root => root.getAttribute('data-sidebar-root'))).toEqual(['home', 'library', 'files'])
-  expect(wrapper.findAll('.group-header > .group-heading').map(item => item.text())).toEqual(['主屏幕', '媒体库', '网盘与文件'])
+  expect(Array.from(roots).map(root => root.getAttribute('data-sidebar-root'))).toEqual(['home', 'library', 'cloud', 'files'])
+  expect(wrapper.findAll('.group-header > .group-heading').map(item => item.text())).toEqual(['主屏幕', '媒体库', '网盘', '文件与来源'])
   expect(wrapper.find('[data-sidebar-root="acquisition"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('获取任务')
   expect(wrapper.text()).not.toContain('追剧巡检')
@@ -22,7 +22,7 @@ it('keeps Home, Library and Files as three selectable sibling roots, and sources
   expect(wrapper.get('[data-sidebar-root="library"] .nav-children').attributes('style')).toContain('display: none')
   expect(wrapper.get('[data-sidebar-root="files"]').text()).toContain('testVideo')
   await wrapper.setProps({ collapsed: true })
-  expect(wrapper.findAll('.group-header > .group-heading')).toHaveLength(3)
+  expect(wrapper.findAll('.group-header > .group-heading')).toHaveLength(4)
   expect(wrapper.get('.electron-files-sidebar').classes()).toContain('collapsed')
 })
 
@@ -69,5 +69,19 @@ it('keeps an independently placed child category in Home when its parent is hidd
  expect(wrapper.emitted('catalog')?.at(-1)).toEqual(['movies/genres/Drama','home'])
  await wrapper.setProps({selectedRoute:'movies/genres/Drama'})
  expect(wrapper.findAll('[data-sidebar-root="home"] .selected').map(row=>row.text())).toEqual(['剧情'])
+ wrapper.unmount()
+})
+
+it('opens cloud management separately while retaining folder favorites in Files',async()=>{
+ const drive={id:'drive-a',sourceId:'a',kind:'drive' as const,title:'My drive'}
+ const favorite={id:'fav-a',sourceId:'a',kind:'favorite' as const,title:'Movies'}
+ const wrapper=mount(MainSidebarNav,{props:{collapsed:false,selectedKey:'files',selectedRoute:'cloud-drives',selectedSourceId:drive.id,entries:[drive,favorite],cloudEntries:[drive]},global:{plugins:[createPinia()]}})
+ await wrapper.get('[data-sidebar-root="cloud"] .nav-children button').trigger('click')
+ expect(wrapper.emitted('openCloud')).toEqual([['a']])
+ expect(wrapper.get('[data-sidebar-root="cloud"] .nav-children .selected').text()).toBe('My drive')
+ expect(wrapper.get('[data-sidebar-root="files"]').text()).toContain('Movies')
+ expect(wrapper.get('[data-sidebar-root="files"]').text()).not.toContain('My drive')
+ await wrapper.get('[data-sidebar-root="cloud"] .group-heading').trigger('click')
+ expect(wrapper.emitted('openCloud')?.at(-1)).toEqual([undefined])
  wrapper.unmount()
 })

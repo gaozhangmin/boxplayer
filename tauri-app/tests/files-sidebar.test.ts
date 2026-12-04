@@ -7,7 +7,7 @@ const empty = (): FileSourcesSnapshot => ({ localFolders: [], drives: [], mediaS
 describe('Files sidebar keeps Electron roots alongside favorites', () => {
   it('shows only the selectable Files parent when no sources have been added', async () => {
     const wrapper = mount(FilesSidebar, { props: { entries: [], collapsed: false, selectedId: null }, global: { plugins: [createPinia()] } })
-    expect(wrapper.findAll('button').map(button => button.text()).filter(Boolean)).toEqual(['网盘与文件'])
+    expect(wrapper.findAll('button').map(button => button.text()).filter(Boolean)).toEqual(['文件与来源'])
     await wrapper.get('button').trigger('click')
     expect(wrapper.emitted('selectFiles')).toHaveLength(1)
   })
@@ -46,7 +46,7 @@ describe('Files sidebar keeps Electron roots alongside favorites', () => {
     snapshot.localFolders = [{ id: 'a', name: '我的电影' }]
     const wrapper = mount(FilesSidebar, { props: { entries: buildFileSidebarEntries(snapshot, '直接播放 URL'), collapsed: true, selectedId: 'files' }, global: { plugins: [createPinia()] } })
     expect(wrapper.findAll('.group-heading')).toHaveLength(1)
-    expect(wrapper.get('.group-heading').text()).toBe('网盘与文件')
+    expect(wrapper.get('.group-heading').text()).toBe('文件与来源')
     expect(wrapper.get('.electron-files-sidebar').classes()).toContain('collapsed')
   })
 })

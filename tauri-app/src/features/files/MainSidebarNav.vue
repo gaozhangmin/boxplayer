@@ -3,6 +3,7 @@ import { computed,ref } from 'vue'
 import { BookOpen, Music, Play, Library, Heart, Music2, Film, Tv, ChevronDown,CalendarDays,EyeOff,History,Star,Drama,GalleryVerticalEnd,Folder,List,TvMinimal } from 'lucide-vue-next'
 import type {BrowseRoute} from '@/features/servers/workspace'
 import FilesSidebar from './FilesSidebar.vue'
+import CloudDriveSidebar from './CloudDriveSidebar.vue'
 import type { FileSidebarEntry } from './sidebar'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import {useLibraryNavigation} from '@/stores/libraryNavigation'
@@ -12,8 +13,8 @@ import {libraryHomeId,categoryRouteForHomeId} from '@/features/library/categoryP
 import {libraryTitle} from '@/features/library/navigation'
 import {librarySidebarCategoryIcon,libraryCategoryIcon} from '@/features/library/electron/libraryCategoryIcon'
 import {videoLibraryRoutes} from '@/features/library/navigation'
-const props=defineProps<{ entries: FileSidebarEntry[]; collapsed: boolean; selectedKey: MessageKey; selectedSourceId?: string; selectedRoute?:string }>()
-const emit = defineEmits<{ select: [key: MessageKey]; selectSource: [entry: FileSidebarEntry]; catalog:[route:string,origin?:'home'|'library'];server:[id:string,route:BrowseRoute] }>()
+const props=defineProps<{ entries: FileSidebarEntry[]; cloudEntries?: FileSidebarEntry[]; collapsed: boolean; selectedKey: MessageKey; selectedSourceId?: string; selectedRoute?:string }>()
+const emit = defineEmits<{ openCloud:[id?:string]; select: [key: MessageKey]; selectSource: [entry: FileSidebarEntry]; catalog:[route:string,origin?:'home'|'library'];server:[id:string,route:BrowseRoute] }>()
 const { t } = useI18n()
 const home=useHome()
 const navigation=useLibraryNavigation()
@@ -67,7 +68,7 @@ import {t as electronT} from '@/features/files/electron/i18n'
         <button v-for="item in librarySidebarCards" :key="item.key" :class="{ selected: selectedHomeRowKey === 'catalog:' + item.key && isCatalogPage || item.key === 'music' && section === 'music' || item.key === 'books' && section === 'book' }" :data-testid="item.key === 'music' ? 'unified-nav-music' : item.key === 'books' ? 'unified-nav-book' : undefined" @click="item.action()"><component :is="item.icon" :size="18" /><span>{{ item.title }}</span></button>
 
       </div>
-</section><FilesSidebar :entries="entries" :collapsed="collapsed" :selected-id="selectedSourceId ?? (selectedKey === 'files' ? 'files' : null)" @select-files="emit('select', 'files')" @select-source="emit('selectSource', $event)" /></nav></template>
+</section><CloudDriveSidebar :entries="cloudEntries||[]" :collapsed="collapsed" :active="selectedRoute==='cloud-drives'" :selected-id="selectedSourceId" @open="emit('openCloud',$event)"/><FilesSidebar :entries="entries.filter(entry=>!cloudEntries?.some(cloud=>cloud.id===entry.id))" :collapsed="collapsed" :selected-id="selectedRoute==='cloud-drives'?null:selectedSourceId ?? (selectedKey === 'files' ? 'files' : null)" @select-files="emit('select', 'files')" @select-source="emit('selectSource', $event)" /></nav></template>
 <style scoped>
 .source-reorder-hint{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:16px;color:var(--color-text-3);font-size:13px}
 .source-reorder-hint button{background:transparent;border:0;color:#ff8700;font:inherit;cursor:pointer;padding:8px 12px}

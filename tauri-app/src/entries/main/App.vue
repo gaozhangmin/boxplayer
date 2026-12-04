@@ -49,6 +49,7 @@ import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import MainSidebarNav from '@/features/files/MainSidebarNav.vue'
+import {cloudDriveEntries,preferredCloudEntry,cloudRoute,lastCloudAccountKey} from '@/features/files/cloudNavigation'
 import FileBrowser from '@/features/files/FileBrowser.vue'
 import { buildFileSidebarEntries, type FileSidebarEntry } from '@/features/files/sidebar'
 import { useI18n, type MessageKey } from '@/lib/i18n'
@@ -158,6 +159,18 @@ function select(key: MessageKey) { libraryPageTitle.value='';if(key==='files'){f
 function selectAssistant() { libraryPageTitle.value=''; navigate({ key: 'assistant' }) }
 watch(() => agentStore.openWorkspaceSignal.seq, seq => { if (seq > 0) selectAssistant() })
 function selectCatalog(route:string,origin?:'home'|'library'){libraryPageTitle.value='';if(route.startsWith('acquisition:')){agentStore.workspaceRightTab='acquisition';navigate({key:'assistant',route});return}if(route==='music'){mediaPayload.value={view:'musicLibrary'};navigate({key:'home',route:'music'});return}navigate({key:origin||(route==='home'?'home':route==='favorites'?'favorites':'library'),route})}
+const cloudEntries=computed(()=>cloudDriveEntries(fileEntries.value,fileSources.accounts))
+watch(cloudEntries,entries=>{
+  if(selected.value.route!==cloudRoute||selected.value.source)return
+  const source=preferredCloudEntry(entries,localStorage.getItem(lastCloudAccountKey))
+  if(source)selected.value={key:'files',route:cloudRoute,source}
+})
+function openCloud(id?:string) {
+  const source=preferredCloudEntry(cloudEntries.value,id||localStorage.getItem(lastCloudAccountKey))
+  if(source?.sourceId)localStorage.setItem(lastCloudAccountKey,source.sourceId)
+  filePageTitle.value='';fileCanBack.value=false
+  navigate({key:'files',route:cloudRoute,source})
+}
 function selectSource(source: FileSidebarEntry) {
   if (source.kind === 'mediaServer' || source.kind === 'serverFavorite') {
     openServerSelection(source, source.serverRoute)
@@ -402,7 +415,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
           <Search :size="16" /><input ref="sidebarSearchInput" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" />
         </form>
         <button v-else class="sidebar-search-trigger" type="button" :aria-label="t('search')" :title="t('searchShort')" @click="run(openSidebarSearch)"><Search :size="19" /></button>
-        <MainSidebarNav :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key === 'assistant' ? 'search' : selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectSidebarCatalog" @server="openServer" @select-source="selectSource" />
+        <MainSidebarNav :cloud-entries="cloudEntries" @open-cloud="openCloud" :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key === 'assistant' ? 'search' : selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectSidebarCatalog" @server="openServer" @select-source="selectSource" />
         <footer class="sidebar-footer">
           <div class="sidebar-actions">
             <Button v-if="!collapsed" variant="ghost" size="icon" :aria-label="t('transfers')" :title="t('transfers')" @click="openTransfers"><ArrowDownUp :size="18" /></Button>
@@ -431,7 +444,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
           <AgentWorkspace v-if="selected.key==='assistant'||selected.route?.startsWith('acquisition:')" /><GlobalSearchWorkspace v-else-if="selected.key==='search'" :query="searchText"/><ServerWorkspace v-else-if="selected.key==='files'&&selectedServer" ref="serverWorkspace" :key="selectedServer.id" :account="selectedServer" :initial-route="selected.serverRoute" :navigation-revision="serverNavigationRevision" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @navigate="resetContentScroll" @detail-active="serverDetailActive=$event" @title="serverPageTitle=$event" @can-go-back="serverCanBack=$event" @go-back="back" @account-updated="run(()=>fileSources.refresh())" @switch-account="id=>openServer(id,{kind:'home',title:'主屏幕'})"/>
           <div v-else-if="selected.key === 'files'" class="files-with-agent-shell">
             <div class="files-main-pane">
-              <FileBrowser ref="fileWorkspace" @title="filePageTitle=$event" @can-go-back="fileCanBack=$event" @go-back="back" :key="selected.source ? JSON.stringify([selected.source.id, fileNavigationRevision]) : 'files'" :source="selected.source" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @menu="openMenu" @select-source="selectSourceId" @open-folder="selectFolder" @server-route="openServer" />
+              <FileBrowser :manage-drive="selected.route===cloudRoute" ref="fileWorkspace" @title="filePageTitle=$event" @can-go-back="fileCanBack=$event" @go-back="back" :key="selected.source ? JSON.stringify([selected.source.id, fileNavigationRevision]) : 'files'" :source="selected.source" :search-query="serverSearch" :search-revision="searchRevision" toolbar-target="#file-toolbar-actions" @menu="openMenu" @select-source="selectSourceId" @open-folder="selectFolder" @server-route="openServer" />
             </div>
             <FileAgentDrawer :open="agentStore.drawerOpen" @close="agentStore.drawerOpen = false" />
           </div>
