@@ -4,6 +4,7 @@ import OperationProgressDialog from '../detailDialogs/OperationProgressDialog.vu
 import {nativeItems} from '../adapters/libraryData'
 import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import MediaDetailInfo from '@/components/media-detail/MediaDetailInfo.vue'
+import FolderExtras from './FolderExtras.vue'
 import { seriesPreferences, orderedVersions, playbackVersions, generalPreferences, displayScopeAllows } from './seriesVersionPreferences'
 import MediaPosterPlaceholder from './MediaPosterPlaceholder.vue'
 import { detailBackdropUrl } from './mediaArtwork'
@@ -1150,6 +1151,7 @@ function castAvatarFailed(path: string) {
         </button>
       </div>
     </section>
+    <FolderExtras v-if="selectedDriveFile" :file="selectedDriveFile" />
     <MediaDetailInfo :cards="detailMediaInfoCards" :file="selectedDriveFile ? {
       source: cloudDriveLabel(selectedDriveFile), path: selectedMediaPath,
       name: selectedDriveFile.name, summary: detailFileSummary

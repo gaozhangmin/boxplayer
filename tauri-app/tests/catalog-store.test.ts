@@ -46,6 +46,25 @@ it('opens an exact mixed-source queue and preserves each account identity',async
  await catalog.playMany([first,remote],'loop')
  expect(nativeCall).toHaveBeenLastCalledWith('player_open_catalog_queue',{entries:[{sourceId:'s',fileId:'local',title:'local',local:true},{sourceId:'other',fileId:'remote',title:'remote',local:false}],index:0,loopPlayback:true})
 })
+it('skips newly discovered extras while preserving existing catalog memberships',async()=>{
+ vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Synthetic',path:'/synthetic'}])
+ const row=(path:string,isDirectory=false)=>({
+  id:path,name:path.split('/').at(-1)!,relativePath:path,isDirectory,playable:!isDirectory,size:1,modified:0,
+ })
+ vi.mocked(localList).mockImplementation(async(sourceId,relativePath='')=>({
+  sourceId,relativePath,parentPath:null,
+  entries:relativePath==='Extras'?[row('Extras/Old.mp4'),row('Extras/New.mp4')]:
+   [row('Film.mkv'),row('Film-trailer.mp4'),row('Extras',true)],
+ }))
+ const old=video('Extras/Old.mp4',{catalogRoots:[''],folderPath:'Extras',progress:83})
+ state.snapshot.items=[old]
+ state.snapshot.playlists={mix:[old.id]}
+ const catalog=useVideoCatalog()
+ await catalog.scan('s')
+ expect(catalog.items.map(item=>item.fileId).sort()).toEqual(['Extras/Old.mp4','Film.mkv'])
+ expect(catalog.items.find(item=>item.id===old.id)?.progress).toBe(83)
+ expect(catalog.data.playlists.mix).toEqual([old.id])
+})
 it('records progress for matching native local identity only',async()=>{
  const first=video('hash',{fileId:'folder/movie.mkv'});state.snapshot.items=[first];const catalog=useVideoCatalog();await catalog.load()
  await catalog.recordProgress({sourceId:'s',itemId:'hash',sessionId:'p',state:'paused',position:50,duration:100} as any)

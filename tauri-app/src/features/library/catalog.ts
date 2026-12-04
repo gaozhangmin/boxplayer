@@ -1,6 +1,7 @@
 import {acquisitionDescriptor,type AcquisitionMetadata} from './acquisitionMetadata'
 import {createSourceMediaIndex,removeSourceMedia,sourceMediaKind,type DiscoveredMediaFile} from '@/features/media/sourceMediaIndex'
 import {catalogQueueEntries} from '@/features/player/catalogQueue'
+import {folderExtraLayout,isFolderExtraVideo,supportsFolderExtras} from './folderExtras'
 import { computed,ref,shallowRef } from 'vue'
 import {defineStore} from 'pinia'
 import {nativeCall,isNative,localList} from '@/platform/native'
@@ -8,9 +9,9 @@ import {useFileSourcesStore} from '@/stores/fileSources'
 import {useSettingsStore} from '@/stores/settings'
 import {driver} from '@/features/sources/drivers'
 import {aliFileDisplayPath} from '@/features/sources/alipan'
-import type {Account} from '@/features/sources/contracts'
+import type {Account, SourceEntry} from '@/features/sources/contracts'
 import {serverMetadata} from '@/features/sources/serverMetadata'
-import type {PlayerSnapshot} from '@/platform/contracts'
+import type {LocalEntry, PlayerSnapshot} from '@/platform/contracts'
 import {mediaFileNormalizer} from './mediaFileNormalizer'
 import {tmdbCertification} from './tmdbCertification'
 import type {TmdbRankedEntry} from './recommendations'
@@ -221,6 +222,8 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
    }
    const pending=[rootPath],parents=new Map<string,string[]>([[rootPath,[]]]),displayPaths=new Map<string,string>([[rootPath,rootDisplay]]),visited=new Set<string>();let batch:VideoItem[]=[];let committed=false,lastCommit=Date.now(),flushing=false;const seen=new Set<string>();const addedAt=new Date().toISOString()
    const excludedDirectories=new Set<string>()
+   const folderExtras=local || (account && supportsFolderExtras(account.providerId))
+   const extraFolders=new Set<string>()
    const excludedWrites=new Map<string,VideoItem>()
    let activeDirectory=rootPath
    let directoryWrites=new Map<string,VideoItem>()
@@ -291,6 +294,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
     const displayParent=displayPaths.get(parent)??parent
     const dirStart=Date.now();let dirVideos=0,dirReused=0,dirSubdirs=0
     const dirSidecarRefs:SidecarRef[]=[];const parentShowIndex=showSidecarParents.get(parent);const seasonChildren:string[]=[]
+    const isExtraFolder=extraFolders.has(parent)
     let cursor:string|undefined;const cursors=new Set<string>();do{
      if(current!==scanGeneration)return
      const page=local?await localList(sourceId,parent):await driver(account!).list(account!,parent,cursor)
@@ -304,6 +308,13 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
       for(const file of directoryMedia)seenMedia.delete(file.id)
       scanCount.value=seen.size
       continue directories
+     }
+     const layout=folderExtras && !isExtraFolder ? folderExtraLayout<LocalEntry|SourceEntry>(page.entries) : undefined
+     const extraIds=new Set(layout?.extras.map(row=>row.id))
+     if(!cursor && !('nextCursor' in page && page.nextCursor)){
+      for(const folder of layout?.folders??[]){
+       extraFolders.add('relativePath' in folder ? folder.relativePath : folder.id)
+      }
      }
      for(const row of page.entries){
       if(row.isDirectory)continue
@@ -319,7 +330,12 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
      const dirIndex=nfoEnabled?buildDirectorySidecarIndex(dirSidecarRefs):undefined
      const pageVideos:Array<(typeof page.entries)[number]>=[]
      for(const row of page.entries){if(current!==scanGeneration)return;if(row.isDirectory){dirSubdirs++;const child='relativePath'in row?row.relativePath:row.id;pending.push(child);if(!parents.has(child))parents.set(child,[...(parents.get(parent)||[]),parent]);if(!displayPaths.has(child)){const base=displayPaths.get(parent)??'';displayPaths.set(child,local?child:(base?`${base.replace(/\/+$/,'')}/${row.name}`:row.name))}if(isSeasonDirectoryName(row.name))seasonChildren.push(child);continue}if(!row.playable||mediaIndex&&sourceMediaKind(row.name))continue
-      const id=JSON.stringify([sourceId,row.id]);if(seen.has(id))continue;seen.add(id);directoryVideoIds.add(id);stats.discovered++;dirVideos++;pageVideos.push(row)
+      const id=JSON.stringify([sourceId,row.id]);if(seen.has(id))continue
+      if(extraIds.has(row.id) || (isExtraFolder && isFolderExtraVideo(row))){
+       if(previousFiles.has(id)){seen.add(id);directoryVideoIds.add(id)}
+       continue
+      }
+      seen.add(id);directoryVideoIds.add(id);stats.discovered++;dirVideos++;pageVideos.push(row)
      }
      const processVideoRow=async(row:(typeof page.entries)[number])=>{
       if(current!==scanGeneration)return
