@@ -6,8 +6,8 @@
     {
       "file": "components/PlayerHeader.vue",
       "sha256": "f394d13bafcbc6becc51ca968a11ca6c71b65d72e0c9e794c7e346d492b87746",
-      "integratedSha256": "739a73e361971d8a2e8311f945c507e36d53f4804c24344e7de1006f7409b9b1",
-      "integration": "Frame-style playback controls and aligned desktop window buttons; maximize uses the Tauri toggle permission"
+      "integratedSha256": "b4f60c1fed6e3b0835dcd273780fa00e1468b4ad51c3ef061b024f7397df8927",
+      "integration": "Frame-style playback and window controls, Tauri maximize permission, and measured playback statistics"
     },
     {
       "file": "components/PlayerControls.vue",
