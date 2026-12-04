@@ -12,7 +12,7 @@ import MediaPosterMenu from './MediaPosterMenu.vue'
 import type { UnifiedLibraryCard } from './types'
 import type { UnifiedLibraryRow } from './types'
 import { t } from '@/features/files/electron/i18n'
-import { detailBackdropUrl } from './mediaArtwork'
+import { categoryBannerArtwork } from './mediaArtwork'
 import { categoryBannerStyle, categoryNetworkLogo } from './categoryBannerTheme'
 
 const props = withDefaults(defineProps<{ row: UnifiedLibraryRow; mode?: 'horizontal' | 'grid' | 'list'; showMore?: boolean; showMoreAction?: boolean; retrying?: boolean; selection?: string[]; reordering?: boolean }>(), { mode: 'horizontal', showMore: true, showMoreAction: true, reordering: false })
@@ -35,13 +35,17 @@ function resumeTime(card: UnifiedLibraryCard) {
 const cardsElement = ref<HTMLElement>()
 const itemCount = computed(() => props.row.cardAt ? props.row.count || 0 : props.row.cards.length)
 const virtual = computed(() => props.mode !== 'horizontal' && itemCount.value > 80)
+const failedImages = ref(new Set<string>())
 const geometry = ref({ columns: 1, stride: 210, top: 0, height: 800, gap: 0 })
 const range = computed(() => virtual.value
   ? virtualCardRange(itemCount.value, geometry.value.columns, geometry.value.stride, geometry.value.top, geometry.value.height)
   : { start: 0, end: itemCount.value, top: 0, bottom: 0 })
 const visibleCards = computed(() => Array.from({ length: range.value.end - range.value.start }, (_, offset) => {
   const index = range.value.start + offset
-  return { index, card: props.row.cardAt ? props.row.cardAt(index) : props.row.cards[index] }
+  const card = props.row.cardAt ? props.row.cardAt(index) : props.row.cards[index]
+  const primary = props.row.grouped ? categoryBannerArtwork(card.image) : card.image
+  const image = primary && !failedImages.value.has(primary) ? primary : categoryBannerArtwork(card.fallbackImage)
+  return { index, card, image: image && !failedImages.value.has(image) ? image : undefined }
 }))
 let frame = 0
 let resizeObserver: ResizeObserver | undefined
@@ -98,7 +102,6 @@ function closeMenu() { menuCard.value = undefined }
 function keyMenu(event: KeyboardEvent) { if (event.key === 'Escape') closeMenu() }
 onMounted(() => { document.addEventListener('click', closeMenu); document.addEventListener('keydown', keyMenu) })
 onUnmounted(() => { clearTimeout(clickTimer); document.removeEventListener('click', closeMenu); document.removeEventListener('keydown', keyMenu) })
-const failedImages = ref(new Set<string>())
 </script>
 
 <template>
@@ -122,11 +125,11 @@ const failedImages = ref(new Set<string>())
     <div v-else-if="!itemCount" role="status" class="shelf-status">{{ t('libraryBrowse.empty') }}</div>
     <div ref="cardsElement" class="horizontal-row">
       <div v-if="range.top" class="virtual-spacer" aria-hidden="true" :style="{ height: Math.max(0, range.top - geometry.gap) + 'px' }" />
-      <div v-for="{ card, index } in visibleCards" :data-card-index="index" :key="card.key" class="media-card" role="button" tabindex="0" :draggable="reordering" :class="{ landscape: row.landscape, grouped: row.grouped }" :style="row.grouped ? categoryBannerStyle(card.title) : undefined" @dragstart="dragStart($event, card)" @dragover="reordering && $event.preventDefault()" @drop.prevent="dropCard($event, card)" @keydown.enter.self.prevent="!reordering && clickCard(card)" @keydown.space.self.prevent="!reordering && clickCard(card)" @click="!reordering && clickCard(card)" @dblclick.stop="openMenu($event, card)" @contextmenu="openMenu($event, card)">
+      <div v-for="{ card, image, index } in visibleCards" :data-card-index="index" :key="card.key" class="media-card" role="button" tabindex="0" :draggable="reordering" :class="{ landscape: row.landscape, grouped: row.grouped }" :style="row.grouped ? categoryBannerStyle(card.title) : undefined" @dragstart="dragStart($event, card)" @dragover="reordering && $event.preventDefault()" @drop.prevent="dropCard($event, card)" @keydown.enter.self.prevent="!reordering && clickCard(card)" @keydown.space.self.prevent="!reordering && clickCard(card)" @click="!reordering && clickCard(card)" @dblclick.stop="openMenu($event, card)" @contextmenu="openMenu($event, card)">
         <div class="artwork">
           <input v-if="selection" type="checkbox" :checked="selection.includes(card.key)" :aria-label="card.title" tabindex="-1" style="position:absolute;top:8px;left:8px;z-index:4" @click.stop="card.action()" />
           <MediaPosterPlaceholder v-if="!row.grouped" :kind="row.key === 'resume' ? 'resume' : row.key === 'music' ? 'music' : row.key === 'books' ? 'book' : 'film'" />
-          <img v-if="card.image && !failedImages.has(card.image)" :src="row.grouped ? detailBackdropUrl(card.image) : card.image" :alt="card.title" loading="lazy" @error="failedImages.add(card.image!)" />
+          <img v-if="image" :key="image" :src="image" :alt="card.title" loading="lazy" @error="failedImages.add(image)" />
           <WatchedIndicator v-if="generalPreferences.watchIndicators && row.key !== 'resume' && card.posterMenu" corner :watched="card.posterMenu.watched" />
           <PosterRatingBadge :rating="card.rating" :is-movie="card.posterMenu ? !card.posterMenu.tv : undefined" />
           <span v-if="row.key === 'resume'" class="resume-play" aria-hidden="true">▶</span>

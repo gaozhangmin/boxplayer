@@ -202,8 +202,23 @@ function selectSort(value:string){const next=value as MediaBrowseSort;if(next===
 const legacyHomePage=computed(()=>props.origin==='home'&&['recent','unwatched','daily','other'].includes(props.route))
 const contextEntries=computed<MenuEntry[]>(()=>context.value?.item?posterMenu(context.value.item,isServer(context.value.item),context.value.route.startsWith('playlist/')?'playlist':context.value.route.startsWith('custom-series/')?'series':false,context.value.detailMenu):context.value?.route==='library-shortcuts'&&context.value.toolbar?[{id:'select',label:'选择',disabled:true},{id:'nextSort',label:'排序方式: '+sortLabels[sort.value]},...['play','loop','shuffle'].map(id=>({id,label:{play:'播放',loop:'循环播放',shuffle:'随机播放'}[id]!,disabled:true})),...objectMenu('library-shortcuts',placement.state('library-shortcuts').placed,true)]:context.value?.route==='favorites'?[{id:'favoriteTitle',label:'排序方式: 片名'},{id:'hideFavorites',label:'从主页移除'},{id:'renameFavorites',label:'重命名收藏夹'},{id:'favoriteOrder',label:'重新排序'}]:context.value?[...(context.value.toolbar&&legacyHomePage.value?[{id:'select',label:'选择',disabled:props.route==='daily'}]:[]),...(context.value.toolbar&&(isCatalogMediaPage.value||legacyHomePage.value)?[{id:'nextSort',label:'排序方式: '+sortLabels[sort.value]}]:[]),...(context.value.toolbar&&legacyHomePage.value?['play','loop','shuffle'].map(id=>({id,label:{play:'播放',loop:'循环播放',shuffle:'随机播放'}[id]!,disabled:props.route==='daily'})):[]),...objectMenu(context.value.route,placement.state(context.value.route).placed,context.value.toolbar)]:[])
 function collectionAddress(route:string){const [root,...parts]=route.split('/');return {kind:root==='playlist'?'playlists' as const:'series' as const,name:decode(parts.join('/'))}}
-function cover(route:string){const posters=[...new Set(filter(route).map(i=>i.poster).filter((v):v is string=>!!v))];return posters[(coverOffsets.value[route]||0)%posters.length]}
-function cycleCover(route:string){if(new Set(filter(route).map(i=>i.poster).filter(Boolean)).size<2)throw new Error('至少需要两张可用海报才能轮换封面');coverOffsets.value={...coverOffsets.value,[route]:(coverOffsets.value[route]||0)+1};localStorage.setItem('video-library-cover-offsets',JSON.stringify(coverOffsets.value))}
+function coverCandidates(route:string) {
+ const candidates=new Map<string, Pick<UnifiedLibraryCard,'image'|'fallbackImage'>>()
+ for (const {backdrop,poster} of filter(route,homeCoverItems.value)) {
+  const image=backdrop||poster
+  if (image&&!candidates.has(image)) candidates.set(image,{image,fallbackImage:poster!==image?poster:undefined})
+ }
+ return [...candidates.values()]
+}
+function cover(route:string) {
+ const candidates=coverCandidates(route)
+ return candidates.length ? candidates[(coverOffsets.value[route]||0)%candidates.length] : undefined
+}
+function cycleCover(route:string) {
+ if(coverCandidates(route).length<2)throw new Error('至少需要两张可用图片才能轮换封面')
+ coverOffsets.value={...coverOffsets.value,[route]:(coverOffsets.value[route]||0)+1}
+ localStorage.setItem('video-library-cover-offsets',JSON.stringify(coverOffsets.value))
+}
 function placeRoute(route:string,action:CategoryPlacementAction){if(action==='remove'||action==='removeFavorite')void run(()=>placement.change(route,action));else prompt.value={kind:action==='rename'?'rename':action,value:routeLabel(route),route}}
 async function refreshMetadata(items:VideoItem[]){for(const target of items){if(isServer(target)){const account=sources.accounts.find(a=>a.id===target.sourceId)!;await catalog.patch(target.id,{...await serverMetadata(account,target.fileId),metadataSource:'server'});continue}if(target.metadataSource==='manual')continue;const tv=target.type==='tv';const response=await nativeCall<Record<string,any>>('catalog_metadata',{kind:tv?'tv':'movie',query:target.name,year:target.year||null,tmdbId:target.tmdbId?String(target.tmdbId):null,page:null,season:tv?(target.seasonNumber??null):null});const result=response.data??response;const metadata=result?.tv||result;if(!metadata?.id)throw new Error('未找到元数据：'+target.name);const item={...target};applyMetadata(item,metadata,tv);await catalog.patch(item.id,item)}}
 async function refreshLibrary(){
@@ -282,9 +297,9 @@ onMounted(async()=>{await run(async()=>{await sources.refresh();await catalog.en
 async function run(action:()=>unknown|Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await action()}catch(cause){error.value=(cause as Error).message}finally{busy.value=false}}
 function decode(value:string){try{return decodeURIComponent(value)}catch{return value}}
 const scoped=computed(()=>catalog.items.filter(item=>!localOnly.value||item.local))
-function filter(route:string){const [root,category,value='']=route.split('/'),group=decode(value)
+function filter(route:string,eligible=scoped.value){const [root,category,value='']=route.split('/'),group=decode(value)
  if (!category && ['playlist','series','custom-series'].includes(root)) return []
- let items=categoryItems(scoped.value,route)
+ let items=categoryItems(eligible,route)
  if(root==='detail-tag'){const metadata=(item:VideoItem)=>originalItem(item);if(category==='country')items=items.filter(item=>metadata(item).productionCountries?.includes(group));else if(['cast','crew'].includes(category||''))items=items.filter(item=>[...(metadata(item).credits?.cast||[]),...(metadata(item).credits?.crew||[])].some(person=>String(person.id)===group||person.name===group));return items}
  if(root==='unwatched'||category==='unwatched')items=items.filter(item=>!item.watched)
  if(root==='continue')items=items.filter(item=>!item.continueHidden&&((item.progress||0)>0||!!item.continueAdded))
@@ -367,15 +382,16 @@ const shelves=computed(()=>visibleHomeItems(withFixedHomeMenus(routes.value),hom
  return [{ route, title: home.titles[item.id] || item.title, grouped, groups }]
 }))
 function homeItemsFor(route:string){return filter(route).filter(item=>{if(home.hidden.includes('source:'+item.sourceId)||home.hidden.includes('source:server:'+item.sourceId))return false;const roots=sources.cards.filter(card=>!card.serverFavorite&&(card.local||card.favorite)&&card.sourceId===item.sourceId&&(!card.path||item.folderPath===card.path||item.folderAncestors?.includes(card.path)||item.catalogRoots?.includes(card.path)));return !roots.length||roots.some(card=>!home.hidden.includes('source:folder:'+card.id))})}
+const homeCoverItems=computed(()=>homeItemsFor('all'))
 function homeGroups(route:string) {
  if (route === 'playlist') return Object.keys(catalog.data.playlists)
    .map(title=>({route:'playlist/'+encodeURIComponent(title),title}))
  if (route === 'series') return [
-   ...(seriesPreferences.useTMDB ? movieCollections(homeItemsFor('all')) : []).map(group=>({route:'series/'+group.id,title:group.title})),
+   ...(seriesPreferences.useTMDB ? movieCollections(homeCoverItems.value) : []).map(group=>({route:'series/'+group.id,title:group.title})),
    ...(seriesPreferences.useCustom ? Object.keys(catalog.data.series) : []).map(title=>({route:'custom-series/'+encodeURIComponent(title),title}))
  ]
  if (route === 'movies' || route === 'tv') return rootCategories(route)
- return categoryGroups(homeItemsFor('all'),route)
+ return categoryGroups(homeCoverItems.value,route)
 }
 function setShelf(id:string,enabled:boolean){void run(()=>placement.applyHome({...home.$state,order:enabled?[...new Set([...home.order,id])]:home.order,hidden:enabled?home.hidden.filter(value=>value!==id):[...new Set([...home.hidden,id])]}))}
 function moveShelf(id:string,offset:number){const ids=shelves.value.map(item=>libraryHomeId(item.route)),destination=ids[ids.indexOf(id)+offset];if(destination)void run(()=>placement.applyHome(moveHomeItem(home.$state,ids,id,destination)))}
@@ -515,7 +531,7 @@ function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (ite
     } }))
   return { ...row, count: groupCards.length + members.length, get cards() { return [...groupCards, ...members.map(card)] }, preview: () => [...groupCards, ...members.slice(0, 24).map(card)].slice(0, 24) }
 }
-const homeRows=computed<UnifiedLibraryRow[]>(()=>shelves.value.map(shelf=>{if(shelf.route==='music'){const tracks=musicLibrary.recentlyAdded.slice(0,24);const cards:UnifiedLibraryCard[]=tracks.map(track=>({key:'music:'+track.id,title:track.title||track.file_name,subtitle:[track.artist,track.album].filter(Boolean).join(' · '),image:track.cover_url?cachedArtwork(track.cover_url):undefined,action:()=>emit('media',{view:'music',track,playlist:tracks})}));return {key:'music',title:shelf.title,count:tracks.length,cards,more:()=>navigateHome('music')}}if(shelf.grouped)return {key:libraryHomeId(shelf.route),title:shelf.title,grouped:true,landscape:true,count:shelf.groups.length,cards:shelf.groups.map(group=>({key:group.route,title:group.title,image:cover(group.route),contextMenu:(event:MouseEvent)=>openContext(event,group.route),action:()=>emit('navigate',group.route)})),more:()=>navigateHome(shelf.route)};const grouped=videoGroups(homeItemsFor(shelf.route)).map(group=>originalItem(group.item,group.files));const row=localRow(grouped,{key:libraryHomeId(shelf.route),title:shelf.title,more:()=>navigateHome(shelf.route)});return {key:row.key,title:row.title,landscape:row.landscape,grouped:row.grouped,count:Math.min(row.count??row.cards.length,24),get cards(){return row.preview?row.preview():row.cards.slice(0,24)},more:row.more}}))
+const homeRows=computed<UnifiedLibraryRow[]>(()=>shelves.value.map(shelf=>{if(shelf.route==='music'){const tracks=musicLibrary.recentlyAdded.slice(0,24);const cards:UnifiedLibraryCard[]=tracks.map(track=>({key:'music:'+track.id,title:track.title||track.file_name,subtitle:[track.artist,track.album].filter(Boolean).join(' · '),image:track.cover_url?cachedArtwork(track.cover_url):undefined,action:()=>emit('media',{view:'music',track,playlist:tracks})}));return {key:'music',title:shelf.title,count:tracks.length,cards,more:()=>navigateHome('music')}}if(shelf.grouped)return {key:libraryHomeId(shelf.route),title:shelf.title,grouped:true,landscape:true,count:shelf.groups.length,cards:shelf.groups.map(group=>({key:group.route,title:group.title,...cover(group.route),contextMenu:(event:MouseEvent)=>openContext(event,group.route),action:()=>emit('navigate',group.route)})),more:()=>navigateHome(shelf.route)};const grouped=videoGroups(homeItemsFor(shelf.route)).map(group=>originalItem(group.item,group.files));const row=localRow(grouped,{key:libraryHomeId(shelf.route),title:shelf.title,more:()=>navigateHome(shelf.route)});return {key:row.key,title:row.title,landscape:row.landscape,grouped:row.grouped,count:Math.min(row.count??row.cards.length,24),get cards(){return row.preview?row.preview():row.cards.slice(0,24)},more:row.more}}))
 const homeResumeItems = computed(() => generalPreferences.recentlyPlayed
  ? homeItemsFor('continue').filter(item=>(item.progress??0)<100 && (!item.watched || item.continueAdded)) : [])
 type DirectVideoResume = {

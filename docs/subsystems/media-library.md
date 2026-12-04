@@ -65,6 +65,10 @@ tauri-app PageMusic 视觉设置 → 歌词外观支持普通/流光（默认普
 - “Remove from Home” clears whichever placement contains the item. Renaming a favorite changes only its Favorites card title and does not rename the Home or sidebar title.
 - Exception: media server categories expose only Favorites actions (plus play / loop / shuffle); their Home shelf is managed in the Add to Home sheet and is independent of the Favorites card.
 
+### Tauri 分类卡片背景（2026-12-04）
+
+主屏幕分类卡片从该分类中可显示的媒体选取封面，优先使用横版背景图，缺图或读取失败时回退到同一媒体的海报。封面轮换使用相同的候选顺序。卡片渲染时将已知旧 BoxPlayer TMDB 代理地址转换为当前公开图片服务的 w780 地址，并复用原生图片缓存。两种图片都不可用时保留渐变底色。现有媒体库可以直接读取这些封面，无需重新刮削。
+
 ## 文件来源浏览与收藏规则
 
 - 网盘、网络共享、媒体服务器沿用本地文件夹的来源浏览与收藏交互；取消网盘、网络共享的文件夹收藏（子文件夹或整盘“所有文件”）会移除收藏卡片，并清除从该文件夹（整盘即整个网盘）刮削到媒体库的媒体，但保留来源，也不删除网盘或共享里的文件。媒体库里可添加到收藏夹和主屏幕的类别（如电影下的按类型、按评价或某个具体类别）取消收藏只移除快捷卡片，不影响已收录媒体。删除来源会清理该来源的全部关联媒体。

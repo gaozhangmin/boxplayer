@@ -44,6 +44,38 @@ function menuButton(label:string){const button=[...document.querySelectorAll<HTM
 beforeEach(()=>{for(const w of wrappers)w.unmount();wrappers=[];document.body.innerHTML='';localStorage.clear();generalPreferences.fileManagement=true;seriesPreferences.mergeVersions=true;seriesPreferences.defaultVersion='auto';seriesPreferences.playbackVersion='auto';seriesPreferences.showMovies=false;seriesPreferences.useCustom=true;seriesPreferences.useTMDB=true;setActivePinia(createPinia());fixture.browse.mockReset();fixture.list.mockReset();fixture.native.mockReset();fixture.native.mockImplementation(async command=>command==='player_direct_video_history'?[]:command==='trakt_status'?{connected:false,settings:{enabled:true,range:-1}}:undefined);const data=reactive({revision:1,items:[item('One'),item('Two')],playlists:{Mix:['One']} as Record<string,string[]>,series:{Saga:['Two']} as Record<string,string[]>});useFileSourcesStore().accounts.push({id:'cloud',providerId:'webdav',name:'Cloud',baseUrl:'https://example.org',authOrigins:[]});fixture.catalog=reactive({data,scanMediaCounts:{music:0,book:0},get items(){return data.items},dailyRanking:[],ensureLoaded:vi.fn(()=>fixture.catalog.load()),load:vi.fn(),loadRanking:vi.fn(),cancelScan:vi.fn(),play:vi.fn(),playMany:vi.fn(),patch:vi.fn(async(id:string,patch:Partial<VideoItem>)=>{Object.assign(data.items.find(i=>i.id===id)!,patch);data.revision++}),update:vi.fn(async(action:any)=>{action(data);data.revision++}),scan:vi.fn(),remove:vi.fn()})})
 afterEach(()=>{for(const w of wrappers)w.unmount();wrappers=[]})
 describe('workspace targeted actions',()=>{
+ it('renders rating and release-date banner backgrounds from existing catalog artwork',async()=>{
+  const legacy='https://boxplayer-api-673444103572.europe-west1.run.app/api/tmdb/image/original/'
+  const current='https://api.boxplayer.cc/api/tmdb/image/w780/'
+  Object.assign(fixture.catalog.items[0],{rating:8.5,year:'2024',backdrop:legacy+'wide.jpg',poster:legacy+'poster.jpg'})
+  Object.assign(fixture.catalog.items[1],{rating:8.0,year:'2014',poster:legacy+'older.jpg'})
+  await usePlacement().applyHome({...defaultHomeSettings(),order:['movies/ratings','movies/years'].map(libraryHomeId)})
+  const wrapper=mount(Workspace,{props:{route:'home'},attachTo:document.body,global:{
+   stubs:{HomeShelfViewport:{template:'<div><slot /></div>'}},
+  }})
+  wrappers.push(wrapper)
+  await flushPromises()
+  const banner=(title:string)=>{
+   const card=wrapper.findAll('.home-category-row .media-card').find(card=>card.find('.group-title').text()===title)
+   expect(card?.exists(),title).toBe(true)
+   return card!
+  }
+  const rating=banner('8–10 星')
+  expect(rating.get('img').attributes('src')).toBe(current+'wide.jpg')
+  expect(banner('2020+').get('img').attributes('src')).toBe(current+'wide.jpg')
+  expect(banner('2010s').get('img').attributes('src')).toBe(current+'older.jpg')
+  await rating.get('img').trigger('error')
+  expect(rating.get('img').attributes('src')).toBe(current+'poster.jpg')
+  await rating.get('img').trigger('error')
+  expect(rating.find('img').exists()).toBe(false)
+  await rating.trigger('contextmenu')
+  menuButton('刷新类别封面')
+  await flushPromises()
+  expect(rating.get('img').attributes('src')).toBe(current+'older.jpg')
+  await rating.trigger('click')
+  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['movies/ratings/rating%3A8-10'])
+ })
+
  it('opens scraped movies in the shared detail page and returns to the library',async()=>{
    const wrapper=page('movies/all')
    await flushPromises()

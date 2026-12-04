@@ -5,6 +5,7 @@ export interface UnifiedLibraryCard {
   sortValues?: { title: string; fileName?: string; addedAt?: string | number | Date; premiereDate?: string }
   file?: {sourceId:string;fileId:string;local:boolean}
   image?: string
+  fallbackImage?: string
   rating?: number
   overview?: string
   certification?: string
