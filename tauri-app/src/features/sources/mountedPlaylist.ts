@@ -6,10 +6,18 @@ const providers = new Set(['smb', 'nfs', 'ftp', 'webdav', 'alist'])
 const matchesExtension = (name: string) => /\.m3u8?$/i.test(name)
 
 export function isMountedPlaylist(account: Account | undefined, entry: SourceEntry): boolean {
-  return !!account && providers.has(account.providerId) && !entry.isDirectory && matchesExtension(entry.name)
+  return supportsMountedPlaylists(account) && !entry.isDirectory && matchesExtension(entry.name)
 }
 
+export const supportsMountedPlaylists = (account: Account | undefined): account is Account =>
+  !!account && providers.has(account.providerId)
+
 interface Reference { parts: string[]; title: string | null }
+export interface MountedPlaylistEntry {
+  fileId: string
+  title: string
+  subtitles: ReturnType<typeof matchingSubtitles>
+}
 
 function childName(provider: string, entry: SourceEntry): string {
   if (provider !== 'webdav') return entry.id.replace(/\/$/, '').split('/').at(-1) ?? ''
@@ -17,7 +25,7 @@ function childName(provider: string, entry: SourceEntry): string {
   return segment ? decodeURIComponent(segment) : ''
 }
 
-export async function playMountedPlaylist(
+export async function resolveMountedPlaylist(
   account: Account, manifest: SourceEntry, driver: SourceDriver, isCurrent: () => boolean,
 ) {
   const root = networkSidecarParent(account.providerId, manifest.id)
@@ -26,7 +34,7 @@ export async function playMountedPlaylist(
   const references = await nativeCall<Reference[]>('source_video_playlist_references', { accountId: account.id, fileId: manifest.id })
   const directories = new Map<string, SourceEntry[]>()
   const seen = new Set<string>()
-  const entries: { fileId: string; title: string; subtitles: ReturnType<typeof matchingSubtitles> }[] = []
+  const entries: MountedPlaylistEntry[] = []
   for (const reference of references) {
     let parent = root
     for (const [index, part] of reference.parts.entries()) {
@@ -50,5 +58,16 @@ export async function playMountedPlaylist(
   }
   if (!isCurrent()) return
   if (!entries.length) throw new Error('播放列表中没有可访问的视频')
-  await nativeCall('player_open_source_queue', { accountId: account.id, entries, index: 0 })
+  return entries
+}
+
+export function openMountedPlaylistQueue(accountId: string, entries: MountedPlaylistEntry[]) {
+  return nativeCall('player_open_source_queue', { accountId, entries, index: 0 })
+}
+
+export async function playMountedPlaylist(
+  account: Account, manifest: SourceEntry, driver: SourceDriver, isCurrent: () => boolean,
+) {
+  const entries = await resolveMountedPlaylist(account, manifest, driver, isCurrent)
+  if (entries && isCurrent()) await openMountedPlaylistQueue(account.id, entries)
 }

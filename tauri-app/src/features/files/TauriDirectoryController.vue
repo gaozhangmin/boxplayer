@@ -10,6 +10,7 @@ import MediaCollectionPicker from './electron/MediaCollectionPicker.vue'
 import type {MediaLibraryItem} from './electron/mediaTypes'
 import {openMediaShare} from './electron/mediaShare'
 import FilesFolderToolbar from './electron/FilesFolderToolbar.vue'
+import SavedVideoPlaylists from './SavedVideoPlaylists.vue'
 import MediaEmptyFolder from './electron/MediaEmptyFolder.vue'
 import NativeFilesDialogs from './adapters/NativeFilesDialogs.vue'
 import {useFilesPorts} from './adapters/filesPorts'
@@ -30,7 +31,7 @@ import { sortedFiles } from './preferences'
 import {matchesFileFilter,entryTimes,timestamp} from './fileSorting'
 import { nativeCall } from '@/platform/native'
 import { driver, playSource } from '@/features/sources/drivers'
-import { isMountedPlaylist } from '@/features/sources/mountedPlaylist'
+import { isMountedPlaylist, supportsMountedPlaylists } from '@/features/sources/mountedPlaylist'
 import type { SourceEntry } from '@/features/sources/contracts'
 import { useI18n } from '@/lib/i18n'
 import { useFileSourcesStore } from '@/stores/fileSources'
@@ -329,7 +330,7 @@ watch(
 </script>
 <template>
   <section ref="directoryElement" class="files-browser" :aria-label="t('files')">
-    <Teleport v-if="toolbarReady" :to="toolbarTarget||'body'" :disabled="!toolbarTarget"><FilesFolderToolbar :mode="gridView?'grid':'list'" :descending="sources.preferences.descending" :sort="sources.preferences.sort" :filter="sources.preferences.filter" @sort="sources.preferences.sort=$event" @filter="sources.preferences.filter=$event;selected=[]" :selection="selection" :manage-favorite="manageCurrentFavorite" @mode="gridView=$event==='grid'" @direction="sources.preferences.descending=!sources.preferences.descending" @selection="selection=!selection;selected=[]" @play="playFolder" @remove="currentFolderAction('removeFavoriteFolder')" @rename="currentFolderAction('renameCollection')"/></Teleport>
+    <Teleport v-if="toolbarReady" :to="toolbarTarget||'body'" :disabled="!toolbarTarget"><FilesFolderToolbar :mode="gridView?'grid':'list'" :descending="sources.preferences.descending" :sort="sources.preferences.sort" :filter="sources.preferences.filter" @sort="sources.preferences.sort=$event" @filter="sources.preferences.filter=$event;selected=[]" :selection="selection" :manage-favorite="manageCurrentFavorite" @mode="gridView=$event==='grid'" @direction="sources.preferences.descending=!sources.preferences.descending" @selection="selection=!selection;selected=[]" @play="playFolder" @remove="currentFolderAction('removeFavoriteFolder')" @rename="currentFolderAction('renameCollection')"/><SavedVideoPlaylists v-if="supportsMountedPlaylists(remoteAccount)" :account="remoteAccount" :rows="orderedRemoteEntries" :folder="remotePath" /></Teleport>
     <div v-if="stagingBadgeSummary" class="na-dir-staging-banner" data-testid="dir-staging-banner">
       <span>网盘助手 Staging Diff：{{ stagingBadgeSummary }}</span>
       <button type="button" @click="agentStore.drawerOpen = true">查看审批 / 执行</button>

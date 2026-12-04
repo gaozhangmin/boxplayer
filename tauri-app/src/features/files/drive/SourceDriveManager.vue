@@ -82,6 +82,8 @@ import { supportsSourceShare } from '@/features/sources/share'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import { useVideoCatalog } from '@/features/library/catalog'
 import { scrapeFolder } from '../folderFavorites'
+import SavedVideoPlaylists from '../SavedVideoPlaylists.vue'
+import { supportsMountedPlaylists } from '@/features/sources/mountedPlaylist'
 const props=defineProps<{sourceId:string;local?:boolean;initialPath?:string;name:string}>()
 const emit=defineEmits<{favorite:[file:IAliGetFileModel]}>()
 const sources=useFileSourcesStore(),catalog=useVideoCatalog()
@@ -100,6 +102,10 @@ let sizeRefresh:ReturnType<typeof startAliDirectorySizeRefresh>|undefined
 const withDirectorySize=(file:IAliGetFileModel)=>settings.uiFolderSize&&sizeRefresh?sizeRefresh.apply(file):file
 let disposed=false,generation=0,sourceGeneration=0,playbackRevision=0,cursor:string|undefined,query='',currentPath=props.initialPath||''
 let rawEntries=new Map<string,SourceEntry>()
+const playlistRows = computed(() => store.ListDataRaw.flatMap(row => {
+  const entry = rawEntries.get(row.file_id)
+  return entry ? [entry] : []
+}))
 let importing:ReturnType<typeof createShareImportSession>|undefined
 let clearingFavorites:{source:string;context:number;removed:Set<string>}|undefined
 const commandRows=new Map<string,IAliGetFileModel>()
@@ -661,7 +667,7 @@ function keyboard(event:KeyboardEvent){
  }
 }
 </script>
-<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryError">重试</button></div></template><template #list-header><div v-if="$slots['list-header']" class="source-list-header"><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
+<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryError">重试</button></div></template><template #list-header><div v-if="$slots['list-header'] || supportsMountedPlaylists(account)" class="source-list-header"><SavedVideoPlaylists v-if="supportsMountedPlaylists(account)" :account="account" :rows="playlistRows" :folder="store.DirID" /><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
 <style scoped>
 .source-drive-manager{--listhoverbg:var(--secondary);--listselectbg:color-mix(in srgb,var(--primary) 18%,var(--background));flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;outline:none;padding:0 12px 12px}.drive-error{white-space:pre-line;color:var(--color-danger-6);font-size:12px;overflow-wrap:anywhere}.drive-error button{margin-left:8px}.drive-error-state{flex:1;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}.drive-error-state strong{color:var(--text);font-size:15px}.drive-error-state button{margin:0;padding:7px 18px}.source-drive-manager :deep(.toppanbtns){min-width:0;flex-wrap:wrap;height:auto!important;min-height:26px;gap:4px}.source-drive-manager :deep(.toppanlist){flex:1;min-height:0}.source-drive-manager :deep(.arco-input-search){max-width:180px}.source-drive-manager :deep(.rightmenu){max-width:min(94vw,480px)}
 .source-drive-manager :deep(.source-star.is-favorite svg){fill:currentColor}.source-drive-manager :deep(.toppanbtn){flex-wrap:wrap;margin-right:6px}
