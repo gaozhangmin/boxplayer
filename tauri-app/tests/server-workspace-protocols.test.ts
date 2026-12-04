@@ -132,3 +132,13 @@ it('requests movies and episodes for Emby continue watching', async () => {
  expect(url.pathname).toBe('/prefix/Users/u%2Fa/Items/Resume')
  expect(url.searchParams.get('IncludeItemTypes')).toBe('Movie,Episode')
 })
+
+it('uses Plex audience and critic ratings in their original categories', () => {
+ const base = {ratingKey: 'movie', type: 'movie', title: 'Movie', rating: 7.2, audienceRating: 9.1}
+ expect(normalizeItem(base, true)).toMatchObject({rating: 9.1, criticRating: 72,
+   sortValues: {rating: 9.1, criticRating: 72}})
+ expect(normalizeItem({...base, Rating: [{type: 'critic', value: 0.7}, {type: 'audience', value: 999}]}, true))
+   .toMatchObject({rating: 9.1, criticRating: 7})
+ expect(normalizeItem({Id: 'movie', Type: 'Movie', Name: 'Movie', CriticRating: 7}, false))
+   .toMatchObject({criticRating: 7})
+})

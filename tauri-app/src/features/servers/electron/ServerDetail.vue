@@ -132,7 +132,7 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
         {{ currentOverviewText }}
       </p>
       <div class="hero-meta">
-        <MediaSourceRatings :rating="displayed.rating" :critic-rating="displayed.criticRating" :is-movie="item.kind === 'movie'" />
+        <MediaSourceRatings server-rating :rating="displayed.rating" :critic-rating="displayed.criticRating" :is-movie="item.kind === 'movie'" />
       </div>
     </template>
 

@@ -2,8 +2,9 @@
 import { generalPreferences, displayScopeAllows } from './seriesVersionPreferences'
 import { computed } from 'vue'
 import tmdbVerticalLogo from './tmdb_vertical_logo.svg'
+import { t } from '@/features/files/electron/i18n'
 
-const props = defineProps<{ rating?: number; criticRating?: number; isMovie?: boolean }>()
+const props = defineProps<{ rating?: number; criticRating?: number; isMovie?: boolean; serverRating?: boolean }>()
 
 const community = computed(() => Number.isFinite(props.rating) && (props.rating || 0) > 0 ? props.rating : undefined)
 const critic = computed(() => Number.isFinite(props.criticRating) && (props.criticRating || 0) > 0 ? props.criticRating : undefined)
@@ -12,8 +13,9 @@ const visible = computed(() => displayScopeAllows(generalPreferences.ratings, pr
 
 <template>
   <div v-if="visible" class="media-source-ratings" aria-label="媒体评分">
-    <span v-if="community !== undefined" class="media-source-rating" :aria-label="`TMDB ${community.toFixed(1)}`">
-      <img class="media-source-rating-logo tmdb" :src="tmdbVerticalLogo" alt="" />
+    <span v-if="community !== undefined" class="media-source-rating" :aria-label="`${serverRating ? t('mediaServer.communityRating') : 'TMDB'} ${community.toFixed(1)}`">
+      <span v-if="serverRating">{{ t('mediaServer.communityRating') }}</span>
+      <img v-else class="media-source-rating-logo tmdb" :src="tmdbVerticalLogo" alt="" />
       <strong>{{ community.toFixed(1) }}</strong>
     </span>
     <span v-if="critic !== undefined" class="media-source-rating" :aria-label="`影评人评分 ${Math.round(critic)}%`">

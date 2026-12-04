@@ -846,10 +846,12 @@ pub fn run() {
                 if window.label() == "main" {
                     if let Some(state) = window.app_handle().try_state::<ShellState>() {
                         if let Ok(store) = state.store.lock() {
-                            if store.current.close_to_tray {
+                            let scanning = window.app_handle().try_state::<commands::Backend>()
+                                .is_some_and(|backend| backend.catalog_scans.has_active_scan());
+                            if store.current.close_to_tray || scanning {
                                 api.prevent_close();
                                 let _ = window.hide();
-                                log::info!("Main window hidden to tray");
+                                log::info!("Main window hidden to tray (scan active: {scanning})");
                             } else {
                                 window.app_handle().exit(0);
                             }
