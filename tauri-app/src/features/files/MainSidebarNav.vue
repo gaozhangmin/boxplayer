@@ -57,7 +57,7 @@ function isHomeMenuSelected(id:string){return props.selectedKey==='home'&&props.
 import { scrollVerticallyOnWebKitGtk } from '@/platform/webkitGtkScroll'
 import {t as electronT} from '@/features/files/electron/i18n'
 </script>
-<template><nav class="electron-library-sidebar" @wheel="scrollVerticallyOnWebKitGtk" :class="{collapsed, 'files-active': section === 'files'}" :aria-label="t('library')"><section data-sidebar-root="home">      <div class="group-header"><button class="group-heading" :class="{ selected: section === 'home' }" :aria-label="electronT('unified.home')" :title="collapsed ? electronT('unified.home') : undefined" @click="showHome"><Play :size="20" /><span>{{ electronT('unified.home') }}</span></button><button class="group-toggle" :aria-expanded="expanded.home" :aria-label="electronT('unified.expandGroup', { name: electronT('unified.home') })" @click="expanded.home = !expanded.home"><ChevronDown :size="14" /></button></div>
+<template><nav class="electron-library-sidebar" @wheel="scrollVerticallyOnWebKitGtk" :class="{collapsed}" :aria-label="t('library')"><section data-sidebar-root="home">      <div class="group-header"><button class="group-heading" :class="{ selected: section === 'home' }" :aria-label="electronT('unified.home')" :title="collapsed ? electronT('unified.home') : undefined" @click="showHome"><Play :size="20" /><span>{{ electronT('unified.home') }}</span></button><button class="group-toggle" :aria-expanded="expanded.home" :aria-label="electronT('unified.expandGroup', { name: electronT('unified.home') })" @click="expanded.home = !expanded.home"><ChevronDown :size="14" /></button></div>
       <div v-show="expanded.home" class="nav-children">
         <button v-for="item in visibleHomeMenu" :key="item.id" :class="{ selected: isHomeMenuSelected(item.id) }" @click="openHomeMenu(item.id)"><component :is="homeNavigationIcon(item.id)" :size="18" /><span :title="item.title">{{ item.title }}</span></button>
         <button :class="{selected:selectedKey==='home'&&selectedRoute==='music'}" data-testid="unified-nav-music" @click="emit('catalog','music','home')"><Music :size="18"/><span>音乐</span></button>
@@ -183,14 +183,10 @@ body[arco-theme='dark'] .source-context-menu{background: var(--app-overlay-bg);c
 <style scoped>.electron-library-sidebar.collapsed .nav-children,.electron-library-sidebar.collapsed .group-heading span,.electron-library-sidebar.collapsed .group-toggle{display:none}.electron-library-sidebar{flex:1;min-height:0;overflow:auto}.group-header{flex-shrink:0}.electron-library-sidebar.collapsed .group-header{margin-top:0}.electron-library-sidebar.collapsed .group-heading{margin:0 0 4px}</style>
 
 <style scoped>
-/* Keep every primary destination reachable when category groups are expanded. */
-.electron-library-sidebar { display:flex; flex-direction:column; }
-.electron-library-sidebar > section { flex-shrink:0; }
-.electron-library-sidebar > section > .nav-children { max-height:22vh; overflow-y:auto; }
-.electron-library-sidebar :deep(.electron-files-sidebar) { flex:1; min-height:120px; overflow-y:auto; }
-.electron-library-sidebar :deep(.electron-files-sidebar .group-header) { position:sticky; top:0; z-index:1; background:var(--sidebar-surface); }
-</style>
-
-<style scoped>
-.electron-library-sidebar.files-active > section > .nav-children { max-height:13vh; }
+/* One scroll surface for the complete navigation; groups keep their natural height. */
+.electron-library-sidebar { display:flex; flex-direction:column; gap:16px; overflow-x:hidden; overflow-y:auto; }
+.electron-library-sidebar > section { flex:0 0 auto; }
+.electron-library-sidebar > section > .nav-children { max-height:none; overflow:visible; }
+.electron-library-sidebar :deep(.electron-files-sidebar) { flex:0 0 auto; min-height:0; overflow:visible; }
+.electron-library-sidebar.collapsed { gap:0; }
 </style>
