@@ -465,24 +465,21 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
           <button class="gs-history-clear" type="button" @click.stop="clearHistory">{{ t('common.clear') }}</button>
         </div>
         <div v-show="!historyCollapsed" class="gs-history-list">
-          <button
-            v-for="(item, idx) in history"
-            :key="idx"
-            class="gs-history-item"
-            type="button"
-            @click="useHistoryItem(item)"
-          >
-            <Clock :size="13" :stroke-width="1.5" class="gs-history-item-icon" />
-            <span class="gs-history-item-text">{{ item }}</span>
+          <div v-for="(item, idx) in history" :key="idx" class="gs-history-item">
+            <button class="gs-history-item-open" type="button" @click="useHistoryItem(item)">
+              <Clock :size="13" :stroke-width="1.5" class="gs-history-item-icon" />
+              <span class="gs-history-item-text">{{ item }}</span>
+            </button>
             <button
               class="gs-history-item-del"
               type="button"
               :title="t('common.delete')"
-              @click.stop="removeHistoryItem(idx)"
+              :aria-label="t('common.delete') + ' ' + item"
+              @click="removeHistoryItem(idx)"
             >
               <X :size="12" :stroke-width="1.5" />
             </button>
-          </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1215,6 +1212,18 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   background: var(--color-fill-3);
 }
 
+.gs-history-item-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
 .gs-history-item-icon {
   flex-shrink: 0;
   color: var(--color-text-4);
@@ -1244,7 +1253,8 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   transition: opacity 0.1s, color 0.1s;
 }
 
-.gs-history-item:hover .gs-history-item-del {
+.gs-history-item:hover .gs-history-item-del,
+.gs-history-item:focus-within .gs-history-item-del {
   opacity: 1;
 }
 

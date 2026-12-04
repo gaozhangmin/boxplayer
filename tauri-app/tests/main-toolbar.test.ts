@@ -3,9 +3,11 @@ import { mount,flushPromises } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import Main from '@/entries/main/App.vue'
 import { useVideoCatalog } from '@/features/library/catalog'
+import { nativeCall } from '@/platform/native'
 const host = vi.hoisted(() => ({ native: false, minimize: vi.fn(), toggleMaximize: vi.fn(), close: vi.fn() }))
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>host.native,nativeCall: vi.fn(async (command: string) => {
  if (['player_direct_video_history', 'agent_session_list'].includes(command)) return []
+ if (command === 'player_open_video_url') return undefined
  throw new Error(`No native fixture for ${command}`)
 })}))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(() => new Promise(() => {})) }))
@@ -15,13 +17,29 @@ beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorag
 afterEach(()=>{host.native=false;document.body.innerHTML='';vi.unstubAllGlobals();vi.clearAllMocks()})
 it('keeps file actions mounted in the header across root navigation',async()=>{
  const wrapper=mount(Main,{attachTo:document.body,global:{plugins:[createPinia()]}})
- await wrapper.findAll('button').find(b=>b.text()==='文件')!.trigger('click');await flushPromises()
- expect(document.querySelector('#file-toolbar-actions')?.textContent).toContain('添加文件源')
+ await wrapper.get('[data-sidebar-root="files"] button.group-heading').trigger('click');await flushPromises()
+ expect(document.querySelector('#file-toolbar-actions .file-source-add')).toBeTruthy()
  expect(document.querySelector('.files-browser .file-source-add')).toBeNull()
- await wrapper.findAll('button').find(b=>b.text()==='主屏幕')!.trigger('click');await flushPromises()
- await wrapper.findAll('button').find(b=>b.text()==='文件')!.trigger('click');await flushPromises()
+ await wrapper.get('[data-sidebar-root="home"] button.group-heading').trigger('click');await flushPromises()
+ await wrapper.get('[data-sidebar-root="files"] button.group-heading').trigger('click');await flushPromises()
  expect(document.querySelectorAll('#file-toolbar-actions .file-source-add')).toHaveLength(1)
  wrapper.unmount()
+})
+
+it('opens an HTTP media playlist from the sidebar URL dialog', async () => {
+ const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [createPinia()] } })
+ try {
+  await wrapper.get('button[aria-label="播放网址"]').trigger('click')
+  const dialog = wrapper.get('[role="dialog"][aria-label="播放网址"]')
+  expect(dialog.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await dialog.get('input[type="url"]').setValue('https://example.invalid/films.m3u8?key=value')
+  await dialog.get('form').trigger('submit')
+  await flushPromises()
+  expect(nativeCall).toHaveBeenCalledWith('player_open_video_url', { address: 'https://example.invalid/films.m3u8?key=value' })
+  expect(wrapper.find('[role="dialog"][aria-label="播放网址"]').exists()).toBe(false)
+ } finally {
+  wrapper.unmount()
+ }
 })
 
 
@@ -41,7 +59,7 @@ it('keeps Windows caption controls outside the Home and Files toolbars', async (
   expect(host.minimize).toHaveBeenCalledOnce()
   expect(host.toggleMaximize).toHaveBeenCalledOnce()
   expect(host.close).toHaveBeenCalledOnce()
-  await wrapper.findAll('button').find(button => button.text() === '文件')!.trigger('click')
+  await wrapper.get('[data-sidebar-root="files"] button.group-heading').trigger('click')
   await flushPromises()
   expect(wrapper.get('.standalone-title-bar').element).toBe(titleBar.element)
   expect(wrapper.find('#file-toolbar-actions').exists()).toBe(true)
@@ -62,7 +80,7 @@ it('shows the global bottom scraping progress bar across navigation and stops on
  const bar = wrapper.find('[data-testid="global-scan-progress-bar"]')
  expect(bar.exists()).toBe(true)
  expect(bar.text()).toContain('已处理 12 个视频')
- await wrapper.findAll('button').find(b => b.text() === '文件')!.trigger('click')
+ await wrapper.get('[data-sidebar-root="files"] button.group-heading').trigger('click')
  await flushPromises()
  expect(wrapper.find('[data-testid="global-scan-progress-bar"]').exists()).toBe(true)
  await wrapper.get('[data-testid="global-scan-progress-bar"] .global-scan-stop').trigger('click')
