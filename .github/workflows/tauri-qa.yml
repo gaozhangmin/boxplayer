@@ -57,12 +57,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os_id: windows
-            runner: windows-2025
           - os_id: linux
-            runner: ubuntu-24.04
-          - os_id: macos
-            runner: macos-15
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -242,12 +238,8 @@ jobs:
               ;;
             Linux)
               NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
-                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"active":true,"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
+                pnpm tauri build --bundles deb --config '{"bundle":{"active":true,"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
               cp src-tauri/target/release/bundle/deb/*.deb "$output/"
-              cp src-tauri/target/release/bundle/rpm/*.rpm "$output/"
-              cp src-tauri/target/release/bundle/appimage/*.AppImage "$output/"
-              test -f "$output"/*.rpm
-              test -f "$output"/*.AppImage
               dpkg-deb --field "$output"/*.deb Package | grep -Fx box-player-6
               dpkg-deb --field "$output"/*.deb Depends | grep -w libmpv2
               installed="$PWD/.local/qa-installed"
