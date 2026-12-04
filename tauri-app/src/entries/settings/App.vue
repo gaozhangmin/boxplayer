@@ -235,15 +235,21 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
                 <component :is="membership.tier === 'standard' ? LockKeyhole : Trophy" :size="15" />
               </span>
               <div class="settings-membership-copy">
-                <strong>{{ membershipTitle }}</strong>
-                <small v-if="membershipPeriodLabel">{{ membershipPeriodLabel }}</small>
+                <strong :title="membershipTitle">{{ membershipTitle }}</strong>
+                <small>
+                  <span v-if="membershipPeriodLabel" class="settings-membership-period">{{ membershipPeriodLabel }}</span>
+                  <span v-if="membershipPeriodLabel" aria-hidden="true"> · </span>
+                  <span>{{ membershipAction }}</span>
+                </small>
               </div>
-              <span>{{ membershipAction }}</span>
               <ChevronRight :size="14" aria-hidden="true" />
             </button>
             <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
-              <strong>{{ settingsAccountTitle }}</strong>
-              <span v-if="settingsAccount" :title="settingsAccount.name">{{ settingsAccount.name }}</span>
+              <span class="settings-membership-icon settings-account-icon" aria-hidden="true"><CircleUserRound :size="18" /></span>
+              <div class="settings-membership-copy">
+                <strong>{{ settingsAccountTitle }}</strong>
+                <small v-if="settingsAccount" :title="settingsAccount.name">{{ settingsAccount.name }}</small>
+              </div>
               <ChevronRight :size="14" aria-hidden="true" />
             </button>
           </div>
@@ -422,22 +428,23 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
 </template>
 
 <style scoped>
-.settings-membership-rows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-bottom: 12px; }
+.settings-membership-rows { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding-bottom:12px; }
 .settings-membership-row {
-  display: flex; align-items: center; gap: 8px;
-  min-height: var(--settings-row-min-height); padding: 4px 12px; border-radius: 24px;
-  background: color-mix(in srgb, currentColor 7%, transparent); text-align: start;
+  display:grid; grid-template-columns:26px minmax(0,1fr) 14px; align-items:center; gap:8px;
+  width:100%; min-width:0; min-height:56px; padding:8px; border:0; border-radius:10px;
+  background:transparent; color:var(--foreground); text-align:start; cursor:pointer;
 }
-.settings-membership-row:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
-.settings-membership-row strong { margin-inline-end: auto; }
-.settings-membership-row svg { flex: none; opacity: .65; }
-.settings-membership-row .settings-membership-icon {
-  display: grid; place-items: center; flex: none; width: 26px; height: 26px;
-  border-radius: 8px; color: white; background: #61656d; opacity: 1;
+.settings-membership-row:hover { background:var(--settings-selected); }
+.settings-membership-row:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+.settings-membership-row > svg { color:var(--muted-text); }
+.settings-membership-icon {
+  display:grid; place-items:center; width:26px; height:26px; border-radius:8px;
+  color:var(--muted-text); background:var(--secondary);
 }
-.settings-membership-icon.is-pro { background: #ab5412; }
-.settings-membership-icon svg { opacity: 1; }
-.settings-membership-copy { flex: 1; min-width: 0; display: grid; gap: 2px; line-height: 1.2; }
-.settings-membership-copy small { opacity: .76; }
-.settings-membership-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .76; }
+.settings-membership-icon.is-pro { color:#b66d20; background:color-mix(in srgb,#b66d20 14%,transparent); }
+:global(.dark) .settings-membership-icon.is-pro { color:#e3ad67; background:#e3ad671c; }
+.settings-account-icon { background:transparent; }
+.settings-membership-copy { min-width:0; display:grid; gap:3px; line-height:1.35; }
+.settings-membership-copy strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; }
+.settings-membership-copy small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted-text); }
 </style>
