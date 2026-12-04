@@ -40,7 +40,7 @@ const proProductId = ref('')
 const isLoggedIn = ref(false)
 const accountEmail = ref('')
 const entitlementScope = ref('')
-const hasProAppIcons = computed(() => isLoggedIn.value && allowsProAppIcons(isPro.value, entitlementScope.value))
+const hasProAppIcons = computed(() => isLoggedIn.value && allowsProAppIcons(isPro.value))
 const appIcon = ref<DesktopAppIcon>('default')
 const iconBusy = ref(false)
 const supportsAppIcons = typeof window.WebSetAppIcon === 'function'
@@ -464,10 +464,6 @@ function openSupport() {
     <div v-if="supportsAppIcons" class="settingrow app-icon-setting">
       <div class="app-icon-heading">
         <span class="settings-row-label">{{ iconEnglish ? 'App icon' : '应用图标' }}</span>
-        <button type="button" class="app-icon-default" :disabled="iconBusy" :aria-pressed="appIcon === 'default'" @click="selectAppIcon('default')">
-          <span>{{ appIcon === 'default' ? (iconEnglish ? 'Default' : '默认') : (iconEnglish ? 'Restore default' : '恢复默认') }}</span>
-          <span class="app-icon-status"><CheckCircle2 v-if="appIcon === 'default'" :size="15" /></span>
-        </button>
       </div>
       <details class="app-icon-group" open>
         <summary>{{ iconEnglish ? 'BoxPlayer Pro Icons' : 'BoxPlayer Pro 专用图标' }}<ChevronDown :size="15" /></summary>
@@ -595,13 +591,12 @@ function openSupport() {
   cursor: pointer;
 }
 .app-icon-heading { display:flex; align-items:start; justify-content:space-between; width:100%; }
-.app-icon-default { display:grid; justify-items:center; gap:4px; border:0; background:transparent; color:inherit; cursor:pointer; }
 .app-icon-group { width:100%; }
 .app-icon-group summary { display:flex; align-items:center; justify-content:space-between; padding:12px 0; cursor:pointer; list-style:none; }
 .app-icon-group summary::-webkit-details-marker { display:none; }
 .app-icon-group:not([open]) summary svg { transform:rotate(-90deg); }
 .app-icon-status { display:flex; height:16px; justify-content:center; color:var(--color-primary-light-4); }
-.app-icon-choices button:focus-visible,.app-icon-default:focus-visible,.app-icon-group summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+.app-icon-choices button:focus-visible,.app-icon-group summary:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .app-icon-choices button:disabled {
   cursor: default;
   opacity: .6;

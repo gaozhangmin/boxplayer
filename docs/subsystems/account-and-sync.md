@@ -41,3 +41,18 @@ Electron 发送运行时平台 darwin、win32 或 linux；旧版 Supabase 登录
 现有 Pro 图标组支持独立折叠；默认图标改为紧凑的默认／恢复默认按钮。图标选中不再绘制边框，勾选和锁标记移动到名称下方。当前 Electron 只有 Pro 图标组，不增加 Tauri 的标准配色目录。图标标识、资源、权益校验及持久化方式保持不变。
 
 vue-tsc 和现有四项 appIcon Vitest 测试通过；未启动独立 Electron 实例，未进行 Windows/Linux 设备验收。未发布。
+
+
+### 2026-12-04 移除默认图标按钮
+
+Electron 应用图标设置移除“默认／恢复默认”按钮及对应样式，保留 Pro 图标选择、已保存选择和原生默认回退。vue-tsc 通过；未启动独立应用或执行 E2E。 未发布。
+
+
+### 2026-12-04 Pro 图标按设备有效权益解锁
+
+Pro 图标按当前设备订阅接口返回的 isPro 解锁，购买渠道仅用于套餐展示；选择前仍刷新订阅，不因 Apple 或历史跨平台商品标识二次拒绝。接口继续携带 X-BoxPlayer-Platform，未授权设备仍由服务端拒绝。 未发布。
+
+
+### 2026-12-04 统一会员显示名称
+
+会员标识统一显示 BoxPlayer Pro，不显示 Apple、Android 或全平台来源；购买方案适用范围、周期及有效权益不变。vue-tsc 及 unifiedProBadge 两项测试通过；未进行 Electron 实机验证。未发布。
