@@ -5,13 +5,36 @@ import Player from '@/entries/player/App.vue'
 import type { PlayerSnapshot } from '@/platform/contracts'
 import * as native from '@/platform/native'
 let listener: (event: { payload: PlayerSnapshot }) => void
+const { startDragging } = vi.hoisted(() => ({ startDragging: vi.fn(async () => undefined) }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (_name, callback) => { if (_name === 'player:state') listener = callback; return vi.fn() }) }))
 vi.mock('@/platform/native', async original => ({ ...await original<typeof import('@/platform/native')>(), isNative: () => true, playerState: vi.fn(), playerControl: vi.fn(), nativeCall: vi.fn() }))
-vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ isFullscreen: async () => false, isMaximized: async () => false, onResized: async () => vi.fn() }) }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ isFullscreen: async () => false, isMaximized: async () => false, onResized: async () => vi.fn(), startDragging }) }))
 vi.mock('vue-sonner', () => ({ Toaster: { template: '<div />' } }))
 const initial: PlayerSnapshot = { schemaVersion: 1, sessionId: 'session-a', itemId: 'video-a', sourceId: 'source-a', title: 'video.mp4', displayPath: '/Users/tester/Videos/video.mp4', state: 'paused', position: 2, duration: 10, volume: 70, speed: 1, tracks: [], videoWidth: 640, videoHeight: 360, queueIndex: 0, queueLength: 1, error: null, runtime: '/runtime', embedded: true, sequence: 1 }
 afterEach(()=>vi.unstubAllGlobals())
 beforeEach(() => { vi.stubGlobal('localStorage',{getItem:()=>null,setItem:vi.fn()}); vi.clearAllMocks(); vi.mocked(native.playerState).mockResolvedValue(initial) })
+it('drags the Windows player header and readonly title while leaving controls interactive', async () => {
+  vi.stubGlobal('navigator', { userAgent: 'Windows NT', platform: 'Win32' })
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const header = wrapper.get('.top-bar')
+    const title = header.get('input')
+    await header.get('button[title="Open File"]').trigger('mousedown', { button: 0 })
+    await title.trigger('mousedown', { button: 2 })
+    expect(startDragging).not.toHaveBeenCalled()
+    await header.trigger('mousedown', { button: 0 })
+    await title.trigger('mousedown', { button: 0 })
+    expect(startDragging).toHaveBeenCalledTimes(2)
+    listener({ payload: { ...initial, state: 'idle', sequence: 2 } })
+    await flushPromises()
+    expect((title.element as HTMLInputElement).readOnly).toBe(false)
+    await title.trigger('mousedown', { button: 0 })
+    expect(startDragging).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+  }
+})
 it('sends play controls with the current session and rejects an older event', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 3, sessionId: 'session-b' } }); await flushPromises()
