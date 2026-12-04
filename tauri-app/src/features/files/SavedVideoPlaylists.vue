@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ListVideo, Play, Trash2 } from 'lucide-vue-next'
+import { Modal } from '@arco-design/web-vue'
 import { useI18n } from '@/lib/i18n'
 import { asAppError, nativeCall } from '@/platform/native'
 import { driver } from '@/features/sources/drivers'
@@ -9,7 +10,10 @@ import type { LocalEntry } from '@/platform/contracts'
 import { isMountedPlaylist, openMountedPlaylistQueue, resolveMountedPlaylist, type MountedPlaylistEntry } from '@/features/sources/mountedPlaylist'
 import { removeVideoPlaylist, savedVideoPlaylists, saveVideoPlaylist, type SavedVideoPlaylist, type VideoPlaylistSource } from '@/features/sources/savedVideoPlaylists'
 
-const props = defineProps<{ source: VideoPlaylistSource; rows?: (SourceEntry | LocalEntry)[]; folder?: string }>()
+const props = defineProps<{
+  source: VideoPlaylistSource; rows?: (SourceEntry | LocalEntry)[]; folder?: string; embedded?: boolean
+}>()
+const emit = defineEmits<{ played: [] }>()
 const { t } = useI18n()
 const visible = ref(false)
 const busy = ref(false)
@@ -92,7 +96,10 @@ function play(list: SavedVideoPlaylist) {
     } else {
       await openMountedPlaylistQueue(source.id, list.entries)
     }
-    if (current()) close()
+    if (current()) {
+      close()
+      emit('played')
+    }
   })
 }
 
@@ -103,10 +110,13 @@ function remove(list: SavedVideoPlaylist) {
 
 <template>
   <button type="button" class="playlist-trigger" :title="t('savedM3uPlaylists')"
-    :aria-label="t('savedM3uPlaylists')" @click="show">
+    :class="{ 'playlist-trigger-embedded': embedded }" :aria-label="t('savedM3uPlaylists')"
+    :aria-expanded="embedded ? visible : undefined" @click="embedded && visible ? close() : show()">
     <ListVideo :size="17" />
+    <span v-if="embedded">{{ t('savedM3uPlaylists') }}</span>
   </button>
-  <a-modal :visible="visible" :title="t('savedM3uPlaylists')" :footer="false" @cancel="close">
+  <component v-if="!embedded || visible" :is="embedded ? 'section' : Modal"
+    v-bind="embedded ? { class: 'playlist-embedded' } : { visible, title: t('savedM3uPlaylists'), footer: false, onCancel: close }">
     <p v-if="error" role="alert">{{ error }}</p>
     <div class="playlist-lists">
       <form v-if="'web' in source" class="saved-playlist-row" @submit.prevent="importWeb">
@@ -134,7 +144,7 @@ function remove(list: SavedVideoPlaylist) {
         </div>
       </section>
     </div>
-  </a-modal>
+  </component>
 </template>
 
 <style scoped>
@@ -142,6 +152,8 @@ function remove(list: SavedVideoPlaylist) {
   display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
   border: 1px solid var(--color-border-2); background: var(--color-fill-1); color: inherit;
 }
+.playlist-trigger-embedded { width: auto; display: inline-flex; gap: 8px; border-radius: 8px; padding: 0 10px; margin-top: 12px; }
+.playlist-embedded { margin-top: 12px; }
 .playlist-lists { display: grid; gap: 16px; max-height: 50vh; overflow-y: auto; }
 .playlist-lists section { display: grid; gap: 8px; min-width: 0; }
 .saved-playlist-row { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }

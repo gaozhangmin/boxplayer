@@ -508,7 +508,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
         <Button type="submit" :disabled="openingVideoUrl || !videoUrl.trim()">{{ playUrlLabel }}</Button>
         <p v-if="videoUrlError" role="alert">{{ videoUrlError }}</p>
       </form>
-      <SavedVideoPlaylists :source="{web:true}" />
+      <SavedVideoPlaylists :source="{web:true}" embedded @played="showVideoUrl = false" />
     </ElectronModal>
     <BoxPlayerPro v-if="showPro" @close="closePro" @account="openProAccount" />
     <BoxPlayerAccount v-if="showBoxPlayerAccount" @close="showBoxPlayerAccount=false"/>

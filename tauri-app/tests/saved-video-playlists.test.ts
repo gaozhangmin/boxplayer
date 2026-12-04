@@ -18,13 +18,13 @@ const file = (name: string, id = `network:/Media/${name}`): SourceEntry => ({
   id, name, size: 16, isDirectory: false, playable: /\.mkv$/.test(name),
 })
 
-function render(rows: (SourceEntry | LocalEntry)[], source: VideoPlaylistSource = account) {
+function render(rows: (SourceEntry | LocalEntry)[], source: VideoPlaylistSource = account, embedded = false) {
   return mount(SavedVideoPlaylists, {
-    props: { source, rows, folder: 'network:/Media' },
+    props: { source, rows, folder: 'network:/Media', embedded },
     global: {
       plugins: [createPinia()],
       stubs: {
-        'a-modal': { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
+        Modal: { props: ['visible'], template: '<div v-if="visible"><slot /></div>' },
         'a-button': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
         'a-input': {
           props: ['modelValue'],
@@ -126,8 +126,10 @@ it('saves an HTTP snapshot, reports an HLS import error and reopens without fetc
     code: 'VIDEO_PLAYLIST_HLS', message: 'This is an HLS stream',
   })
   const source = { web: true } as const
-  const importing = render([], source)
+  const importing = render([], source, true)
   await importing.get('.playlist-trigger').trigger('click')
+  expect(importing.get('.playlist-trigger').attributes('aria-expanded')).toBe('true')
+  expect(importing.find('section.playlist-embedded').exists()).toBe(true)
   await importing.get('input').setValue('https://example.invalid/Films.m3u')
   await importing.get('form').trigger('submit')
   await flushPromises()
@@ -138,12 +140,13 @@ it('saves an HTTP snapshot, reports an HLS import error and reopens without fetc
   expect(savedVideoPlaylists(source)).toEqual([list])
   importing.unmount()
 
-  const reopening = render([], source)
+  const reopening = render([], source, true)
   try {
     await reopening.get('.playlist-trigger').trigger('click')
     await reopening.findAll('button').find(button => button.text() === 'Films.m3u · 2')!.trigger('click')
     await flushPromises()
     expect(nativeCall).toHaveBeenLastCalledWith('player_open_saved_web_playlist', { entries: list.entries })
     expect(nativeCall).toHaveBeenCalledTimes(3)
+    expect(reopening.emitted('played')).toHaveLength(1)
   } finally { reopening.unmount() }
 })
