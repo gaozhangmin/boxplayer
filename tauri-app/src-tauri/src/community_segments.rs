@@ -163,7 +163,7 @@ pub async fn community_segment_lookup(
 }
 
 async fn fetch(url: Url) -> Option<Response> {
-    let client = reqwest::Client::builder()
+    let client = crate::network_proxy::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(7))
         .user_agent("BoxPlayer")
