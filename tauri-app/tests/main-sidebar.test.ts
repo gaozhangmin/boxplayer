@@ -8,7 +8,7 @@ it('keeps Home, Library and Files as three selectable sibling roots, and sources
   const wrapper = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'library', entries: [{ id: 'local-a', sourceId: 'a', kind: 'localFolder', title: 'testVideo' }] }, global: { plugins: [createPinia()] } })
   const roots = wrapper.get('nav').element.children
   expect(Array.from(roots).map(root => root.getAttribute('data-sidebar-root'))).toEqual(['home', 'library', 'files'])
-  expect(wrapper.findAll('.group-header > .group-heading').map(item => item.text())).toEqual(['主屏幕', '媒体库', '文件'])
+  expect(wrapper.findAll('.group-header > .group-heading').map(item => item.text())).toEqual(['主屏幕', '媒体库', '网盘与文件'])
   expect(wrapper.find('[data-sidebar-root="acquisition"]').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('获取任务')
   expect(wrapper.text()).not.toContain('追剧巡检')

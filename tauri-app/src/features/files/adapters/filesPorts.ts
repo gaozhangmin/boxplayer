@@ -10,6 +10,8 @@ import {readPreferences,writePreferences} from '@/features/servers/preferences'
 import {serverArtwork} from '@/features/sources/serverMetadata'
 import {isPublicCover,isServerCover} from '../coverImages'
 import {providerIcon} from '../sourcePresentation'
+import {sourceCategory} from '../sourceOverview'
+import {providers} from '@/features/sources/contracts'
 import {nativeCall} from '@/platform/native'
 import type {BrowseRoute} from '@/features/servers/workspace'
 import type {SavedSource} from './types'
@@ -18,6 +20,10 @@ export function useFilesPorts(emit:{(event:'selectSource',id:string):void;(event
  const collectionMode=computed({get:()=>grid.value?'grid':'list',set:(value:string)=>{grid.value=value==='grid'}})
  const key=(card:FileSourceCard)=>card.favorite||card.local?'folder:'+card.id:card.serverFavorite?(card.serverFavorite.content?'server-folder:'+card.id:'server-category:home-entry/'+card.id):card.server?'server:'+card.id:'root:'+card.id
  const find=(id:string)=>sources.cards.find(card=>key(card)===id)
+ function describeSource(id:string) {
+  const card=find(id), account=sources.accounts.find(account=>account.id===card?.sourceId)
+  return {category:sourceCategory(account?.providerId,Boolean(card?.local)),favorite:Boolean(card?.favorite||card?.serverFavorite),providerName:providers.find(([id])=>id===account?.providerId)?.[1]||'',sourceName:account?.name||sources.snapshot.localFolders.find(folder=>folder.id===card?.sourceId)?.name||''}
+ }
  const section=ref('files'),app={mediaLibrarySection:'files'}
  const sourceOverrides=computed<import('../electron/fileSourceOrder').FileSourceOverrides>({get:()=>Object.fromEntries(sources.cards.flatMap(card=>{const value={name:card.name,cover:card.cover,hiddenOnHome:card.hiddenOnHome,order:sources.preferences.order.includes(card.id)?sources.preferences.order.indexOf(card.id):9999};return [[key(card),value],...(card.serverFavorite&&!card.serverFavorite.content?[[key(card).slice('server-category:'.length),value]]:[])]})),set:()=>{}})
  function open(card:FileSourceCard){if(card.serverRoute)emit('serverRoute',card.sourceId,card.serverRoute);else if(card.favorite||card.local)emit('openFolder',{sourceId:card.sourceId,path:card.path,local:card.local,favoriteId:card.id});else emit('selectSource',card.sourceId)}
@@ -71,6 +77,6 @@ export function useFilesPorts(emit:{(event:'selectSource',id:string):void;(event
  const savedSources=computed<SavedSource[]>(()=>sources.accounts.filter(a=>a.providerId!=='boxplayer').map(account=>({id:account.id,name:account.name,icon:providerIcon(account.providerId),driveServerId:account.providerId,drives:account.providerId==='google'?[{label:'我的硬盘',folder:{file_id:'google_root',drive_id:account.id,user_id:account.id,name:'我的硬盘',path:'google_root',isDir:true,size:0}},{label:'共享硬盘',folder:{file_id:'google_shared',drive_id:account.id,user_id:account.id,name:'共享硬盘',path:'google_shared',isDir:true,size:0}}]:undefined,server:['jellyfin','emby','plex'].includes(account.providerId)?{id:account.id,name:account.name,type:account.providerId as 'jellyfin'|'emby'|'plex',baseUrl:account.baseUrl,createdAt:0,updatedAt:0}:undefined,folder:{file_id:'',drive_id:account.id,user_id:account.id,name:account.name,path:'',isDir:true,size:0}})))
  async function refresh(){await sources.refresh()}
  onMounted(()=>{if(options.loadCatalog!==false)void catalog.load()})
- return {originalModel,sourceOverrides,collectionMode,connectedFileRoots,rootIsFavorite,favoriteCover,section,app,descending,sort,compareSources,selectSort:sources.selectSourceSort,commitOrder,toggleDirection:()=>{sources.preferences.descending=!sources.preferences.descending},action,removeSelected,dialog,dialogAccount,error,busy,saveDialog,savedSources,refresh,deviceName:/Mac/i.test(navigator.platform)?'Mac':'PC'}
+ return {describeSource,originalModel,sourceOverrides,collectionMode,connectedFileRoots,rootIsFavorite,favoriteCover,section,app,descending,sort,compareSources,selectSort:sources.selectSourceSort,commitOrder,toggleDirection:()=>{sources.preferences.descending=!sources.preferences.descending},action,removeSelected,dialog,dialogAccount,error,busy,saveDialog,savedSources,refresh,deviceName:/Mac/i.test(navigator.platform)?'Mac':'PC'}
 }
 export type FilesPorts=ReturnType<typeof useFilesPorts>

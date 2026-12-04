@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted,watch,nextTick} from 'vue'
-import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,Trash2,List,SquareCheck,ListPlus,GalleryVerticalEnd,Grid2X2,ChevronDown,Ellipsis,Plus,LockKeyhole} from 'lucide-vue-next'
+import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,Trash2,List,SquareCheck,ListPlus,GalleryVerticalEnd,Grid2X2,ChevronDown,Ellipsis,Plus,LockKeyhole,ChevronRight,Cloud,HardDrive,Server} from 'lucide-vue-next'
 import {Dropdown as ADropdown,Doption as ADoption} from '@arco-design/web-vue'
 import LibraryObjectActions from './LibraryObjectActions.vue'
 import MediaServerIcon from './MediaServerIcon.vue'
@@ -9,6 +9,7 @@ import AddFileSourceModal from '../adapters/SourceWindowEntry.vue'
 import SourceEmptyState from './SourceEmptyState.vue'
 import {message} from '../adapters/sourceServices'
 import {t} from './i18n'
+import {filterSourceOverview,mergeVisibleSourceOrder,type SourceFilter} from '../sourceOverview'
 import FilesNameSortButton from './FilesNameSortButton.vue'
 import {reorderFileSourceIds,applyFileSourceOrder} from './fileSourceOrder'
 import {useFilesPorts} from '../adapters/filesPorts'
@@ -18,11 +19,21 @@ onMounted(()=>{toolbarReady.value=true})
 const emit=defineEmits<{reorderFavorites:[];selectSource:[id:string];openFolder:[folder:{sourceId:string;path:string;local:boolean;favoriteId:string}];serverRoute:[accountId:string,route:import('@/features/servers/workspace').BrowseRoute]}>()
 const ports=useFilesPorts(emit,{loadCatalog:!props.menusOnly})
 const {sourceOverrides,collectionMode,connectedFileRoots,rootIsFavorite,favoriteCover,section,app}=ports
-const {folderFavoriteCards,libraryBookmarks,media,registry,rootFolderMatchesAny,isConnectedRootFolder,rootFavoriteDriveName,openConnectedFileRoot,showFolder,showServer,categoryBookmarkTitle,showCatalog,getDriveProviderById,getDriveProviderIcon}=ports.originalModel
+const {folderFavoriteCards,libraryBookmarks,media,registry,isConnectedRootFolder,rootFavoriteDriveName,openConnectedFileRoot,showFolder,showServer,categoryBookmarkTitle,showCatalog,getDriveProviderById,getDriveProviderIcon}=ports.originalModel
 const fileSourceDescending=ports.descending
 const fileSourceCards = computed(() => [
  ...folderFavoriteCards.value.map(card => ({ ...card, server: null, providerIcon: '', icon: Folder })),
- ...libraryBookmarks.favorites.filter(route => route.startsWith('home-entry/')).map(route => ({ key: 'server-category:' + route, title: libraryBookmarks.titles[route] || categoryBookmarkTitle(route), server: null, providerIcon: '', icon: Folder, action: () => showCatalog(route) })),...connectedFileRoots.value.filter(root => !media.folders.some(folder => folder.isFavorite !== false && rootFolderMatchesAny(root, folder))).map(root => ({ key: `root:${root.value}`, title: sourceOverrides.value[`root:${root.value}`]?.name || root.label, server: null, providerIcon: root.providerIcon || '', icon: root.driveServerId === 'webdav' ? Network : Folder, action: () => { void openConnectedFileRoot(root) } })), ...registry.servers.map(server => ({ key: 'server:' + server.id, title: server.name, server, providerIcon: '', icon: Star, action: () => showServer(server.id) })), ...media.folders.filter(folder => (!isConnectedRootFolder(folder) || folder.isDriveRootFavorite) && folder.isFavorite !== false).map(folder => ({ key: 'folder:' + folder.id, title: folder.name, subtitle: folder.isDriveRootFavorite ? rootFavoriteDriveName(folder) : '', server: null, providerIcon: folder.isDriveRootFavorite || ['/', '0', 'root', 'quark_root', 'baidu_root'].includes(folder.fileId) ? getDriveProviderIcon(getDriveProviderById(folder.driveId || folder.driveServerId)) : '', icon: Star, action: () => { void showFolder(folder) } }))].sort((a,b)=>ports.compareSources(a.key,b.key)))
+ ...libraryBookmarks.favorites.filter(route => route.startsWith('home-entry/')).map(route => ({ key: 'server-category:' + route, title: libraryBookmarks.titles[route] || categoryBookmarkTitle(route), server: null, providerIcon: '', icon: Folder, action: () => showCatalog(route) })),...connectedFileRoots.value.map(root => ({ key: `root:${root.value}`, title: sourceOverrides.value[`root:${root.value}`]?.name || root.label, server: null, providerIcon: root.providerIcon || '', icon: root.driveServerId === 'webdav' ? Network : Folder, action: () => { void openConnectedFileRoot(root) } })), ...registry.servers.map(server => ({ key: 'server:' + server.id, title: server.name, server, providerIcon: '', icon: Star, action: () => showServer(server.id) })), ...media.folders.filter(folder => (!isConnectedRootFolder(folder) || folder.isDriveRootFavorite) && folder.isFavorite !== false).map(folder => ({ key: 'folder:' + folder.id, title: folder.name, subtitle: folder.isDriveRootFavorite ? rootFavoriteDriveName(folder) : '', server: null, providerIcon: folder.isDriveRootFavorite || ['/', '0', 'root', 'quark_root', 'baidu_root'].includes(folder.fileId) ? getDriveProviderIcon(getDriveProviderById(folder.driveId || folder.driveServerId)) : '', icon: Star, action: () => { void showFolder(folder) } }))].map(card=>({...card,...ports.describeSource(card.key)})).sort((a,b)=>ports.compareSources(a.key,b.key)))
+function overviewLabel(id:SourceFilter|'connections'|'favorites'){return t(`filesOverview.${id}`)}
+const sourceFilter = ref<SourceFilter>('all')
+const sourceFilters: {id:SourceFilter; icon:typeof Cloud}[] = [
+ {id:'all',icon:Grid2X2},{id:'cloud',icon:Cloud},{id:'network',icon:Network},{id:'server',icon:Server},{id:'local',icon:HardDrive}
+]
+const sourceGroups = computed(() => {
+ const groups=filterSourceOverview(fileSourceCards.value,sourceFilter.value)
+ return [{id:'connections' as const,cards:groups.connections},{id:'favorites' as const,cards:groups.favorites}].filter(group=>group.cards.length)
+})
+watch(sourceFilter,()=>{selectedFileSources.value=[];fileSourceSelection.value=false;finishSourceReordering()})
 function sourceServer(key: string) { return registry.servers.find(server => key === 'source:server:' + server.id) }
 
 const showAddFileSource=ref(false),sourceDialog=ref(''),sourceMenu=ref<{key:string;x:number;y:number}|null>(null),favoriteSourceMenu=ref(false)
@@ -87,7 +98,7 @@ function moveSourcePointer(event: PointerEvent) {
 }
 function finishSourcePointer(event: PointerEvent) {
   if (!sourcePointer || event.pointerId !== sourcePointer.id) return
-  if (sourceDragKey.value && sourceDropKey.value) commitSourceOrder(reorderFileSourceIds(fileSourceCards.value.map(card => card.key), sourceDragKey.value, sourceDropKey.value))
+  if (sourceDragKey.value && sourceDropKey.value) commitVisibleSourceOrder(sourceDragKey.value, sourceDropKey.value)
   cancelSourcePointer()
 }
 function cancelSourcePointer() {
@@ -133,9 +144,10 @@ onMounted(() => document.addEventListener('keydown', sourceReorderEscape))
 onUnmounted(() => { cancelSourcePointer(); clearTimeout(sourceDragClickTimer); document.removeEventListener('keydown', sourceReorderEscape) })
 watch([() => app.mediaLibrarySection, collectionMode], finishSourceReordering)
 const selectedFileSources = ref<string[]>([])
-const allFileSourcesSelected = computed(() => fileSourceCards.value.length > 0 && fileSourceCards.value.every(card => selectedFileSources.value.includes(card.key)))
+const visibleSourceCards = computed(()=>sourceGroups.value.flatMap(group=>group.cards))
+const allFileSourcesSelected = computed(() => visibleSourceCards.value.length > 0 && visibleSourceCards.value.every(card => selectedFileSources.value.includes(card.key)))
 function toggleFileSourceSelection() { fileSourceSelection.value = !fileSourceSelection.value; selectedFileSources.value = [] }
-function toggleAllFileSources() { selectedFileSources.value = allFileSourcesSelected.value ? [] : fileSourceCards.value.map(card => card.key) }
+function toggleAllFileSources() { selectedFileSources.value = allFileSourcesSelected.value ? [] : visibleSourceCards.value.map(card => card.key) }
 const contextOptions = computed(() => sourceMenu.value?.key.startsWith('root:')
   ? [{ id: connectedFileRoots.value.some(root => `root:${root.value}` === sourceMenu.value?.key && rootIsFavorite(root)) ? 'removeRootFavorite' : 'addToFavorites', icon: Star }, { id: 'reorder', icon: Move }, { id: 'editShare', icon: Pencil }, { id: 'delete', icon: Trash2 }]
   : sourceMenu.value?.key.startsWith('server:')
@@ -150,12 +162,18 @@ async function openSourceMenu(event: MouseEvent, key: string, fromFavorite = fal
   if (sourceMenu.value && menu) sourceMenu.value.y = Math.max(8, Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 8))
   document.querySelector<HTMLButtonElement>('.source-context-menu button')?.focus()
 }
+function commitVisibleSourceOrder(key: string, target: string) {
+  const group = sourceGroups.value.find(group => group.cards.some(card => card.key === key))
+  if (!group || !group.cards.some(card => card.key === target)) return
+  const visible = group.cards.map(card => card.key)
+  const reordered = reorderFileSourceIds(visible, key, target)
+  commitSourceOrder(mergeVisibleSourceOrder(fileSourceCards.value.map(card => card.key), visible, reordered))
+}
 function moveSource(key: string, offset: number) {
-  const cards = [...fileSourceCards.value]
+  const cards = sourceGroups.value.find(group => group.cards.some(card => card.key === key))?.cards || []
   const index = cards.findIndex(card => card.key === key), target = index + offset
   if (index < 0 || target < 0 || target >= cards.length) return
-  ;[cards[index], cards[target]] = [cards[target], cards[index]]
-  commitSourceOrder(cards.map(card => card.key))
+  commitVisibleSourceOrder(key, cards[target].key)
 }
 const failedProviderIcons = ref(new Set<string>())
 function markProviderIconFailed(key: string) { failedProviderIcons.value = new Set([...failedProviderIcons.value, key]) }
@@ -169,12 +187,36 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
               <a-doption class="unified-action-option server-root-option" disabled><template #icon><Star :size="14" /></template>{{ t('unified.addToFavorites') }}</a-doption>
               <a-doption class="unified-action-option server-root-option" disabled><template #icon><LockKeyhole :size="14" /></template>{{ t('unified.enablePasswordLock') }}</a-doption>
             </template>
-</template></a-dropdown><button class="add-source file-source-add" @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div></Teleport>      <div v-if="!menusOnly&&section === 'files'" class="file-source-browser" :class="{ 'file-source-list': collectionMode === 'list', 'is-reordering': fileSourceReordering, 'file-sources-empty': !fileSourceCards.length }">
+</template></a-dropdown><button class="add-source file-source-add" @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div></Teleport>      <div v-if="!menusOnly&&section === 'files'" class="files-overview">
+        <nav class="source-filters" :aria-label="t('unified.files')">
+          <button v-for="filter in sourceFilters" :key="filter.id" :aria-pressed="sourceFilter===filter.id" :class="{active:sourceFilter===filter.id}" @click="sourceFilter=filter.id">
+            <component :is="filter.icon" :size="16" /><span>{{overviewLabel(filter.id)}}</span>
+            <small>{{fileSourceCards.filter(card=>!card.favorite&&(filter.id==='all'||card.category===filter.id)).length}}</small>
+          </button>
+        </nav>
         <div v-if="fileSourceReordering" class="source-reorder-hint" role="status"><span>{{ t('unified.dragSourceHint') }}</span><button @click="finishSourceReordering">{{ t('unified.reorderDone') }}</button></div>
-        <SourceEmptyState v-if="!fileSourceCards.length" @add="showAddFileSource = true" />
-        <button v-for="card in fileSourceCards" :key="card.key" :data-source-key="card.key" class="file-source-card" :style="sourceDragStyle(card.key)" :class="{ 'source-selected': fileSourceSelection && selectedFileSources.includes(card.key), 'source-dragging': sourceDragKey === card.key, 'source-drop-target': sourceDropKey === card.key && sourceDragKey !== card.key }" :aria-pressed="fileSourceSelection ? selectedFileSources.includes(card.key) : undefined" @pointerdown="collectionMode === 'grid' && fileSourceReordering && startSourcePointer($event, card.key)" @keydown="fileSourceReordering && sourceReorderKeydown($event, card.key)" @click="openFileSource(card)" @contextmenu.prevent="openFileCardMenu($event, card.key)">
-<div class="file-source-art"><img v-if="card.providerIcon && !failedProviderIcons.has(card.key)" class="file-source-provider-icon" :src="card.providerIcon" :alt="card.title" draggable="false" @error="markProviderIconFailed(card.key)" /><img v-else-if="!card.server && favoriteCover(card.key)" :src="favoriteCover(card.key)" alt="" draggable="false" /><MediaServerIcon v-else-if="card.server" :server="card.server" :size="collectionMode === 'grid' ? 56 : 28" /><component v-else :is="card.icon" :size="collectionMode === 'grid' ? 56 : 28" /><input v-if="fileSourceSelection" type="checkbox" :checked="selectedFileSources.includes(card.key)" tabindex="-1" :aria-label="card.title" /></div><strong>{{ card.title }}<small v-if="collectionMode === 'list' && 'subtitle' in card && card.subtitle" class="file-source-subtitle">{{ card.subtitle }}</small></strong><span v-if="collectionMode === 'list'" class="file-source-handle" role="button" tabindex="0" :aria-label="t('unified.reorder', { name: card.title })" @click.stop @pointerdown.stop="startSourcePointer($event, card.key)" @keydown="sourceReorderKeydown($event, card.key)"><List :size="22" /></span>
-        </button>
+        <SourceEmptyState v-if="!fileSourceCards.length" @add="showAddFileSource=true" />
+        <div v-else-if="!sourceGroups.length" class="source-filter-empty"><Cloud :size="36"/><h2>{{t('filesOverview.emptyFilter')}}</h2><p>{{t('filesOverview.emptyFilterHint')}}</p><button @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div>
+        <section v-for="group in sourceGroups" :key="group.id" class="source-overview-section" :data-source-group="group.id">
+          <header class="source-section-heading"><h2>{{overviewLabel(group.id)}} <span>{{group.cards.length}}</span></h2><p v-if="group.id==='favorites'">{{t('filesOverview.favoriteHint')}}</p></header>
+          <div class="file-source-browser" :class="{'file-source-list':collectionMode==='list','is-reordering':fileSourceReordering}">
+            <div v-for="card in group.cards" :key="card.key" class="file-source-shell">
+              <button :data-source-key="card.key" class="file-source-card" :style="sourceDragStyle(card.key)" :class="{ 'source-selected':fileSourceSelection&&selectedFileSources.includes(card.key),'source-dragging':sourceDragKey===card.key,'source-drop-target':sourceDropKey===card.key&&sourceDragKey!==card.key }" :aria-pressed="fileSourceSelection?selectedFileSources.includes(card.key):undefined" @pointerdown="fileSourceReordering&&startSourcePointer($event,card.key)" @keydown="fileSourceReordering&&sourceReorderKeydown($event,card.key)" @click="openFileSource(card)" @contextmenu.prevent="openFileCardMenu($event,card.key)">
+                <div class="file-source-art">
+                  <img v-if="card.providerIcon&&!failedProviderIcons.has(card.key)" class="file-source-provider-icon" :src="card.providerIcon" alt="" draggable="false" @error="markProviderIconFailed(card.key)"/>
+                  <img v-else-if="card.favorite&&favoriteCover(card.key)" :src="favoriteCover(card.key)" alt="" draggable="false"/>
+                  <MediaServerIcon v-else-if="card.server" :server="card.server" :size="32"/>
+                  <HardDrive v-else-if="card.category==='local'&&!card.favorite" :size="28"/>
+                  <component v-else :is="card.icon" :size="28"/>
+                </div>
+                <div class="file-source-copy"><strong :title="card.title">{{card.title}}</strong><small>{{card.favorite?card.sourceName:(card.category==='cloud'?overviewLabel(card.category):(card.providerName||overviewLabel(card.category)))}}</small><span v-if="!card.favorite" class="source-browse-link">{{t(card.category==='server'?'filesOverview.openLibrary':'filesOverview.browse')}}<ChevronRight :size="12"/></span></div>
+                <SquareCheck v-if="fileSourceSelection&&selectedFileSources.includes(card.key)" class="source-check" :size="20"/>
+                <span v-else-if="fileSourceReordering" class="source-check"><Move :size="18"/></span>
+              </button>
+              <button v-if="!fileSourceSelection&&!fileSourceReordering" class="file-source-more" :aria-label="t('filesOverview.more',{name:card.title})" @click="openFileCardMenu($event,card.key)"><Ellipsis :size="18"/></button>
+            </div>
+          </div>
+        </section>
       </div>
       <div v-if="section === 'files' && fileSourceSelection" class="file-source-selection-bar">
         <span>{{ t('posterMenu.selectedCount', { count: selectedFileSources.length }) }}</span>
@@ -235,4 +277,40 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .add-source{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:20px;padding:10px 16px;background:#ff8b25;color:#fff}
 .more-button{display:flex;align-items:center;justify-content:center;gap:2px;width:48px;border-radius:22px}
 .electron-files-toolbar{display:flex;align-items:center;gap:12px}
+</style>
+
+<style scoped>
+.files-overview{flex:1;min-height:0;overflow:auto;padding:8px 32px 44px;container-type:inline-size}
+.source-filters{display:flex;gap:6px;flex-wrap:wrap;padding:8px 0 24px;align-items:center}
+.source-filters button{display:flex;align-items:center;gap:7px;border:1px solid transparent;background:transparent;color:var(--color-text-2);padding:9px 12px;border-radius:9px;cursor:pointer;font-size:13px;white-space:nowrap}
+.source-filters button:hover{background:var(--color-fill-2)}
+.source-filters button.active{background:color-mix(in srgb,var(--primary,#ff8700) 12%,transparent);color:var(--primary,#ff8700);border-color:color-mix(in srgb,var(--primary,#ff8700) 20%,transparent);font-weight:600}
+.source-filters small{font-size:11px;opacity:.7;font-variant-numeric:tabular-nums}
+.source-overview-section+.source-overview-section{margin-top:32px}
+.source-section-heading{display:flex;align-items:baseline;gap:18px;margin-bottom:14px;flex-wrap:wrap}
+.source-section-heading h2{font-size:17px;line-height:24px;font-weight:600;margin:0;color:var(--color-text-1)}
+.source-section-heading h2 span{font-size:12px;font-weight:400;color:var(--color-text-3);margin-left:6px}
+.source-section-heading p{font-size:12px;color:var(--color-text-3);margin:0}
+.files-overview .file-source-browser{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(275px,100%),1fr));gap:12px;padding:0;overflow:visible}
+.files-overview .file-source-list{grid-template-columns:1fr}
+.file-source-shell{position:relative;min-width:0}
+.files-overview .file-source-card{width:100%;min-height:108px;display:flex;align-items:center;gap:16px;box-sizing:border-box;padding:20px 44px 20px 18px;border:1px solid var(--color-border-2);border-radius:14px;background:var(--color-bg-2);color:var(--color-text-1);text-align:left;cursor:pointer;transition:background .15s,border-color .15s}
+.files-overview .file-source-card:hover{background:var(--color-fill-1);border-color:var(--color-border-3)}
+.files-overview .file-source-card:focus-visible,.file-source-more:focus-visible,.source-filters button:focus-visible{outline:2px solid var(--primary,#ff8700);outline-offset:3px}
+.files-overview .file-source-art{flex-shrink:0;position:relative;width:52px;height:52px;aspect-ratio:1;border-radius:12px;background:var(--color-fill-2);color:var(--primary,#ff8700);overflow:hidden}
+.files-overview .file-source-art img.file-source-provider-icon{position:static;width:34px;height:34px;object-fit:contain;border-radius:0}
+.file-source-copy{min-width:0;flex:1}
+.files-overview .file-source-copy strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:600;margin:0}
+.file-source-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--color-text-3);margin-top:4px}
+.source-browse-link{display:flex;align-items:center;gap:3px;font-size:11px;color:var(--primary,#ff8700);margin-top:8px}
+.file-source-more{position:absolute;right:10px;top:12px;width:28px;height:28px;border:0;border-radius:7px;display:grid;place-items:center;background:transparent;color:var(--color-text-3);cursor:pointer}
+.file-source-more:hover{background:var(--color-fill-3);color:var(--color-text-1)}
+.files-overview .source-selected{border-color:var(--primary,#ff8700);background:color-mix(in srgb,var(--primary,#ff8700) 8%,var(--color-bg-2))}
+.files-overview .source-selected .file-source-art{outline:0;background:var(--color-fill-2)!important}
+.source-check{position:absolute;right:15px;top:16px;color:var(--primary,#ff8700)}
+.source-filter-empty{display:flex;flex-direction:column;align-items:center;padding:64px 16px;color:var(--color-text-3);text-align:center}
+.source-filter-empty h2{font-size:18px;color:var(--color-text-1);margin:16px 0 6px}
+.source-filter-empty p{font-size:13px;margin:0 0 20px}
+.source-filter-empty button{display:flex;align-items:center;gap:7px;background:var(--primary,#ff8700);color:white;border:0;border-radius:9px;padding:10px 16px;cursor:pointer}
+@media(max-width:800px){.files-overview{padding-inline:18px}.source-filters button{padding:8px}.source-section-heading{gap:6px}}
 </style>
