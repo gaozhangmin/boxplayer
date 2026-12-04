@@ -435,7 +435,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
   color:var(--muted-text); background:var(--secondary);
 }
 .settings-membership-icon.is-pro { color:#b66d20; background:color-mix(in srgb,#b66d20 14%,transparent); }
-:global(.dark) .settings-membership-icon.is-pro { color:#e3ad67; background:#e3ad671c; }
+.dark .settings-membership-icon.is-pro { color:#e3ad67; background:#e3ad671c; }
 .settings-account-icon { background:transparent; }
 .settings-membership-copy { min-width:0; display:grid; gap:3px; line-height:1.35; }
 .settings-membership-copy strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; }
