@@ -111,7 +111,7 @@ async function openSidebarSearch() {
 }
 const membership=useMembershipStore()
 let membershipRefreshing=false
-async function refreshMembership(){if(!isNative()||membershipRefreshing)return;membershipRefreshing=true;try{await fileSources.refresh();await membership.refresh()}finally{membershipRefreshing=false}}
+async function refreshMembership(){if(!isNative()||membershipRefreshing)return;membershipRefreshing=true;try{await fileSources.refresh();await membership.refresh({maxAgeMs:30_000})}finally{membershipRefreshing=false}}
 function onMembershipFocus(){void refreshMembership().catch(()=>{});if(recoveryReady)void scanScheduler.tick()}
 watch(()=>membership.selectedId,()=>{if(isNative())void membership.refresh()})
 const searchText=ref(''), serverSearch=ref(''), searchRevision=ref(0)

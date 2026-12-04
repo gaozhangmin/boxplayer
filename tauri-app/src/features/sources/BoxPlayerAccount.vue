@@ -35,7 +35,7 @@ async function purchase(){try{await nativeCall('open_website',{target:'pro'})}ca
 async function browserLogin(){if(!sessionId)return;try{await nativeCall('boxplayer_browser',{sessionId})}catch(cause){if(alive)error.value=asAppError(cause).message}}
 onMounted(async()=>{try{await sources.refresh();if(!alive)return;if(!accounts.value.some(a=>a.id===selected.value))memberStore.select(accounts.value[0]?.id||'');await refresh()}catch(cause){if(alive)error.value=asAppError(cause).message}})
 onUnmounted(()=>{alive=false;++sequence;cancel()})
-function onFocus(){if(!busy.value&&!qr.value)void refresh()}
+function onFocus(){if(!busy.value&&!qr.value)void memberStore.refresh({maxAgeMs:30_000})}
 onMounted(()=>window.addEventListener('focus',onFocus))
 onUnmounted(()=>window.removeEventListener('focus',onFocus))
 </script>
@@ -61,7 +61,7 @@ onUnmounted(()=>window.removeEventListener('focus',onFocus))
       <button type="button" :disabled="busy" @click="refresh"><RefreshCw/>刷新会员状态</button>
       <button type="button" @click="purchase"><ExternalLink/>在官网查看会员方案</button>
     </div>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error || memberStore.error" role="alert">{{ error || memberStore.error }}</p>
     <div class="member-actions">
       <Button variant="outline" :disabled="busy" @click="login"><UserRoundPlus :size="16"/>登录其他账号</Button>
       <Button variant="ghost" :disabled="busy" @click="logout"><LogOut :size="15"/>{{ confirm?'确认退出本机账号':'退出登录' }}</Button>
@@ -73,7 +73,7 @@ onUnmounted(()=>window.removeEventListener('focus',onFocus))
   <CircleUserRound class="avatar" :size="48"/>
   <select v-if="accounts.length" v-model="selected" aria-label="BoxPlayer 账号" :disabled="busy||!!qr" @change="confirm=false;refresh()"><option v-for="account in accounts" :key="account.id" :value="account.id">{{ account.name }}</option></select>
   <strong v-if="membership">{{ tier }}</strong><p v-if="membership?.currentPeriodEnd" class="description">有效期至 {{ new Date(membership.currentPeriodEnd).toLocaleDateString() }}</p>
-  <p v-if="error" role="alert">{{ error }}</p>
+  <p v-if="error || memberStore.error" role="alert">{{ error || memberStore.error }}</p>
   <div v-if="qr" class="qr"><img :src="qr" alt="BoxPlayer 账号登录二维码"/><strong>{{ code }}</strong><p>扫码或在浏览器中登录后确认</p><Button variant="outline" @click="browserLogin">在浏览器登录</Button><Button variant="ghost" @click="++sequence;cancel()">取消登录</Button></div>
   <Button v-else :disabled="busy" @click="login">{{ busy?'正在读取…':accounts.length?'登录其他 BoxPlayer 账号':'扫码登录 BoxPlayer' }}</Button>
   <div v-if="selected&&!qr" class="actions"><Button variant="ghost" :disabled="busy" @click="refresh">刷新会员状态</Button><Button variant="ghost" :disabled="busy" @click="logout">{{ confirm?'确认退出本机账号':'退出登录' }}</Button><Button v-if="confirm" variant="ghost" @click="confirm=false">取消</Button></div>

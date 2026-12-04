@@ -56,6 +56,13 @@ describe('settings view', () => {
     expect(rows().map(row => row.text())).toEqual(['BoxPlayer Pro终身 · 查看订阅', '账号fixture@example.test'])
     expect(rows()[0].get('.settings-membership-icon').classes()).toContain('is-pro')
     const membership = useMembershipStore(pinia)
+    membership.loading = true
+    membership.accountsLoading = true
+    await flushPromises()
+    expect(rows()[0].text()).toBe('BoxPlayer Pro终身 · 查看订阅')
+    expect(rows()[0].get('.settings-membership-icon').classes()).toContain('is-pro')
+    membership.loading = false
+    membership.accountsLoading = false
     for (const [productId, expected] of [['web_yearly', '包年'], ['web_monthly', '包月'], ['com.boxplayer.account.pro', '']] as const) {
       membership.membership = { accountId: account.id, isPro: true, plan: '',
         productId, entitlementScope: 'all', currentPeriodEnd: null }

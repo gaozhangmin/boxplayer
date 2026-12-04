@@ -137,7 +137,7 @@ const membershipPeriodLabel = computed(() => {
     : { lifetime: '终身', yearly: '包年', monthly: '包月' })[period]
 })
 const membershipAction = computed(() => {
-  if (membership.loading || membership.accountsLoading) return en.value ? 'Loading' : '加载中'
+  if (!membership.membership && (membership.loading || membership.accountsLoading)) return en.value ? 'Loading' : '加载中'
   if (membership.membership?.isPro || membership.error || membership.accountsError) {
     return en.value ? 'View plan' : '查看订阅'
   }
