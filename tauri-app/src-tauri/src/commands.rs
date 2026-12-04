@@ -2182,7 +2182,7 @@ pub async fn catalog_metadata(
                 err
             })?;
         if response.status == 200 {
-            let parsed: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
+            let mut parsed: serde_json::Value = serde_json::from_slice(&response.body).map_err(|_| {
                 log::warn!(
                     target: "video_scrape",
                     "[VideoScrape] tmdb_error kind={} attempt={} status=200 errorCode=METADATA_RESPONSE elapsedMs={}",
@@ -2205,6 +2205,10 @@ pub async fn catalog_metadata(
                 if matched_id > 0 { matched_id.to_string() } else { String::new() },
                 req_started.elapsed().as_millis()
             );
+            if api_code == 0 && matched_id > 0 && matches!(kind.as_str(), "movie" | "tv")
+                && catalog_metadata_language::prefers_original_poster(&app) {
+                catalog_metadata_language::apply_original_poster(&state.gateway, &kind, &mut parsed).await;
+            }
             return Ok(parsed);
         }
         if response.status == 404 {

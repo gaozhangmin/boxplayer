@@ -1,6 +1,7 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
+import {useFileSourcesStore} from '@/stores/fileSources'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
 import {browseServer,normalizeItem,type ServerPage} from '@/features/servers/workspace'
 import {preferenceKey,readPreferences} from '@/features/servers/preferences'
@@ -21,6 +22,22 @@ it('keeps source cards and hidden favorites available on Favorites while Home re
  expect(wrapper.text()).toContain('Hidden');await wrapper.get('.server-source-card').trigger('click')
  expect(wrapper.emitted('navigate')?.at(-1)).toEqual([account.id,{kind:'root',title:'媒体库'}])
  await wrapper.setProps({favoritesOnly:false});await flushPromises();expect(wrapper.text()).not.toContain('Hidden');wrapper.unmount()
+})
+it('renders a saved cover on the server source card and clears it when reset', async () => {
+ const pinia = createPinia()
+ const sources = useFileSourcesStore(pinia)
+ sources.accounts = [account]
+ sources.preferences.covers[account.id] = 'https://images.example.test/cover.png'
+ const wrapper = mount(ServerHomeSections, {
+  props: { accounts: [account], favoritesOnly: true },
+  global: { plugins: [pinia] },
+ })
+ await flushPromises()
+ expect(wrapper.get('.server-source-card img').attributes('src')).toBe('https://images.example.test/cover.png')
+ delete sources.preferences.covers[account.id]
+ await flushPromises()
+ expect(wrapper.find('.server-source-card img').exists()).toBe(false)
+ wrapper.unmount()
 })
 it('Home row management changes Home independently of category favorites',async()=>{
  const wrapper=mount(ServerHomeSections,{props:{accounts:[account],manager:true},global:{plugins:[createPinia()],stubs:{ServerArtwork:true,SourceCardMenu:true,SourceManager:true,ServerRating:true,ServerShare:true}}});await flushPromises()

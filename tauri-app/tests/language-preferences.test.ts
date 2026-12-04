@@ -57,3 +57,13 @@ it('shows persistence failure and restores the saved selection', async () => {
   expect(wrapper.get('[role="alert"]').text()).toContain('其他窗口')
   expect((wrapper.get('[data-testid="language-metadata"]').element as HTMLSelectElement).value).toBe('ja-JP')
 })
+
+it('opts into original-language posters separately from the metadata language', async () => {
+  const wrapper = mount(LanguagePreferences)
+  const toggle = wrapper.get<HTMLInputElement>('input[type="checkbox"]')
+  expect(toggle.element.checked).toBe(false)
+  await toggle.setValue(true)
+  expect(store.save).toHaveBeenCalledWith({ preferOriginalLanguagePosters: true })
+  expect(store.value.metadataLanguage).toBe('ja-JP')
+  wrapper.unmount()
+})

@@ -16,6 +16,8 @@ pub struct Settings {
     pub language: Language,
     #[serde(default="default_metadata_language")]
     pub metadata_language: String,
+    #[serde(default)]
+    pub prefer_original_language_posters: bool,
     pub sidebar_collapsed: bool,
     pub close_to_tray: bool,
     pub launch_at_login: bool,
@@ -330,6 +332,7 @@ impl Default for Settings {
             app_icon: AppIcon::Default,
             language: Language::ZhCn,
             metadata_language: default_metadata_language(),
+            prefer_original_language_posters: false,
             sidebar_collapsed: false,
             close_to_tray: true,
             launch_at_login: false,
@@ -352,6 +355,7 @@ pub struct SettingsPatch {
     pub app_icon: Option<AppIcon>,
     pub language: Option<Language>,
     pub metadata_language: Option<String>,
+    pub prefer_original_language_posters: Option<bool>,
     pub sidebar_collapsed: Option<bool>,
     pub close_to_tray: Option<bool>,
     pub launch_at_login: Option<bool>,
@@ -447,6 +451,9 @@ impl SettingsStore {
             next.language = v;
         }
         if let Some(value)=patch.metadata_language { validate_metadata_language(&value)?; next.metadata_language=value; }
+        if let Some(value) = patch.prefer_original_language_posters {
+            next.prefer_original_language_posters = value;
+        }
         if let Some(v) = patch.sidebar_collapsed {
             next.sidebar_collapsed = v;
         }

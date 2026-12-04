@@ -33,6 +33,19 @@ async function changeMetadata(event: Event) {
   }
 }
 
+async function changePosterLanguage(event: Event) {
+  const checkbox = event.target as HTMLInputElement
+  error.value = ''; status.value = ''
+  try {
+    await settings.save({ preferOriginalLanguagePosters: checkbox.checked })
+    status.value = en.value ? 'Saved' : '已保存'
+  } catch (failure) {
+    error.value = asAppError(failure).message
+  } finally {
+    checkbox.checked = settings.value.preferOriginalLanguagePosters === true
+  }
+}
+
 async function changeTrackLanguage(key: 'audioLanguage' | 'subtitleLanguage', event: Event) {
   const select = event.target as HTMLSelectElement
   error.value = ''; status.value = ''
@@ -93,6 +106,11 @@ async function changeTrackLanguage(key: 'audioLanguage' | 'subtitleLanguage', ev
             </select>
             <ChevronDown :size="14" />
           </span>
+        </label>
+        <label class="setting-row">
+          <span>{{ en ? 'Prefer original-language posters when scraping' : '刮削时优先使用原语言海报' }}</span>
+          <input type="checkbox" :disabled="disabled" :checked="settings.value.preferOriginalLanguagePosters === true"
+            @change="changePosterLanguage">
         </label>
       </div>
       <div class="settings-card-note language-tips">
