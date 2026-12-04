@@ -12,6 +12,7 @@ import ElectronPlayback from '@/features/player/ElectronPlayback.vue'
 import { defaultDanmakuPresentation, type DanmakuPresentation } from '@/features/player/electronPlaybackModel'
 import { formatTime } from '@/features/player/formatTime'
 import { usePlayer } from '@/features/player/usePlayer'
+import { activeServerSegment, loadServerSegments, type ServerSegment } from '@/features/player/serverSegments'
 import { usePlaybackPreferences } from '@/features/player/usePlaybackPreferences'
 import { resolvePlayerShortcut } from '@/features/player/shortcutPreferences'
 import { useI18n } from '@/lib/i18n'
@@ -24,6 +25,41 @@ import '@/vendor/soia/styles/player.css'
 const { t } = useI18n()
 const { snapshot, error, control } = usePlayer()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
+const serverSegments = ref<ServerSegment[]>([])
+const skipPending = ref(false)
+watch(
+  [() => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId, () => snapshot.value?.serverPlayback?.mediaSourceId],
+  async ([session, account, item, mediaSource], _, onCleanup) => {
+    serverSegments.value = []
+    skipPending.value = false
+    if (!session || !account || !item || !mediaSource) return
+    const request = new AbortController()
+    onCleanup(() => request.abort())
+    try {
+      const segments = await loadServerSegments(account, item, mediaSource, request.signal)
+      if (!request.signal.aborted) serverSegments.value = segments
+    } catch {
+      // Segments are optional. Playback and the user's fixed offsets still work.
+    }
+  },
+)
+const skipSegment = computed(() => {
+  const media = snapshot.value
+  if (!media || !['playing', 'paused'].includes(media.state)) return
+  return activeServerSegment(serverSegments.value, media.position, media.duration)
+})
+async function skipCurrentServerSegment() {
+  const segment = skipSegment.value
+  const current = snapshot.value
+  if (!segment || !current || skipPending.value) return
+  skipPending.value = true
+  try {
+    await control('seek', Math.min(segment.end, current.duration))
+  } finally {
+    if (isCurrentFile(current.sessionId, current.itemId)
+        && snapshot.value?.serverPlayback?.mediaSourceId === current.serverPlayback?.mediaSourceId) skipPending.value = false
+  }
+}
 const videoReady = computed(() => {
   const media = snapshot.value
   return Boolean(media && active.value && media.embedded && media.videoReady && media.state !== 'loading' && media.videoWidth > 0 && media.videoHeight > 0)
@@ -286,6 +322,9 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
       <p v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
       <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
       <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
+      <button v-if="skipSegment && !miniMode" class="soia-skip-segment" :disabled="skipPending" @click.stop="skipCurrentServerSegment">
+        {{ t(skipSegment.kind === 'intro' ? 'skipIntroSegment' : 'skipOutroSegment') }}
+      </button>
       <ElectronPlayback v-if="active && snapshot?.sessionId" :snapshot="snapshot" :visible="controlsVisible"
         :fullscreen="fullscreen" :mini="miniMode" :danmaku="danmakuPresentation" :danmaku-enabled="danmakuEnabled"
         :hardware-decode="playbackPreferences.hardwareDecode" :default-audio-delay="adjustments.audioDelay"
@@ -306,6 +345,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 .system-window-controls :deep(.top-bar__window-controls) { display: none; }
 .soia-container.video-mode { transition: none; }
 .soia-container.video-background { background: #000; transition: none; }
+.soia-skip-segment{position:absolute;right:32px;bottom:112px;z-index:2040;border-radius:999px;padding:8px 18px;background:rgba(20,22,26,.88);color:#fff;border:1px solid rgba(255,255,255,.25);cursor:pointer}
 .soia-loading{position:absolute;inset:0;pointer-events:none}
 .soia-playback-error { margin: auto; text-align: center; color: #fff; }
 .soia-osd { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: rgba(20, 22, 26, .82); color: #fff; font-size: 13px; font-weight: 500; pointer-events: none; z-index: 2050; backdrop-filter: blur(8px); }

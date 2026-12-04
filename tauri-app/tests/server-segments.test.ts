@@ -1,0 +1,35 @@
+import { expect, it, vi } from 'vitest'
+import { accountsList, json } from '@/features/sources/transport'
+import { activeServerSegment, loadServerSegments, parseServerSegments } from '@/features/player/serverSegments'
+
+vi.mock('@/features/sources/transport', async original => ({
+  ...await original<typeof import('@/features/sources/transport')>(),
+  accountsList: vi.fn(),
+  json: vi.fn(),
+}))
+
+it('converts only valid intro and outro timings and uses a half-open interval', () => {
+  const segments = parseServerSegments({ Items: [
+    { Type: 'Outro', StartTicks: 600_000_000, EndTicks: 620_000_000 },
+    { Type: 'Intro', StartTicks: 40_000_000, EndTicks: 90_000_000 },
+    { Type: 'Intro', StartTicks: -1, EndTicks: 10 },
+    { Type: 'Outro', StartTicks: 90_000_000, EndTicks: 90_000_000 },
+    { Type: 'Recap', StartTicks: 10_000_000, EndTicks: 20_000_000 },
+  ] })
+  expect(segments).toEqual([{ kind: 'intro', start: 4, end: 9 }, { kind: 'outro', start: 60, end: 62 }])
+  expect(activeServerSegment(segments, 4, 70)?.end).toBe(9)
+  expect(activeServerSegment(segments, 9, 70)).toBeUndefined()
+  expect(activeServerSegment(segments, 61, 61)).toBeUndefined()
+  expect(activeServerSegment(segments, 61, 65)?.end).toBe(62)
+})
+
+it('uses the owning Jellyfin account and selected version for the segment request', async () => {
+  const owner = { id: 'owner', providerId: 'jellyfin' as const, name: 'Server', baseUrl: 'https://example.test/jellyfin', authOrigins: ['https://example.test'] }
+  vi.mocked(accountsList).mockResolvedValue([{ ...owner, id: 'other' }, owner])
+  vi.mocked(json).mockResolvedValue({ Items: [] })
+  const signal = new AbortController().signal
+  const item = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const version = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  await expect(loadServerSegments(owner.id, item, version, signal)).resolves.toEqual([])
+  expect(json).toHaveBeenCalledWith(owner, 'GET', `https://example.test/jellyfin/MediaSegments/${version}`, undefined, JSON.parse, {}, signal)
+})
