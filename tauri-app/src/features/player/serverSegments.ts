@@ -1,15 +1,16 @@
 import { accountsList, endpoint, json } from '@/features/sources/transport'
 
-export type ServerSegment = { kind: 'intro' | 'outro'; start: number; end: number }
+export type ServerSegment = { kind: 'intro' | 'outro' | 'recap'; start: number; end: number }
 
 export function parseServerSegments(response: unknown): ServerSegment[] {
   if (!response || typeof response !== 'object' || !('Items' in response) || !Array.isArray(response.Items)) return []
   const segments: ServerSegment[] = []
   for (const row of response.Items) {
-    if (!row || (row.Type !== 'Intro' && row.Type !== 'Outro')) continue
+    if (!row || (row.Type !== 'Intro' && row.Type !== 'Outro' && row.Type !== 'Recap')) continue
     const { StartTicks: start, EndTicks: end } = row
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) continue
-    segments.push({ kind: row.Type === 'Intro' ? 'intro' : 'outro', start: start / 10_000_000, end: end / 10_000_000 })
+    const kind = row.Type === 'Intro' ? 'intro' : row.Type === 'Outro' ? 'outro' : 'recap'
+    segments.push({ kind, start: start / 10_000_000, end: end / 10_000_000 })
   }
   return segments.sort((left, right) => left.start - right.start || right.end - left.end)
 }

@@ -37,7 +37,7 @@ it('opens a Files server card on the same library root as its sidebar entry', as
  const owner={id:'server-emby',providerId:'emby' as const,name:'本地 Emby',userId:'user',baseUrl:'https://server.test',authOrigins:['https://server.test']}
  sources.accounts=[owner];sources.replaceSnapshot({localFolders:[],drives:[],mediaServers:[{id:owner.id,name:owner.name}],hasDirectURLs:false})
  const wrapper=mount(Main,{attachTo:document.body,global:{plugins:[pinia],stubs:{LibraryWorkspace:{template:'<div/>'}}}})
- await wrapper.findAll('button').find(button=>button.text()==='文件')!.trigger('click')
+ await wrapper.get('[data-sidebar-root="files"] .group-heading').trigger('click')
  await flushPromises()
  await wrapper.get('.file-source-card[data-source-key="server:server-emby"]').trigger('click')
  await flushPromises()

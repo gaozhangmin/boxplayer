@@ -8,15 +8,18 @@ vi.mock('@/features/sources/transport', async original => ({
   json: vi.fn(),
 }))
 
-it('converts only valid intro and outro timings and uses a half-open interval', () => {
+it('converts valid intro, outro and recap timings and uses a half-open interval', () => {
   const segments = parseServerSegments({ Items: [
     { Type: 'Outro', StartTicks: 600_000_000, EndTicks: 620_000_000 },
     { Type: 'Intro', StartTicks: 40_000_000, EndTicks: 90_000_000 },
     { Type: 'Intro', StartTicks: -1, EndTicks: 10 },
     { Type: 'Outro', StartTicks: 90_000_000, EndTicks: 90_000_000 },
     { Type: 'Recap', StartTicks: 10_000_000, EndTicks: 20_000_000 },
+    { Type: 'Preview', StartTicks: 20_000_000, EndTicks: 40_000_000 },
   ] })
-  expect(segments).toEqual([{ kind: 'intro', start: 4, end: 9 }, { kind: 'outro', start: 60, end: 62 }])
+  expect(segments).toEqual([{ kind: 'recap', start: 1, end: 2 }, { kind: 'intro', start: 4, end: 9 }, { kind: 'outro', start: 60, end: 62 }])
+  expect(activeServerSegment(segments, 1.5, 70)?.kind).toBe('recap')
+  expect(activeServerSegment(segments, 2, 70)).toBeUndefined()
   expect(activeServerSegment(segments, 4, 70)?.end).toBe(9)
   expect(activeServerSegment(segments, 9, 70)).toBeUndefined()
   expect(activeServerSegment(segments, 61, 61)).toBeUndefined()

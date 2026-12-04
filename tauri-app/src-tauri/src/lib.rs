@@ -355,6 +355,15 @@ fn runtime_info(state: State<'_, ShellState>) -> Result<RuntimeInfo, AppError> {
         pending_open,
     })
 }
+
+#[tauri::command]
+fn take_open_requests(window: tauri::WebviewWindow, state: State<'_, ShellState>) -> Result<Vec<OpenRequest>, AppError> {
+    if window.label() != "main" {
+        return Err(AppError::new("WINDOW_NOT_ALLOWED", "此窗口不能领取打开请求", false));
+    }
+    let mut inbox = state.pending.lock().map_err(|_| poisoned())?;
+    Ok(inbox.take_pending())
+}
 // Creating a WebView2 window from the IPC thread can deadlock on Windows.
 #[tauri::command(async)]
 fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Result<(), AppError> {
@@ -641,6 +650,7 @@ pub fn run() {
             settings_update,
             system_fonts,
             runtime_info,
+            take_open_requests,
             window_open,
             choose_file,
             transfer_entry::choose_transfer_paths,

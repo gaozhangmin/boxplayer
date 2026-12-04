@@ -36,6 +36,8 @@ import { createAutoSigner } from '@/features/sources/autoSign'
 import {useVideoCatalog} from '@/features/library/catalog'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import type {BrowseRoute} from '@/features/servers/workspace'
+import {parseMediaDeepLink, resolveMediaDeepLink} from '@/features/servers/mediaDeepLink'
+import type {OpenRequest} from '@/platform/contracts'
 import LibraryWorkspace from '@/features/library/LibraryWorkspace.vue'
 import {libraryTitle} from '@/features/library/navigation'
 import { createServerReporter } from '@/features/sources/reporting'
@@ -51,7 +53,7 @@ import FileBrowser from '@/features/files/FileBrowser.vue'
 import { buildFileSidebarEntries, type FileSidebarEntry } from '@/features/files/sidebar'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { t as tScan, useLocale as useScanLocale } from '@/features/files/electron/i18n'
-import { asAppError, isNative, openFile, openWebsite, openWindow, runtimeInfo, showContextMenu, playFile, nativeCall } from '@/platform/native'
+import { asAppError, isNative, openFile, openWebsite, openWindow, showContextMenu, playFile, nativeCall } from '@/platform/native'
 function openTransfers(){void run(()=>openWindow('sources','transfers'))}
 const settings = useSettingsStore()
 const { t } = useI18n()
@@ -265,6 +267,39 @@ let transferSystemUnlisten:(()=>void)|undefined,transferShutdownUnlisten:(()=>vo
 let transferRevealUnlisten:(()=>void)|undefined
 let stopTransfers:(()=>void)|undefined
 let unlisten: (() => void) | undefined
+let openRequestsReady = false
+let openRequests = Promise.resolve()
+function drainOpenRequests() {
+  openRequests = openRequests.then(() => run(async () => {
+    if (mainDisposed) return
+    const requests = await nativeCall<OpenRequest[]>('take_open_requests')
+    for (const request of requests) {
+      if (mainDisposed) return
+      await run(async () => {
+        if (request.kind === 'file') { await playFile(request.value); return }
+        const link = parseMediaDeepLink(request.value)
+        if (!link) { toast.info(t('requests')); return }
+        await fileSources.refresh()
+        const account = fileSources.accounts.find(value => value.id === link.sourceId && ['jellyfin', 'emby', 'plex'].includes(value.providerId))
+        if (!account) throw new Error(t('sourcePending'))
+        const result = await resolveMediaDeepLink(account, link)
+        if (mainDisposed || !fileSources.accounts.some(value => value.id === account.id && value.providerId === account.providerId && value.userId === account.userId && value.baseUrl === account.baseUrl)) return
+        if (result.kind === 'search') {
+          openServer(account.id, { kind: 'search', title: result.query, query: result.query })
+          return
+        }
+        const { item } = result
+        openServer(account.id, { kind: 'detail', id: item.id, title: item.name })
+        if (result.autoplay) {
+          await videoCatalog.play({ id: JSON.stringify([account.id, item.id]), sourceId: account.id,
+            fileId: item.id, fileName: item.name, name: item.name, type: item.kind === 'movie' ? 'movie' : 'tv',
+            local: false, addedAt: '', genres: item.genres, size: item.size })
+        }
+      })
+    }
+  }))
+  return openRequests
+}
 let catalogUnlisten:(()=>void)|undefined
 let libraryUnlisten: (() => void) | undefined
 let stopLandingScan:(()=>void)|undefined
@@ -299,9 +334,7 @@ onMounted(async () => {
       }catch(error){message=asAppError(error).message}
       await nativeCall('favorite_handoff_complete',{id,message}).catch(()=>{})
     })()})
-    unlisten = await listen<import('@/platform/contracts').OpenRequest[]>('shell:open', event => {
-      for (const request of event.payload) { if (request.kind === 'file') void run(() => playFile(request.value)); else toast.info(t('requests')) }
-    })
+    unlisten = await listen('shell:open', () => { if (openRequestsReady) void drainOpenRequests() })
     reportUnlisten = await listen<import('@/platform/contracts').PlayerSnapshot>('player:state', event => {void reportServer(event.payload);void videoCatalog.recordProgress(event.payload).catch(()=>{})})
     catalogUnlisten=await listen<number>('catalog:changed',({payload})=>void videoCatalog.handleCatalogChanged(payload))
     libraryUnlisten = await listen('library:changed', () => void run(() => fileSources.refresh()))
@@ -339,9 +372,11 @@ onMounted(async () => {
     const stopScan=await startLandingScan(videoCatalog);if(mainDisposed)stopScan();else stopLandingScan=stopScan
     if(recoveryReady)void scanScheduler.tick()
     await membership.refresh()
-    const info = await runtimeInfo()
-    for (const request of info.pendingOpen) { if (request.kind === 'file') await playFile(request.value); else toast.info(t('requests')) }
   } catch (e) { toast.error(asAppError(e).message) }
+  finally {
+    openRequestsReady = true
+    await drainOpenRequests()
+  }
 })
 function openSearchResult(event:Event){const result=(event as CustomEvent<GlobalSearchResult>).detail;void run(async()=>{if(result.source==='media_server'&&result.mediaServerId){openServer(result.mediaServerId,{kind:'detail',id:result.file_id,title:result.name});return}selectSourceId(result.user_id);await nextTick();await fileWorkspace.value?.revealTransferLocation({fileId:result.file_id,parentId:result.parent_file_id,isDirectory:result.isDir,name:result.name,providerId:result.provider})})}
 function onAgentKeydown(event: KeyboardEvent) {

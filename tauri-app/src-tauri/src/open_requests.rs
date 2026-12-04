@@ -14,6 +14,10 @@ pub struct OpenInbox {
     recent: Vec<(String, Instant)>,
 }
 impl OpenInbox {
+    pub fn take_pending(&mut self) -> Vec<OpenRequest> {
+        std::mem::take(&mut self.pending)
+    }
+
     pub fn push(
         &mut self,
         values: impl IntoIterator<Item = String>,
@@ -61,6 +65,8 @@ mod tests {
         let now = Instant::now();
         let url = "boxplayer://test".to_string();
         assert_eq!(inbox.push([url.clone()], now).len(), 1);
+        assert_eq!(inbox.take_pending()[0].value, url);
+        assert!(inbox.take_pending().is_empty());
         assert!(inbox
             .push([url.clone()], now + Duration::from_millis(20))
             .is_empty());

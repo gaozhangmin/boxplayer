@@ -9,12 +9,13 @@ it('separates playable extras and trailers using the owning media server', async
   const plex = account('plex')
   const media = [{ id: 1, Part: [{ key: '/library/parts/7/file.mp4' }] }]
   vi.mocked(json).mockResolvedValueOnce({ MediaContainer: { Metadata: [
-    { ratingKey: '11', type: 'clip', extraType: 'trailer', title: 'Trailer', Media: media },
+    { ratingKey: '11', type: 'clip', subtype: 'trailer', title: 'Trailer', Media: media },
     { ratingKey: '12', type: 'clip', title: 'Behind the scenes', Media: media },
     { ratingKey: '13', type: 'clip', extraType: 'themeSong', title: 'Theme', Media: media },
     { ratingKey: '14', type: 'clip', title: 'Unavailable online extra' },
+    { ratingKey: '15', type: 'clip', extraType: 1, title: 'Trailer 2', Media: media },
   ] } })
-  expect((await serverExtras(plex, '42')).map(row => [row.item.id, row.trailer])).toEqual([['11', true], ['12', false]])
+  expect((await serverExtras(plex, '42')).map(row => [row.item.id, row.trailer])).toEqual([['11', true], ['12', false], ['15', true]])
   expect(vi.mocked(json).mock.calls[0]?.slice(0, 3)).toEqual([plex, 'GET', 'https://synthetic.test/prefix/library/metadata/42/extras'])
   const emby = account('emby')
   vi.mocked(json).mockRejectedValueOnce(Error('Extras unavailable'))

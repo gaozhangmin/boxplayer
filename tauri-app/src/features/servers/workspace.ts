@@ -220,13 +220,18 @@ export async function browseServer(account: Account, route: BrowseRoute, options
   const nextPage = next && (!collectionIndex || items.length > 0)
   return { items, total: collectionIndex && items.length !== rows.length ? undefined : total, nextOffset: nextPage && rows.length && (typeof total === 'number' ? offset + rows.length < total : rows.length === limit) ? offset + rows.length : undefined }
 }
+export class ServerItemNotFoundError extends Error {}
+
 export async function serverDetail(account: Account, id: string, type?: 'person') {
   mediaServerAccount(account)
   const plex = account.providerId === 'plex'
   const fields = type === 'person' ? '?Fields=Overview,ProviderIds,ProductionLocations,ExternalUrls' : ''
   const data = await json<Record<string, any>>(account, 'GET', endpoint(account, plex ? `library/metadata/${enc(serverItemId(id))}?includeGuids=1&includeMeta=1` : `Users/${enc(account.userId!)}/Items/${enc(serverItemId(id))}${fields}`))
   const row = plex ? data.MediaContainer?.Metadata?.[0] : data
-  if (!row || !(plex ? row.ratingKey : row.Id)) throw new Error('服务器条目不存在')
+  if (plex && Array.isArray(data.MediaContainer?.Metadata) && !data.MediaContainer.Metadata.length) {
+    throw new ServerItemNotFoundError('服务器条目不存在')
+  }
+  if (!row || !(plex ? row.ratingKey : row.Id)) throw new Error('服务器详情响应无效')
   return normalizeItem(row, plex)
 }
 export async function setWatched(account: Account, id: string, watched: boolean) {
@@ -350,13 +355,17 @@ export async function serverExtras(account: Account, id: string, signal?: AbortS
       const rawId = plex ? row.ratingKey : row.Id
       const title = plex ? row.title : row.Name
       const type = String(plex ? row.type : row.Type).toLowerCase()
+      const subtype = plex ? String(row.subtype).toLowerCase() : ''
       const extra = String(plex ? row.extraType : row.ExtraType).toLowerCase()
-      if (rawId == null || !String(rawId) || typeof title !== 'string' || !title.trim() || extra === 'themesong') continue
+      if (rawId == null || !String(rawId) || typeof title !== 'string' || !title.trim() || extra === 'themesong' || subtype === 'themesong') continue
       if (plex && (!['clip', 'video', 'trailer'].includes(type) || !Array.isArray(row.Media) ||
           !row.Media.some((media: { Part?: { key?: string }[] } | null) => media?.Part?.[0]?.key?.startsWith?.('/library/parts/')))) continue
       const playable = type === 'trailer' ? (plex ? { ...row, type: 'clip' } : { ...row, Type: 'Video' }) : row
       const item = normalizeItem(playable, plex)
-      if (item.playable && item.id !== id) extras.set(item.id, { item, trailer: trailers || extra === 'trailer' || type === 'trailer' })
+      if (item.playable && item.id !== id) {
+        const trailer = trailers || [extra, type, subtype].includes('trailer') || (plex && extra === '1')
+        extras.set(item.id, { item, trailer })
+      }
     }
   }
   if (plex) {

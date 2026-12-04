@@ -3,6 +3,7 @@ import { useSettingsStore } from '@/stores/settings'
 const messages = {
   'zh-CN': {
     trailers: '预告片', specialFeatures: '花絮',
+    skipRecapSegment: '跳过前情提要',
     aiProviders:'模型与供应商', addAiProvider:'添加供应商', aiSettings: 'AI 与媒体获取', musicSeparateWindow: '独立窗口', musicReturnMain: '返回主窗口', musicWaitForLoad: '请等待音乐载入后再切换窗口',
     seek: '播放进度', addFileSource: '添加文件源', parentFolder: '上一级', refresh: '刷新', loadingFiles: '正在读取文件…', noSources: '还没有文件来源。添加文件夹即可开始浏览。', sourcePending: '此来源尚未接入', emptyFolder: '空文件夹 / 这儿什么都没有。', pause: '暂停', resume: '播放', previous: '上一集', next: '下一集', fullScreen: '全屏', volume: '音量', speed: '倍速', audioTrack: '音轨', subtitleTrack: '字幕', off: '关闭', skipIntroSegment: '跳过片头', skipOutroSegment: '跳过片尾', loadingVideo: '正在加载视频…', exportData: '导出迁移数据', importData: '导入迁移数据', migrationDone: '数据迁移完成', dataMigration: '数据迁移',
     network: '网络与代理', transfers: '传输', searchShort: '搜索', upgradeTo: '升级到', general: '通用', preferences: '偏好设置',
@@ -13,6 +14,7 @@ const messages = {
   },
   en: {
     trailers: 'Trailers', specialFeatures: 'Special features',
+    skipRecapSegment: 'Skip recap',
     aiProviders:'Models & providers', addAiProvider:'Add provider', aiSettings: 'AI & acquisition', musicSeparateWindow: 'Separate window', musicReturnMain: 'Return to main window', musicWaitForLoad: 'Wait for the track to load before switching windows',
     seek: 'Playback position', addFileSource: 'Add file source', parentFolder: 'Parent folder', refresh: 'Refresh', loadingFiles: 'Loading files…', noSources: 'No file sources yet. Add a folder to start browsing.', sourcePending: 'This source is not connected yet', emptyFolder: 'Empty folder / Nothing here.', pause: 'Pause', resume: 'Play', previous: 'Previous', next: 'Next', fullScreen: 'Fullscreen', volume: 'Volume', speed: 'Speed', audioTrack: 'Audio track', subtitleTrack: 'Subtitles', off: 'Off', skipIntroSegment: 'Skip intro', skipOutroSegment: 'Skip credits', loadingVideo: 'Loading video…', exportData: 'Export migration data', importData: 'Import migration data', migrationDone: 'Data migration complete', dataMigration: 'Data migration',
     network: 'Network & proxy', transfers: 'Transfers', searchShort: 'Search', upgradeTo: 'Upgrade to', general: 'General', preferences: 'Preferences',
