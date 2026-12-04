@@ -260,7 +260,7 @@ export function mergeShowAndEpisodeNfo(
     kind: episodeNfo.kind === 'episodedetails' ? 'tvshow' : showNfo.kind,
     tmdbId: showNfo.tmdbId ?? (isEpisodeOnly ? undefined : episodeNfo.tmdbId),
     imdbId: showNfo.imdbId ?? (isEpisodeOnly ? undefined : episodeNfo.imdbId),
-    tvdbId: showNfo.tvdbId ?? (isEpisodeOnly ? undefined : episodeNfo.tvdbId),
+    tvdbId: showNfo.kind === 'tvshow' ? showNfo.tvdbId : undefined,
     title: showNfo.title || episodeNfo.title,
     originalTitle: showNfo.originalTitle || episodeNfo.originalTitle,
     overview: showNfo.overview || episodeNfo.overview,

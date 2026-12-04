@@ -35,7 +35,7 @@ import {
 export const SCAN_BATCH_SIZE=32
 export const SCAN_FLUSH_INTERVAL_MS=3000
 const SCAN_CONCURRENCY=6
-export interface VideoItem {tracks?:import('@/features/servers/workspace').StreamSelection;originalMetadata?:import('@/features/files/electron/mediaTypes').MediaLibraryItem;id:string;sourceId:string;fileId:string;fileName:string;name:string;type:'movie'|'tv'|'unmatched';local:boolean;addedAt:string;year?:string;releaseDate?:string;rating?:number;genres:string[];certification?:string;overview?:string;poster?:string;backdrop?:string;duration?:number;mediaSubtype?:string;isMiniseries?:boolean;networks?:string[];watched?:boolean;favorite?:boolean;progress?:number;lastWatched?:string;size:number;height?:number;tmdbId?:number;collectionMovies?:VideoItem[];seriesId?:string;seriesName?:string;seasonNumber?:number;episodeNumber?:number;folderPath?:string;folderAncestors?:string[];catalogRoots?:string[];personalRating?:number;continueHidden?:boolean;continueAdded?:boolean;collectionId?:number;collectionName?:string;metadataSource?:'tmdb'|'manual'|'filename'|'nfo'|'server';scrapeRetrying?:boolean}
+export interface VideoItem {communityTvdbId?:string;tracks?:import('@/features/servers/workspace').StreamSelection;originalMetadata?:import('@/features/files/electron/mediaTypes').MediaLibraryItem;id:string;sourceId:string;fileId:string;fileName:string;name:string;type:'movie'|'tv'|'unmatched';local:boolean;addedAt:string;year?:string;releaseDate?:string;rating?:number;genres:string[];certification?:string;overview?:string;poster?:string;backdrop?:string;duration?:number;mediaSubtype?:string;isMiniseries?:boolean;networks?:string[];watched?:boolean;favorite?:boolean;progress?:number;lastWatched?:string;size:number;height?:number;tmdbId?:number;collectionMovies?:VideoItem[];seriesId?:string;seriesName?:string;seasonNumber?:number;episodeNumber?:number;folderPath?:string;folderAncestors?:string[];catalogRoots?:string[];personalRating?:number;continueHidden?:boolean;continueAdded?:boolean;collectionId?:number;collectionName?:string;metadataSource?:'tmdb'|'manual'|'filename'|'nfo'|'server';scrapeRetrying?:boolean}
 interface Snapshot{schemaVersion:1;revision:number;items:VideoItem[];playlists:Record<string,string[]>;series:Record<string,string[]>}
 const blank=():Snapshot=>({schemaVersion:1,revision:0,items:[],playlists:{},series:{}})
 function applyItemsToSnapshot(snapshot:Snapshot,upserts:VideoItem[],revision:number):Snapshot{
@@ -448,6 +448,10 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
          }else if(transientFailure){item.scrapeRetrying=true}
         }
        }
+       if(nfo?.tvdbId && /^[1-9][0-9]{0,17}$/.test(nfo.tvdbId) && (
+         (item.type==='movie' && nfo.kind==='movie') ||
+         (item.type==='tv' && nfo.kind==='tvshow' && (item.episodeNumber??0)>0 && (normalized.episodeNumbers?.length??0)<=1)
+       )) item.communityTvdbId=nfo.tvdbId
        if(item.type==='unmatched'){if(item.scrapeRetrying)stats.retryPending++;else stats.unmatched++}else{stats.matched++}
        logScrapeEvent('file_outcome',{scan:scanId,file:safeScrapeName(row.name),status:item.scrapeRetrying?'retry_pending':(item.type==='unmatched'?'unmatched':'matched'),mediaType:item.type,provider:item.metadataSource||'',tmdbId:item.tmdbId??'',poster:scrapeArtworkKind(item.poster),backdrop:scrapeArtworkKind(item.backdrop)})
       }

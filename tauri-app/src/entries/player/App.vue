@@ -31,17 +31,21 @@ const serverSegments = ref<ServerSegment[]>([])
 const skipSegmentLabel = { intro: 'skipIntroSegment', outro: 'skipOutroSegment', recap: 'skipRecapSegment' } as const
 const skipPending = ref(false)
 const segmentMediaSource = computed(() => snapshot.value?.serverMediaSourceId ?? snapshot.value?.serverPlayback?.mediaSourceId)
+const catalogSegmentDuration = computed(() => !segmentMediaSource.value && snapshot.value?.videoReady
+  ? Math.round(snapshot.value.duration) * 1_000 : 0)
 watch(
   [() => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId, segmentMediaSource,
-    () => settings.value.playbackPreferences?.communitySegments === true],
-  async ([session, account, item, mediaSource, communityEnabled], _, onCleanup) => {
+    () => settings.value.playbackPreferences?.communitySegments === true, catalogSegmentDuration],
+  async ([session, account, item, mediaSource, communityEnabled, durationMs], _, onCleanup) => {
     serverSegments.value = []
     skipPending.value = false
-    if (!session || !account || !item || !mediaSource) return
+    if (!session || !account || !item || (!mediaSource && (!communityEnabled || !durationMs))) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     try {
-      const segments = await loadServerSegments(account, item, mediaSource, request.signal, communityEnabled)
+      const segments = mediaSource
+        ? await loadServerSegments(account, item, mediaSource, request.signal, communityEnabled)
+        : await nativeCall<ServerSegment[]>('catalog_community_segment_lookup', {sourceId: account, fileId: item, durationMs})
       if (!request.signal.aborted) serverSegments.value = segments
     } catch {
       // Segments are optional. Playback and the user's fixed offsets still work.

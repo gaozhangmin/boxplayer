@@ -147,7 +147,46 @@ pub async fn community_segment_lookup(
     state: State<'_, ShellState>,
     lookup: Lookup,
 ) -> Result<Vec<Segment>, AppError> {
-    if !enabled(&state)? {
+    lookup_segments(&state, lookup).await
+}
+
+#[tauri::command]
+pub async fn catalog_community_segment_lookup(
+    state: State<'_, ShellState>,
+    backend: State<'_, crate::commands::Backend>,
+    source_id: String,
+    file_id: String,
+    duration_ms: u64,
+) -> Result<Vec<Segment>, AppError> {
+    if !enabled(&state)? || !(1..=MAX_DURATION_MS).contains(&duration_ms) {
+        return Ok(Vec::new());
+    }
+    let library = backend.library.clone();
+    let metadata = tauri::async_runtime::spawn_blocking(move || {
+        crate::catalog::community_identity(&library, &source_id, &file_id)
+    }).await.map_err(|_| AppError::new("CATALOG_STORAGE", "无法读取媒体库", true))??;
+    let Some(lookup) = metadata.as_ref().and_then(|item| catalog_lookup(item, duration_ms)) else {
+        return Ok(Vec::new());
+    };
+    lookup_segments(&state, lookup).await
+}
+
+fn catalog_lookup(item: &serde_json::Value, duration_ms: u64) -> Option<Lookup> {
+    let tvdb_id = item["communityTvdbId"].as_str()?.parse().ok().filter(|id| *id > 0)?;
+    let (season, episode, mapping) = match item["type"].as_str()? {
+        "movie" => (None, None, None),
+        "tv" => (
+            Some(u32::try_from(item["seasonNumber"].as_u64()?).ok()?),
+            Some(u32::try_from(item["episodeNumber"].as_u64()?).ok().filter(|number| *number > 0)?),
+            Some("default".into()),
+        ),
+        _ => return None,
+    };
+    Some(Lookup { tvdb_id, duration_ms, season, episode, episode_id: None, mapping })
+}
+
+async fn lookup_segments(state: &ShellState, lookup: Lookup) -> Result<Vec<Segment>, AppError> {
+    if !enabled(state)? {
         return Ok(Vec::new());
     }
     let Some(url) = lookup.url() else {
@@ -156,7 +195,7 @@ pub async fn community_segment_lookup(
     let Some(response) = fetch(url).await else {
         return Ok(Vec::new());
     };
-    if !enabled(&state)? {
+    if !enabled(state)? {
         return Ok(Vec::new());
     }
     Ok(response.segments(&lookup))
@@ -191,6 +230,30 @@ async fn fetch(url: Url) -> Option<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catalog_lookup_requires_saved_identity_for_the_same_source_and_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = crate::storage::Library::open(dir.path()).unwrap();
+        let mut catalog = crate::catalog::Catalog::default();
+        catalog.items = vec![
+            serde_json::json!({"id":"1","sourceId":"first","fileId":"video","type":"movie","communityTvdbId":"42"}),
+            serde_json::json!({"id":"2","sourceId":"other","fileId":"video","type":"tv","seasonNumber":3,"episodeNumber":2,"communityTvdbId":"654"}),
+        ];
+        let mut saved = crate::catalog::save(&library, 0, catalog).unwrap();
+        let row = crate::catalog::community_identity(&library, "other", "video").unwrap().unwrap();
+        let lookup = catalog_lookup(&row, 120_000).unwrap();
+        assert_eq!(lookup.tvdb_id, 654);
+        assert_eq!(lookup.duration_ms, 120_000);
+        assert_eq!(lookup.season, Some(3));
+        assert_eq!(lookup.episode, Some(2));
+        assert!(crate::catalog::community_identity(&library, "other", "wrong").unwrap().is_none());
+        assert!(catalog_lookup(&serde_json::json!({"type":"movie","tmdbId":42}), 120_000).is_none());
+        assert!(catalog_lookup(&serde_json::json!({"type":"tv","communityTvdbId":"42","seasonNumber":3}), 120_000).is_none());
+        saved.items.push(serde_json::json!({"id":"3","sourceId":"other","fileId":"video","type":"movie","communityTvdbId":"32"}));
+        crate::catalog::save(&library, saved.revision, saved).unwrap();
+        assert!(crate::catalog::community_identity(&library, "other", "video").unwrap().is_none());
+    }
 
     #[test]
     fn validates_group_and_media_identity_and_preserves_open_credits() {

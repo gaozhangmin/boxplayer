@@ -649,6 +649,7 @@ pub fn run() {
             agent::commands::agent_mcp_rotate_token,
             settings_get,
             community_segments::community_segment_lookup,
+            community_segments::catalog_community_segment_lookup,
             network_proxy::network_proxy_test,
             settings_update,
             system_fonts,
