@@ -110,7 +110,7 @@ const allFolders = computed<Entry | undefined>(() => {
   if (history.value.length && !props.source?.drives?.some(d => d.folder.drive_id === folder?.drive_id && d.folder.file_id === folder?.file_id)) return undefined
   return folder ? { name: t('source.allFolders'), directory: true, folder } : undefined
 })
-function isVideo(entry: Entry) { return !entry.directory && (/\.(mp4|mkv|avi|mov|m4v|webm|ts|m2ts|wmv|flv)$/i.test(entry.name) || entry.folder?.category === 'video' || !!entry.serverItem) }
+function isVideo(entry: Entry) { return !entry.directory && (/\.(mp4|mkv|avi|mov|m4v|webm|ts|m2ts|wmv|flv|iso)$/i.test(entry.name) || entry.folder?.category === 'video' || !!entry.serverItem) }
 async function download(entry:Entry){try{if(entry.path)throw Error('本地文件无需下载');if(entry.serverItem&&props.source?.server)await downloadFolder({user_id:props.source.server.id,file_id:entry.serverItem.id} as IAliGetFileModel,entry.name);else if(entry.folder)await downloadFolder(entry.folder,entry.name)}catch(error){message.error(String(error))}}
 let revision = 0
 onUnmounted(() => revision++)

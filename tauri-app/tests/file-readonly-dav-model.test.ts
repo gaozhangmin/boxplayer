@@ -36,6 +36,14 @@ it.each([0,200])('retains original AList code=%s and complete listing request/mo
 it('retains nested parent identity and relative preview URLs',async()=>{
  const row=(await alist.list(list,'/Movies')).entries[0] as any;expect(row).toMatchObject({id:'/Movies/Movie.MKV',electronModel:{parent_file_id:'/Movies',path:'/Movies/Movie.MKV'}})
 })
+it('classifies uppercase disc images as video in WebDAV and AList while keeping their ISO icon', async () => {
+ const name = 'Disc.ISO'
+ vi.mocked(request).mockResolvedValue(encode(xml(response('/dav/' + name, '<d:getcontentlength>4096</d:getcontentlength>'))))
+ content = [{ name, is_dir: false, size: 4096 }]
+ const expected = { name, playable: true, electronModel: { category: 'video', icon: 'iconfile-iso' } }
+ expect((await webdav.list(dav, '')).entries[0]).toMatchObject(expected)
+ expect((await alist.list(list, '')).entries[0]).toMatchObject(expected)
+})
 it('handles an empty original AList directory without inventing another page',async()=>{
  content=null as any;total=0;expect(await alist.list(list,'')).toEqual({entries:[]})
 })

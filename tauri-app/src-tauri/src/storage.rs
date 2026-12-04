@@ -430,6 +430,7 @@ pub fn is_video(path: &Path) -> bool {
                     | "ts"
                     | "m2ts"
                     | "vob"
+                    | "iso"
                     | "wmv"
                     | "flv"
                     | "mpg"

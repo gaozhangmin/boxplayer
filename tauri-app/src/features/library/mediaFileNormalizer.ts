@@ -9,7 +9,7 @@ export interface NormalizedMediaFileDescriptor {
   episodeNumbers?: number[]
 }
 
-const MEDIA_EXTENSIONS = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'flv', 'ts', 'm2ts', 'webm', 'mpg', 'mpeg', '3gp', 'rmvb', 'asf', 'divx', 'xvid', 'mts', 'vob', 'ogv', 'dv'])
+const MEDIA_EXTENSIONS = new Set(['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'flv', 'ts', 'm2ts', 'webm', 'mpg', 'mpeg', '3gp', 'rmvb', 'asf', 'divx', 'xvid', 'mts', 'vob', 'ogv', 'dv', 'iso'])
 const CHINESE_NUMBER_PATTERN = '[一二三四五六七八九十两零〇\\d]+'
 const HAN_CHAR = '[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]'
 const KANA_CHAR = '[\u3040-\u309F\u30A0-\u30FF]'

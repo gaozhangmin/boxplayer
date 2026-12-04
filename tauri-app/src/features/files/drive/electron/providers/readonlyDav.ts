@@ -15,7 +15,7 @@ export interface WebDavConnectionConfig {
 const VIDEO_EXTENSIONS = new Set([
   '.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v',
   '.mpg', '.mpeg', '.3gp', '.rmvb', '.asf', '.divx', '.xvid', '.ts',
-  '.m2ts', '.mts', '.vob', '.ogv', '.dv'
+  '.m2ts', '.mts', '.vob', '.ogv', '.dv', '.iso'
 ])
 
 export const normalizeWebDavPath = (value: string) => {

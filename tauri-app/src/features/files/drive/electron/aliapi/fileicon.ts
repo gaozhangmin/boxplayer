@@ -31,7 +31,7 @@ export default function getFileIcon(category: string | undefined, ext: string | 
     case '.torrent.':
       return ['others', 'iconfile-bt']
     case '.iso.':
-      return ['others', 'iconfile-iso']
+      return [category === 'video' ? 'video' : 'others', 'iconfile-iso']
     case '.exe.':
       return ['others', 'iconfile-exe']
     case '.apk.':

@@ -1056,6 +1056,20 @@ mod tests {
 mod protocol_tests {
     use super::*;
 
+    #[test]
+    fn disc_image_is_classified_as_video_without_changing_its_share_path() {
+        let disc = entry("movies", "Disc.ISO".into(), false, 2048)
+            .unwrap()
+            .unwrap();
+        assert_eq!(disc.id, "network:/movies/Disc.ISO");
+        assert!(disc.playable);
+
+        let folder = entry("movies", "Folder.ISO".into(), true, 0)
+            .unwrap()
+            .unwrap();
+        assert!(!folder.playable);
+    }
+
     async fn unavailable_primary(backup: &Config) -> Config {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut primary = backup.clone();
