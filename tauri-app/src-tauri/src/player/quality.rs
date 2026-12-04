@@ -365,9 +365,14 @@ async fn register_server(
     ).await?;
     let app = window.app_handle().clone();
     let refresh_quality = quality.clone();
+    let (refresh_context, refresh_track) = if selection.is_plex() {
+        (context.clone(), None)
+    } else {
+        (current, track)
+    };
     let refresh: RefreshHook = Arc::new(move |media| {
         let (app, selection, quality, current) =
-            (app.clone(), selection.clone(), refresh_quality.clone(), current.clone());
+            (app.clone(), selection.clone(), refresh_quality.clone(), refresh_context.clone());
         Box::pin(async move {
             let backend = app.state::<Backend>();
             server_playback::quality_media(
@@ -377,7 +382,7 @@ async fn register_server(
                 &selection,
                 &quality,
                 current.as_ref(),
-                track,
+                refresh_track,
             )
             .await
             .map(|(media, _, _)| media)
@@ -400,6 +405,7 @@ pub(crate) async fn player_set_server_track(
     track: TrackChange,
 ) -> Result<(), AppError> {
     let backend = window.state::<Backend>();
+    let _switch = backend.player.server_switch.lock().await;
     let snapshot = target(&window, &backend.player, &session_id, &item_id)?;
     let selection = snapshot.server_selection.clone()
         .ok_or_else(|| failure("当前来源没有可切换的服务器轨道"))?;
@@ -417,6 +423,7 @@ pub(crate) async fn player_set_cloud_quality(
     quality_id: String,
 ) -> Result<(), AppError> {
     let backend = window.state::<Backend>();
+    let _switch = backend.player.server_switch.lock().await;
     let snapshot = target(&window, &backend.player, &session_id, &item_id)?;
     if snapshot.cloud_quality.as_deref().unwrap_or(ORIGINAL) == quality_id {
         return Ok(());

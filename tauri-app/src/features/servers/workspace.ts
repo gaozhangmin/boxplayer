@@ -58,11 +58,11 @@ function mediaVersions(row: Record<string, any>, plex: boolean): ServerVersion[]
   return (sources.length ? sources : fallback ? [{ Id: '' }] : []).map((source: any, index: number) => {
     const path = plex ? source.Part?.[0]?.file : source.Path?.trim() || fallback
     return {
-      id: String(plex ? source.id ?? index : source.Id),
+      id: String(plex ? source.id ?? source.Part?.[0]?.key ?? '' : source.Id),
       title: source.Name || [source.videoResolution ? source.videoResolution + 'p' : '', source.Container || source.container, source.videoCodec].filter(Boolean).join(' · ') || '版本 ' + (index + 1),
       filePath: path, fileLabel: path?.split(/[\\/]/).at(-1), mediaInfoCards: streamCards(source, plex)
     }
-  })
+  }).filter((source: ServerVersion) => !plex || source.id !== '')
 }
 export interface ServerItem extends SourceEntry {
   externalLinks?:{title:string;url:string}[];
@@ -336,6 +336,44 @@ export async function similarServerItems(account: Account, id: string): Promise<
  const rows = plex ? data.MediaContainer?.Metadata : data.Items
  if (!Array.isArray(rows)) return []
  return rows.filter((row: any) => videoKinds.has(String(plex ? row.type : row.Type).toLowerCase())).map((row: any) => normalizeItem(row,plex))
+}
+
+export async function serverExtras(account: Account, id: string, signal?: AbortSignal) {
+  mediaServerAccount(account)
+  const owner = enc(serverItemId(id))
+  const plex = account.providerId === 'plex'
+  const extras = new Map<string, { item: ServerItem; trailer: boolean }>()
+  const add = (rows: unknown, trailers = false) => {
+    if (!Array.isArray(rows)) return
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue
+      const rawId = plex ? row.ratingKey : row.Id
+      const title = plex ? row.title : row.Name
+      const type = String(plex ? row.type : row.Type).toLowerCase()
+      const extra = String(plex ? row.extraType : row.ExtraType).toLowerCase()
+      if (rawId == null || !String(rawId) || typeof title !== 'string' || !title.trim() || extra === 'themesong') continue
+      if (plex && (!['clip', 'video', 'trailer'].includes(type) || !Array.isArray(row.Media) ||
+          !row.Media.some((media: { Part?: { key?: string }[] } | null) => media?.Part?.[0]?.key?.startsWith?.('/library/parts/')))) continue
+      const playable = type === 'trailer' ? (plex ? { ...row, type: 'clip' } : { ...row, Type: 'Video' }) : row
+      const item = normalizeItem(playable, plex)
+      if (item.playable && item.id !== id) extras.set(item.id, { item, trailer: trailers || extra === 'trailer' || type === 'trailer' })
+    }
+  }
+  if (plex) {
+    const data = await json<{ MediaContainer?: { Metadata?: unknown } }>(account, 'GET', endpoint(account, `library/metadata/${owner}/extras`), undefined, JSON.parse, {}, signal)
+    add(data?.MediaContainer?.Metadata)
+  } else {
+    const path = `Users/${enc(account.userId!)}/Items/${owner}`
+    const shelves = await Promise.allSettled(['SpecialFeatures', 'LocalTrailers'].map(shelf =>
+      json<unknown>(account, 'GET', endpoint(account, `${path}/${shelf}`), undefined, JSON.parse, {}, signal)))
+    for (const [index, shelf] of shelves.entries()) {
+      if (shelf.status === 'fulfilled') {
+        const data = shelf.value
+        add(Array.isArray(data) ? data : (data as { Items?: unknown } | null)?.Items, index === 1)
+      }
+    }
+  }
+  return [...extras.values()]
 }
 
 export async function serverHomeStatistics(account:Account,libraries:ServerItem[]){if(account.providerId==='plex')return {libraryCount:libraries.length,movieCount:libraries.filter(i=>i.libraryType==='movie').reduce((n,i)=>n+(i.childCount||0),0),seriesCount:libraries.filter(i=>i.libraryType==='show').reduce((n,i)=>n+(i.childCount||0),0),episodeCount:0};const counts=await json<{MovieCount?:number;SeriesCount?:number;EpisodeCount?:number}>(account,'GET',endpoint(account,'Items/Counts'));return {libraryCount:libraries.length,movieCount:counts.MovieCount||0,seriesCount:counts.SeriesCount||0,episodeCount:counts.EpisodeCount||0}}

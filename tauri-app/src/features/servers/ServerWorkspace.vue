@@ -322,6 +322,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
     :item="detail" :account="account" :children="detailChildren" :episodes="seasonEpisodes"
     :selected-season-id="selectedSeasonId" :similar="similar" :busy="working" :menu-entries="detailMenuEntries"
     @back="goBack" @play="(item, tracks) => play(itemRoute(item), 'play', item, tracks)" @action="detailAction"
+    @play-extra="clip => safely(() => useVideoCatalog().play(toVideo(clip, account)))"
     @select="select" @person="openPerson" @season="loadSeason"
     @facet="(facet, value) => navigate({ kind: 'category', category: 'all', id: route.libraryId, libraryId: route.libraryId, facet, value, title: value })">
     <section v-if="childrenOffset != null || detailError || status" class="tags-section">

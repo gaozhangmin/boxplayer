@@ -316,13 +316,32 @@ fn select<'a>(
     None
 }
 #[derive(Clone, Debug)]
+struct PlexPart {
+    media_index: usize,
+    id: Option<i64>,
+    tracks: Vec<ServerTrack>,
+    audio: Option<i32>,
+    subtitle: Option<i32>,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct Selection {
     pub quality: String,
     pub context: Option<PlaybackContext>,
     profile: Value,
     direct_only: bool,
-    media_index: Option<usize>,
+    plex_part: Option<PlexPart>,
     source_id: String,
+}
+
+impl Selection {
+    pub(crate) fn is_plex(&self) -> bool {
+        self.plex_part.is_some()
+    }
+
+    pub(crate) fn source_id(&self) -> &str {
+        &self.source_id
+    }
 }
 
 struct Negotiated {
@@ -362,20 +381,63 @@ pub(crate) async fn quality_media(
     change: Option<TrackChange>,
 ) -> Result<(ResolvedMedia, Option<PlaybackContext>, Option<Vec<crate::player::Subtitle>>), AppError> {
     let account = owner(accounts, &media.account_id)?;
-    if let Some(media_index) = selection.media_index {
-        if quality == "max" {
-            let selected = negotiate(accounts, gateway, &account.id, &media.file_id, json!({}),
-                None, true, false, Some(&selection.source_id), StreamOptions::default()).await?;
-            let mut media = selected.media;
-            accounts.media_headers(&mut media)?;
-            return Ok((media, None, None));
+    if let Some(original_part) = &selection.plex_part {
+        let selected = negotiate(
+            accounts, gateway, &account.id, &media.file_id, json!({}), None,
+            true, false, Some(&selection.source_id), StreamOptions::default(),
+        ).await?;
+        let part = selected.selection.plex_part
+            .filter(|part| part.id == original_part.id)
+            .ok_or_else(|| error("Plex 所选视频分片已变化"))?;
+        let mut result = selected.media;
+        if quality == "max" && change.is_none() {
+            accounts.media_headers(&mut result)?;
+            return Ok((result, None, Some(selected.subtitles)));
         }
-        let mut result = media.clone();
-        result.url = plex_transcode_url(&account, &media.file_id, media_index, quality)?;
+        let mut audio = current.and_then(|context| context.audio_stream_index).or(part.audio);
+        let mut subtitle = current.and_then(|context| context.subtitle_stream_index).or(part.subtitle);
+        if let Some(change) = change {
+            if current.is_none_or(|context| context.play_method != "Transcode") {
+                return Err(error("当前播放没有可切换的服务器轨道"));
+            }
+            let kind = match change.kind {
+                TrackKind::Audio => "Audio",
+                TrackKind::Subtitle => "Subtitle",
+            };
+            if !(change.kind == TrackKind::Subtitle && change.index == -1)
+                && !part.tracks.iter().any(|track| track.kind == kind && track.index == change.index)
+            {
+                return Err(error("Plex 服务器轨道已不可用"));
+            }
+            let part_id = part.id.ok_or_else(|| error("Plex 分片缺少标识"))?;
+            let mut url = url::Url::parse(&endpoint(&account, &format!("library/parts/{part_id}")))
+                .map_err(|_| error("Plex 分片地址无效"))?;
+            match change.kind {
+                TrackKind::Audio => {
+                    audio = Some(change.index);
+                    url.query_pairs_mut().append_pair("audioStreamID", &change.index.to_string());
+                }
+                TrackKind::Subtitle => {
+                    subtitle = Some(change.index);
+                    url.query_pairs_mut().append_pair("subtitleStreamID", &change.index.max(0).to_string());
+                }
+            }
+            url.query_pairs_mut().append_pair("allParts", "0");
+            api(accounts, gateway, &account, uuid::Uuid::new_v4().to_string(), "PUT", url.into(), None).await?;
+        }
+        let session = uuid::Uuid::new_v4().simple().to_string();
+        result.url = plex_transcode_url(&account, &media.file_id, part.media_index, quality, &session, audio, subtitle)?;
         result.headers = Headers::from([("Accept".into(), "*/*".into())]);
-        result.expires_at = None;
         accounts.media_headers(&mut result)?;
-        return Ok((result, None, None));
+        let context = PlaybackContext {
+            media_source_id: selection.source_id.clone(),
+            play_session_id: session,
+            play_method: "Transcode",
+            tracks: if part.id.is_some() { part.tracks } else { Vec::new() },
+            audio_stream_index: audio,
+            subtitle_stream_index: subtitle,
+        };
+        return Ok((result, Some(context), Some(Vec::new())));
     }
     let mut streams = StreamOptions {
         audio: current.and_then(|context| context.audio_stream_index),
@@ -423,14 +485,16 @@ pub(crate) async fn quality_media(
     Ok((media, selected.selection.context, Some(selected.subtitles)))
 }
 
-fn plex_transcode_url(account: &Account, item_id: &str, media_index: usize, quality: &str) -> Result<String, AppError> {
+fn plex_transcode_url(
+    account: &Account, item_id: &str, media_index: usize, quality: &str,
+    session: &str, audio: Option<i32>, subtitle: Option<i32>,
+) -> Result<String, AppError> {
     let mut path = url::Url::parse("https://plex.invalid/library/metadata/")
         .map_err(|_| error("Plex 媒体路径无效"))?;
     path.path_segments_mut().unwrap().pop_if_empty().push(item_id);
     let mut stream = url::Url::parse(&endpoint(account, "video/:/transcode/universal/start.m3u8"))
         .map_err(|_| error("Plex 转码地址无效"))?;
     let index = media_index.to_string();
-    let session = uuid::Uuid::new_v4().simple().to_string();
     stream.query_pairs_mut().extend_pairs([
         ("path", path.path()),
         ("mediaIndex", &index),
@@ -438,10 +502,24 @@ fn plex_transcode_url(account: &Account, item_id: &str, media_index: usize, qual
         ("protocol", "hls"),
         ("directPlay", "0"),
         ("directStream", "0"),
-        ("session", &session),
-        ("transcodeSessionId", &session),
+        ("session", session),
+        ("transcodeSessionId", session),
+        ("X-Plex-Session-Identifier", session),
+        ("X-Plex-Client-Identifier", account.device_id.as_str()),
         ("X-Plex-Client-Profile-Name", "Chrome"),
     ]);
+    if let Some(index) = audio {
+        stream.query_pairs_mut().append_pair("audioStreamID", &index.to_string());
+    }
+    match subtitle {
+        Some(index) if index > 0 => {
+            stream.query_pairs_mut().append_pair("subtitleStreamID", &index.to_string())
+                .append_pair("advancedSubtitles", "burn").append_pair("subtitles", "burn");
+        }
+        _ => {
+            stream.query_pairs_mut().append_pair("subtitleStreamID", "0").append_pair("skipSubtitles", "1");
+        }
+    }
     if quality == "auto" {
         stream.query_pairs_mut().append_pair("autoAdjustQuality", "1");
     } else {
@@ -459,6 +537,40 @@ fn plex_media_id(row: &Value) -> Option<String> {
     row["id"].as_str().map(str::to_owned)
         .or_else(|| row["id"].as_u64().map(|id| id.to_string()))
         .or_else(|| row.pointer("/Part/0/key").and_then(Value::as_str).map(str::to_owned))
+}
+
+fn plex_number(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse().ok())
+}
+
+fn plex_part(media_index: usize, part: &Value) -> PlexPart {
+    let mut result = PlexPart {
+        media_index,
+        id: plex_number(&part["id"]).filter(|id| *id > 0),
+        tracks: Vec::new(),
+        audio: None,
+        subtitle: None,
+    };
+    for stream in part["Stream"].as_array().into_iter().flatten().take(128) {
+        let kind = match plex_number(&stream["streamType"]) {
+            Some(2) => "Audio",
+            Some(3) => "Subtitle",
+            _ => continue,
+        };
+        let Some(index) = plex_number(&stream["id"]).and_then(|id| i32::try_from(id).ok()).filter(|id| *id > 0) else { continue };
+        let label = ["extendedDisplayTitle", "displayTitle", "language"].iter()
+            .filter_map(|key| stream[*key].as_str())
+            .find(|label| !label.is_empty())
+            .map_or_else(|| format!("#{index}"), |label| label.chars().take(200).collect());
+        result.tracks.push(ServerTrack { kind, index, label });
+        if stream["selected"].as_bool() == Some(true) || plex_number(&stream["selected"]) == Some(1) {
+            match kind {
+                "Audio" => result.audio = Some(index),
+                _ => result.subtitle = Some(index),
+            }
+        }
+    }
+    result
 }
 
 async fn negotiate(
@@ -510,7 +622,8 @@ async fn negotiate(
             .and_then(Value::as_array)
             .and_then(|rows| {
                 rows.iter()
-                    .find(|item| item["ratingKey"].as_str() == Some(item_id))
+                    .find(|item| item["ratingKey"].as_str() == Some(item_id)
+                        || item["ratingKey"].as_u64().is_some_and(|id| id.to_string() == item_id))
             })
             .ok_or_else(|| error("Plex 未返回所选媒体"))?;
         let media_rows = item["Media"].as_array().ok_or_else(|| error("Plex 未返回媒体文件"))?;
@@ -518,8 +631,11 @@ async fn negotiate(
             .find(|(_, row)| selected_source.is_none_or(|id| plex_media_id(row).as_deref() == Some(id)))
             .ok_or_else(|| error("Plex 未返回所选视频版本"))?;
         let source_id = plex_media_id(chosen).ok_or_else(|| error("Plex 媒体源缺少标识"))?;
-        let part=chosen.pointer("/Part/0/key").and_then(Value::as_str).filter(|s|!s.is_empty()).ok_or_else(||error("Plex 未返回媒体文件"))?;
-        let url = absolute(&account, part)?;
+        let part = chosen.pointer("/Part/0").filter(|part| part.is_object())
+            .ok_or_else(|| error("Plex 未返回媒体分片"))?;
+        let path = part["key"].as_str().filter(|path| !path.is_empty())
+            .ok_or_else(|| error("Plex 未返回媒体文件"))?;
+        let url = absolute(&account, path)?;
         if url::Url::parse(&url).unwrap().origin()
             != url::Url::parse(&account.base_url).unwrap().origin()
         {
@@ -551,7 +667,7 @@ async fn negotiate(
             media,
             subtitles,
             selection: Selection { quality: "max".into(), context: None, profile,
-                direct_only: false, media_index: Some(media_index), source_id },
+                direct_only: false, plex_part: Some(plex_part(media_index, part)), source_id },
         });
     }
     ServerPlaybackSettings {
@@ -705,7 +821,7 @@ async fn negotiate(
         media,
         subtitles,
         selection: Selection { quality, context: Some(context), profile: initial_profile,
-            direct_only, media_index: None, source_id: source_id.into() },
+            direct_only, plex_part: None, source_id: source_id.into() },
     })
 }
 fn stream_index(value: &Value) -> Option<i32> {
@@ -828,7 +944,14 @@ mod protocol_tests {
      assert_eq!(body["SubtitleStreamIndex"], -1);
    }
    Json(json!({"MediaSources":[{"Id":"source","SupportsDirectPlay":false,"MediaStreams":[{"Type":"Subtitle","IsExternal":true,"Index":2,"DeliveryUrl":"/subtitles/test.srt?api_key=synthetic-token","Language":"zh"},{"Type":"Audio","Index":3,"Language":"en"},{"Type":"Audio","Index":4,"Language":"zh"}],"DefaultAudioStreamIndex":3,"TranscodingUrl":"/Videos/video/master.m3u8?api_key=synthetic-token"}],"PlaySessionId":"session"}))
-  })).route("/prefix/library/metadata/video",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-plex-token"],"synthetic-token");Json(json!({"MediaContainer":{"Metadata":[{"ratingKey":"video","Media":[{"Part":[{"key":"/prefix/library/parts/file?X-Plex-Token=synthetic-token","Stream":[{"streamType":3,"id":"2","key":"/subtitles/test.srt?X-Plex-Token=synthetic-token","language":"zh"}]}]}]}]}}))}))
+  })).route("/prefix/library/metadata/video",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-plex-token"],"synthetic-token");Json(json!({"MediaContainer":{"Metadata":[{"ratingKey":"video","Media":[{"Part":[{"id":"42","key":"/prefix/library/parts/file?X-Plex-Token=synthetic-token","Stream":[{"streamType":3,"id":"2","key":"/subtitles/test.srt?X-Plex-Token=synthetic-token","language":"zh"},{"streamType":2,"id":3,"selected":1},{"streamType":2,"id":4}]}]}]}]}}))}))
+   .route("/prefix/library/parts/42", axum::routing::put(|headers: axum::http::HeaderMap, axum::extract::Query(query): axum::extract::Query<HashMap<String,String>>| async move {
+       assert_eq!(headers["x-plex-token"], "synthetic-token");
+       assert_eq!(query["audioStreamID"], "4");
+       assert_eq!(query["allParts"], "0");
+       assert!(!query.contains_key("subtitleStreamID"));
+       axum::http::StatusCode::OK
+   }))
    .route("/prefix/subtitles/test.srt",get(|headers:axum::http::HeaderMap|async move{assert!(headers.get("x-emby-token").or_else(||headers.get("x-plex-token")).is_some());"1\n00:00:00,000 --> 00:00:01,000\nSubtitle fixture\n"}))
    .route("/prefix/Items/video/Download",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-emby-token"],"synthetic-token");vec![1u8;4096]}))
    .route("/prefix/library/parts/file",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-plex-token"],"synthetic-token");vec![1u8;4096]}))
@@ -888,7 +1011,15 @@ mod protocol_tests {
                 assert_eq!(params["mediaIndex"], "0");
                 assert_eq!(params["videoBitrate"], "420");
                 assert_eq!(switched.headers["X-Plex-Token"], "synthetic-token");
-                assert!(context.is_none());
+                let context = context.unwrap();
+                assert_eq!(context.tracks.len(), 3);
+                assert_eq!(context.audio_stream_index, Some(3));
+                let (replaced, context, _) = quality_media(
+                    &accounts, &gateway, &media, &selection, "420000", Some(&context),
+                    Some(TrackChange { kind: TrackKind::Audio, index: 4 }),
+                ).await.unwrap();
+                assert_eq!(context.unwrap().audio_stream_index, Some(4));
+                assert!(replaced.url.contains("audioStreamID=4"));
             } else {
                 assert_eq!(context.as_ref().unwrap().media_source_id, "source");
                 let current = context.unwrap();

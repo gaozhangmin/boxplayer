@@ -220,6 +220,10 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
     try{rootDisplay=await aliFileDisplayPath(account,rootPath)}catch{rootDisplay=''}
    }
    const pending=[rootPath],parents=new Map<string,string[]>([[rootPath,[]]]),displayPaths=new Map<string,string>([[rootPath,rootDisplay]]),visited=new Set<string>();let batch:VideoItem[]=[];let committed=false,lastCommit=Date.now(),flushing=false;const seen=new Set<string>();const addedAt=new Date().toISOString()
+   const excludedDirectories=new Set<string>()
+   const excludedWrites=new Map<string,VideoItem>()
+   let activeDirectory=rootPath
+   let directoryWrites=new Map<string,VideoItem>()
    const flush=async(complete=false)=>{
     if(current!==scanGeneration||!batch.length&&!complete)return
     if(sourceIdentity()!==identity)throw new Error('扫描期间来源已移除或账号已变化')
@@ -234,7 +238,8 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
        const removed=new Set<string>()
        // Only a complete traversal can remove an unchanged membership that existed at scan start.
        // Concurrent additions/edits and all other roots remain outside this cleanup set.
-       for(const [id,before]of previousFiles){const item=existing.get(id);if(before.sourceId!==sourceId||seen.has(id)||!item||!(before.catalogRoots||['']).includes(rootPath)||JSON.stringify(item)!==JSON.stringify(before))continue
+       const cleanupCandidates = new Map([...previousFiles, ...excludedWrites])
+       for(const [id,before]of cleanupCandidates){const item=existing.get(id);if(before.sourceId!==sourceId||seen.has(id)||!item||!(before.catalogRoots||['']).includes(rootPath)||JSON.stringify(item)!==JSON.stringify(before))continue
         const roots=(item.catalogRoots||['']).filter(root=>root!==rootPath);if(roots.length)existing.set(id,{...item,catalogRoots:roots});else{existing.delete(id);removed.add(id)}
        }
        removedCount=removed.size
@@ -259,6 +264,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
         pendingCommitTargetRevision=base.revision+1
         try{
          const receipt=await nativeCall<{revision:number}>('catalog_scan_commit_batch',{token,expectedRevision:base.revision,items:toUpsert})
+         for(const item of toUpsert)if(item.folderPath===activeDirectory)directoryWrites.set(item.id,item)
          if(stillCurrent()&&receipt.revision>=data.value.revision){generation++;data.value=applyItemsToSnapshot(base,toUpsert,receipt.revision);loaded=true;error.value=scanStopNotice}
          return
         }catch(cause){if((cause as {code?:string}).code!=='CATALOG_CONFLICT'||attempt===2)throw cause}
@@ -276,7 +282,12 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
      flushing=false
     }
    }
-   while(pending.length){if(current!==scanGeneration)return;const parent=pending.shift()!;if(visited.has(parent))continue;visited.add(parent);if(visited.size>10000)throw new Error('目录超过扫描上限，请选择更小的来源')
+   directories: while(pending.length){if(current!==scanGeneration)return;const parent=pending.shift()!;if(visited.has(parent))continue;visited.add(parent);if(visited.size>10000)throw new Error('目录超过扫描上限，请选择更小的来源')
+    if((parents.get(parent)||[]).some(ancestor=>excludedDirectories.has(ancestor)))continue
+    activeDirectory=parent
+    directoryWrites=new Map()
+    const directoryVideoIds=new Set<string>()
+    const directoryMedia:DiscoveredMediaFile[]=[]
     const displayParent=displayPaths.get(parent)??parent
     const dirStart=Date.now();let dirVideos=0,dirReused=0,dirSubdirs=0
     const dirSidecarRefs:SidecarRef[]=[];const parentShowIndex=showSidecarParents.get(parent);const seasonChildren:string[]=[]
@@ -284,6 +295,16 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
      if(current!==scanGeneration)return
      const page=local?await localList(sourceId,parent):await driver(account!).list(account!,parent,cursor)
      if(current!==scanGeneration)return
+     if (('scanExcluded' in page && page.scanExcluded) ||
+         page.entries.some(row => !row.isDirectory && row.name === '.nomedia')) {
+      excludedDirectories.add(parent)
+      for(const id of directoryVideoIds)seen.delete(id)
+      for(const [id,item] of directoryWrites)excludedWrites.set(id,item)
+      batch=batch.filter(item=>!directoryVideoIds.has(item.id))
+      for(const file of directoryMedia)seenMedia.delete(file.id)
+      scanCount.value=seen.size
+      continue directories
+     }
      for(const row of page.entries){
       if(row.isDirectory)continue
       const refId='relativePath'in row?row.relativePath:row.id
@@ -291,16 +312,14 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
       if(kind&&!seenMedia.has(refId)){
        seenMedia.add(refId)
        if(seenMedia.size>100000)throw new Error('音乐和书籍数量超过上限，请缩小扫描范围')
-       scanMediaCounts.value[kind]++
-       pendingMediaFiles.push({id:refId,name:row.name,parent,size:row.size,thumbnail:'thumbnail'in row?row.thumbnail:undefined})
+       directoryMedia.push({id:refId,name:row.name,parent,size:row.size,thumbnail:'thumbnail'in row?row.thumbnail:undefined})
       }
       if(nfoEnabled&&(isNfoFileName(row.name)||isArtworkFileName(row.name)))dirSidecarRefs.push({id:refId,name:row.name,size:row.size||0,rawRow:row})
      }
-     if(pendingMediaFiles.length&&(lastMediaCommit===0||Date.now()-lastMediaCommit>=MEDIA_FLUSH_INTERVAL_MS||pendingMediaFiles.length>=MEDIA_FLUSH_BATCH_SIZE))await flushMedia()
      const dirIndex=nfoEnabled?buildDirectorySidecarIndex(dirSidecarRefs):undefined
      const pageVideos:Array<(typeof page.entries)[number]>=[]
      for(const row of page.entries){if(current!==scanGeneration)return;if(row.isDirectory){dirSubdirs++;const child='relativePath'in row?row.relativePath:row.id;pending.push(child);if(!parents.has(child))parents.set(child,[...(parents.get(parent)||[]),parent]);if(!displayPaths.has(child)){const base=displayPaths.get(parent)??'';displayPaths.set(child,local?child:(base?`${base.replace(/\/+$/,'')}/${row.name}`:row.name))}if(isSeasonDirectoryName(row.name))seasonChildren.push(child);continue}if(!row.playable||mediaIndex&&sourceMediaKind(row.name))continue
-      const id=JSON.stringify([sourceId,row.id]);if(seen.has(id))continue;seen.add(id);stats.discovered++;dirVideos++;pageVideos.push(row)
+      const id=JSON.stringify([sourceId,row.id]);if(seen.has(id))continue;seen.add(id);directoryVideoIds.add(id);stats.discovered++;dirVideos++;pageVideos.push(row)
      }
      const processVideoRow=async(row:(typeof page.entries)[number])=>{
       if(current!==scanGeneration)return
@@ -455,6 +474,13 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
      cursor='nextCursor'in page?page.nextCursor:undefined;if(cursor){if(cursors.has(cursor))throw new Error('来源分页重复，扫描已停止');cursors.add(cursor)}
      if(cursor&&batch.length)await flush()
     }while(cursor)
+    for(const file of directoryMedia){
+     const kind=sourceMediaKind(file.name)
+     if(kind)scanMediaCounts.value[kind]++
+     pendingMediaFiles.push(file)
+     if(pendingMediaFiles.length>=MEDIA_FLUSH_BATCH_SIZE)await flushMedia()
+    }
+    if(pendingMediaFiles.length&&(lastMediaCommit===0||Date.now()-lastMediaCommit>=MEDIA_FLUSH_INTERVAL_MS))await flushMedia()
     logScrapeEvent('dir_list',{scan:scanId,dir:safeScrapeName(displayParent||parent||rootPath),videos:dirVideos,reused:dirReused,subdirs:dirSubdirs,sidecars:dirSidecarRefs.length,elapsedMs:Date.now()-dirStart})
     if(nfoEnabled&&seasonChildren.length){
      const completedIndex=buildDirectorySidecarIndex(dirSidecarRefs)

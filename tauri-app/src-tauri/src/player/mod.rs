@@ -109,6 +109,7 @@ pub struct Snapshot {
     pub state: String,
     pub cloud_quality: Option<String>,
     pub server_playback: Option<crate::server_playback::PlaybackContext>,
+    pub server_media_source_id: Option<String>,
     #[serde(skip)]
     server_selection: Option<Arc<crate::server_playback::Selection>>,
     pub position: f64,
@@ -143,6 +144,7 @@ impl Default for Snapshot {
             state: "idle".into(),
             cloud_quality: None,
             server_playback: None,
+            server_media_source_id: None,
             server_selection: None,
             position: 0.0,
             duration: 0.0,
@@ -195,12 +197,14 @@ struct Worker {
 }
 pub struct Player {
     snapshot: Mutex<Snapshot>,
+    server_switch: tokio::sync::Mutex<()>,
     worker: Mutex<Option<Worker>>,
 }
 impl Player {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             snapshot: Mutex::new(Snapshot::default()),
+            server_switch: tokio::sync::Mutex::new(()),
             worker: Mutex::new(None),
         })
     }
@@ -488,6 +492,7 @@ fn load(
     snapshot.video_height = 0;
     snapshot.cloud_quality = snapshot.server_selection.as_ref().map(|selection| selection.quality.clone());
     snapshot.server_playback = snapshot.server_selection.as_ref().and_then(|selection| selection.context.clone());
+    snapshot.server_media_source_id = snapshot.server_selection.as_ref().map(|selection| selection.source_id().to_owned());
     snapshot.tracks.clear();
     snapshot.chapters.clear();
     snapshot.captions = panel::Captions::default();

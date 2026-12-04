@@ -27,8 +27,9 @@ const { snapshot, error, control } = usePlayer()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
 const serverSegments = ref<ServerSegment[]>([])
 const skipPending = ref(false)
+const segmentMediaSource = computed(() => snapshot.value?.serverMediaSourceId ?? snapshot.value?.serverPlayback?.mediaSourceId)
 watch(
-  [() => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId, () => snapshot.value?.serverPlayback?.mediaSourceId],
+  [() => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId, segmentMediaSource],
   async ([session, account, item, mediaSource], _, onCleanup) => {
     serverSegments.value = []
     skipPending.value = false
@@ -52,12 +53,12 @@ async function skipCurrentServerSegment() {
   const segment = skipSegment.value
   const current = snapshot.value
   if (!segment || !current || skipPending.value) return
+  const version = segmentMediaSource.value
   skipPending.value = true
   try {
     await control('seek', Math.min(segment.end, current.duration))
   } finally {
-    if (isCurrentFile(current.sessionId, current.itemId)
-        && snapshot.value?.serverPlayback?.mediaSourceId === current.serverPlayback?.mediaSourceId) skipPending.value = false
+    if (isCurrentFile(current.sessionId, current.itemId) && segmentMediaSource.value === version) skipPending.value = false
   }
 }
 const videoReady = computed(() => {

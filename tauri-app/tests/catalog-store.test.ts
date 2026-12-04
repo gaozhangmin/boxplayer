@@ -132,6 +132,24 @@ const waitFor=async(check:()=>boolean)=>{for(let n=0;n<300&&!check();n++)await P
 const entry=(id:string)=>({id,name:id+'.mkv',isDirectory:false,playable:true,size:42})
 const cloud={id:'s',providerId:'115' as const,name:'Synthetic cloud',baseUrl:'',userId:'fixture-user',authOrigins:[]}
 
+it('reconciles early batches and skips children when a later page reports .nomedia', async () => {
+ vi.mocked(accountsList).mockResolvedValue([cloud])
+ const folder=(id:string)=>({id,name:id,isDirectory:true,playable:false,size:0})
+ state.snapshot.items=[video('shared',{folderPath:'excluded',folderAncestors:['root','excluded'],catalogRoots:['root','other']})]
+ state.remoteList.mockImplementation(async(_account,parent,cursor)=>{
+  if(parent==='root')return {entries:[folder('excluded'),folder('visible')]}
+  if(parent==='visible')return {entries:[entry('Keep')]}
+  if(parent==='excluded'&&!cursor)return {entries:[entry('Early'),folder('do-not-read')],nextCursor:'marked'}
+  if(parent==='excluded')return {entries:[{...entry('marker'),name:'.nomedia',playable:false}]}
+  throw Error('entered an excluded directory')
+ })
+ const catalog=useVideoCatalog()
+ await catalog.scan('s','root')
+ expect(catalog.items.map(item=>item.fileId)).toEqual(['shared','Keep'])
+ expect(catalog.items[0]?.catalogRoots).toEqual(['other'])
+ expect(state.snapshot.items.map(item=>item.fileId)).toEqual(['shared','Keep'])
+})
+
 it('persists and publishes completed batches while the next cloud page is still pending',async()=>{
  vi.mocked(accountsList).mockResolvedValue([cloud]);const next=deferred();let pending=false
  state.remoteList.mockImplementation(async(_account,parent,cursor)=>{if(cursor){pending=true;return next.promise}return {entries:Array.from({length:40},(_,n)=>entry('Movie'+n)),nextCursor:'held-page'}})

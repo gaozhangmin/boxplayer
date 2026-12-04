@@ -12,14 +12,41 @@ import MediaPosterMenu from './MediaPosterMenu.vue'
 import MediaSourceRatings from '../../library/electron/MediaSourceRatings.vue'
 import ElectronTrigger from './ElectronTrigger.vue'
 import type {ServerItem,ServerPerson,StreamKind,StreamSelection,MediaInfoCard} from '../workspace'
+import {serverExtras} from '../workspace'
+import {useI18n} from '@/lib/i18n'
 import type {Account} from '../../sources/contracts'
 import {setServerPlaybackSource,getServerPlaybackSource} from '../../sources/serverVersions'
 import {generalPreferences} from '../../library/displayPreferences'
 const props=defineProps<{item:ServerItem;account:Account;children:ServerItem[];episodes?:ServerItem[];selectedSeasonId?:string;similar:ServerItem[];busy?:boolean;menuEntries:{id:string;label:string;disabled?:boolean}[]}>()
-const emit=defineEmits<{back:[];play:[item:ServerItem,tracks?:StreamSelection];action:[action:string,item:ServerItem];select:[item:ServerItem];person:[person:ServerPerson];facet:[kind:'genre'|'studio',value:string];season:[item:ServerItem]}>()
+const emit=defineEmits<{back:[];play:[item:ServerItem,tracks?:StreamSelection];playExtra:[item:ServerItem];action:[action:string,item:ServerItem];select:[item:ServerItem];person:[person:ServerPerson];facet:[kind:'genre'|'studio',value:string];season:[item:ServerItem]}>()
 const mediaInfo=ref<import('../workspace').MediaInfoCard>()
 const selectedEpisode=ref<ServerItem>(),selectedVersion=ref('')
 const displayed=computed(()=>selectedEpisode.value||props.item)
+const {t} = useI18n()
+const extraSections = ref<{ title: 'trailers' | 'specialFeatures'; items: ServerItem[] }[]>([])
+watch([() => props.account.id, () => props.account.baseUrl, () => props.account.userId, () => props.account.providerId, () => props.item.id, () => displayed.value.id], async (_, __, onCleanup) => {
+  extraSections.value = []
+  const kinds = ['movie', 'show', 'series', 'season', 'episode']
+  const ids = [...new Set([props.item, displayed.value].filter(item => kinds.includes(item.kind)).map(item => item.id))]
+  if (!ids.length) return
+  const account = { ...props.account }
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  const seen = new Set<string>()
+  for (const id of ids) {
+    void serverExtras(account, id, request.signal).then(extras => {
+      if (request.signal.aborted) return
+      const groups = new Map(extraSections.value.map(section => [section.title, [...section.items]]))
+      for (const { item, trailer } of extras) {
+        if (seen.has(item.id)) continue
+        seen.add(item.id)
+        const title = trailer ? 'trailers' : 'specialFeatures'
+        groups.set(title, [...(groups.get(title) || []), item])
+      }
+      extraSections.value = [...groups].map(([title, items]) => ({ title, items }))
+    }).catch(() => {})
+  }
+}, { immediate: true })
 const versions=computed(()=>displayed.value.versions||[])
 const selectedSourceOption=computed(()=>versions.value.find(v=>v.id===selectedVersion.value)||versions.value[0])
 const selectedCards=ref<Partial<Record<StreamKind,string>>>({})
@@ -190,6 +217,17 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
           </div>
           <div class="cast-name">{{person.name}}</div>
           <div class="cast-role">{{person.role}}</div>
+        </button>
+      </div>
+    </section>
+    <section v-for="section in extraSections" :key="section.title" class="episodes-section">
+      <div class="section-header"><h3>{{ t(section.title) }}</h3></div>
+      <div class="episodes-grid">
+        <button v-for="clip in section.items" :key="clip.id" class="episode-card" type="button" :disabled="busy" @click="emit('playExtra', clip)">
+          <div class="episode-thumbnail">
+            <ServerArtwork :account="account" :path="clip.imagePath" :alt="clip.name" />
+          </div>
+          <div class="episode-info episode-title">{{ clip.name }}</div>
         </button>
       </div>
     </section>

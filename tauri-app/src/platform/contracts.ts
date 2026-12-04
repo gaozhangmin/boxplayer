@@ -82,7 +82,7 @@ export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0,
 
 export interface LocalSource { id: string; name: string; path: string }
 export interface LocalEntry { id: string; name: string; relativePath: string; isDirectory: boolean; size: number; modified: number; playable: boolean }
-export interface LocalListing { sourceId: string; relativePath: string; parentPath: string | null; entries: LocalEntry[] }
+export interface LocalListing { sourceId: string; relativePath: string; parentPath: string | null; scanExcluded?: boolean; entries: LocalEntry[] }
 export interface PlayerTrack { id: number; kind: string; title: string; language: string; codec?: string; selected: boolean; width?: number; height?: number; albumart?: boolean }
 export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
@@ -90,6 +90,7 @@ export interface PlayerSnapshot {
   position: number; duration: number; bufferedPosition?: number; volume: number; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   cloudQuality?: string | null
+  serverMediaSourceId?: string | null
   serverPlayback?: {
     mediaSourceId: string
     playSessionId: string

@@ -33,3 +33,23 @@ it('uses the owning Jellyfin account and selected version for the segment reques
   await expect(loadServerSegments(owner.id, item, version, signal)).resolves.toEqual([])
   expect(json).toHaveBeenCalledWith(owner, 'GET', `https://example.test/jellyfin/MediaSegments/${version}`, undefined, JSON.parse, {}, signal)
 })
+
+it('requests Plex markers for the selected item and preserves scenes between credits', async () => {
+  const account = { id: 'owner', providerId: 'plex' as const, name: 'Server', baseUrl: 'https://example.test/plex', authOrigins: ['https://example.test'] }
+  vi.mocked(accountsList).mockResolvedValue([account])
+  const media = { id: 11, Part: [{ key: '/library/parts/5/file.mkv' }] }
+  const entry = { ratingKey: '42', Media: [media], Marker: [
+    { type: 'credits', startTimeOffset: 60_000, endTimeOffset: 64_000 },
+    { type: 'credits', startTimeOffset: 72_000, endTimeOffset: 80_000, final: true },
+    { type: 'intro', startTimeOffset: 9_000, endTimeOffset: 4_000 },
+  ] }
+  vi.mocked(json).mockResolvedValue({ MediaContainer: { Metadata: [entry] } })
+  const signal = new AbortController().signal
+  const segments = await loadServerSegments(account.id, '42', '11', signal)
+  expect(json).toHaveBeenCalledWith(account, 'GET', 'https://example.test/plex/library/metadata/42?includeMarkers=1', undefined, JSON.parse, { Accept: 'application/json' }, signal)
+  expect(activeServerSegment(segments, 62, 80)?.end).toBe(64)
+  expect(activeServerSegment(segments, 67, 80)).toBeUndefined()
+  await expect(loadServerSegments(account.id, '42', '12', signal)).resolves.toEqual([])
+  vi.mocked(json).mockResolvedValue({ MediaContainer: { Metadata: [{ ...entry, Media: [media, { ...media, id: 12 }] }] } })
+  await expect(loadServerSegments(account.id, '42', '11', signal)).resolves.toEqual([])
+})

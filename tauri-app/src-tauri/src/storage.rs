@@ -53,6 +53,7 @@ pub struct LocalListing {
     pub source_id: String,
     pub relative_path: String,
     pub parent_path: Option<String>,
+    pub scan_excluded: bool,
     pub entries: Vec<LocalEntry>,
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -244,10 +245,17 @@ impl Library {
                     .into_owned(),
             )
         };
+        let scan_excluded = current
+            .ancestors()
+            .take_while(|directory| directory.starts_with(&root))
+            .any(|directory| {
+                fs::symlink_metadata(directory.join(".nomedia")).is_ok_and(|marker| marker.is_file())
+            });
         Ok(LocalListing {
             source_id: source_id.into(),
             relative_path: normalized,
             parent_path,
+            scan_excluded,
             entries,
         })
     }
@@ -519,6 +527,24 @@ mod tests {
             1
         );
     }
+    #[test]
+    fn local_no_media_marker_excludes_descendants_without_changing_browsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("videos");
+        let season = root.join("season");
+        fs::create_dir_all(&season).unwrap();
+        fs::write(season.join("episode.mp4"), b"fixture").unwrap();
+        fs::write(root.join(".nomedia"), b"").unwrap();
+        let library = Library::open(&dir.path().join("data")).unwrap();
+        let source = library.add_source(&root).unwrap();
+        assert!(library.list(&source.id, "").unwrap().scan_excluded);
+        let children = library.list(&source.id, "season").unwrap();
+        assert!(children.scan_excluded);
+        assert_eq!(children.entries[0].name, "episode.mp4");
+        fs::remove_file(root.join(".nomedia")).unwrap();
+        assert!(!library.list(&source.id, "season").unwrap().scan_excluded);
+    }
+
     #[test]
     fn migration_roundtrip_is_idempotent_and_rejects_damage() {
         let d = tempfile::tempdir().unwrap();
