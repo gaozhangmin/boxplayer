@@ -1,0 +1,21 @@
+/* Navigation only: fixed optical size and stroke, with color reserved for state. */
+.main-layout > .sidebar { --sidebar-icon-color:#68717c; }
+:root.dark .main-layout > .sidebar { --sidebar-icon-color:#a5adb8; }
+.main-layout > .sidebar .electron-library-sidebar button svg,
+.main-layout > .sidebar .sidebar-actions button svg,
+.main-layout > .sidebar .search-box > svg,
+.main-layout > .sidebar .sidebar-search-trigger > svg {
+  width:18px;height:18px;flex:0 0 18px;stroke-width:1.7;
+  stroke-linecap:round;stroke-linejoin:round;color:var(--sidebar-icon-color);
+}
+.main-layout > .sidebar .electron-library-sidebar button.selected > svg,
+.main-layout > .sidebar .electron-library-sidebar button:hover > svg,
+.main-layout > .sidebar .sidebar-actions button:hover > svg { color:var(--primary); }
+.main-layout > .sidebar .electron-library-sidebar .group-toggle svg {
+  width:13px;height:13px;flex-basis:13px;stroke-width:1.7;
+  transition:transform .15s ease;
+}
+.main-layout > .sidebar .electron-library-sidebar .group-toggle[aria-expanded='false'] svg { transform:rotate(-90deg); }
+.main-layout > .sidebar .electron-library-sidebar .nav-children img { width:18px;height:18px;flex:0 0 18px;object-fit:contain; }
+.main-layout > .sidebar .pro-card > svg {width:14px;height:14px;stroke-width:1.7;color:var(--sidebar-icon-color);}
+@media(prefers-reduced-motion:reduce){.main-layout > .sidebar .electron-library-sidebar .group-toggle svg{transition:none;}}

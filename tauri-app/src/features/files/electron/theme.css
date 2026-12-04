@@ -11,7 +11,7 @@
 
 /* Original Home/Library surfaces retain geometry; only the approved host accent changes. */
 .electron-library-sidebar .selected,.electron-library-sidebar button:hover{background:var(--muted)}
-.electron-library-sidebar svg,.category-art,.category-menu svg,.library-object-actions svg,.media-poster-menu svg,.home-management .reorder-handle svg{color:var(--primary)!important}
+.category-art,.category-menu svg,.library-object-actions svg,.media-poster-menu svg,.home-management .reorder-handle svg{color:var(--primary)!important}
 .library-browser .category-art{background:var(--secondary);border-color:var(--border)}
 .video-workspace .source-shortcuts .row-heading button,.video-workspace .source-reorder-hint button{color:var(--primary)!important}
 .video-workspace .favorite-shortcut:not(.favorite-movies):not(.favorite-tv):not(.favorite-other):not(.favorite-folder):not(.favorite-server) .favorite-shortcut-art{background:linear-gradient(90deg,var(--primary),#61b883)}

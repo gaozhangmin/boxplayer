@@ -59,9 +59,9 @@ it('keeps actual local-root favorites when their name matches the source',()=>{
  expect(buildFileSidebarEntries(snapshot,'URL').map(entry=>entry.kind)).toEqual(['localFolder','favorite'])
 })
 
-it('falls back to the favorite star when a folder has no provider artwork',()=>{
+it('falls back to the favorite folder icon when a folder has no provider artwork',()=>{
  const wrapper=mount(FilesSidebar,{props:{entries:[{id:'folder',title:'Folder',kind:'favorite',sourceId:'drive'}],collapsed:false,selectedId:null},global:{plugins:[createPinia()]}})
- expect(wrapper.get('.electron-files-sidebar .nav-children button svg').classes()).toContain('lucide-star')
+ expect(wrapper.get('.electron-files-sidebar .nav-children button svg').classes()).toContain('lucide-folder-heart')
 })
 it('retains provider marks and falls back safely when the asset fails',async()=>{
  const wrapper=mount(FilesSidebar,{props:{entries:[{id:'cloud',title:'Cloud',kind:'drive',icon:'/source-icons/quark.svg'}],collapsed:false,selectedId:null},global:{plugins:[createPinia()]}})
@@ -70,14 +70,14 @@ it('retains provider marks and falls back safely when the asset fails',async()=>
  expect(wrapper.find('.electron-files-sidebar .nav-children img').exists()).toBe(false)
  expect(wrapper.find('.electron-files-sidebar .nav-children svg').exists()).toBe(true)
 })
-it('uses a star for scraped root favorites while keeping the drive provider mark',()=>{
+it('uses a favorite folder for scraped root favorites while keeping the drive provider mark',()=>{
  const snapshot=empty();snapshot.drives=[{id:'drive',name:'Cloud',kind:'remote',favorites:[{id:'root-favorite',name:'All',path:''}]}]
  snapshot.presentation={order:[],names:{},providerIds:{drive:'quark'},descending:false}
  const entries=buildFileSidebarEntries(snapshot,'URL')
  expect(entries.find(entry=>entry.kind==='drive')?.icon).toBe('/source-icons/quark.svg')
  expect(entries.find(entry=>entry.kind==='favorite')?.icon).toBeUndefined()
  const wrapper=mount(FilesSidebar,{props:{entries,collapsed:false,selectedId:null},global:{plugins:[createPinia()]}})
- expect(wrapper.findAll('.electron-files-sidebar .nav-children button').find(button=>button.text()==='All')!.get('svg').classes()).toContain('lucide-star')
+ expect(wrapper.findAll('.electron-files-sidebar .nav-children button').find(button=>button.text()==='All')!.get('svg').classes()).toContain('lucide-folder-heart')
 })
 
 

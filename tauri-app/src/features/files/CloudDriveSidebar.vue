@@ -9,7 +9,7 @@ const expanded=ref(true)
 </script>
 <template>
 <section class="cloud-sidebar" data-sidebar-root="cloud" :class="{collapsed}">
- <div class="group-header"><button class="group-heading" :class="{selected:active}" :title="t('filesOverview.cloud')" @click="emit('open')"><Cloud :size="20"/><span>{{t('filesOverview.cloud')}}</span></button><button class="group-toggle" :aria-label="t('unified.expandGroup',{name:t('filesOverview.cloud')})" :aria-expanded="expanded" @click="expanded=!expanded"><ChevronDown :size="14"/></button></div>
+ <div class="group-header"><button class="group-heading" :class="{selected:active}" :title="t('filesOverview.cloud')" @click="emit('open')"><Cloud :size="18"/><span>{{t('filesOverview.cloud')}}</span></button><button class="group-toggle" :aria-label="t('unified.expandGroup',{name:t('filesOverview.cloud')})" :aria-expanded="expanded" @click="expanded=!expanded"><ChevronDown :size="14"/></button></div>
  <div v-show="expanded" class="nav-children"><button v-for="entry in entries" :key="entry.id" :class="{selected:active&&entry.id===selectedId}" @click="emit('open',entry.sourceId)"><img v-if="entry.icon" :src="entry.icon" alt=""/><Cloud v-else :size="18"/><span>{{entry.title}}</span></button></div>
 </section>
 </template>

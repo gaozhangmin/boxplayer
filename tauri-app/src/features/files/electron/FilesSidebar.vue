@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {computed,ref} from 'vue'
-import {Folder,ChevronDown,Star,ExternalLink,Network} from 'lucide-vue-next'
+import {Folder,ChevronDown} from 'lucide-vue-next'
 import {t} from './i18n'
+import {sidebarSourceIcon} from '../sidebarIcons'
 import type {FileSidebarEntry} from '../sidebar'
 import MediaServerIcon from './MediaServerIcon.vue'
 const props=defineProps<{entries:FileSidebarEntry[];collapsed:boolean;selectedId:string|null}>()
@@ -12,9 +13,9 @@ const registry={currentServer:undefined as {id:string}|undefined}
 const app={set mediaLibrarySection(_value:string){emit('selectFiles')}}
 const failedProviderIcons=ref(new Set<string>())
 function markProviderIconFailed(key:string){failedProviderIcons.value=new Set([...failedProviderIcons.value,key])}
-const fileSourceCards=computed(()=>props.entries.map(entry=>({key:'folder:'+entry.id,favorite:entry.kind==='favorite'||entry.kind==='serverFavorite',title:entry.title,providerIcon:entry.icon,server:null,icon:entry.kind==='directURL'?ExternalLink:entry.kind==='drive'?Network:entry.kind==='serverFavorite'?Folder:Star,action:()=>emit('selectSource',entry)})))
+const fileSourceCards=computed(()=>props.entries.map(entry=>({key:'folder:'+entry.id,favorite:entry.kind==='favorite'||entry.kind==='serverFavorite',title:entry.title,providerIcon:entry.icon,server:null,icon:sidebarSourceIcon(entry.kind),action:()=>emit('selectSource',entry)})))
 </script>
-<template><section class="electron-files-sidebar" :class="{collapsed}" data-testid="files-sidebar" data-sidebar-root="files">      <div class="group-header"><button class="group-heading" :class="{ selected: section === 'files' }" :aria-label="t('unified.files')" :title="collapsed ? t('unified.files') : undefined" @click="app.mediaLibrarySection = 'files'"><Folder :size="20" /><span>{{ t('unified.files') }}</span></button><button class="group-toggle" :aria-expanded="expanded.files" :aria-label="t('unified.expandGroup', { name: t('unified.files') })" @click="expanded.files = !expanded.files"><ChevronDown :size="14" /></button></div>
+<template><section class="electron-files-sidebar" :class="{collapsed}" data-testid="files-sidebar" data-sidebar-root="files">      <div class="group-header"><button class="group-heading" :class="{ selected: section === 'files' }" :aria-label="t('unified.files')" :title="collapsed ? t('unified.files') : undefined" @click="app.mediaLibrarySection = 'files'"><Folder :size="18" /><span>{{ t('unified.files') }}</span></button><button class="group-toggle" :aria-expanded="expanded.files" :aria-label="t('unified.expandGroup', { name: t('unified.files') })" @click="expanded.files = !expanded.files"><ChevronDown :size="14" /></button></div>
       <div v-show="expanded.files" class="nav-children">
         <template v-for="group in [false, true]" :key="String(group)"><p v-if="fileSourceCards.some(card => card.favorite === group)" class="file-sidebar-section-label">{{ t(group ? 'filesOverview.favorites' : 'filesOverview.connections') }}</p>
         <button v-for="card in fileSourceCards.filter(card => card.favorite === group)" :key="card.key" :class="{ selected: card.key.startsWith('server:') ? section === 'server' && registry.currentServer?.id === card.key.slice(7) : section === 'video' && selectedFolder === (card.key.startsWith('root:') ? card.key.slice(5) : card.key.slice(7)) }" @click="card.action()"><img v-if="card.providerIcon && !failedProviderIcons.has(card.key)" class="file-sidebar-provider-icon" :src="card.providerIcon" :alt="card.title" @error="markProviderIconFailed(card.key)" /><MediaServerIcon v-else-if="card.server" :server="card.server" :size="18" /><component v-else :is="card.icon" :size="18" /><span>{{ card.title }}</span></button></template>
