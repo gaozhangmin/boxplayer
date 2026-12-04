@@ -74,7 +74,7 @@ describe('settings view', () => {
     expect(wrapper.get('[data-testid="theme-dark"]').attributes('aria-checked')).toBe('true')
     wrapper.unmount()
   })
-  it('changes and resets the macOS Dock choice while locking Pro icons for free accounts', async () => {
+  it('changes the macOS Dock choice without a default button while locking Pro icons for free accounts', async () => {
     const wrapper = await render()
     const option = (id: string) => wrapper.get(`[data-testid="app-icon-${id}"]`)
     const groups = wrapper.findAll('.app-icon-group')
@@ -82,8 +82,8 @@ describe('settings view', () => {
     expect(groups[0].findAll('button').every(button => 'disabled' in button.attributes())).toBe(true)
     expect(groups[0].get('summary').text()).toContain('BoxPlayer Pro')
     expect(groups.every(group => group.element.tagName === 'DETAILS')).toBe(true)
-    expect(option('default').find('img').exists()).toBe(false)
-    expect(option('default').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.find('[data-testid="app-icon-default"]').exists()).toBe(false)
+    expect(wrapper.find('.app-icon-option[aria-pressed="true"]').exists()).toBe(false)
     expect(option('celadon').attributes()).toHaveProperty('disabled')
     await option('celadon').trigger('click')
     expect(native.updateSettings).not.toHaveBeenCalled()
@@ -91,9 +91,6 @@ describe('settings view', () => {
     await flushPromises()
     expect(native.updateSettings).toHaveBeenCalledWith(0, { appIcon: 'invertedDark' })
     expect(option('invertedDark').attributes('aria-pressed')).toBe('true')
-    await option('default').trigger('click')
-    await flushPromises()
-    expect(native.updateSettings).toHaveBeenCalledWith(1, { appIcon: 'default' })
     wrapper.unmount()
   })
 
