@@ -94,6 +94,34 @@ describe('settings view', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['apple_all', 'com.boxplayer.lifetimely'],
+    ['apple_mac', 'com.macos.boxplayer.lifetimely'],
+    ['android', 'android_lifetime'],
+    ['desktop', 'desktop_lifetime'],
+  ])('uses device-authorized Pro instead of the %s purchase badge for icons', async (scope, productId) => {
+    const pinia = createPinia()
+    const wrapper = await render({}, pinia)
+    const account = { id: 'icon-pro', providerId: 'boxplayer' as const, name: 'Fixture', baseUrl: '', authOrigins: [] }
+    useFileSourcesStore(pinia).accounts = [account]
+    const member = useMembershipStore(pinia)
+    member.membership = { accountId: account.id, isPro: true, plan: 'lifetime', productId,
+      entitlementScope: scope, currentPeriodEnd: null }
+    await flushPromises()
+    const icon = () => wrapper.get('[data-testid="app-icon-celadon"]')
+    expect(icon().attributes()).not.toHaveProperty('disabled')
+    await icon().trigger('click')
+    await flushPromises()
+    expect(native.updateSettings).toHaveBeenCalledWith(0, { appIcon: 'celadon' })
+    member.membership = { ...member.membership!, isPro: false }
+    await flushPromises()
+    expect(icon().attributes()).toHaveProperty('disabled')
+    member.membership = undefined
+    await flushPromises()
+    expect(icon().attributes()).toHaveProperty('disabled')
+    wrapper.unmount()
+  })
+
   it.each(['windows', 'linux'] as const)('shows the app icon picker on %s', async (platform) => {
     vi.mocked(native.runtimeInfo).mockResolvedValue({
       schemaVersion: 1, platform, dataDirectory: '/dev-only', version: '0.1.0', pendingOpen: [],

@@ -41,7 +41,8 @@ const membershipTitle = computed(() => ({
   apple: 'Apple Pro',
   android: 'Android Pro',
 })[membership.tier])
-const proIcons = computed(() => membership.tier === 'all' || membership.tier === 'desktop')
+// The subscription API already evaluates access for this device; tier is a purchase badge.
+const proIcons = computed(() => membership.membership?.isPro === true)
 const { t } = useI18n()
 const migrationResult=ref('')
 async function inspect(){try{const result=await inspectMigration();if(result)migrationResult.value=`${result.sourceVersion} · `+Object.entries(result.tables).map(([name,count])=>`${name}: ${count}`).join(' · ')}catch(error){toast.error(asAppError(error).message)}}

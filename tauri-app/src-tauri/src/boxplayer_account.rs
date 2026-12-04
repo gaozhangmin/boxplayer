@@ -137,7 +137,11 @@ pub struct Subscription {
     entitlement_scope: String,
     current_period_end: Option<String>,
 }
-impl Subscription{pub(crate) fn allows_cloud_ai(&self)->bool{self.is_pro}}
+impl Subscription {
+    pub(crate) fn allows_cloud_ai(&self) -> bool { self.is_pro }
+    // /api/me/subscription authorizes the requesting device. Product scope is badge metadata.
+    fn allows_pro_app_icons(&self) -> bool { self.is_pro }
+}
 pub(crate) async fn can_select_pro_app_icon(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,
@@ -147,7 +151,7 @@ pub(crate) async fn can_select_pro_app_icon(
         return Ok(false);
     };
     let membership = subscription_at(gateway, accounts, &account.id, &site).await?;
-    Ok(membership.is_pro && matches!(membership.entitlement_scope.as_str(), "all" | "desktop"))
+    Ok(membership.allows_pro_app_icons())
 }
 
 pub async fn subscription(
@@ -484,6 +488,19 @@ impl Drop for Sessions {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pro_icons_follow_device_authorization_not_purchase_scope() {
+        for scope in ["apple_all", "apple_mac", "android", "desktop", "all", ""] {
+            let mut subscription = super::Subscription {
+                account_id: "fixture".into(), is_pro: true, plan: "lifetime".into(),
+                product_id: "com.boxplayer.lifetimely".into(), entitlement_scope: scope.into(),
+                current_period_end: None,
+            };
+            assert!(subscription.allows_pro_app_icons());
+            subscription.is_pro = false;
+            assert!(!subscription.allows_pro_app_icons());
+        }
+    }
     use super::*;
     #[test]
     fn website_session_maps_identity_and_keeps_tokens_private() {
