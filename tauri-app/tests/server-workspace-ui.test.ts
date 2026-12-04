@@ -119,6 +119,31 @@ it('category menus offer Favorites only and queue loop calls the shared playMany
  await wrapper.get('.library-card').trigger('contextmenu'); const menu = wrapper.find('[role=menu]'); expect(menu.text()).toContain('添加到收藏夹'); expect(menu.text()).not.toContain('添加到主页')
  await button(wrapper,'循环播放').trigger('click'); await flushPromises(); expect(playMany).toHaveBeenCalledWith([expect.objectContaining({ sourceId: account.id, fileId: film.id, local: false })], 'loop'); wrapper.unmount()
 })
+it('refreshes the list and Home when marking a selection partly fails', async () => {
+ const second = normalizeItem({ Id: 'film2', Name: 'Second film', Type: 'Movie' }, false)
+ vi.mocked(browseServer).mockResolvedValue({ items: [film, second] })
+ vi.mocked(setWatched).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Second write failed'))
+ const changed = vi.fn()
+ window.addEventListener('boxplayer:server-home-changed', changed)
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'category', category: 'movies', title: 'Movies' } }, global: { stubs },
+ })
+ try {
+  await flushPromises()
+  await wrapper.get('[aria-label="更多媒体操作"]').trigger('click')
+  await button(wrapper, '选择').trigger('click')
+  await button(wrapper, '全选／取消全选').trigger('click')
+  await button(wrapper, '标记为已观看').trigger('click')
+  await flushPromises()
+  expect(vi.mocked(setWatched).mock.calls.map(([, id]) => id)).toEqual([film.id, second.id])
+  expect(vi.mocked(browseServer)).toHaveBeenCalledTimes(2)
+  expect(changed).toHaveBeenCalledWith(expect.objectContaining({ detail: account.id }))
+  expect(wrapper.text()).toContain('Second write failed')
+ } finally {
+  wrapper.unmount()
+  window.removeEventListener('boxplayer:server-home-changed', changed)
+ }
+})
 it('video download uses the owning account native save command and handles cancel without completion', async () => {
  vi.mocked(browseServer).mockResolvedValue({ items: [film] }); vi.mocked(nativeCall).mockResolvedValue(false)
  const wrapper = mount(ServerWorkspace, { props: { account }, global: { stubs } }); await flushPromises()
