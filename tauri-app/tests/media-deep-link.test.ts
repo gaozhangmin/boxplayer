@@ -29,3 +29,13 @@ it('searches within the owning server when the item is absent and never autoplay
   vi.mocked(json).mockResolvedValueOnce({ MediaContainer: { Metadata: [{ ratingKey: 12, title: 'Some Movie', type: 'movie' }] } })
   await expect(resolveMediaDeepLink(account, link)).resolves.toMatchObject({ kind: 'detail', item: { id: '12' }, autoplay: true })
 })
+
+it('uses an explicit empty Plex container and rejects malformed detail responses', async () => {
+  const link = parseMediaDeepLink(`${url}&autoplay=1`)!
+  vi.mocked(json).mockResolvedValueOnce({ MediaContainer: { size: 0 } })
+  await expect(resolveMediaDeepLink(account, link)).resolves.toEqual({ kind: 'search', query: 'Some Movie' })
+  vi.mocked(json).mockResolvedValueOnce({ MediaContainer: { size: 0, Metadata: 'invalid' } })
+  await expect(resolveMediaDeepLink(account, link)).rejects.toThrow('服务器详情响应无效')
+  vi.mocked(json).mockResolvedValueOnce({ MediaContainer: { Metadata: [{ ratingKey: 12 }, { ratingKey: 13 }] } })
+  await expect(resolveMediaDeepLink(account, link)).rejects.toThrow('服务器详情响应无效')
+})

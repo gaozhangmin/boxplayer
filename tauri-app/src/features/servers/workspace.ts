@@ -227,12 +227,19 @@ export async function serverDetail(account: Account, id: string, type?: 'person'
   const plex = account.providerId === 'plex'
   const fields = type === 'person' ? '?Fields=Overview,ProviderIds,ProductionLocations,ExternalUrls' : ''
   const data = await json<Record<string, any>>(account, 'GET', endpoint(account, plex ? `library/metadata/${enc(serverItemId(id))}?includeGuids=1&includeMeta=1` : `Users/${enc(account.userId!)}/Items/${enc(serverItemId(id))}${fields}`))
-  const row = plex ? data.MediaContainer?.Metadata?.[0] : data
-  if (plex && Array.isArray(data.MediaContainer?.Metadata) && !data.MediaContainer.Metadata.length) {
-    throw new ServerItemNotFoundError('服务器条目不存在')
+  if (plex) {
+    const container = data?.MediaContainer
+    const metadata = container?.Metadata
+    if ((Array.isArray(metadata) && metadata.length === 0) || (metadata === undefined && container?.size === 0)) {
+      throw new ServerItemNotFoundError('服务器条目不存在')
+    }
+    if (!Array.isArray(metadata) || metadata.length !== 1 || !metadata[0]?.ratingKey) {
+      throw new Error('服务器详情响应无效')
+    }
+    return normalizeItem(metadata[0], true)
   }
-  if (!row || !(plex ? row.ratingKey : row.Id)) throw new Error('服务器详情响应无效')
-  return normalizeItem(row, plex)
+  if (!data?.Id) throw new Error('服务器详情响应无效')
+  return normalizeItem(data, false)
 }
 export async function setWatched(account: Account, id: string, watched: boolean) {
   mediaServerAccount(account); id = serverItemId(id)
