@@ -63,6 +63,7 @@ mod network_share;
 mod oauth;
 mod oauth_route;
 mod open_requests;
+mod video_playlist;
 mod pikpak;
 mod player;
 mod plex_auth;

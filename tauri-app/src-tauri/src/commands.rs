@@ -512,10 +512,29 @@ pub async fn player_open_local(
 }
 #[tauri::command]
 pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(), AppError> {
-    let path = PathBuf::from(path).canonicalize().map_err(AppError::io)?;
-    let source = storage::identity(&path.parent().unwrap_or(Path::new("/")).to_string_lossy());
-    let item = local_item(&path, &source)?;
-    start(app, vec![item], 0).await
+    let queue = tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(path).canonicalize().map_err(AppError::io)?;
+        let parent = path.parent().unwrap_or(Path::new("/"));
+        if crate::video_playlist::matches(&path) {
+            let entries = crate::video_playlist::read(&path, parent)?;
+            let mut queue = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let source =
+                    storage::identity(&entry.path.parent().unwrap_or(parent).to_string_lossy());
+                let mut item = local_item(&entry.path, &source)?;
+                if let Some(title) = entry.title {
+                    item.title = title;
+                }
+                queue.push(item);
+            }
+            return Ok(queue);
+        }
+        let source = storage::identity(&parent.to_string_lossy());
+        Ok(vec![local_item(&path, &source)?])
+    })
+    .await
+    .map_err(|_| AppError::new("LOCAL_OPEN", "无法读取本地媒体", true))??;
+    start(app, queue, 0).await
 }
 #[tauri::command]
 pub async fn player_open_remote(

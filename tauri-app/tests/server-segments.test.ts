@@ -56,3 +56,25 @@ it('requests Plex markers for the selected item and preserves scenes between cre
   vi.mocked(json).mockResolvedValue({ MediaContainer: { Metadata: [{ ...entry, Media: [media, { ...media, id: 12 }] }] } })
   await expect(loadServerSegments(account.id, '42', '11', signal)).resolves.toEqual([])
 })
+
+it('uses paired Emby markers for the selected version and ignores credits with no end marker', async () => {
+  const owner = { id: 'owner', providerId: 'emby' as const, userId: 'user', name: 'Server', baseUrl: 'https://example.test/emby', authOrigins: ['https://example.test'] }
+  const chapters = [
+    { MarkerType: 'IntroStart', StartPositionTicks: 30_000_000 },
+    { MarkerType: 'IntroEnd', StartPositionTicks: 50_000_000 },
+    { Name: 'Recap (TheIntroDB)', StartPositionTicks: 0 },
+    { Name: 'Recap End (TheIntroDB)', StartPositionTicks: 25_000_000 },
+    { MarkerType: 'CreditsStart', StartPositionTicks: 600_000_000 },
+  ]
+  vi.mocked(accountsList).mockResolvedValue([owner])
+  const result = { Id: '42', Chapters: chapters, MediaSources: [{ Id: 'first' }, { Id: 'second', Chapters: chapters }] }
+  vi.mocked(json).mockResolvedValue(result)
+  const signal = new AbortController().signal
+  await expect(loadServerSegments(owner.id, '42', 'second', signal)).resolves.toEqual([
+    { kind: 'recap', start: 0, end: 2.5 }, { kind: 'intro', start: 3, end: 5 },
+  ])
+  await expect(loadServerSegments(owner.id, '42', 'first', signal)).resolves.toEqual([])
+  expect(json).toHaveBeenCalledWith(owner, 'GET', 'https://example.test/emby/Users/user/Items/42?Fields=Chapters,MediaSources', undefined, JSON.parse, {}, signal)
+  vi.mocked(json).mockResolvedValue({ ...result, MediaSources: [{ Id: 'first' }] })
+  await expect(loadServerSegments(owner.id, '42', 'first', signal)).resolves.toHaveLength(2)
+})

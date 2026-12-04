@@ -90,6 +90,12 @@
         "name": "Media file (BoxPlayer)",
         "role": "Viewer",
         "rank": "Alternate"
+      },
+      {
+        "ext": ["m3u", "m3u8"],
+        "name": "Media playlist (BoxPlayer)",
+        "role": "Viewer",
+        "rank": "Alternate"
       }
     ]
   }
