@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, shallowRef } from 'vue'
 import type { IMusicTrack } from '../types/music'
 import type { ILibrarySource } from '../types/librarySource'
 import DB from '../utils/db'
@@ -12,6 +12,7 @@ const LS_AUTOSCAN = 'musicLibrary.autoScan'
 const LS_LASTSCAN = 'musicLibrary.lastScanAt'
 const LS_SUBTAB = 'musicLibrary.subTab'
 const MUSIC_CACHE_PAGE_SIZE = 100
+const HOME_MUSIC_PREVIEW_SIZE = 50
 
 export type MusicSubTab = 'home' | 'all' | 'artists' | 'albums' | 'folders' | 'fav' | 'server'
 
@@ -72,6 +73,8 @@ function mulberry32(seed: number) {
 
 const useMusicLibraryStore = defineStore('musiclibrary', () => {
   const tracks = ref<IMusicTrack[]>([])
+  const homePreview = shallowRef<IMusicTrack[]>([])
+  let homePreviewRequest = 0
   const trackPositions = new Map<string, number>()
   const loaded = ref(false)
   const sources = ref<ILibrarySource[]>([])
@@ -219,6 +222,21 @@ const useMusicLibraryStore = defineStore('musiclibrary', () => {
       return []
     }
   })
+
+  async function loadHomePreview() {
+    const request = ++homePreviewRequest
+    try {
+      const allTracks = await DB.getAllMusicTracks()
+      if (request !== homePreviewRequest) return
+      homePreview.value = [...allTracks]
+        .sort((a, b) => Number(!!b.cover_url?.trim()) - Number(!!a.cover_url?.trim())
+          || (b.scanned_at || 0) - (a.scanned_at || 0))
+        .slice(0, HOME_MUSIC_PREVIEW_SIZE)
+        .map(track => ensureArtistTitle({ ...track }))
+    } catch (error) {
+      if (request === homePreviewRequest) console.warn('Music home preview load failed', error)
+    }
+  }
 
   async function loadFromDB(force = false) {
     if (loaded.value && !force) return
@@ -430,6 +448,8 @@ const useMusicLibraryStore = defineStore('musiclibrary', () => {
 
   return {
     tracks,
+    homePreview,
+    loadHomePreview,
     sources,
     loaded,
     isScanning,

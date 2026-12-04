@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
+import { listen } from '@tauri-apps/api/event'
 import {useErrorNotice} from '@/lib/useErrorNotice'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {cachedArtwork} from './artworkCache'
@@ -292,7 +293,35 @@ watch([() => props.route, () => props.origin], ([route, origin], [previousRoute]
  detail.value = target && previousRoute === target.tagRoute && route === target.route && origin === target.origin ? target.itemId : undefined
  if (target && route !== target.tagRoute) detailTagReturn.value = undefined
  selectionMode.value=false;explicitSort.value=false;selected.value=pendingSelection.value||[];pendingSelection.value=undefined;menu.value=false;context.value=undefined;sourceContext.value=undefined;serverFavoriteContext.value=undefined;reorderRoute.value='';error.value=''})
-onMounted(async()=>{await run(async()=>{await sources.refresh();await catalog.ensureLoaded()});void catalog.loadRanking();void musicLibrary.loadFromDB().catch(()=>{})})
+onMounted(async()=>{await run(async()=>{await sources.refresh();await catalog.ensureLoaded()});void catalog.loadRanking()})
+
+watch(() => props.route === 'home', (active, _, onCleanup) => {
+ if (!active) return
+ if (!isNative()) {
+  void musicLibrary.loadHomePreview()
+  return
+ }
+ let disposed = false
+ let stop: (() => void) | undefined
+ let timer: number | undefined
+ onCleanup(() => {
+  disposed = true
+  window.clearTimeout(timer)
+  stop?.()
+ })
+ void listen('media-library:changed', () => {
+  if (disposed) return
+  window.clearTimeout(timer)
+  timer = window.setTimeout(() => void musicLibrary.loadHomePreview(), 250)
+ }).then(unlisten => {
+  if (disposed) unlisten()
+  else stop = unlisten
+ }).catch(error => {
+  if (!disposed) console.warn('Music home preview listener failed', error)
+ }).finally(() => {
+  if (!disposed) void musicLibrary.loadHomePreview()
+ })
+}, { immediate: true })
 
 async function run(action:()=>unknown|Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await action()}catch(cause){error.value=(cause as Error).message}finally{busy.value=false}}
 function decode(value:string){try{return decodeURIComponent(value)}catch{return value}}
@@ -345,7 +374,13 @@ function isGroupIndex(route:string) {
 }
 const groupIndex=computed(()=>isGroupIndex(props.route))
 const isCatalogMediaPage=computed(()=>!groupIndex.value&&!['home','library','library-shortcuts','favorites','search'].includes(props.route))
-async function refreshWorkspace(){await catalog.load();await musicLibrary.loadFromDB(true).catch(()=>{});if(props.route==='home')window.dispatchEvent(new Event('boxplayer:server-home-changed'))}
+async function refreshWorkspace() {
+ await catalog.load()
+ if (props.route === 'home') {
+  await musicLibrary.loadHomePreview()
+  window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+ }
+}
 const favoriteRoutes=computed(()=>placement.orderFavoriteCards(placement.favoriteRoutes.filter(route=>!['music','books'].includes(route)).map(key=>({key}))).map(card=>card.key))
 const homeServerAccounts=computed(()=>sources.accounts.filter(account=>!home.hidden.includes('source:'+account.id)&&!home.hidden.includes('source:server:'+account.id)))
 interface FavoriteCard {key:string;title:string;route?:string;source?:typeof sources.cards[number];account?:Account;serverFavorite?:Favorite;cover?:string}
@@ -531,7 +566,19 @@ function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (ite
     } }))
   return { ...row, count: groupCards.length + members.length, get cards() { return [...groupCards, ...members.map(card)] }, preview: () => [...groupCards, ...members.slice(0, 24).map(card)].slice(0, 24) }
 }
-const homeRows=computed<UnifiedLibraryRow[]>(()=>shelves.value.map(shelf=>{if(shelf.route==='music'){const tracks=musicLibrary.recentlyAdded.slice(0,24);const cards:UnifiedLibraryCard[]=tracks.map(track=>({key:'music:'+track.id,title:track.title||track.file_name,subtitle:[track.artist,track.album].filter(Boolean).join(' · '),image:track.cover_url?cachedArtwork(track.cover_url):undefined,action:()=>emit('media',{view:'music',track,playlist:tracks})}));return {key:'music',title:shelf.title,count:tracks.length,cards,more:()=>navigateHome('music')}}if(shelf.grouped)return {key:libraryHomeId(shelf.route),title:shelf.title,grouped:true,landscape:true,count:shelf.groups.length,cards:shelf.groups.map(group=>({key:group.route,title:group.title,...cover(group.route),contextMenu:(event:MouseEvent)=>openContext(event,group.route),action:()=>emit('navigate',group.route)})),more:()=>navigateHome(shelf.route)};const grouped=videoGroups(homeItemsFor(shelf.route)).map(group=>originalItem(group.item,group.files));const row=localRow(grouped,{key:libraryHomeId(shelf.route),title:shelf.title,more:()=>navigateHome(shelf.route)});return {key:row.key,title:row.title,landscape:row.landscape,grouped:row.grouped,count:Math.min(row.count??row.cards.length,24),get cards(){return row.preview?row.preview():row.cards.slice(0,24)},more:row.more}}))
+const homeRows=computed<UnifiedLibraryRow[]>(()=>shelves.value.map(shelf=>{
+ if (shelf.route === 'music') {
+  const tracks = musicLibrary.homePreview
+  const cards: UnifiedLibraryCard[] = tracks.map(track => ({
+   key: 'music:' + track.id,
+   title: track.title || track.file_name,
+   subtitle: [track.artist, track.album].filter(Boolean).join(' · '),
+   image: cachedArtwork(track.cover_url?.trim()),
+   action: () => emit('media', { view: 'music', track, playlist: tracks })
+  }))
+  return { key: 'music', title: shelf.title, count: tracks.length, cards, more: () => navigateHome('music') }
+ }
+ if(shelf.grouped)return {key:libraryHomeId(shelf.route),title:shelf.title,grouped:true,landscape:true,count:shelf.groups.length,cards:shelf.groups.map(group=>({key:group.route,title:group.title,...cover(group.route),contextMenu:(event:MouseEvent)=>openContext(event,group.route),action:()=>emit('navigate',group.route)})),more:()=>navigateHome(shelf.route)};const grouped=videoGroups(homeItemsFor(shelf.route)).map(group=>originalItem(group.item,group.files));const row=localRow(grouped,{key:libraryHomeId(shelf.route),title:shelf.title,more:()=>navigateHome(shelf.route)});return {key:row.key,title:row.title,landscape:row.landscape,grouped:row.grouped,count:Math.min(row.count??row.cards.length,24),get cards(){return row.preview?row.preview():row.cards.slice(0,24)},more:row.more}}))
 const homeResumeItems = computed(() => generalPreferences.recentlyPlayed
  ? homeItemsFor('continue').filter(item=>(item.progress??0)<100 && (!item.watched || item.continueAdded)) : [])
 type DirectVideoResume = {

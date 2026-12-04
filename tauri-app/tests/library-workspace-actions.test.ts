@@ -18,6 +18,7 @@ import Workspace from '@/features/library/LibraryWorkspace.vue'
 import {appendMembers,renameCollection,moveMember,objectMenu,posterMenu,playbackItems} from '@/features/library/workspaceMenus'
 import {generalPreferences,seriesPreferences} from '@/features/library/displayPreferences'
 import type {VideoItem} from '@/features/library/catalog'
+import type {IMusicTrack} from '@/features/media/electron/types/music'
 import {useFileSourcesStore} from '@/stores/fileSources'
 vi.mock('@/features/servers/ServerHomeSections.vue',()=>({default:{name:'ServerHomeSections',props:{hideFavorites:Boolean,hasLocalResume:Boolean},setup:()=>({card:{key:'remote-film',title:'Remote film',duration:300,progress:20,action:()=>{}}}),template:`<div><slot name="lead" :kind="hasLocalResume ? 'resume' : 'latest'" :cards="[card]" /></div>`}}))
 vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
@@ -28,6 +29,9 @@ vi.mock('@/platform/native', async original => ({
  localList: (...args: unknown[]) => fixture.list(...args),
  nativeCall: async (...args: unknown[]) => {
    const response = await fixture.native(...args)
+   if (args[0] === 'media_library_load' && response === undefined) {
+    return { revision: 0, data: { music: [], books: [], notes: [], bookmarks: [], sources: [] } }
+   }
    return args[0] === 'player_direct_video_history' ? response ?? [] : response
  },
 }))
@@ -492,7 +496,7 @@ it.each(['playlist/Mix', 'custom-series/Saga'])('opens %s detail with the comple
 it('exposes Music in Home management, toggles it independently of Favorites, and renders the Music shelf on Home', async () => {
  const { default: useMusicLibraryStore } = await import('@/features/media/electron/store/musiclibrary')
  const musicStore = useMusicLibraryStore()
- const loadSpy = vi.spyOn(musicStore, 'loadFromDB').mockResolvedValue(undefined)
+ const loadSpy = vi.spyOn(musicStore, 'loadHomePreview').mockResolvedValue(undefined)
  const target = document.createElement('div')
  target.id = 'music-home-toolbar'
  document.body.append(target)
@@ -521,7 +525,7 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   await flushPromises()
   expect(hasMusicHeading()).toBe(false)
 
-  musicStore.tracks = [{
+  musicStore.homePreview = [{
    id: 'local|local|song-1.flac',
    user_id: 'local',
    drive_id: 'local',
@@ -563,4 +567,51 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
  } finally {
   loadSpy.mockRestore()
  }
+})
+
+it('fills the Home music shelf with up to 50 tracks, giving covers priority across the library', async () => {
+ const music = Array.from({ length: 120 }, (_, index): IMusicTrack => ({
+  id: `local|local|song-${index}.flac`,
+  user_id: 'local',
+  drive_id: 'local',
+  file_id: `song-${index}.flac`,
+  parent_file_id: '',
+  file_name: `song-${index}.flac`,
+  ext: 'flac',
+  size: 1024,
+  category: 'audio',
+  thumbnail: '',
+  description: '',
+  encType: '',
+  scanned_at: 120 - index,
+  title: `Song ${index}`,
+  artist: 'Test Artist',
+  metadata_source: 'online',
+  cover_url: index === 0 || index >= 110 ? `https://example.test/cover-${index}.jpg` : undefined,
+ }))
+ const native = fixture.native.getMockImplementation()!
+ fixture.native.mockImplementation((command, ...args) => command === 'media_library_load'
+  ? { revision: 1, data: { music, books: [], notes: [], bookmarks: [], sources: [] } }
+  : native(command, ...args))
+ const wrapper = mount(Workspace, { props: { route: 'home' }, attachTo: document.body, global: {
+  stubs: { HomeShelfViewport: { template: '<div><slot /></div>' } },
+ } })
+ wrappers.push(wrapper)
+ await flushPromises()
+
+ const row = wrapper.findAll('.home-row').find(section => section.find('.row-heading h2').exists()
+  && section.get('.row-heading h2').text() === '音乐')!
+ const cards = row.findAll('.media-card')
+ const expected = [music[0], ...music.slice(110), ...music.slice(1, 40)]
+ expect(cards).toHaveLength(50)
+ expect(cards.map(card => card.get('strong').text())).toEqual(expected.map(track => track.title))
+ expect(cards.filter(card => card.find('img').exists())).toHaveLength(11)
+ await cards[1].trigger('click')
+ expect(wrapper.emitted('media')?.at(-1)?.[0]).toMatchObject({
+  view: 'music',
+  track: { id: music[110].id },
+  playlist: expected.map(track => ({ id: track.id })),
+ })
+ await row.get('.row-heading button').trigger('click')
+ expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['music', 'home'])
 })
