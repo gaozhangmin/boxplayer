@@ -6,7 +6,7 @@ on:
       tag:
         description: Release tag (must match or start with v + tauri.conf.json version)
         required: true
-        default: v6.0.1
+        default: v6.0.2
         type: string
       prerelease:
         description: Mark GitHub Release draft as prerelease
