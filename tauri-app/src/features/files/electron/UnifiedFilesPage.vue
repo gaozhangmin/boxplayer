@@ -9,7 +9,7 @@ import AddFileSourceModal from '../adapters/SourceWindowEntry.vue'
 import SourceEmptyState from './SourceEmptyState.vue'
 import {message} from '../adapters/sourceServices'
 import {t} from './i18n'
-import {filterSourceOverview,mergeVisibleSourceOrder,type SourceFilter} from '../sourceOverview'
+import {filesOverviewCards,filterSourceOverview,mergeVisibleSourceOrder,type SourceFilter} from '../sourceOverview'
 import FilesNameSortButton from './FilesNameSortButton.vue'
 import {reorderFileSourceIds,applyFileSourceOrder} from './fileSourceOrder'
 import {useFilesPorts} from '../adapters/filesPorts'
@@ -24,13 +24,14 @@ const fileSourceDescending=ports.descending
 const fileSourceCards = computed(() => [
  ...folderFavoriteCards.value.map(card => ({ ...card, server: null, providerIcon: '', icon: Folder })),
  ...libraryBookmarks.favorites.filter(route => route.startsWith('home-entry/')).map(route => ({ key: 'server-category:' + route, title: libraryBookmarks.titles[route] || categoryBookmarkTitle(route), server: null, providerIcon: '', icon: Folder, action: () => showCatalog(route) })),...connectedFileRoots.value.map(root => ({ key: `root:${root.value}`, title: sourceOverrides.value[`root:${root.value}`]?.name || root.label, server: null, providerIcon: root.providerIcon || '', icon: root.driveServerId === 'webdav' ? Network : Folder, action: () => { void openConnectedFileRoot(root) } })), ...registry.servers.map(server => ({ key: 'server:' + server.id, title: server.name, server, providerIcon: '', icon: Star, action: () => showServer(server.id) })), ...media.folders.filter(folder => (!isConnectedRootFolder(folder) || folder.isDriveRootFavorite) && folder.isFavorite !== false).map(folder => ({ key: 'folder:' + folder.id, title: folder.name, subtitle: folder.isDriveRootFavorite ? rootFavoriteDriveName(folder) : '', server: null, providerIcon: folder.isDriveRootFavorite || ['/', '0', 'root', 'quark_root', 'baidu_root'].includes(folder.fileId) ? getDriveProviderIcon(getDriveProviderById(folder.driveId || folder.driveServerId)) : '', icon: Star, action: () => { void showFolder(folder) } }))].map(card=>({...card,...ports.describeSource(card.key)})).sort((a,b)=>ports.compareSources(a.key,b.key)))
+const overviewCards = computed(()=>filesOverviewCards(fileSourceCards.value))
 function overviewLabel(id:SourceFilter|'connections'|'favorites'){return t(`filesOverview.${id}`)}
 const sourceFilter = ref<SourceFilter>('all')
 const sourceFilters: {id:SourceFilter; icon:typeof Cloud}[] = [
- {id:'all',icon:Grid2X2},{id:'cloud',icon:Cloud},{id:'network',icon:Network},{id:'server',icon:Server},{id:'local',icon:HardDrive}
+ {id:'all',icon:Grid2X2},{id:'network',icon:Network},{id:'server',icon:Server},{id:'local',icon:HardDrive}
 ]
 const sourceGroups = computed(() => {
- const groups=filterSourceOverview(fileSourceCards.value,sourceFilter.value)
+ const groups=filterSourceOverview(overviewCards.value,sourceFilter.value)
  return [{id:'connections' as const,cards:groups.connections},{id:'favorites' as const,cards:groups.favorites}].filter(group=>group.cards.length)
 })
 watch(sourceFilter,()=>{selectedFileSources.value=[];fileSourceSelection.value=false;finishSourceReordering()})
@@ -191,11 +192,11 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
         <nav class="source-filters" :aria-label="t('unified.files')">
           <button v-for="filter in sourceFilters" :key="filter.id" :aria-pressed="sourceFilter===filter.id" :class="{active:sourceFilter===filter.id}" @click="sourceFilter=filter.id">
             <component :is="filter.icon" :size="16" /><span>{{overviewLabel(filter.id)}}</span>
-            <small>{{fileSourceCards.filter(card=>!card.favorite&&(filter.id==='all'||card.category===filter.id)).length}}</small>
+            <small>{{overviewCards.filter(card=>!card.favorite&&(filter.id==='all'||card.category===filter.id)).length}}</small>
           </button>
         </nav>
         <div v-if="fileSourceReordering" class="source-reorder-hint" role="status"><span>{{ t('unified.dragSourceHint') }}</span><button @click="finishSourceReordering">{{ t('unified.reorderDone') }}</button></div>
-        <SourceEmptyState v-if="!fileSourceCards.length" @add="showAddFileSource=true" />
+        <SourceEmptyState v-if="!overviewCards.length" @add="showAddFileSource=true" />
         <div v-else-if="!sourceGroups.length" class="source-filter-empty"><Cloud :size="36"/><h2>{{t('filesOverview.emptyFilter')}}</h2><p>{{t('filesOverview.emptyFilterHint')}}</p><button @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div>
         <section v-for="group in sourceGroups" :key="group.id" class="source-overview-section" :data-source-group="group.id">
           <header class="source-section-heading"><h2>{{overviewLabel(group.id)}} <span>{{group.cards.length}}</span></h2><p v-if="group.id==='favorites'">{{t('filesOverview.favoriteHint')}}</p></header>

@@ -24,3 +24,8 @@ export function mergeVisibleSourceOrder(all: string[], visible: string[], reorde
   let index = 0
   return all.map(key => keys.has(key) ? reordered[index++] : key)
 }
+
+/** Cloud accounts live in the dedicated Cloud sidebar; their folder shortcuts remain here. */
+export function filesOverviewCards<T extends {category:SourceCategory;favorite:boolean}>(cards:T[]):T[] {
+  return cards.filter(card => card.category !== 'cloud' || card.favorite)
+}
