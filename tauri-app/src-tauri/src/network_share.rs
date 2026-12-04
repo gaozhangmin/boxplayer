@@ -219,18 +219,7 @@ fn entry(
             format!("{parent}/{name}")
         }
     );
-    let playable = !is_directory
-        && [
-            "mp4", "mkv", "mov", "avi", "m4v", "webm", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv",
-        ]
-        .contains(
-            &name
-                .rsplit('.')
-                .next()
-                .unwrap_or("")
-                .to_ascii_lowercase()
-                .as_str(),
-        );
+    let playable = !is_directory && crate::storage::is_video(std::path::Path::new(&name));
     Ok(Some(Entry {
         id,
         name,
@@ -912,6 +901,15 @@ mod tests {
         assert!(!c.endpoint().contains("secret"));
         assert!(urlencoding_path("/a%2fb").is_err());
     }
+    #[test]
+    fn dvd_content_lists_vob_files_as_videos_and_ifo_files_as_metadata() {
+        let vob = entry("Movie/VIDEO_TS", "VTS_01_1.VOB".into(), false, 1).unwrap().unwrap();
+        let ifo = entry("Movie/VIDEO_TS", "VIDEO_TS.IFO".into(), false, 1).unwrap().unwrap();
+        assert!(vob.playable);
+        assert!(!ifo.playable);
+        assert_eq!(vob.id, "network:/Movie/VIDEO_TS/VTS_01_1.VOB");
+    }
+
     #[test]
     fn range_seek_and_suffix() {
         assert_eq!(range(Some("bytes=10-19"), 100), Ok((10, 20, true)));

@@ -65,6 +65,33 @@ it('skips newly discovered extras while preserving existing catalog memberships'
  expect(catalog.items.find(item=>item.id===old.id)?.progress).toBe(83)
  expect(catalog.data.playlists.mix).toEqual([old.id])
 })
+it('skips newly discovered disc extras and preserves previously saved media and playlists', async () => {
+ const movie='Library/Disc Movie'
+ const disc=movie+'/VIDEO_TS'
+ const extras=movie+'/Interviews'
+ const part=disc+'/VTS_01_1.VOB'
+ const oldPath=extras+'/Previously indexed.mp4'
+ const row=(path:string,isDirectory=false,playable=!isDirectory)=>({
+  id:path,name:path.split('/').at(-1)!,relativePath:path,isDirectory,playable,size:1,modified:0,
+ })
+ const listing:Record<string,ReturnType<typeof row>[]>={
+  [movie]:[row(disc,true),row(extras,true),row(movie+'/Disc Movie-trailer.mp4')],
+  [disc]:[row(disc+'/VIDEO_TS.IFO',false,false),row(part)],
+  [extras]:[row(oldPath),row(extras+'/New interview.mp4')],
+ }
+ vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Synthetic',path:'/synthetic'}])
+ vi.mocked(localList).mockImplementation(async(sourceId,relativePath='')=>({
+  sourceId,relativePath,parentPath:null,entries:listing[relativePath]??[],
+ }))
+ const old=video(oldPath,{catalogRoots:[movie],folderPath:extras,progress:83})
+ state.snapshot.items=[old]
+ state.snapshot.playlists={mix:[old.id]}
+ const catalog=useVideoCatalog()
+ await catalog.scan('s',movie)
+ expect(catalog.items.map(item=>item.fileId).sort()).toEqual([oldPath,part])
+ expect(catalog.items.find(item=>item.id===old.id)?.progress).toBe(83)
+ expect(catalog.data.playlists.mix).toEqual([old.id])
+})
 it('records progress for matching native local identity only',async()=>{
  const first=video('hash',{fileId:'folder/movie.mkv'});state.snapshot.items=[first];const catalog=useVideoCatalog();await catalog.load()
  await catalog.recordProgress({sourceId:'s',itemId:'hash',sessionId:'p',state:'paused',position:50,duration:100} as any)

@@ -1,7 +1,7 @@
 import {acquisitionDescriptor,type AcquisitionMetadata} from './acquisitionMetadata'
 import {createSourceMediaIndex,removeSourceMedia,sourceMediaKind,type DiscoveredMediaFile} from '@/features/media/sourceMediaIndex'
 import {catalogQueueEntries} from '@/features/player/catalogQueue'
-import {folderExtraLayout,isFolderExtraVideo,supportsFolderExtras} from './folderExtras'
+import {discExtraLayout,extraScanDirectory,folderExtraLayout,isFolderExtraVideo,readExtraDirectory,supportsFolderExtras} from './folderExtras'
 import { computed,ref,shallowRef } from 'vue'
 import {defineStore} from 'pinia'
 import {nativeCall,isNative,localList} from '@/platform/native'
@@ -311,8 +311,15 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
      }
      const layout=folderExtras && !isExtraFolder ? folderExtraLayout<LocalEntry|SourceEntry>(page.entries) : undefined
      const extraIds=new Set(layout?.extras.map(row=>row.id))
-     if(!cursor && !('nextCursor' in page && page.nextCursor)){
-      for(const folder of layout?.folders??[]){
+     if(layout && !cursor && !('nextCursor' in page && page.nextCursor)){
+      const provider=local?'local':account!.providerId
+      const directory=extraScanDirectory(local?undefined:account,parent)
+      const disc=await discExtraLayout<LocalEntry|SourceEntry>(provider,directory,page.entries,path=>
+       readExtraDirectory(sourceId,account,local,path,()=>{if(!stillCurrent())throw new Error('Scan cancelled')})
+      ).catch(()=>undefined)
+      if(!stillCurrent())return
+      for(const extra of disc?.extras??[])extraIds.add(extra.id)
+      for(const folder of disc?.folders??layout.folders){
        extraFolders.add('relativePath' in folder ? folder.relativePath : folder.id)
       }
      }
