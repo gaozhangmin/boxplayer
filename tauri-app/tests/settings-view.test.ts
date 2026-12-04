@@ -159,10 +159,10 @@ const orderedPanels = [
   'providers', 'add-provider', 'ai',
   'player', 'shortcuts',
   'video', 'audio', 'subtitle', 'danmaku',
-  'media-library', 'series-versions', 'account',
+  'media-library', 'series-versions',
   'launch', 'network', 'transfers', 'migration', 'storage', 'about',
 ] as const
-const macPanels = ['account','player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
+const macPanels = ['player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
 async function navigate(wrapper: Awaited<ReturnType<typeof render>>, panel: string) {
  await wrapper.get(`[data-testid="settings-nav-${panel}"]`).trigger('click'); await flushPromises()
 }
@@ -236,7 +236,7 @@ it('reads server accounts once while moving between playback modes and reuses th
 })
 it('opens the complete account and Trakt components and loads the catalog before applying sync progress',async()=>{
  const wrapper=await render({BoxPlayerAccount:{name:'BoxPlayerAccount',template:'<div data-testid="account-component" />'},TraktAccount:{name:'TraktAccount',props:['visible'],emits:['close','progress'],template:'<div data-testid="trakt-component" />'}})
- await navigate(wrapper,'account');await wrapper.get('[data-testid="settings-open-account"]').trigger('click');expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(true)
+ await wrapper.findAll('.settings-membership-row')[1].trigger('click');expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(true)
  await navigate(wrapper,'sync');expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(false)
  await wrapper.get('[data-testid="settings-open-trakt"]').trigger('click');expect(wrapper.getComponent({name:'TraktAccount'}).props('visible')).toBe(true)
  const calls:string[]=[];catalogFixture.ensureLoaded.mockImplementation(async()=>{calls.push('load')});catalogFixture.update.mockImplementation(async()=>{calls.push('update')})
@@ -286,5 +286,20 @@ it('defaults NFO scraping off and shows a rate-limit warning when enabled in gen
  await wrapper.get('[data-testid="media-library-nfo-scraping-switch"]').trigger('click');await flushPromises()
  expect(native.updateSettings).toHaveBeenLastCalledWith(1,{nfoScrapingEnabled:false})
  expect(wrapper.find('[data-testid="media-library-nfo-scraping-warning"]').exists()).toBe(false)
+ wrapper.unmount()
+})
+
+it('opens legacy account URLs and events directly without an account settings page', async () => {
+ window.history.replaceState({}, '', '/settings.html?panel=account')
+ const wrapper = await render({ BoxPlayerAccount: { name: 'BoxPlayerAccount', template: '<div data-testid="account-component" />' } })
+ expect(wrapper.find('[data-testid="settings-nav-account"]').exists()).toBe(false)
+ expect(wrapper.find('[data-testid="settings-open-account"]').exists()).toBe(false)
+ expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(true)
+ await navigate(wrapper, 'sync')
+ expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(false)
+ events.handlers.get('settings:panel')!({ payload: 'account' })
+ await flushPromises()
+ expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(true)
+ expect(wrapper.get('[data-testid="settings-nav-sync"]').attributes('aria-current')).toBe('page')
  wrapper.unmount()
 })

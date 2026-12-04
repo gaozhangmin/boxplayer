@@ -94,7 +94,6 @@ const panelGroups = [
     items: [
       { id: 'media-library', zh: '媒体库', en: 'Media library', icon: Film, tint: 'red' },
       { id: 'series-versions', zh: '系列与版本', en: 'Series & versions', icon: Layers, tint: 'teal' },
-      { id: 'account', zh: '账号', en: 'Account', icon: CircleUserRound, tint: 'blue' },
     ],
   },
   {
@@ -120,7 +119,7 @@ const initialPanel = new URL(window.location.href).searchParams.get('panel')
 const selectedPanel = ref<PanelId>(isPanelId(initialPanel) ? initialPanel : 'general')
 function panelLabel(panel: PanelItem) { return 'label' in panel ? t(panel.label) : en.value ? panel.en : panel.zh }
 const playbackMode = computed(() => ['player','video','audio','subtitle'].includes(selectedPanel.value) ? selectedPanel.value as 'player'|'video'|'audio'|'subtitle' : undefined)
-const accountOpen = ref(false), traktOpen = ref(false), syncError = ref(''), syncBusy = ref(false), accountSyncRefreshTick = ref(0)
+const accountOpen = ref(initialPanel === 'account'), traktOpen = ref(false), syncError = ref(''), syncBusy = ref(false), accountSyncRefreshTick = ref(0)
 watch(selectedPanel, () => { accountOpen.value = false; traktOpen.value = false; syncError.value = '' })
 async function importTraktProgress(records: PlaybackProgress[]) {
   if(syncBusy.value)return
@@ -214,7 +213,7 @@ onMounted(async () => {
   if(!isNative())return
   await Promise.all([
     runtimeInfo().then(value=>{if(!disposed)info.value=value}).catch(error=>toast.error(asAppError(error).message)),
-    listen<unknown>('settings:panel', event=>{if(isPanelId(event.payload))selectedPanel.value=event.payload}).then(stop=>{if(disposed)stop();else stopPanelListener=stop}).catch(error=>toast.error(asAppError(error).message)),
+    listen<unknown>('settings:panel', event=>{if(event.payload==='account')accountOpen.value=true;else if(isPanelId(event.payload))selectedPanel.value=event.payload}).then(stop=>{if(disposed)stop();else stopPanelListener=stop}).catch(error=>toast.error(asAppError(error).message)),
     onAppUpdateProgress(progress=>{if(!disposed)updateProgress.value=progress}).then(stop=>{if(disposed)stop();else stopUpdateProgressListener=stop}).catch(()=>{}),
   ])
   if (!disposed) void runUpdateCheck({ silent: true })
@@ -315,7 +314,6 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
             <LanguagePreferences v-if="selectedPanel==='language'" />
             <DanmakuPreferences v-if="selectedPanel==='danmaku'" />
             <ShortcutsPreferences v-if="selectedPanel==='shortcuts'" />
-            <section v-if="selectedPanel==='account'" class="settings-section"><h2>BoxPlayer</h2><div class="settings-card"><div class="setting-row"><span>{{en?'Sign in, manage accounts and membership':'登录、账号与会员管理'}}</span><Button data-testid="settings-open-account" @click="accountOpen=true">{{en?'Open account':'打开账号'}}</Button></div></div></section>
             <template v-if="selectedPanel==='sync'">
               <AccountSyncSection :refresh-trigger="accountSyncRefreshTick" @open-account="accountOpen=true" />
               <section class="settings-section"><h2>Trakt</h2><div class="settings-card"><div class="setting-row"><span>{{en?'Watch progress, watchlist and personal ratings':'观看进度、待看列表与个人评分'}}</span><Button data-testid="settings-open-trakt" @click="traktOpen=true">{{en?'Open Trakt sync':'打开 Trakt 同步'}}</Button></div></div><p v-if="syncError" role="alert">{{syncError}}</p><p v-if="syncBusy" role="status">{{en?'Importing matched playback progress…':'正在导入匹配的观看进度…'}}</p></section>
