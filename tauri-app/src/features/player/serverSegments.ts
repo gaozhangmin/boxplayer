@@ -1,4 +1,6 @@
 import { accountsList, endpoint, json } from '@/features/sources/transport'
+import type { Account } from '@/features/sources/contracts'
+import { loadCommunitySegments } from './communitySegments'
 
 export type ServerSegment = { kind: 'intro' | 'outro' | 'recap'; start: number; end: number }
 
@@ -75,12 +77,21 @@ function embySegments(item: EmbyChapterItem, itemId: string, mediaSourceId: stri
   return segments.sort((left, right) => left.start - right.start)
 }
 
-export async function loadServerSegments(accountId: string, itemId: string, mediaSourceId: string, signal: AbortSignal) {
-  const jellyfin = isJellyfinID(itemId) && isJellyfinID(mediaSourceId)
-  const plex = /^[0-9]+$/.test(itemId)
+export async function loadServerSegments(accountId: string, itemId: string, mediaSourceId: string, signal: AbortSignal, communityEnabled = false) {
   if (!/^[a-zA-Z0-9_-]{1,256}$/.test(itemId)) return []
   const account = (await accountsList()).find(account => account.id === accountId)
-  if (!account || signal.aborted) return []
+  if (!account || signal.aborted || !['emby', 'jellyfin', 'plex'].includes(account.providerId)) return []
+  const native = await loadNativeSegments(account, itemId, mediaSourceId, signal).catch(error => {
+    if (communityEnabled) return []
+    throw error
+  })
+  if (native.length || !communityEnabled || signal.aborted) return native
+  return loadCommunitySegments(account, itemId, mediaSourceId, signal)
+}
+
+async function loadNativeSegments(account: Account, itemId: string, mediaSourceId: string, signal: AbortSignal) {
+  const jellyfin = isJellyfinID(itemId) && isJellyfinID(mediaSourceId)
+  const plex = /^[0-9]+$/.test(itemId)
   if (account.providerId === 'emby' && account.userId) {
     const path = `Users/${encodeURIComponent(account.userId)}/Items/${encodeURIComponent(itemId)}?Fields=Chapters,MediaSources`
     const result = await json<EmbyChapterItem>(account, 'GET', endpoint(account, path), undefined, JSON.parse, {}, signal)

@@ -1,6 +1,11 @@
 import { expect, it, vi } from 'vitest'
 import { accountsList, json } from '@/features/sources/transport'
 import { activeServerSegment, loadServerSegments, parseServerSegments } from '@/features/player/serverSegments'
+import { nativeCall } from '@/platform/native'
+
+vi.mock('@/platform/native', async original => ({
+  ...await original<typeof import('@/platform/native')>(), nativeCall: vi.fn(),
+}))
 
 vi.mock('@/features/sources/transport', async original => ({
   ...await original<typeof import('@/features/sources/transport')>(),
@@ -77,4 +82,36 @@ it('uses paired Emby markers for the selected version and ignores credits with n
   expect(json).toHaveBeenCalledWith(owner, 'GET', 'https://example.test/emby/Users/user/Items/42?Fields=Chapters,MediaSources', undefined, JSON.parse, {}, signal)
   vi.mocked(json).mockResolvedValue({ ...result, MediaSources: [{ Id: 'first' }] })
   await expect(loadServerSegments(owner.id, '42', 'first', signal)).resolves.toHaveLength(2)
+})
+
+it('only looks up community segments for an opted-in, identified episode and selected cut', async () => {
+  vi.mocked(nativeCall).mockReset().mockResolvedValue([{ kind: 'intro', start: 0, end: 12 }])
+  const owner = { id: 'owner', providerId: 'jellyfin' as const, userId: 'user', name: 'Server', baseUrl: 'https://example.test/jellyfin', authOrigins: ['https://example.test'] }
+  const item = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const version = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+  const signal = new AbortController().signal
+  const detail = {
+    Id: item, Type: 'Episode', SeriesId: 'series', ParentIndexNumber: 1, IndexNumber: 2,
+    MediaSources: [{ Id: 'other', RunTimeTicks: 890_000_000 }, { Id: version, RunTimeTicks: 34_719_300_000 }],
+    ProviderIds: { Tvdb: '123456' },
+  }
+  const series = { Id: 'series', Type: 'Series', DisplayOrder: 'DVD order', ProviderIds: { Tvdb: '4242' } }
+  vi.mocked(accountsList).mockResolvedValue([owner])
+  vi.mocked(json).mockResolvedValue({ Items: [] })
+  await expect(loadServerSegments(owner.id, item, version, signal)).resolves.toEqual([])
+  expect(nativeCall).not.toHaveBeenCalled()
+
+  vi.mocked(json).mockResolvedValueOnce({ Items: [{ Type: 'Intro', StartTicks: 0, EndTicks: 90_000_000 }] })
+  await expect(loadServerSegments(owner.id, item, version, signal, true)).resolves.toHaveLength(1)
+  expect(nativeCall).not.toHaveBeenCalled()
+
+  vi.mocked(json).mockRejectedValueOnce(new Error('Old server')).mockResolvedValueOnce(detail).mockResolvedValueOnce(series)
+  await expect(loadServerSegments(owner.id, item, version, signal, true)).resolves.toEqual([{ kind: 'intro', start: 0, end: 12 }])
+  expect(nativeCall).toHaveBeenCalledExactlyOnceWith('community_segment_lookup', {
+    lookup: { tvdbId: 4242, durationMs: 3_471_930, season: 1, episode: 2, episodeId: 123456, mapping: 'dvd' },
+  })
+
+  vi.mocked(json).mockResolvedValueOnce({ Items: [] }).mockResolvedValueOnce({ ...detail, IndexNumberEnd: 3 })
+  await expect(loadServerSegments(owner.id, item, version, signal, true)).resolves.toEqual([])
+  expect(nativeCall).toHaveBeenCalledTimes(1)
 })

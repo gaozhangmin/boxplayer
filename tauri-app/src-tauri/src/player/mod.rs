@@ -463,7 +463,11 @@ fn load(
             item.media.clone()
         };
         snapshot.server_selection = gateway.server_selection(&media);
-        let url = tauri::async_runtime::block_on(gateway.register(media))?;
+        let url = if media.account_id == "public" && media.source_id == "public" {
+            tauri::async_runtime::block_on(gateway.register_public(media))?
+        } else {
+            tauri::async_runtime::block_on(gateway.register(media))?
+        };
         proxies.push(url.clone());
         url
     };

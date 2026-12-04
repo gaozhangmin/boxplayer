@@ -536,6 +536,24 @@ pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(),
     .map_err(|_| AppError::new("LOCAL_OPEN", "无法读取本地媒体", true))??;
     start(app, queue, 0).await
 }
+
+#[tauri::command]
+pub async fn player_open_video_url(app: tauri::AppHandle, address: String) -> Result<(), AppError> {
+    let queue = crate::video_playlist::load_remote(address.trim()).await?.into_iter().map(|entry| {
+        let url = entry.url.to_string();
+        PlayItem {
+            direct_file: false,
+            media: ResolvedMedia {
+                schema_version: 1, source_id: "public".into(), account_id: "public".into(),
+                file_id: storage::identity(&url), url, headers: Default::default(), expires_at: None,
+            },
+            title: entry.title,
+            subtitles: Vec::new(),
+            tracks: None,
+        }
+    }).collect();
+    start(app, queue, 0).await
+}
 #[tauri::command]
 pub async fn player_open_remote(
     app: tauri::AppHandle,

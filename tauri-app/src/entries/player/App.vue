@@ -16,6 +16,7 @@ import { activeServerSegment, loadServerSegments, type ServerSegment } from '@/f
 import { usePlaybackPreferences } from '@/features/player/usePlaybackPreferences'
 import { resolvePlayerShortcut } from '@/features/player/shortcutPreferences'
 import { useI18n } from '@/lib/i18n'
+import { useSettingsStore } from '@/stores/settings'
 import { asAppError, isNative, openFile, playFile } from '@/platform/native'
 import type { BoxPlayer } from '@/vendor/soia/types/media'
 import type { MediaInfo } from '@/vendor/soia/mock/mediaInfo'
@@ -24,21 +25,23 @@ import '@/vendor/soia/styles/app-shell.css'
 import '@/vendor/soia/styles/player.css'
 const { t } = useI18n()
 const { snapshot, error, control } = usePlayer()
+const settings = useSettingsStore()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
 const serverSegments = ref<ServerSegment[]>([])
 const skipSegmentLabel = { intro: 'skipIntroSegment', outro: 'skipOutroSegment', recap: 'skipRecapSegment' } as const
 const skipPending = ref(false)
 const segmentMediaSource = computed(() => snapshot.value?.serverMediaSourceId ?? snapshot.value?.serverPlayback?.mediaSourceId)
 watch(
-  [() => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId, segmentMediaSource],
-  async ([session, account, item, mediaSource], _, onCleanup) => {
+  [() => snapshot.value?.sessionId, () => snapshot.value?.sourceId, () => snapshot.value?.itemId, segmentMediaSource,
+    () => settings.value.playbackPreferences?.communitySegments === true],
+  async ([session, account, item, mediaSource, communityEnabled], _, onCleanup) => {
     serverSegments.value = []
     skipPending.value = false
     if (!session || !account || !item || !mediaSource) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     try {
-      const segments = await loadServerSegments(account, item, mediaSource, request.signal)
+      const segments = await loadServerSegments(account, item, mediaSource, request.signal, communityEnabled)
       if (!request.signal.aborted) serverSegments.value = segments
     } catch {
       // Segments are optional. Playback and the user's fixed offsets still work.

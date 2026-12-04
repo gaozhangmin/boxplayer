@@ -63,6 +63,7 @@ mod network_share;
 mod oauth;
 mod oauth_route;
 mod open_requests;
+mod community_segments;
 mod video_playlist;
 mod pikpak;
 mod player;
@@ -647,6 +648,7 @@ pub fn run() {
             agent::commands::agent_mcp_set_enabled,
             agent::commands::agent_mcp_rotate_token,
             settings_get,
+            community_segments::community_segment_lookup,
             network_proxy::network_proxy_test,
             settings_update,
             system_fonts,
@@ -701,6 +703,7 @@ pub fn run() {
             commands::local_operation_ack,
             commands::player_open_local,
             commands::player_open_file,
+            commands::player_open_video_url,
             commands::player_open_remote,
             commands::player_open_source_queue,
             commands::player_direct_video_history,

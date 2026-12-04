@@ -14,6 +14,7 @@ export interface PlaybackPreferences {
   resumeOffsetSeconds: number
   skipIntroSeconds: number
   skipOutroSeconds: number
+  communitySegments: boolean
   hardwareDecode: boolean
   subtitleFont: string
   subtitleSize: number
@@ -28,7 +29,7 @@ export interface PlaybackPreferences {
   subtitleLanguage: string
 }
 export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
-  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0,
+  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, communitySegments:false,
   hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
   autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:''
 })

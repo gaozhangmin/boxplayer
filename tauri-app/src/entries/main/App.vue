@@ -27,7 +27,8 @@ import {recoverRemoteOperationsWithPrompt as recoverRemoteOperations} from '@/fe
 import {createScanScheduler,scanTargets} from '@/features/library/scanScheduler'
 import { listen } from '@tauri-apps/api/event'
 import FilesHeader from '@/features/files/electron/FilesHeader.vue'
-import { ArrowDownUp, Film, Folder, Heart, Home, Library, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
+import ElectronModal from '@/components/dialog/ElectronModal.vue'
+import { ArrowDownUp, Film, Folder, Heart, Home, Library, Link, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import BoxPlayerPro from '@/features/sources/BoxPlayerPro.vue'
 import BoxPlayerAccount from '@/features/sources/BoxPlayerAccount.vue'
@@ -58,6 +59,26 @@ import { asAppError, isNative, openFile, openWebsite, openWindow, showContextMen
 function openTransfers(){void run(()=>openWindow('sources','transfers'))}
 const settings = useSettingsStore()
 const { t } = useI18n()
+const showVideoUrl = ref(false)
+const videoUrl = ref('')
+const openingVideoUrl = ref(false)
+const videoUrlError = ref('')
+const playUrlLabel = computed(() => settings.value.language === 'en' ? 'Play URL' : '播放网址')
+
+async function openVideoUrl() {
+  if (openingVideoUrl.value || !videoUrl.value.trim()) return
+  videoUrlError.value = ''
+  openingVideoUrl.value = true
+  try {
+    await nativeCall('player_open_video_url', { address: videoUrl.value.trim() })
+    videoUrl.value = ''
+    showVideoUrl.value = false
+  } catch (cause) {
+    videoUrlError.value = asAppError(cause).message
+  } finally {
+    openingVideoUrl.value = false
+  }
+}
 type Selection = { key: MessageKey | 'assistant'; source?: FileSidebarEntry; route?:string;serverRoute?:BrowseRoute }
 const agentStore = useAgentStore()
 const libraryPageTitle=ref(''),serverPageTitle=ref(''),filePageTitle=ref('')
@@ -421,6 +442,8 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
             <Button v-if="!collapsed" variant="ghost" size="icon" :aria-label="t('transfers')" :title="t('transfers')" @click="openTransfers"><ArrowDownUp :size="18" /></Button>
             <Button variant="ghost" size="icon" :disabled="settings.preview || !settings.ready || settings.saving" :aria-label="collapsed ? t('expand') : t('collapse')" :title="collapsed ? t('expand') : t('collapse')" @click="run(toggleSidebar)"><component :is="collapsed ? PanelLeftOpen : PanelLeftClose" :size="18" /></Button>
             <template v-if="!collapsed">
+              <Button variant="ghost" size="icon" :aria-label="playUrlLabel" :title="playUrlLabel"
+                      @click="videoUrlError = ''; showVideoUrl = true"><Link :size="18" /></Button>
               <Button variant="ghost" size="icon" :aria-label="t('settings')" :title="t('settings')" @click="run(() => openWindow('settings'))"><Settings :size="18" /></Button>
               <Button variant="ghost" size="icon" :aria-label="t('account')" :title="t('account')" @click="showBoxPlayerAccount = true"><CircleUserRound :size="18" /></Button>
             </template>
@@ -477,6 +500,14 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
     </div>
     <DocumentAIHost/>
     <PdfToolsHost/>
+    <ElectronModal v-if="showVideoUrl" :title="playUrlLabel" :busy="openingVideoUrl" @close="showVideoUrl = false">
+      <form class="video-url-form" @submit.prevent="openVideoUrl">
+        <input v-model="videoUrl" type="url" :aria-label="playUrlLabel" placeholder="https://"
+               required :disabled="openingVideoUrl" maxlength="4096" />
+        <Button type="submit" :disabled="openingVideoUrl || !videoUrl.trim()">{{ playUrlLabel }}</Button>
+        <p v-if="videoUrlError" role="alert">{{ videoUrlError }}</p>
+      </form>
+    </ElectronModal>
     <BoxPlayerPro v-if="showPro" @close="closePro" @account="openProAccount" />
     <BoxPlayerAccount v-if="showBoxPlayerAccount" @close="showBoxPlayerAccount=false"/>
   </AppFrame>
@@ -487,6 +518,9 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 <style scoped>
 .with-window-title-bar .sidebar { padding-top: 10px; }
 .main-window-title { font-size: 13px; font-weight: 600; }
+.video-url-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.video-url-form input { min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; }
+.video-url-form p { grid-column: 1 / -1; color: var(--destructive); }
 .files-agent-toggle{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--secondary);color:var(--foreground);font-size:12px;font-weight:600;cursor:pointer}
 .files-agent-toggle.active,.files-agent-toggle:hover{border-color:var(--primary);color:var(--primary)}
 .files-with-agent-shell{display:flex;flex:1;min-width:0;min-height:0;height:100%;overflow:hidden;position:relative}
