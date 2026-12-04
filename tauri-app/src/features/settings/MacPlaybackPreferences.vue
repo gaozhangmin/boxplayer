@@ -277,6 +277,13 @@ watch(() => props.mode, mode => {
               <ChevronDown :size="14" />
             </span>
           </label>
+          <label class="setting-row">
+            <span>{{ text('Plex 转码使用独立文本字幕', 'Separate text subtitles in Plex transcodes') }}</span>
+            <SwitchRoot class="settings-switch" :disabled="disabled" :model-value="preferences.plexTextSubtitles"
+                        data-testid="playback-plexTextSubtitles" @update:model-value="save('plexTextSubtitles', $event)">
+              <SwitchThumb class="settings-switch-thumb" />
+            </SwitchRoot>
+          </label>
         </div>
         <p class="settings-card-note">{{ text('新打开视频时优先选择匹配的字幕轨道；选“默认”时使用文件默认轨道，并与“语言”页同步。', 'Automatically picks a matching subtitle track for newly opened videos. Choose Default for standard selection; synced with the Language tab.') }}</p>
       </section>

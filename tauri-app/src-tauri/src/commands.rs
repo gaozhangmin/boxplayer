@@ -270,6 +270,14 @@ pub async fn network_share_read_text(
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 #[tauri::command]
+pub async fn source_video_playlist_references(
+    state: State<'_, Backend>,
+    account_id: String,
+    file_id: String,
+) -> Result<Vec<crate::video_playlist::MountedReference>, AppError> {
+    crate::video_playlist::load_mounted(&state, &account_id, &file_id).await
+}
+#[tauri::command]
 pub async fn network_share_cache_artwork(
     app: tauri::AppHandle,
     state: State<'_, Backend>,

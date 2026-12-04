@@ -59,6 +59,7 @@ pub struct PlaybackPreferences {
     pub skip_intro_seconds: u32,
     pub skip_outro_seconds: u32,
     pub community_segments: bool,
+    pub plex_text_subtitles: bool,
     pub hardware_decode: bool,
     pub subtitle_font: String,
     pub subtitle_size: u32,
@@ -80,6 +81,7 @@ impl Default for PlaybackPreferences {
         skip_intro_seconds: 0,
         skip_outro_seconds: 0,
         community_segments: false,
+        plex_text_subtitles: false,
         hardware_decode: true,
         subtitle_font: String::new(),
         subtitle_size: 55,
@@ -122,6 +124,7 @@ pub struct PlaybackPreferencesPatch {
     pub skip_intro_seconds: Option<u32>,
     pub skip_outro_seconds: Option<u32>,
     pub community_segments: Option<bool>,
+    pub plex_text_subtitles: Option<bool>,
     pub hardware_decode: Option<bool>,
     pub subtitle_font: Option<String>,
     pub subtitle_size: Option<u32>,
@@ -143,6 +146,7 @@ impl PlaybackPreferencesPatch {
         if let Some(value)=self.skip_intro_seconds { target.skip_intro_seconds=value; }
         if let Some(value)=self.skip_outro_seconds { target.skip_outro_seconds=value; }
         if let Some(value)=self.community_segments { target.community_segments=value; }
+        if let Some(value)=self.plex_text_subtitles { target.plex_text_subtitles=value; }
         if let Some(value)=self.hardware_decode { target.hardware_decode=value; }
         if let Some(value)=self.subtitle_font { target.subtitle_font=value; }
         if let Some(value)=self.subtitle_size { target.subtitle_size=value; }

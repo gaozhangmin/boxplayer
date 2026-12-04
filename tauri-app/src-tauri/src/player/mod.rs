@@ -983,6 +983,10 @@ fn run_worker(
                                     }
                                 }
                             }
+                            if completed_quality.as_ref().and_then(|change| change.replacement.context.as_ref())
+                                .is_some_and(|context| context.plex_segmented_subtitle) {
+                                selection.subtitle = Some("auto".into());
+                            }
                             selection.restore(&mut mpv)?
                         } else if let Some(selection) = selection {
                             selection.apply_embedded(&mut mpv)?;

@@ -693,6 +693,7 @@ pub fn run() {
             commands::local_read_text,
             commands::local_cache_artwork,
             commands::network_share_read_text,
+            commands::source_video_playlist_references,
             commands::network_share_cache_artwork,
             commands::catalog_cache_artwork_bytes,
             commands::local_operations_recover,

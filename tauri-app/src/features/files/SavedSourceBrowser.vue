@@ -25,7 +25,7 @@ const server=computed(()=>!!account.value&&['jellyfin','emby','plex'].includes(a
 const atDevice=computed(()=>props.device&&!localSourceId.value)
 const busy=ref(false),downloading=ref('')
 const pending=ref<{row:Row;remove:boolean}>(),favoriteName=ref('')
-let generation=0
+let generation=0,playbackRevision=0
 onUnmounted(()=>{generation++})
 function serverContent(row:Row){return ['Series','Season','show','season','Movie','movie','Episode','episode','Video'].includes(row.serverType||'')}
 function favoriteRoute(row:Row):BrowseRoute{return !history.value.length?{kind:'category',category:'all',id:row.id,libraryId:row.id,title:row.name}:{kind:'children',id:row.id,libraryId:history.value[1]?.path||path.value,title:row.name}}
@@ -40,7 +40,14 @@ async function load(next?:string){
  catch(cause){if(current===generation)error.value=asAppError(cause).message}finally{if(current===generation)loading.value=false}
 }
 watch(()=>[props.sourceId,props.device],()=>{generation++;history.value=[];localSourceId.value='';path.value='';rows.value=[];void load()},{immediate:true})
-async function open(row:Row){if(row.isDirectory){history.value.push({sourceId:localSourceId.value,path:path.value,name:row.name});if(row.deviceFolder)localSourceId.value=row.id;path.value=row.path;rows.value=[];await load();return}try{if(account.value)await playSource(account.value,row,rows.value);else await nativeCall('player_open_local',{sourceId:sourceId.value,relativePath:row.path})}catch(cause){error.value=asAppError(cause).message}}
+async function open(row:Row){
+ const playback=++playbackRevision
+ if(row.isDirectory){history.value.push({sourceId:localSourceId.value,path:path.value,name:row.name});if(row.deviceFolder)localSourceId.value=row.id;path.value=row.path;rows.value=[];await load();return}
+ const revision=generation
+ const current=()=>generation===revision&&playbackRevision===playback
+ try{if(account.value)await playSource(account.value,row,rows.value,current);else await nativeCall('player_open_local',{sourceId:sourceId.value,relativePath:row.path})}
+ catch(cause){if(current())error.value=asAppError(cause).message}
+}
 async function back(){const previous=history.value.pop();if(!previous)return;localSourceId.value=previous.sourceId;path.value=previous.path;rows.value=[];await load()}
 function requestFavorite(row:Row){pending.value={row,remove:isFavorite(row)};favoriteName.value=row.name==='所有文件夹'?(local.value?sources.snapshot.localFolders.find(f=>f.id===sourceId.value)?.name||'所有文件':'所有文件'):row.name}
 async function applyFavorite(){const current=pending.value;if(!current||busy.value)return;busy.value=true;try{if(server.value&&account.value){if(serverContent(current.row)){await serverFavorite(account.value,current.row.id,!current.row.favorite);current.row.favorite=!current.row.favorite}else{const preferences=readPreferences(account.value.id),route=favoriteRoute(current.row);writePreferences(account.value.id,current.remove?{...preferences,favorites:preferences.favorites.filter(f=>f.key!==routeKey(route))}:putFavorite(preferences,route,favoriteName.value.trim()||current.row.name));window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed',{detail:account.value.id}))}}else await toggleFolderFavorite(sources,props.folderCatalog||catalog,current.row.deviceFolder?current.row.id:sourceId.value,current.row.path,favoriteName.value.trim()||current.row.name,local.value);pending.value=undefined}catch(cause){error.value=asAppError(cause).message}finally{busy.value=false}}

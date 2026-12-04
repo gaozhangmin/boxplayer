@@ -354,6 +354,11 @@ async fn register_server(
     track: Option<TrackChange>,
 ) -> Result<StreamReplacement, AppError> {
     let current = snapshot.server_playback.clone();
+    let app = window.app_handle().clone();
+    let plex_text_subtitles = if selection.is_plex() {
+        app.state::<crate::ShellState>().store.lock().map_err(|_| crate::poisoned())?
+            .current.playback_preferences.plex_text_subtitles
+    } else { false };
     let (variant, context, subtitles) = server_playback::quality_media(
         &backend.accounts,
         &backend.gateway,
@@ -362,8 +367,8 @@ async fn register_server(
         &quality,
         current.as_ref(),
         track,
+        plex_text_subtitles,
     ).await?;
-    let app = window.app_handle().clone();
     let refresh_quality = quality.clone();
     let (refresh_context, refresh_track) = if selection.is_plex() {
         (context.clone(), None)
@@ -383,6 +388,7 @@ async fn register_server(
                 &quality,
                 current.as_ref(),
                 refresh_track,
+                plex_text_subtitles,
             )
             .await
             .map(|(media, _, _)| media)

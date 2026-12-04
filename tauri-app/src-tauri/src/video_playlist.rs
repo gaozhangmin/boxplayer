@@ -154,6 +154,100 @@ fn entry_title(info: &str) -> Option<String> {
         .map(|value| value.chars().take(512).collect())
 }
 
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct MountedReference {
+    parts: Vec<String>,
+    title: Option<String>,
+}
+
+pub(crate) fn parse_mounted(bytes: &[u8]) -> Result<Vec<MountedReference>, AppError> {
+    if bytes.len() > MAX_BYTES as usize {
+        return Err(AppError::new("VIDEO_PLAYLIST_LIMIT", "播放列表文件过大", false));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| AppError::new("VIDEO_PLAYLIST_FORMAT", "播放列表需要使用 UTF-8 编码", false))?;
+    let lines = text.trim_start_matches('\u{feff}').split(['\r', '\n']).map(str::trim);
+    if lines.clone().any(|line| line.starts_with("#EXT-X-")) {
+        return Err(AppError::new("VIDEO_PLAYLIST_HLS", "这是 HLS 串流清单，请通过原串流地址播放", false));
+    }
+    let mut title = None;
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for line in lines.filter(|line| !line.is_empty()) {
+        if let Some(info) = line.strip_prefix("#EXTINF:") {
+            title = entry_title(info);
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        let title = title.take();
+        if line.len() > 4096 || line.contains([':', '\\']) || line.chars().any(char::is_control) {
+            continue;
+        }
+        let parts: Vec<_> = line.split('/').filter(|&part| part != ".").collect();
+        if parts.is_empty() || parts.len() > 32 || parts.iter().any(|&part| part.is_empty() || part == "..") {
+            continue;
+        }
+        let path = Path::new(parts.last().unwrap_or(&""));
+        if !storage::is_video(path) || matches(path) || !seen.insert(parts.clone()) {
+            continue;
+        }
+        if result.len() >= MAX_ENTRIES {
+            return Err(AppError::new("VIDEO_PLAYLIST_LIMIT", "播放列表最多支持 500 个视频", false));
+        }
+        result.push(MountedReference { parts: parts.into_iter().map(str::to_owned).collect(), title });
+    }
+    Ok(result)
+}
+
+pub(crate) async fn load_mounted(
+    state: &crate::commands::Backend,
+    account_id: &str,
+    file_id: &str,
+) -> Result<Vec<MountedReference>, AppError> {
+    let invalid = || AppError::new("VIDEO_PLAYLIST_SOURCE", "此来源无法读取播放列表", false);
+    let account = state.accounts.list()?.into_iter()
+        .find(|account| account.id == account_id).ok_or_else(invalid)?;
+    let bytes = if matches!(account.provider_id.as_str(), "smb" | "nfs" | "ftp") {
+        if !matches(Path::new(file_id)) {
+            return Err(invalid());
+        }
+        crate::network_share::read_file_bounded(state, account_id, file_id, MAX_BYTES as usize).await?
+    } else if matches!(account.provider_id.as_str(), "webdav" | "alist") {
+        let webdav_url = (account.provider_id == "webdav").then(|| Url::parse(file_id)).transpose().map_err(|_| invalid())?;
+        let path = webdav_url.as_ref().map_or(file_id, Url::path);
+        if !matches(Path::new(path)) {
+            return Err(invalid());
+        }
+        let media = state.gateway.resolve_queue_item(crate::gateway::ResolvedMedia {
+            schema_version: 1,
+            source_id: account_id.into(),
+            account_id: account_id.into(),
+            file_id: file_id.into(),
+            url: "boxplayer-queue:".into(),
+            headers: Default::default(),
+            expires_at: None,
+        }).await?;
+        let client = crate::network_proxy::builder().timeout(Duration::from_secs(15))
+            .build().map_err(|_| invalid())?;
+        let mut response = state.gateway.send(&client, reqwest::Method::GET, media.url, media.headers, None, false).await?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(invalid());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| invalid())? {
+            if bytes.len() + chunk.len() > MAX_BYTES as usize {
+                return Err(AppError::new("VIDEO_PLAYLIST_LIMIT", "播放列表文件过大", false));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        bytes
+    } else {
+        return Err(invalid());
+    };
+    parse_mounted(&bytes)
+}
+
 pub(crate) fn read(path: &Path, authorized_root: &Path) -> Result<Vec<Entry>, AppError> {
     let mut bytes = Vec::new();
     File::open(path)
@@ -241,6 +335,17 @@ pub(crate) fn read(path: &Path, authorized_root: &Path) -> Result<Vec<Entry>, Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounted_references_remain_relative_and_hls_is_reported() {
+        let parsed = parse_mounted(b"#EXTM3U\r#EXTINF:2,First, with comma\r./sub/A.mkv\rsub/A.mkv\r../escape.mp4\rhttps://example.invalid/x.mp4\rnested.m3u8\rB.mp4").unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].parts, ["sub", "A.mkv"]);
+        assert_eq!(parsed[0].title.as_deref(), Some("First, with comma"));
+        assert_eq!(parsed[1].parts, ["B.mp4"]);
+        assert_eq!(parse_mounted(b"#EXTM3U\n#EXT-X-VERSION:3\nchunk.ts").unwrap_err().code, "VIDEO_PLAYLIST_HLS");
+        assert_eq!(parse_mounted(&[0xff]).unwrap_err().code, "VIDEO_PLAYLIST_FORMAT");
+    }
 
     #[test]
     fn remote_entries_are_relative_to_the_final_manifest_and_keep_hls_separate() {

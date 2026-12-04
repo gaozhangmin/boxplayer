@@ -36,3 +36,27 @@ it('rediscovers sidecars when continuing a network file with no current director
    subtitles: [{fileId: 'network:/S1/Show.en.srt', title: 'Show.en.srt'}]}],
  })
 })
+
+it('opens a mounted playlist with saved file identities and the actual filenames for subtitles', async () => {
+ const entry=(id:string,name:string,isDirectory=false,playable=false)=>({id,name,isDirectory,playable,size:50})
+ const account = {id:'nas',providerId:'smb'} as Account
+ const manifest = entry('network:/Video/Films.m3u8','Films.m3u8')
+ vi.mocked(nativeCall)
+  .mockResolvedValueOnce([{parts:['Season 1','A.mkv'],title:'First'}, {parts:['B.mp4'],title:null}, {parts:['Missing.mp4'],title:null}])
+  .mockResolvedValueOnce({entries:[entry('network:/Video/Season 1','Season 1',true),entry('network:/Video/B.mp4','B.mp4',false,true)]})
+  .mockResolvedValueOnce({entries:[entry('network:/Video/Season 1/A.mkv','A.mkv',false,true),entry('network:/Video/Season 1/A.en.srt','A.en.srt')]})
+ await playSource(account,manifest)
+ expect(nativeCall).toHaveBeenNthCalledWith(1,'source_video_playlist_references',{accountId:'nas',fileId:manifest.id})
+ expect(nativeCall).toHaveBeenNthCalledWith(4,'player_open_source_queue',{accountId:'nas',index:0,entries:[
+  {fileId:'network:/Video/Season 1/A.mkv',title:'First',subtitles:[{fileId:'network:/Video/Season 1/A.en.srt',title:'A.en.srt'}]},
+  {fileId:'network:/Video/B.mp4',title:'B.mp4',subtitles:[]},
+ ]})
+})
+
+it('drops the mounted playlist after navigation changes', async () => {
+ const account = {id:'nas',providerId:'ftp'} as Account
+ const manifest = {id:'network:/Films.m3u',name:'Films.m3u',isDirectory:false,playable:false,size:50}
+ vi.mocked(nativeCall).mockResolvedValueOnce([{parts:['Movie.mp4'],title:null}])
+ await playSource(account,manifest,undefined,()=>false)
+ expect(nativeCall).toHaveBeenCalledTimes(1)
+})
