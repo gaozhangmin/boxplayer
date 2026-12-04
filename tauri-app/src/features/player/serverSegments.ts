@@ -14,7 +14,7 @@ export function parseServerSegments(response: unknown): ServerSegment[] {
   return segments.sort((left, right) => left.start - right.start || right.end - left.end)
 }
 
-function isJellyfinID(value: string): boolean {
+export function isJellyfinID(value: string): boolean {
   return /^[a-f0-9]{32}$/i.test(value.replaceAll('-', ''))
 }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { usePlaybackQuality } from './usePlaybackQuality'
+import { useTrickplayPreview } from './trickplay'
 import { computed, ref, watch, type CSSProperties } from 'vue'
 import { Captions, Check, ChevronLeft, ChevronRight, Flag, Gauge, ListVideo, ListEnd, Maximize2, MessageSquare, Minimize2, Monitor, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
 import { toSimplified, toTraditional } from 'chinese-simple2traditional'
@@ -64,6 +65,7 @@ const outroSeconds = ref(0)
 let introApplied = false
 let outroApplied = false
 const previewSeek = ref<number | null>(null)
+const trickplayPreview = useTrickplayPreview(computed(() => props.snapshot), previewSeek)
 const position = computed(() => previewSeek.value ?? props.snapshot.position)
 const playing = computed(() => props.snapshot.state === 'playing')
 const loaded = computed(() => playing.value || props.snapshot.state === 'paused' || props.snapshot.state === 'ended')
@@ -166,8 +168,10 @@ function captionStyle(index: 0 | 1): CSSProperties {
 watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, loaded, () => overlays.value.join(',')], ([,, ready]) => {
   if (ready) void setNative({ kind: 'subtitleVisibility', value: [!overlays.value[0], !overlays.value[1]] })
 })
-watch(() => props.snapshot.sessionId, () => {
+watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, () => props.snapshot.serverPlayback?.mediaSourceId], () => {
   previewSeek.value = null
+})
+watch(() => props.snapshot.sessionId, () => {
   introApplied = false
   outroApplied = false
   tuning.value.audioDelay = props.defaultAudioDelay ?? 0
@@ -368,6 +372,11 @@ function closeLayer(event: KeyboardEvent) {
           </div>
         </div>
         <div class="electron-playback-progress">
+          <div v-if="trickplayPreview" class="electron-trickplay-preview"
+            :style="{ left: `clamp(88px, ${progress}%, calc(100% - 88px))` }" aria-hidden="true">
+            <div class="electron-trickplay-tile" :style="trickplayPreview" />
+            <span>{{ formatTime(position) }}</span>
+          </div>
           <span>{{ formatTime(position) }}</span>
           <input aria-label="播放进度" type="range" min="0" :max="Math.max(snapshot.duration, 1)" step=".1" :disabled="snapshot.duration <= 0"
             :value="position" :style="{ '--played': progress + '%', '--buffered': buffered + '%' }"

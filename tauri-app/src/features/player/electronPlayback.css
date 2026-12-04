@@ -98,7 +98,7 @@
 .electron-options-menu button:hover { background: rgb(255 255 255 / 16%); }
 .electron-quick-options { max-height: min(300px, 42vh); overflow: auto; overscroll-behavior: contain; }
 .electron-quality-resolution { margin: 0; padding: 6px 8px; font-size: 12px; }
-.electron-playback-progress { display: flex; align-items: center; gap: 8px; min-height: 24px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
+.electron-playback-progress { position: relative; display: flex; align-items: center; gap: 8px; min-height: 24px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 .electron-playback-progress input[type="range"] { appearance: none; width: 0; height: 20px; flex: 1; margin: 0; background: transparent; }
 .electron-playback-progress input::-webkit-slider-runnable-track {
   height: 8px;
@@ -250,3 +250,19 @@
 .electron-queue-option:hover,
 .electron-queue-option[aria-current="true"] { background: rgb(255 255 255 / 12%); }
 .electron-queue-option[aria-current="true"] { color: #c1e8f8; font-weight: 600; }
+
+
+.electron-trickplay-preview {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  width: min(176px, 100%);
+  transform: translateX(-50%);
+  overflow: hidden;
+  border-radius: 8px;
+  background: #151515;
+  text-align: center;
+  color: #fff;
+  pointer-events: none;
+}
+.electron-trickplay-preview span { display: block; padding: 3px 6px; }
+.electron-trickplay-tile { background-repeat: no-repeat; }
