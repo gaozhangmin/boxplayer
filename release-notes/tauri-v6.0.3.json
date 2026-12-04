@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.3",
+  "base_tag": "v6.0.2",
+  "base_commit": "7c25327432be72a0d0a6f655df56397107b52dfb",
+  "diff_sha256": "fc107a17e807fc0e545ba05b0289285e4029c7708b92e35c2be573bb44f0c242",
+  "notes": {
+    "zh-Hans": "### 改进\n- 在 SMB、NFS、FTP 和 WebDAV 的新增及编辑页面中，可在「高级」设置备用地址。\n\n### 修复\n- 修复从 SMB、FTP、NFS、WebDAV 和 AList 浏览文件时，蓝光 ISO 未出现在视频列表的问题。\n- 恢复 Windows 播放器顶部和只读标题区域的窗口拖动。",
+    "zh-Hant": "### 改進\n- 在 SMB、NFS、FTP 和 WebDAV 的新增及編輯頁面中，可在「進階」設定備用位址。\n\n### 修復\n- 修復從 SMB、FTP、NFS、WebDAV 和 AList 瀏覽檔案時，藍光 ISO 未出現在影片清單中的問題。\n- 恢復 Windows 播放器頂部和唯讀標題區域的視窗拖移。",
+    "en-US": "### Improvements\n- Configure backup addresses in Advanced when adding or editing SMB, NFS, FTP, and WebDAV shares.\n\n### Fixes\n- Show Blu-ray ISO files in the video list when browsing SMB, FTP, NFS, WebDAV, and AList.\n- Restore window dragging from the Windows player header and read-only title."
+  }
+}
