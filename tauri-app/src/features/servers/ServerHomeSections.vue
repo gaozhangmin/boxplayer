@@ -3,7 +3,7 @@ import {useErrorNotice} from '@/lib/useErrorNotice'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
-import {browseServer,categories,collectPlayable,collectEpisodeQueue,setWatched,type BrowseRoute,type ServerItem} from './workspace'
+import {browseServer,categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
 import {useVideoCatalog,type VideoItem} from '../library/catalog'
 import {serverFavorite} from '../sources/mediaServer'
 import {serverArtwork} from '../sources/serverMetadata'
@@ -19,6 +19,7 @@ import {useFileSourcesStore} from '@/stores/fileSources'
 import SourceManager from '../sources/SourceManager.vue'
 import SourceCardMenu from '../files/SourceCardMenu.vue'
 import ServerRating from './ServerRating.vue'
+import ServerPlaylistPicker from './ServerPlaylistPicker.vue'
 import ServerShare from './ServerShare.vue'
 import ServerResumeRow from './electron/ServerResumeRow.vue'
 import ServerPosterRow from './electron/ServerPosterRow.vue'
@@ -47,11 +48,12 @@ watch(() => servers.value.some(server => !!server.error || server.rows.some(row 
 
 const sourceContext=ref<{id:string;x:number;y:number}>(),ratingItem=ref<ServerItem>(),ratingAccount=ref(''),shareItem=ref<ServerItem>()
 const deleting=ref<{account:Account;item:ServerItem}>()
+const playlistTarget=ref<{account:Account;item:ServerItem}>()
 const catalog=useVideoCatalog(),error=ref(''),busy=ref(false)
 const context=ref<{server:ServerHome;route:BrowseRoute;item?:ServerItem;favorite?:Favorite;x:number;y:number}>()
 const prompt=ref<{server:ServerHome;favorite:Favorite;kind:'rename'|'cover'|'add';value:string}>()
 function openMenu(event:MouseEvent,server:ServerHome,route:BrowseRoute,item?:ServerItem,favorite?:Favorite){context.value={server,route,item,favorite,x:event.clientX,y:event.clientY}}
-const menuEntries=computed<MenuEntry[]>(()=>{const target=context.value;if(!target)return[];const base=[{id:'play',label:'播放'},{id:'loop',label:'循环播放'},{id:'shuffle',label:'随机播放'}];if(target.item){const item=target.item,tv=['series','show','season'].includes(item.kind),ids=tv?['play','loop','shuffle','rating','favorite','refresh','watched','playlist','delete']:['play','loop','rating','share','download','refresh','watched','favorite','playlist','delete'];const labels:Record<string,string>={play:'播放',loop:'循环播放',shuffle:'随机播放',rating:'个人评分',favorite:item.favorite?'取消收藏':'收藏',refresh:'刷新',watched:item.watched?'标记为未观看':'标记为已观看',playlist:'播放列表',share:'分享',download:'下载',delete:'删除'};return ids.filter(id=>id!=='delete'||generalPreferences.fileManagement).map(id=>({id,label:labels[id]!,disabled:id==='playlist'||id==='rating'&&item.kind==='season'||id==='download'&&!item.playable}))};if(target.favorite?.content)return [...base,{id:'favorite',label:'收藏'},{id:'cover',label:'选择封面'}];return [...base,...(target.favorite?[{id:'removeFavorite',label:'从收藏夹移除'},{id:'rename',label:'重命名收藏夹'},{id:'hide',label:target.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'},{id:'cover',label:'选择封面'}]:[{id:'addFavorite',label:'添加到收藏夹'}])]})
+const menuEntries=computed<MenuEntry[]>(()=>{const target=context.value;if(!target)return[];const base=[{id:'play',label:'播放'},{id:'loop',label:'循环播放'},{id:'shuffle',label:'随机播放'}];if(target.item){const item=target.item,tv=['series','show','season'].includes(item.kind),ids=tv?['play','loop','shuffle','rating','favorite','refresh','watched','playlist','delete']:['play','loop','rating','share','download','refresh','watched','favorite','playlist','delete'];const labels:Record<string,string>={play:'播放',loop:'循环播放',shuffle:'随机播放',rating:'个人评分',favorite:item.favorite?'取消收藏':'收藏',refresh:'刷新',watched:item.watched?'标记为未观看':'标记为已观看',playlist:'播放列表',share:'分享',download:'下载',delete:'删除'};return ids.filter(id=>id!=='delete'||generalPreferences.fileManagement).map(id=>({id,label:labels[id]!,disabled:id==='playlist'&&!isServerPlaylistCandidate(item)||id==='rating'&&item.kind==='season'||id==='download'&&!item.playable}))};if(target.favorite?.content)return [...base,{id:'favorite',label:'收藏'},{id:'cover',label:'选择封面'}];return [...base,...(target.favorite?[{id:'removeFavorite',label:'从收藏夹移除'},{id:'rename',label:'重命名收藏夹'},{id:'hide',label:target.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'},{id:'cover',label:'选择封面'}]:[{id:'addFavorite',label:'添加到收藏夹'}])]})
 function playResume(server:ServerHome,route:BrowseRoute,item:ServerItem){context.value={server,route,item,x:0,y:0};void action('play')}
 async function action(id:string){const target=context.value;if(!target)return;context.value=undefined;error.value='';busy.value=true;try{
  if (id === 'play' || id === 'loop' || id === 'shuffle') {
@@ -71,6 +73,7 @@ async function action(id:string){const target=context.value;if(!target)return;co
  }
  else if(id==='delete'&&target.item)deleting.value={account:target.server.account,item:target.item}
  else if(id==='rating'&&target.item){ratingAccount.value=target.server.account.id;ratingItem.value=target.item}
+ else if(id==='playlist'&&target.item&&isServerPlaylistCandidate(target.item))playlistTarget.value={account:target.server.account,item:target.item}
  else if(id==='share'&&target.item)shareItem.value=target.item
  else if(id==='download'&&target.item)await nativeCall('source_download',{accountId:target.server.account.id,fileId:target.item.id,name:target.item.name})
  else if(id==='watched'&&target.item){await setWatched(target.server.account,target.item.id,!target.item.watched);await load()}
@@ -128,7 +131,7 @@ async function visibleArtwork(server: ServerHome, row: HomeRow, visible: boolean
 onUnmounted(clearArtwork)
 const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
-function originalServerRow(server:ServerHome,row:ServerHome['rows'][number]):UnifiedLibraryRow{return {key:row.key==='resume'?'resume':server.account.id+':'+row.key,title:row.title+' - '+server.account.name,landscape:row.key==='resume'||!server.preferences.portrait,error:row.error,loading:row.loading&&!row.error,retry:()=>retryRow(server,row),more:()=>emit('navigate',server.account.id,row.route),cards:row.items.map(item=>({key:server.account.id+':'+item.id,title:item.name,sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},duration:item.duration,image:artwork.value[artworkKey(server.account,artworkPath(row,item))],rating:item.rating,overview:item.overview,progress:item.progress,action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),posterMenu:{server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,disabled:['playlist',...(!item.playable?['download' as const]:[])],action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)}}}))}}
+function originalServerRow(server:ServerHome,row:ServerHome['rows'][number]):UnifiedLibraryRow{return {key:row.key==='resume'?'resume':server.account.id+':'+row.key,title:row.title+' - '+server.account.name,landscape:row.key==='resume'||!server.preferences.portrait,error:row.error,loading:row.loading&&!row.error,retry:()=>retryRow(server,row),more:()=>emit('navigate',server.account.id,row.route),cards:row.items.map(item=>({key:server.account.id+':'+item.id,title:item.name,sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},duration:item.duration,image:artwork.value[artworkKey(server.account,artworkPath(row,item))],rating:item.rating,overview:item.overview,progress:item.progress,action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),posterMenu:{server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,disabled:[...(!isServerPlaylistCandidate(item)?['playlist' as const]:[]),...(!item.playable?['download' as const]:[])],action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)}}}))}}
 let generation=0
 let homeLoad:AbortController|undefined
 const homeRequestTimeoutMs=12000
@@ -274,6 +277,7 @@ useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
 </script>
 <template>
  <div class="server-home-sections" :aria-busy="busy"><div v-if="deleting" class="server-prompt-mask"><form role="dialog" aria-label="删除服务器媒体" @submit.prevent="removeItem"><h3>删除 {{deleting.item.name}}？</h3><p>此操作会请求媒体服务器删除媒体文件。</p><button :disabled="busy" type="submit">确认删除</button><button :disabled="busy" type="button" @click="deleting=undefined">取消</button></form></div><SourceCardMenu v-if="sourceContext" :source-id="sourceContext.id" :x="sourceContext.x" :y="sourceContext.y" @close="sourceContext=undefined" @reorder="reordering=true;sourceContext=undefined" @reauthorize="sourceManager=true;sourceContext=undefined"/><SourceManager v-if="sourceManager" @close="sourceManager=false" @saved="sources.refresh();sourceManager=false"/><ServerRating v-if="ratingItem" :account-id="ratingAccount" :item="ratingItem" @close="ratingItem=undefined"/><ServerShare v-if="shareItem" :item="shareItem" @close="shareItem=undefined"/><WorkspaceContextMenu v-if="context" :x="context.x" :y="context.y" :entries="menuEntries" label="服务器分类菜单" @action="action" @close="context=undefined"/><div v-if="prompt" class="server-prompt-mask"><form role="dialog" @submit.prevent="savePrompt"><h3>{{prompt.kind==='add'?'添加到收藏夹':prompt.kind==='rename'?'重命名收藏夹':'选择封面'}}</h3><input v-model="prompt.value" :aria-label="prompt.kind!=='cover'?'名称':'服务器封面路径'"/><button type="submit">保存</button><button type="button" @click="prompt=undefined">取消</button></form></div>
+  <ServerPlaylistPicker v-if="playlistTarget" :key="JSON.stringify([playlistTarget.account.id, playlistTarget.item.id])" :account="playlistTarget.account" :item="playlistTarget.item" @close="playlistTarget=undefined" />
   <slot v-if="unifiedLead" name="lead" :kind="leadKind" :cards="leadCards" />
   <template v-for="server in orderedServers" :key="server.account.id">
    <section v-if="manager" class="server-home-manager"><h3>{{server.account.name}}</h3><p v-if="server.error" role="alert">{{server.error}} <button :disabled="server.discovering" @click="retryDiscovery(server)">重试</button></p><label v-for="choice in choices(server)" :key="choice.key"><input type="checkbox" :checked="server.preferences.home.includes(choice.key)" @change="toggle(server,choice.key,($event.target as HTMLInputElement).checked)"/><span>{{choice.title}}</span><button aria-label="上移" @click.prevent="move(server,choice.key,-1)">↑</button><button aria-label="下移" @click.prevent="move(server,choice.key,1)">↓</button></label></section>

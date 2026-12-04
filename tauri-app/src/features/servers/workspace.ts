@@ -73,6 +73,10 @@ export interface ServerItem extends SourceEntry {
   genres: string[]; studios: string[]; season?: number; episode?: number; sortValues?: Partial<Record<keyof typeof sortFields, string | number>>
 }
 export interface ServerPerson { id: string; name: string; role?: string; imagePath?: string }
+export function isServerPlaylistCandidate(item: ServerItem) {
+  return item.playable || ['series', 'show', 'season'].includes(item.kind)
+}
+
 export type Category = 'all' | 'movies' | 'shows' | 'collections' | 'playlists' | 'resume' | 'nextup' | 'latest' | 'favorites' | 'music'
 export interface BrowseRoute { kind: 'home' | 'root' | 'category' | 'children' | 'detail' | 'search' | 'person'; title: string; id?: string; category?: Category; query?: string; favoriteType?: string; facet?: 'genre' | 'studio' | 'year' | 'certification' | 'rating' | 'network'; value?: string; personId?: string; libraryId?: string }
 export const categories: { id: Category; title: string }[] = [

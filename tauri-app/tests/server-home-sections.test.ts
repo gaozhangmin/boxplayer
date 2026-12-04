@@ -226,3 +226,34 @@ it('keeps existing cards after a failed refresh and drops late results from the 
   expect(wrapper.text()).not.toContain('Old endpoint movie')
  }finally{wrapper.unmount();browse.mockReset();vi.unstubAllGlobals()}
 })
+
+it('opens the existing playlist picker for the server and item that own the Home poster', async () => {
+ const other = {...account, id:'other', name:'Other server'}
+ for (const source of [account, other]) {
+  localStorage.setItem(preferenceKey(source.id), JSON.stringify({version:1, home:['latest'], favorites:[]}))
+ }
+ const wrapper = mount(ServerHomeSections, {
+  attachTo: document.body, props:{accounts:[account, other], hideFavorites:true},
+  global:{plugins:[createPinia()], stubs:{
+   HomeShelfViewport:viewportStub,
+   ServerPlaylistPicker:{name:'ServerPlaylistPicker', props:['account','item'], emits:['close'], template:'<button data-testid="close-picker" @click="$emit(\'close\')">Close</button>'},
+  }},
+ })
+ try {
+  await flushPromises()
+  const shelf = wrapper.findAll('.home-row').find(row => row.text().includes(other.name))!
+  await shelf.get('.media-card').trigger('contextmenu')
+  const button = [...document.body.querySelectorAll<HTMLButtonElement>('.home-poster-popup button')]
+   .find(button => button.textContent?.includes('播放列表'))
+  expect(button?.disabled).toBe(false)
+  button!.click()
+  await flushPromises()
+  const picker = wrapper.getComponent({name:'ServerPlaylistPicker'})
+  expect(picker.props('account')).toEqual(other)
+  expect(picker.props('item')).toMatchObject({id:'movie',name:'Film'})
+  await picker.get('[data-testid="close-picker"]').trigger('click')
+  expect(wrapper.findComponent({name:'ServerPlaylistPicker'}).exists()).toBe(false)
+ } finally {
+  wrapper.unmount()
+ }
+})
