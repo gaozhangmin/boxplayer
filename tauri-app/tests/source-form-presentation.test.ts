@@ -63,6 +63,24 @@ it.each(['webdav', 'smb', 'nfs', 'ftp', 'emby', 'jellyfin', 'plex'] as const)('p
   expect(nativeCall).toHaveBeenCalledWith(['emby', 'jellyfin', 'plex'].includes(providerId) ? 'server_update_connection' : providerId === 'webdav' ? 'webdav_update_connection' : 'network_share_update_connection', expect.objectContaining({ accountId: google.id, password: null, username: 'fixture-user' }))
   expect(view.emitted('saved')).toEqual([[]])
 })
+it('waits for saved WebDAV routes and sends an intentional clear with the original source ID', async () => {
+  let finishLoading!: (value: unknown) => void
+  const pending = new Promise(resolve => { finishLoading = resolve })
+  vi.mocked(nativeCall).mockReturnValueOnce(pending as never)
+  const view = editor({ ...google, providerId: 'webdav' })
+  await view.get('form').trigger('submit')
+  expect(nativeCall).toHaveBeenCalledTimes(1)
+  finishLoading({username: 'fixture-user', rootPath: '/dav', backupAddresses: 'backup.invalid:8443'})
+  await flushPromises()
+  const input = view.findAll('label').find(label => label.text().includes('备用地址'))!.get('input')
+  expect((input.element as HTMLInputElement).value).toBe('backup.invalid:8443')
+  await input.setValue('')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(nativeCall).toHaveBeenCalledWith('webdav_update_connection',
+    expect.objectContaining({accountId: google.id, backupAddresses: '', password: null}))
+})
+
 it('keeps a failed save visible and preserves remove confirmation and cancellation', async () => {
   const view = editor(); await flushPromises()
   vi.mocked(nativeCall).mockRejectedValueOnce(new Error('fixture save failed'))

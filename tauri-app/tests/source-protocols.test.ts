@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest'
-import { parseDav } from '@/features/sources/webdav'
+import { describe, it, expect, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useFileSourcesStore } from '@/stores/fileSources'
+import { nativeCall } from '@/platform/native'
+import { parseDav, webdav } from '@/features/sources/webdav'
 import type { Account } from '@/features/sources/contracts'
 const account:Account={id:'a',providerId:'webdav',name:'dav',baseUrl:'https://example.test/dav/',authOrigins:['https://example.test']}
 describe('WebDAV listing boundary',()=>{
@@ -10,4 +13,38 @@ describe('WebDAV listing boundary',()=>{
  it('rejects a cross-origin or escaped root href',()=>{
   for(const path of ['https://evil.test/dav/a.mp4','/outside/a.mp4'])expect(()=>parseDav(account,'',`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${path}</d:href></d:response></d:multistatus>`)).toThrow()
  })
+})
+
+vi.mock('@/platform/native', async original => ({
+ ...await original<typeof import('@/platform/native')>(),
+ nativeCall: vi.fn(),
+}))
+
+it('tries WebDAV backups in order and keeps canonical file identity for listing and playback', async () => {
+ setActivePinia(createPinia())
+ const primary = 'https://example.test'
+ const unavailable = 'https://first.test'
+ const backup = 'https://backup.test:8443'
+ const id = primary + '/dav/a%20b.mp4'
+ const source = { ...account, authOrigins: [primary, unavailable, backup] }
+ useFileSourcesStore().accounts = [source]
+ const calls: string[] = []
+ vi.mocked(nativeCall).mockImplementation(async (command, args) => {
+  if (command === 'webdav_connection_info') return {backupAddresses: 'first.test, backup.test:8443'} as never
+  if (command !== 'http_request') throw Error('Unexpected native call: ' + command)
+  const { url, headers } = (args as {request: {url: string; headers: Record<string, string>}}).request
+  calls.push(url)
+  const file = url.endsWith('.mp4')
+  expect(headers.Depth).toBe(file ? '0' : '1')
+  if (url.startsWith(unavailable) || (!file && url.startsWith(primary))) throw Error('Connection refused')
+  const href = file ? url : backup + '/dav/a%20b.mp4'
+  const status = url.startsWith(primary) ? '404 Not Found' : '200 OK'
+  const xml = `<d:multistatus xmlns:d="DAV:"><d:response><d:href>${href}</d:href><d:propstat><d:prop><d:getcontentlength>42</d:getcontentlength></d:prop><d:status>HTTP/1.1 ${status}</d:status></d:propstat></d:response></d:multistatus>`
+  return {status: 207, body: [...new TextEncoder().encode(xml)], headers: {}, finalUrl: url} as never
+ })
+ const { entries: [file] } = await webdav.list(source, '')
+ expect(file).toMatchObject({id, electronModel: {file_id: id, parent_file_id: ''}})
+ expect(await webdav.resolve(source, file!)).toMatchObject({sourceId: source.id, fileId: id, url: backup + '/dav/a%20b.mp4'})
+ expect(calls).toEqual([primary, unavailable, backup].map(origin => origin + '/dav/')
+  .concat([primary, unavailable, backup].map(origin => origin + '/dav/a%20b.mp4')))
 })

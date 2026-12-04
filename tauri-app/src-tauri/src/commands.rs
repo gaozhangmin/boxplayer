@@ -77,6 +77,7 @@ impl Backend {
                 };
                 let (send, receive) = tokio::sync::oneshot::channel();
                 pending.lock().unwrap().insert(request_id.clone(), send);
+                let request_account = media.account_id.clone();
                 let request = RefreshRequest {
                     request_id: request_id.clone(),
                     source_id: media.source_id,
@@ -90,7 +91,14 @@ impl Backend {
                         true,
                     ));
                 }
-                let mut media = match tokio::time::timeout(std::time::Duration::from_secs(12), receive).await {
+                let backend = app.state::<Backend>();
+                let has_backups = backend.accounts.credentials(&request_account).ok().is_some_and(|credentials| {
+                    ["backupAddresses", "shareBackupAddresses"].iter().any(|key| {
+                        credentials.provider_data[*key].as_array().is_some_and(|values| !values.is_empty())
+                    })
+                });
+                let seconds = if has_backups { 33 } else { 12 };
+                let mut media = match tokio::time::timeout(std::time::Duration::from_secs(seconds), receive).await {
                     Ok(Ok(Some(media))) => media,
                     Ok(Ok(None)) => return Err(AppError::new(
                         "PROVIDER_PENDING",
@@ -103,7 +111,6 @@ impl Backend {
                         true,
                     )),
                 };
-                let backend = app.state::<Backend>();
                 backend.prepared_media.hydrate(&mut media)?;
                 backend.accounts.media_headers(&mut media)?;
                 Ok(media)
@@ -2412,10 +2419,11 @@ pub fn webdav_connection_info(state:State<'_,Backend>,account_id:String)->Result
  let account=state.accounts.list()?.into_iter().find(|a|a.id==account_id&&a.provider_id=="webdav").ok_or_else(||AppError::new("SOURCE_CONNECTION","WebDAV 来源不存在",false))?;
  let credentials=state.accounts.credentials(&account_id)?;
  let username=credentials.headers.iter().find(|(key,_)|key.eq_ignore_ascii_case("Authorization")).and_then(|(_,value)|value.strip_prefix("Basic ")).and_then(|value|base64::engine::general_purpose::STANDARD.decode(value).ok()).and_then(|bytes|String::from_utf8(bytes).ok()).and_then(|value|value.split_once(':').map(|(name,_)|name.to_owned())).unwrap_or_default();
- Ok(serde_json::json!({"username":username,"rootPath":credentials.provider_data["webdavRootPath"].as_str().unwrap_or(""),"url":credentials.provider_data["webdavConnectionUrl"].as_str().unwrap_or(&account.base_url)}))
+ Ok(serde_json::json!({"username":username,"rootPath":credentials.provider_data["webdavRootPath"].as_str().unwrap_or(""),"url":credentials.provider_data["webdavConnectionUrl"].as_str().unwrap_or(&account.base_url),
+ "backupAddresses": webdav_share_backup_addresses(&credentials).join(", ")}))
 }
 #[tauri::command]
-pub async fn webdav_update_connection(app:tauri::AppHandle,state:State<'_,Backend>,account_id:String,name:String,url:String,username:String,password:Option<String>,root_path:String)->Result<crate::accounts::Account,AppError>{
+pub async fn webdav_update_connection(app:tauri::AppHandle,state:State<'_,Backend>,account_id:String,name:String,url:String,username:String,password:Option<String>,root_path:String,backup_addresses:Option<String>)->Result<crate::accounts::Account,AppError>{
  use base64::Engine;
  let mut account=state.accounts.list()?.into_iter().find(|a|a.id==account_id&&a.provider_id=="webdav").ok_or_else(||AppError::new("SOURCE_CONNECTION","WebDAV 来源不存在",false))?;
  let fail=||AppError::new("SOURCE_CONNECTION","请输入无账号、查询参数和片段的 HTTP(S) 地址",false);
@@ -2430,8 +2438,30 @@ pub async fn webdav_update_connection(app:tauri::AppHandle,state:State<'_,Backen
  credentials.headers.retain(|key,_|!key.eq_ignore_ascii_case("Authorization"));
  credentials.headers.insert("Authorization".into(),format!("Basic {}",base64::engine::general_purpose::STANDARD.encode(format!("{}:{}",username,password))));
  if !credentials.provider_data.is_object(){credentials.provider_data=serde_json::json!({})}credentials.provider_data["webdavRootPath"]=root_path.into();credentials.provider_data["webdavConnectionUrl"]=connection_url.into();
- account.name=name.trim().into();account.base_url=base.to_string().trim_end_matches('/').to_owned();let origin=base.origin().ascii_serialization();if !account.auth_origins.contains(&origin){account.auth_origins.push(origin)}
+ let old_addresses = webdav_share_backup_addresses(&credentials);
+ if let Ok(old_base) = url::Url::parse(&account.base_url) {
+  if let Ok(old_urls) = crate::network_share::webdav_backup_urls(&old_base, &old_addresses) {
+   let old_backup_origins:std::collections::HashSet<_> = old_urls.into_iter().map(|value|value.origin().ascii_serialization()).collect();
+   account.auth_origins.retain(|origin|!old_backup_origins.contains(origin));
+  }
+ }
+ let addresses = match backup_addresses {
+  Some(addresses) => crate::network_share::backup_addresses(&base, &addresses)?,
+  None => old_addresses,
+ };
+ let backups = crate::network_share::webdav_backup_urls(&base,&addresses)?;
+ credentials.provider_data["shareBackupAddresses"] = serde_json::json!(addresses);
+ account.name=name.trim().into();
+ account.base_url=base.to_string().trim_end_matches('/').to_owned();
+ for address in std::iter::once(base).chain(backups) {
+  let origin=address.origin().ascii_serialization();
+  if !account.auth_origins.contains(&origin) { account.auth_origins.push(origin) }
+ }
  let saved=state.accounts.save(account,credentials)?;state.gateway.revoke_account(&account_id).await;let _=app.emit("library:changed",());Ok(saved)
+}
+
+fn webdav_share_backup_addresses(credentials: &crate::accounts::Credentials) -> Vec<String> {
+    serde_json::from_value(credentials.provider_data["shareBackupAddresses"].clone()).unwrap_or_default()
 }
 
 #[derive(serde::Deserialize)]

@@ -203,8 +203,10 @@ impl Gateway {
     }
     async fn resolve_media(&self, original: ResolvedMedia, refresh: &RefreshHook) -> Result<ResolvedMedia, AppError> {
         let original=self.canonical_media(&original)?;
+        // A configured share may try its primary and four alternate addresses.
+        // The refresh hook applies the account-specific deadline.
         let resolved =
-            tokio::time::timeout(Duration::from_secs(15), refresh(original.clone()))
+            tokio::time::timeout(Duration::from_secs(35), refresh(original.clone()))
                 .await
                 .map_err(|_| failure("REFRESH_TIMEOUT", "Queue resolver timed out"))??;
         if resolved.account_id != original.account_id
