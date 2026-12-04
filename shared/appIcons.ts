@@ -12,6 +12,7 @@ export function isDesktopAppIcon(value: unknown): value is DesktopAppIcon {
   return value === 'default' || proAppIcons.some(icon => icon.id === value)
 }
 
-export function allowsProAppIcons(isPro: boolean, scope: string): boolean {
-  return isPro && (scope === 'all' || scope === 'desktop')
+/** isPro must come from the subscription response authorized for this device. */
+export function allowsProAppIcons(isPro: boolean): boolean {
+  return isPro
 }

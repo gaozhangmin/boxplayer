@@ -40,7 +40,7 @@ const proProductId = ref('')
 const isLoggedIn = ref(false)
 const accountEmail = ref('')
 const entitlementScope = ref('')
-const hasProAppIcons = computed(() => isLoggedIn.value && allowsProAppIcons(isPro.value, entitlementScope.value))
+const hasProAppIcons = computed(() => isLoggedIn.value && allowsProAppIcons(isPro.value))
 const appIcon = ref<DesktopAppIcon>('default')
 const iconBusy = ref(false)
 const supportsAppIcons = typeof window.WebSetAppIcon === 'function'

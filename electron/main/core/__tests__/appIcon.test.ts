@@ -39,15 +39,13 @@ beforeEach(() => {
 })
 
 describe('desktop app icons', () => {
-  it('ships five PNG previews and only unlocks them for desktop and all-platform Pro', () => {
+  it('ships five PNG previews and unlocks them for device-authorized Pro', () => {
     expect(proAppIcons).toHaveLength(5)
     for (const icon of proAppIcons) {
       expect(readFileSync(resolve('public/app-icons', `${icon.id}.png`)).subarray(1, 4).toString()).toBe('PNG')
     }
-    expect(allowsProAppIcons(true, 'all')).toBe(true)
-    expect(allowsProAppIcons(true, 'desktop')).toBe(true)
-    for (const scope of ['android', 'apple', '']) expect(allowsProAppIcons(true, scope)).toBe(false)
-    expect(allowsProAppIcons(false, 'all')).toBe(false)
+    expect(allowsProAppIcons(true)).toBe(true)
+    expect(allowsProAppIcons(false)).toBe(false)
   })
 
   it('restores the window icon and applies the default using the native default asset', async () => {
