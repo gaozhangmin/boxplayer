@@ -8,12 +8,14 @@
 
 ## 不可遗漏的约束
 
+- Electron 已停止维护：不修改业务代码，不开发、修复、构建、运行验证或发布；仅按需只读追溯历史。桌面端工作统一使用 Tauri（macOS/Windows/Linux）。
+
 - `main` 的桌面工程在 `tauri-app/`，Electron 工程在 `electron` 分支。浏览器预览用 `pnpm dev`，原生运行用 `pnpm tauri dev`。开发数据使用独立的 Tauri 目录。
 - AI 每次犯错都必须在修正后、结束当前任务前追加工作区根 LESSONS.md；包括用户指出、自行发现和重复发生的错误。记录事实、原因、修正、预防与证据；根文件缺失或不可写时暂存本仓库 [LESSONS.md](LESSONS.md)。
 - 保留其他任务的改动、暂存状态、账号、签名与数据；不把本文档整理扩展为业务发布授权。
 
 ## 跨仓库协作
 
-完整工作区存在时，另外读取父目录 AGENTS.md、docs/repositories.md 与 docs/subsystems/README.md。默认问题排查包括 Electron、Tauri、Android Phone/Pad/TV 与 Apple iOS/iPadOS/macOS/tvOS；按实际受影响实现修改，用户限定范围优先。TV 不新增本地文件夹能力。
+完整工作区存在时，另外读取父目录 AGENTS.md、docs/repositories.md 与 docs/subsystems/README.md。默认问题排查包括 Tauri、Android Phone/Pad/TV 与 Apple iOS/iPadOS/macOS/tvOS；按实际受影响实现修改，用户限定范围优先。TV 不新增本地文件夹能力。
 
 独立克隆时上述父文件可能不存在，本仓库文档仍须独立可用。需要跨仓库调查再定位兄弟 checkout 和 remote，不能依赖旧机器绝对路径。
