@@ -566,5 +566,16 @@ function mergeScanItem(candidate:VideoItem,latest:VideoItem|undefined,before:Vid
 }
 
 export function applyMetadata(item:VideoItem,info:Record<string,any>,tv:boolean){
+ const tmdbId=Number(info.id)
+ if(item.tmdbId!==tmdbId||item.type!==(tv?'tv':'movie'))delete item.communityTvdbId
+ if(tv){
+  const externalIds=info.external_ids
+  const tvdbId=externalIds?.tvdb_id
+  if((item.episodeNumber??0)<=0||(mediaFileNormalizer.normalize(item.fileName).episodeNumbers?.length??0)>1){
+   delete item.communityTvdbId
+  }else if(Number.isSafeInteger(tvdbId)&&tvdbId>0&&(externalIds.id==null||externalIds.id===tmdbId)){
+   item.communityTvdbId=String(tvdbId)
+  }
+ }
  item.backdrop=info.backdrop_path?'https://api.boxplayer.cc/api/tmdb/image/w780/'+String(info.backdrop_path).replace(/^\//,''):undefined;item.duration=Number(info.runtime||info.episode_run_time?.[0]||0)*60||item.duration;item.tmdbId=Number(info.id);item.name=info.title||info.name||item.name;item.type=tv?'tv':'movie';item.metadataSource='tmdb';item.year=String(info.release_date||info.first_air_date||'').slice(0,4)||item.year;item.releaseDate=info.release_date||info.first_air_date;item.rating=typeof info.vote_average==='number'?info.vote_average:undefined;item.overview=info.overview;item.genres=(info.genres||[]).map((genre:any)=>typeof genre==='string'?genre:genre.name).filter(Boolean);item.poster=info.poster_path?'https://api.boxplayer.cc/api/tmdb/image/w500/'+String(info.poster_path).replace(/^\//,''):undefined;item.certification=tmdbCertification(info,tv);item.networks=(info.networks||[]).map((network:any)=>network.name);item.isMiniseries=info.type==='Miniseries';item.collectionId=info.belongs_to_collection?.id;item.collectionName=info.belongs_to_collection?.name;item.scrapeRetrying=false;item.originalMetadata={...(item.originalMetadata||{}),id:item.id,parentId:'',type:item.type,name:item.name,genres:item.genres,addedAt:new Date(item.addedAt),driveFiles:[],credits:info.credits,productionCountries:(info.production_countries||[]).map((country:any)=>country.name||country.iso_3166_1).filter(Boolean),logoUrl:info.logo_path?'https://api.boxplayer.cc/api/tmdb/image/w500/'+String(info.logo_path).replace(/^\//,''):item.originalMetadata?.logoUrl,expectedSeasons:tv?(info.seasons||[]).filter((season:any)=>season.season_number>0).map((season:any)=>({seasonNumber:season.season_number,episodeCount:season.episode_count||0,airDate:season.air_date})):undefined}
 }

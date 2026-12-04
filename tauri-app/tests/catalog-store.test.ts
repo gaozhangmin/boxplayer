@@ -130,10 +130,10 @@ it('never writes non-finite native progress values',async()=>{state.snapshot.ite
 it('scrapes actual season and episode details in one TV request while preserving expected coverage and cast',async()=>{
  const {localList,localSources}=await import('@/platform/native');vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Synthetic',path:'/synthetic'}]);vi.mocked(localList).mockResolvedValue({sourceId:'s',relativePath:'',parentPath:null,entries:[{id:'episode1',name:'Show.S01E01.mkv',relativePath:'Show.S01E01.mkv',isDirectory:false,playable:true,size:42,modified:0},{id:'episode2',name:'Show.S01E02.mkv',relativePath:'Show.S01E02.mkv',isDirectory:false,playable:true,size:43,modified:0}]})
  const original=vi.mocked(nativeCall).getMockImplementation()!
- vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if(command!=='catalog_metadata')return original(command,args);return {data:{tv:{id:42,name:'Show',seasons:[{season_number:1,episode_count:10}],credits:{cast:[{name:'Actor'}]}},current_season:{id:10,season_number:1,name:'Season One',episodes:[{id:101,episode_number:1,name:'Episode One',runtime:45},{id:102,episode_number:2,name:'Actual Episode',runtime:50,still_path:'/still.jpg'}]}}}})
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{if(command!=='catalog_metadata')return original(command,args);return {data:{tv:{id:42,name:'Show',external_ids:{tvdb_id:81189},seasons:[{season_number:1,episode_count:10}],credits:{cast:[{name:'Actor'}]}},current_season:{id:10,season_number:1,name:'Season One',episodes:[{id:101,episode_number:1,name:'Episode One',runtime:45},{id:102,episode_number:2,name:'Actual Episode',runtime:50,still_path:'/still.jpg'}]}}}})
  const catalog=useVideoCatalog();await catalog.scan('s')
  expect(vi.mocked(nativeCall).mock.calls.filter(([c])=>c==='catalog_metadata')).toHaveLength(1)
- expect(catalog.items[1]).toMatchObject({type:'tv',tmdbId:42,seasonNumber:1,episodeNumber:2,duration:3000,originalMetadata:{credits:{cast:[{name:'Actor'}]},expectedSeasons:[{seasonNumber:1,episodeCount:10}],seasons:[{seasonNumber:1,episodes:[{episodeNumber:2,name:'Actual Episode'}]}]}})
+ expect(catalog.items[1]).toMatchObject({type:'tv',tmdbId:42,communityTvdbId:'81189',seasonNumber:1,episodeNumber:2,duration:3000,originalMetadata:{credits:{cast:[{name:'Actor'}]},expectedSeasons:[{seasonNumber:1,episodeCount:10}],seasons:[{seasonNumber:1,episodes:[{episodeNumber:2,name:'Actual Episode'}]}]}})
 })
 
 it('reuses the initial catalog snapshot while allowing explicit refresh and failed-load retry',async()=>{
