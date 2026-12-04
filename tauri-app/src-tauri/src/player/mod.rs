@@ -182,12 +182,9 @@ enum Message {
     Reconcile(mpsc::Sender<Result<(), AppError>>),
     SubtitleFile{session:String,title:String,path:PathBuf,reply:mpsc::Sender<Result<(),AppError>>},
     Appearance{session:String,key:String,value:String,reply:mpsc::Sender<Result<(),AppError>>},
-    CloudQuality {
-        session: String,
-        item: String,
-        quality: String,
-        proxy: String,
-        context: Option<crate::server_playback::PlaybackContext>,
+    SwitchStream {
+        expected: Box<Snapshot>,
+        replacement: StreamReplacement,
         reply: tokio::sync::oneshot::Sender<Result<(), AppError>>,
     },
     Stop,
@@ -315,19 +312,16 @@ impl Player {
         receive.recv_timeout(Duration::from_secs(5))
             .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器设置未确认", true))?
     }
-    async fn switch_cloud_quality(
+    async fn switch_stream(
         &self,
-        session: String,
-        item: String,
-        quality: String,
-        proxy: String,
-        context: Option<crate::server_playback::PlaybackContext>,
+        expected: Snapshot,
+        replacement: StreamReplacement,
     ) -> Result<(), AppError> {
         let (reply, received) = tokio::sync::oneshot::channel();
         {
             let worker = self.worker.lock().unwrap();
             let worker = worker.as_ref().ok_or_else(quality::stale)?;
-            worker.sender.send(Message::CloudQuality { session, item, quality, proxy, context, reply })
+            worker.sender.send(Message::SwitchStream { expected: Box::new(expected), replacement, reply })
                 .map_err(|_| quality::stale())?;
         }
         received.await.map_err(|_| quality::stale())?
@@ -557,10 +551,16 @@ fn reload_hls_session(mpv: &mut ffi::Mpv, url: &str) -> Result<(), AppError> {
     mpv.set("start", "none")?;
     mpv.command(&["loadfile", url, "replace"])
 }
-struct PendingQuality {
+struct StreamReplacement {
     quality: String,
     proxy: String,
     context: Option<crate::server_playback::PlaybackContext>,
+    subtitles: Option<Vec<Subtitle>>,
+    track: Option<crate::server_playback::TrackChange>,
+}
+
+struct PendingQuality {
+    replacement: StreamReplacement,
     deadline: Instant,
     playlist_entry: Option<i64>,
     reply: tokio::sync::oneshot::Sender<Result<(), AppError>>,
@@ -570,17 +570,23 @@ struct PendingQuality {
 struct RecoveryTracks {
     audio: Option<String>,
     subtitle: Option<String>,
+    secondary_subtitle: Option<String>,
 }
 impl RecoveryTracks {
     fn capture(mpv: &ffi::Mpv) -> Self {
         Self {
             audio: mpv.string("aid"),
             subtitle: mpv.string("sid"),
+            secondary_subtitle: mpv.string("secondary-sid"),
         }
     }
     fn restore(self, mpv: &mut ffi::Mpv) -> Result<(), AppError> {
         let available = tracks(mpv);
-        for (property, kind, value) in [("aid", "audio", self.audio), ("sid", "sub", self.subtitle)]
+        for (property, kind, value) in [
+            ("aid", "audio", self.audio),
+            ("sid", "sub", self.subtitle),
+            ("secondary-sid", "sub", self.secondary_subtitle),
+        ]
         {
             if let Some(value) = value {
                 if value == "no"
@@ -700,18 +706,21 @@ fn run_worker(
                     };
                     let _ = reply.send(result);
                 }
-                Message::CloudQuality { session, item, quality, proxy, context, reply } => {
-                    if session != state.session_id || item != state.item_id {
+                Message::SwitchStream { expected, replacement, reply } => {
+                    if expected.session_id != state.session_id || expected.item_id != state.item_id
+                        || expected.source_id != state.source_id || expected.queue_index != state.queue_index
+                        || expected.cloud_quality != state.cloud_quality || expected.server_playback != state.server_playback
+                    {
                         let _ = reply.send(Err(quality::stale()));
                     } else if !loaded || pending_quality.is_some() || proxies.urls.is_empty() {
                         let _ = reply.send(Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true)));
                     } else {
                         let position = mpv.number("time-pos").unwrap_or(state.position).max(0.0);
                         let tracks = RecoveryTracks::capture(&mpv);
-                        match reload_hls_session(&mut mpv, &proxy) {
+                        match reload_hls_session(&mut mpv, &replacement.proxy) {
                             Ok(()) => {
                                 pending_quality = Some(PendingQuality {
-                                    quality, proxy, context, reply,
+                                    replacement, reply,
                                     deadline: Instant::now() + Duration::from_secs(35),
                                     playlist_entry: mpv.json("playlist/0/id").and_then(|value| value.as_i64()),
                                 });
@@ -862,7 +871,7 @@ fn run_worker(
                     }
                     8 => {
                         if let Some(change) = &pending_quality {
-                            if mpv.string("path").as_deref() != Some(&change.proxy) {
+                            if mpv.string("path").as_deref() != Some(&change.replacement.proxy) {
                                 continue;
                             }
                         }
@@ -876,13 +885,18 @@ fn run_worker(
                             }
                             recovery_position = None;
                         }
-                        let completed_quality = pending_quality.take();
-                        if let Some(change) = &completed_quality {
+                        let mut completed_quality = pending_quality.take();
+                        if let Some(change) = &mut completed_quality {
                             for previous in proxies.urls.drain(..) {
                                 tauri::async_runtime::block_on(gateway.revoke(&previous));
                             }
-                            proxies.urls.push(change.proxy.clone());
+                            proxies.urls.push(change.replacement.proxy.clone());
                             hls_recoveries = 0;
+                            if let Some(subtitles) = change.replacement.subtitles.take() {
+                                let server_prefix = format!("{}:subtitle:", state.item_id);
+                                remote_subtitles.retain(|subtitle| !subtitle.media.file_id.starts_with(&server_prefix));
+                                remote_subtitles.extend(subtitles);
+                            }
                         }
                         loaded = true;
                         if let Some(position) = recovery_position.take() {
@@ -895,8 +909,15 @@ fn run_worker(
                         }
                         let selection = queue[index].tracks.as_ref();
                         let selected_subtitle = selection.and_then(|tracks| tracks.subtitle.as_ref());
-                        let external_id = selected_subtitle.and_then(|track| track.external_id.as_ref())
-                            .map(|id| format!("{}:subtitle:{id}", queue[index].media.file_id));
+                        let subtitle_change = completed_quality.as_ref()
+                            .and_then(|change| change.replacement.track)
+                            .filter(|track| track.kind == crate::server_playback::TrackKind::Subtitle);
+                        let external_id = if let Some(track) = subtitle_change {
+                            Some(format!("{}:subtitle:{}", state.item_id, track.index))
+                        } else {
+                            selected_subtitle.and_then(|track| track.external_id.as_ref())
+                                .map(|id| format!("{}:subtitle:{id}", queue[index].media.file_id))
+                        };
                         let mut sidecar_added = false;
                         for subtitle in queue[index].subtitles.iter().chain(remote_subtitles.iter()) {
                             let is_local = subtitle.media.url.starts_with("file://");
@@ -935,7 +956,24 @@ fn run_worker(
                             if !is_local { proxies.urls.push(url); }
                             sidecar_added = true;
                         }
-                        if let Some(selection) = recovery_tracks.take() {
+                        if let Some(mut selection) = recovery_tracks.take() {
+                            if let Some(track) = completed_quality.as_ref().and_then(|change| change.replacement.track) {
+                                match track.kind {
+                                    crate::server_playback::TrackKind::Audio => selection.audio = Some("auto".into()),
+                                    crate::server_playback::TrackKind::Subtitle => {
+                                        selection.subtitle = if track.index == -1 {
+                                            Some("no".into())
+                                        } else if external_id.as_ref().is_some_and(|id| {
+                                            queue[index].subtitles.iter().chain(remote_subtitles.iter())
+                                                .any(|subtitle| subtitle.media.file_id == *id)
+                                        }) {
+                                            None // sub-add selected the requested sidecar.
+                                        } else {
+                                            Some("auto".into())
+                                        };
+                                    }
+                                }
+                            }
                             selection.restore(&mut mpv)?
                         } else if let Some(selection) = selection {
                             selection.apply_embedded(&mut mpv)?;
@@ -943,8 +981,8 @@ fn run_worker(
                         mpv.set("pause", if want_paused { "yes" } else { "no" })?;
                         state.state = if want_paused { "paused" } else { "playing" }.into();
                         if let Some(change) = completed_quality {
-                            state.cloud_quality = Some(change.quality);
-                            state.server_playback = change.context;
+                            state.cloud_quality = Some(change.replacement.quality);
+                            state.server_playback = change.replacement.context;
                             owner.publish(app, state.clone());
                             let _ = change.reply.send(Ok(()));
                         }

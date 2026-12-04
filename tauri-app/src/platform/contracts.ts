@@ -90,7 +90,14 @@ export interface PlayerSnapshot {
   position: number; duration: number; bufferedPosition?: number; volume: number; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   cloudQuality?: string | null
-  serverPlayback?: { mediaSourceId: string; playSessionId: string; playMethod: string } | null
+  serverPlayback?: {
+    mediaSourceId: string
+    playSessionId: string
+    playMethod: string
+    tracks?: { kind: 'Audio' | 'Subtitle'; index: number; label: string }[]
+    audioStreamIndex?: number | null
+    subtitleStreamIndex?: number | null
+  } | null
   chapters?: { start: number; title: string }[]
   captions?: { primary: string; secondary: string; secondaryId: number }
   error: string | null; runtime: string; engineVersion?: string; embedded: boolean; sequence: number

@@ -16,6 +16,7 @@ const props = defineProps<{
   bitmap: [boolean, boolean]
   danmaku: DanmakuPresentation
   danmakuEnabled: boolean
+  serverTrackBusy?: boolean
   loopOne?: boolean
   nativeFont?: string
   nativeSize?: number
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   style: [index: 0 | 1, key: keyof SubtitleStyle, value: string | number | boolean]
   resetStyle: [index: 0 | 1]
   track: [kind: 'audio' | 'subtitle' | 'subtitleSecondary', id: number]
+  serverTrack: [kind: 'audio' | 'subtitle', index: number]
   speed: [value: number]
   addAudio: []
   addSubtitle: []
@@ -48,6 +50,16 @@ const subtitleIndex = ref<0 | 1>(0)
 const style = computed(() => props.tuning.subtitles[subtitleIndex.value])
 const audio = computed(() => props.snapshot.tracks.filter(track => track.kind === 'audio'))
 const video = computed(() => props.snapshot.tracks.filter(track => track.kind === 'video'))
+const serverAudio = computed(() => props.snapshot.serverPlayback?.tracks?.filter(track => track.kind === 'Audio') ?? [])
+const serverSubtitles = computed(() => props.snapshot.serverPlayback?.tracks?.filter(track => track.kind === 'Subtitle') ?? [])
+function selectServerTrack(kind: 'audio' | 'subtitle', event: Event) {
+  const input = event.target as HTMLSelectElement
+  const index = Number(input.value)
+  const current = props.snapshot.serverPlayback
+  const previous = kind === 'audio' ? current?.audioStreamIndex : current?.subtitleStreamIndex
+  input.value = String(previous ?? (kind === 'subtitle' ? -1 : ''))
+  emit('serverTrack', kind, index)
+}
 const name = (track: PlayerTrack) => [track.title || track.language || ('轨道 ' + track.id), track.codec].filter(Boolean).join(' · ')
 const value = (event: Event) => (event.target as HTMLInputElement | HTMLSelectElement).value
 const numeric = (event: Event) => Number(value(event))
@@ -105,6 +117,12 @@ const danmakuRows = [
     <div v-else-if="tab === 'audio'" class="electron-playback-sections">
       <section>
         <h3>音频轨道</h3>
+        <label v-if="serverAudio.length"><span>服务器音轨</span>
+          <select :value="snapshot.serverPlayback?.audioStreamIndex ?? ''" :disabled="serverTrackBusy || snapshot.state === 'loading'" @change="selectServerTrack('audio', $event)">
+            <option value="" disabled>自动</option>
+            <option v-for="track in serverAudio" :key="track.index" :value="track.index">{{ track.label }}</option>
+          </select>
+        </label>
         <label><span>音轨</span><select :value="audio.find(track => track.selected)?.id ?? -1" @change="emit('track', 'audio', numeric($event))"><option :value="-1">关闭音频</option><option v-for="track in audio" :key="track.id" :value="track.id">{{ name(track) }}</option></select></label>
         <button class="electron-playback-action" type="button" @click="emit('addAudio')">加载外置音频…</button>
       </section>
@@ -125,6 +143,12 @@ const danmakuRows = [
     <div v-else-if="tab === 'subtitle'" class="electron-playback-sections">
       <section>
         <h3>字幕轨道</h3>
+        <label v-if="serverSubtitles.length"><span>服务器字幕</span>
+          <select :value="snapshot.serverPlayback?.subtitleStreamIndex ?? -1" :disabled="serverTrackBusy || snapshot.state === 'loading'" @change="selectServerTrack('subtitle', $event)">
+            <option :value="-1">关闭字幕</option>
+            <option v-for="track in serverSubtitles" :key="track.index" :value="track.index">{{ track.label }}</option>
+          </select>
+        </label>
         <SubtitleTrackSelect :snapshot="snapshot" @track="(kind, id) => emit('track', kind, id)" />
         <div class="electron-playback-choices">
           <button class="electron-playback-action" type="button" @click="emit('addSubtitle')">加载字幕…</button>

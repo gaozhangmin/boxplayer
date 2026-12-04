@@ -701,6 +701,7 @@ pub fn run() {
             player::panel::player_panel_add_track,
             player::quality::player_cloud_qualities,
             player::quality::player_set_cloud_quality,
+            player::quality::player_set_server_track,
             commands::player_close,
             commands::accounts_list,
             commands::account_save,

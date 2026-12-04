@@ -1,9 +1,9 @@
-use super::{Player, Snapshot};
+use super::{Player, Snapshot, StreamReplacement};
 use crate::{
     accounts::Account,
     commands::Backend,
     gateway::{Headers, HttpRequest, RefreshHook, ResolvedMedia},
-    server_playback::{self, PlaybackContext},
+    server_playback::{self, TrackChange},
     settings::AppError,
 };
 use serde::{Deserialize, Serialize};
@@ -349,22 +349,25 @@ async fn register_server(
     window: &WebviewWindow,
     media: ResolvedMedia,
     selection: Arc<server_playback::Selection>,
+    snapshot: &Snapshot,
     quality: String,
-) -> Result<(String, Option<PlaybackContext>), AppError> {
-    if !SERVER_QUALITIES.iter().any(|(id, _)| *id == quality) {
-        return Err(failure("无效的服务器画质"));
-    }
-    let (variant, context) = server_playback::quality_media(
+    track: Option<TrackChange>,
+) -> Result<StreamReplacement, AppError> {
+    let current = snapshot.server_playback.clone();
+    let (variant, context, subtitles) = server_playback::quality_media(
         &backend.accounts,
         &backend.gateway,
         &media,
         &selection,
         &quality,
-    )
-    .await?;
+        current.as_ref(),
+        track,
+    ).await?;
     let app = window.app_handle().clone();
+    let refresh_quality = quality.clone();
     let refresh: RefreshHook = Arc::new(move |media| {
-        let (app, selection, quality) = (app.clone(), selection.clone(), quality.clone());
+        let (app, selection, quality, current) =
+            (app.clone(), selection.clone(), refresh_quality.clone(), current.clone());
         Box::pin(async move {
             let backend = app.state::<Backend>();
             server_playback::quality_media(
@@ -373,15 +376,37 @@ async fn register_server(
                 &media,
                 &selection,
                 &quality,
+                current.as_ref(),
+                track,
             )
             .await
-            .map(|(media, _)| media)
+            .map(|(media, _, _)| media)
         })
     });
-    Ok((
-        backend.gateway.register_variant(variant, refresh).await?,
+    Ok(StreamReplacement {
+        proxy: backend.gateway.register_variant(variant, refresh).await?,
+        quality,
         context,
-    ))
+        subtitles,
+        track,
+    })
+}
+
+#[tauri::command]
+pub(crate) async fn player_set_server_track(
+    window: WebviewWindow,
+    session_id: String,
+    item_id: String,
+    track: TrackChange,
+) -> Result<(), AppError> {
+    let backend = window.state::<Backend>();
+    let snapshot = target(&window, &backend.player, &session_id, &item_id)?;
+    let selection = snapshot.server_selection.clone()
+        .ok_or_else(|| failure("当前来源没有可切换的服务器轨道"))?;
+    let quality = snapshot.cloud_quality.clone().unwrap_or_else(|| selection.quality.clone());
+    let media = backend.gateway.canonical_media(&identity(&snapshot))?;
+    let replacement = register_server(&backend, &window, media, selection, &snapshot, quality, Some(track)).await?;
+    apply_replacement(&backend, snapshot, replacement).await
 }
 
 #[tauri::command]
@@ -397,13 +422,16 @@ pub(crate) async fn player_set_cloud_quality(
         return Ok(());
     }
     let media = backend.gateway.canonical_media(&identity(&snapshot))?;
-    let (proxy, context) = if let Some(selection) = snapshot.server_selection {
-        register_server(&backend, &window, media, selection, quality_id.clone()).await?
+    let replacement = if let Some(selection) = snapshot.server_selection.clone() {
+        if !SERVER_QUALITIES.iter().any(|(id, _)| *id == quality_id) {
+            return Err(failure("无效的服务器画质"));
+        }
+        register_server(&backend, &window, media, selection, &snapshot, quality_id, None).await?
     } else {
         let account = cloud_account(&backend, &snapshot)?
             .ok_or_else(|| failure("当前来源没有可切换的画质"))?;
-        if quality_id == ORIGINAL {
-            (backend.gateway.register(media).await?, None)
+        let proxy = if quality_id == ORIGINAL {
+            backend.gateway.register(media).await?
         } else {
             let variant = transcode(&backend, &account, media, &quality_id).await?;
             let app = window.app_handle().clone();
@@ -415,16 +443,20 @@ pub(crate) async fn player_set_cloud_quality(
                     transcode(&backend, &account, media, &quality).await
                 })
             });
-            (
-                backend.gateway.register_variant(variant, refresh).await?,
-                None,
-            )
-        }
+            backend.gateway.register_variant(variant, refresh).await?
+        };
+        StreamReplacement { proxy, quality: quality_id, context: None, subtitles: None, track: None }
     };
-    let result = backend
-        .player
-        .switch_cloud_quality(session_id, item_id, quality_id, proxy.clone(), context)
-        .await;
+    apply_replacement(&backend, snapshot, replacement).await
+}
+
+async fn apply_replacement(
+    backend: &Backend,
+    snapshot: Snapshot,
+    replacement: StreamReplacement,
+) -> Result<(), AppError> {
+    let proxy = replacement.proxy.clone();
+    let result = backend.player.switch_stream(snapshot, replacement).await;
     if result.is_err() {
         backend.gateway.revoke(&proxy).await;
     }

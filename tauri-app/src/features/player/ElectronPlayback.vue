@@ -209,6 +209,27 @@ watch([() => props.snapshot.position, playing], ([current, running]) => {
     else void seek(duration)
   }
 })
+const serverTrackBusy = ref(false)
+let serverTrackRequest = 0
+watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, () => props.snapshot.sourceId], () => {
+  serverTrackRequest++
+  serverTrackBusy.value = false
+})
+async function setServerTrack(kind: 'audio' | 'subtitle', index: number) {
+  if (serverTrackBusy.value || props.snapshot.state === 'loading') return
+  const { sessionId, itemId, serverPlayback } = props.snapshot
+  const current = kind === 'audio' ? serverPlayback?.audioStreamIndex : serverPlayback?.subtitleStreamIndex
+  if (current === index) return
+  const request = ++serverTrackRequest
+  serverTrackBusy.value = true
+  try {
+    await nativeCall('player_set_server_track', { sessionId, itemId, track: { kind, index } })
+  } catch (cause) {
+    if (request === serverTrackRequest) emit('error', asAppError(cause).message)
+  } finally {
+    if (request === serverTrackRequest) serverTrackBusy.value = false
+  }
+}
 async function setTrack(kind: 'audio' | 'subtitle' | 'subtitleSecondary', id: number) {
   if (kind === 'subtitleSecondary' && id >= 0 && id === trackId('subtitle')) {
     if (!(await act('subtitle', undefined, -1))) return
@@ -394,9 +415,9 @@ function closeLayer(event: KeyboardEvent) {
       </div>
     </aside>
     <PlaybackSettings v-else-if="panel" :tab="panel" :snapshot="snapshot" :tuning="tuning" :bitmap="bitmap" :danmaku="danmaku" :danmaku-enabled="danmakuEnabled" :loop-one="loopOne"
-      :native-font="defaultSubtitleFont" :native-size="defaultSubtitleSize" :native-color="defaultSubtitleColor"
+      :server-track-busy="serverTrackBusy" :native-font="defaultSubtitleFont" :native-size="defaultSubtitleSize" :native-color="defaultSubtitleColor"
       @tab="panel = $event" @close="panel = null" @tune="tune" @filter="applyFilter" @equalizer="applyEqualizer"
-      @style="applyStyle" @reset-style="resetStyle" @track="setTrack" @speed="setNative({ kind: 'speed', value: $event })"
+      @style="applyStyle" @reset-style="resetStyle" @track="setTrack" @server-track="setServerTrack" @speed="setNative({ kind: 'speed', value: $event })"
       @add-audio="addAudio" @add-subtitle="emit('addSubtitle')" @search-subtitle="openSearch('subtitle')" @match-danmaku="openSearch('danmaku')"
       @show-danmaku="emit('showDanmaku', $event)" @danmaku-setting="(key, value) => emit('danmakuSetting', key, value)"
       @native-subtitle-style="(key, value) => emit('nativeSubtitleStyle', key, value)"
