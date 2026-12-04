@@ -1245,9 +1245,28 @@ pub fn accounts_list(state: State<'_, Backend>) -> Result<Vec<crate::accounts::A
 #[tauri::command]
 pub fn account_save(
     state: State<'_, Backend>,
-    account: crate::accounts::Account,
-    credentials: crate::accounts::Credentials,
+    mut account: crate::accounts::Account,
+    mut credentials: crate::accounts::Credentials,
+    backup_addresses: Option<String>,
 ) -> Result<crate::accounts::Account, AppError> {
+    if account.provider_id == "webdav" {
+        if let Some(input) = backup_addresses {
+            let base = url::Url::parse(&account.base_url)
+                .map_err(|_| AppError::new("SOURCE_CONNECTION", "WebDAV 地址无效", false))?;
+            let addresses = crate::network_share::backup_addresses(&base, &input)?;
+            let backups = crate::network_share::webdav_backup_urls(&base, &addresses)?;
+            if !credentials.provider_data.is_object() {
+                credentials.provider_data = serde_json::json!({});
+            }
+            credentials.provider_data["shareBackupAddresses"] = serde_json::json!(addresses);
+            for backup in backups {
+                let origin = backup.origin().ascii_serialization();
+                if !account.auth_origins.contains(&origin) {
+                    account.auth_origins.push(origin);
+                }
+            }
+        }
+    }
     state.accounts.save(account, credentials)
 }
 

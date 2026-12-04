@@ -1,4 +1,4 @@
-import {computed,ref,reactive,onUnmounted} from 'vue'
+import {computed,ref,reactive,onUnmounted,watch} from 'vue'
 import QRCode from 'qrcode'
 import {asAppError,nativeCall} from '@/platform/native'
 import {testHttpConnection} from '@/features/sources/testConnection'
@@ -11,7 +11,8 @@ export function useNativeLogin(props:{provider?:string;sourceName?:string},emit:
  const loginCur=ref(props.provider==='aliyun'?1:2),loginStatus=ref<'process'|'error'|'finish'|'wait'>('process'),loginLoading=ref(false),qrCodeUrl=ref(''),qrCodeStatusType=ref<'info'|'error'|'success'>('info'),qrCodeStatusTips=ref('请扫码登录'),busy=ref(false),sms=ref(''),phone=ref(''),code=ref(''),username=ref(''),password=ref('')
  const connectionFailure=ref('');let remoteController:AbortController|undefined
  function cancelRemoteConnection(){remoteController?.abort();void nativeCall('auth_cancel',{requestId}).catch(()=>{})}
- const remoteDriveForm=reactive({name:props.sourceName||'',url:'',username:'',password:'',rootPath:'/',mountPort:''})
+ const remoteDriveForm=reactive({name:props.sourceName||'',url:'',username:'',password:'',rootPath:'/',mountPort:'',backupAddresses:''})
+ watch(loginProvider, () => { remoteDriveForm.backupAddresses = '' })
  let session='',kind='',timer:ReturnType<typeof setTimeout>|undefined,generation=0,alive=true
  const commands:Record<string,string>={'115':'drive115',quark:'quark',aliyun:'alipan','189':'cloud189'}
  async function clear(preserveSession=false){generation++;if(timer)clearTimeout(timer);timer=undefined;const previous=session;session='';if(previous&&kind&&!preserveSession)await nativeCall(kind+'_cancel',{sessionId:previous}).catch(()=>{})}
@@ -48,7 +49,49 @@ export function useNativeLogin(props:{provider?:string;sourceName?:string},emit:
   try{await nativeCall('oauth_reopen',{requestId})}
   catch(error){if(alive)message.error(asAppError(error).message)}
  }
- async function submitRemoteDrive(){await execute(async()=>{remoteController=new AbortController();connectionFailure.value='';if(['smb','nfs','ftp'].includes(loginProvider.value)){if(loginProvider.value==='nfs'&&remoteDriveForm.mountPort&&(!/^\d+$/.test(remoteDriveForm.mountPort)||Number(remoteDriveForm.mountPort)<1||Number(remoteDriveForm.mountPort)>65535))throw Error('请输入有效的 Mount 端口');const saved=await nativeCall<Account>('network_share_connect',{requestId,provider:loginProvider.value,name:remoteDriveForm.name||props.sourceName||loginProvider.value.toUpperCase(),address:remoteDriveForm.url,username:remoteDriveForm.username,password:remoteDriveForm.password,rootPath:remoteDriveForm.rootPath,mountPort:loginProvider.value==='nfs'&&remoteDriveForm.mountPort?Number(remoteDriveForm.mountPort):null});remoteDriveForm.password='';await connected(saved);return}const base=new URL(remoteDriveForm.url);if(!['http:','https:'].includes(base.protocol)||base.username||base.password||base.search||base.hash)throw Error('请输入有效的 HTTP(S) 地址');let saved:Account;if(loginProvider.value==='alist')saved=await nativeCall('server_login',{requestId,providerId:'alist',baseUrl:base.href,name:remoteDriveForm.name,username:remoteDriveForm.username,password:remoteDriveForm.password,otpCode:null});else {const account:Account={id:'',providerId:'webdav',name:remoteDriveForm.name||'WebDAV',baseUrl:base.href,authOrigins:[base.origin]},headers={Authorization:'Basic '+btoa(Array.from(new TextEncoder().encode(remoteDriveForm.username+':'+remoteDriveForm.password),b=>String.fromCharCode(b)).join(''))};const root=remoteDriveForm.rootPath.trim();if(root&&root!=='/')account.baseUrl=base.href.replace(/\/$/,'')+'/'+root.replace(/^\//,'');await testHttpConnection(account,headers,remoteController.signal);remoteController.signal.throwIfAborted();saved=await accountSave(account,{headers})};remoteDriveForm.password='';await connected(saved)})}
+ async function submitRemoteDrive() {
+  await execute(async () => {
+   remoteController = new AbortController()
+   connectionFailure.value = ''
+   const provider = loginProvider.value
+   const {name, url, username, password, rootPath, mountPort, backupAddresses} = remoteDriveForm
+   let saved: Account
+
+   if (['smb', 'nfs', 'ftp'].includes(provider)) {
+    if (provider === 'nfs' && mountPort && (!/^\d+$/.test(mountPort) || Number(mountPort) < 1 || Number(mountPort) > 65535)) {
+     throw Error('请输入有效的 Mount 端口')
+    }
+    saved = await nativeCall<Account>('network_share_connect', {
+     requestId, provider, name: name || props.sourceName || provider.toUpperCase(), address: url,
+     username, password, rootPath, mountPort: provider === 'nfs' && mountPort ? Number(mountPort) : null,
+     backupAddresses,
+    })
+   } else {
+    const base = new URL(url)
+    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
+     throw Error('请输入有效的 HTTP(S) 地址')
+    }
+    if (provider === 'alist') {
+     saved = await nativeCall('server_login', {
+      requestId, providerId: 'alist', baseUrl: base.href, name, username, password, otpCode: null,
+     })
+    } else {
+     const account: Account = {
+      id: '', providerId: 'webdav', name: name || 'WebDAV', baseUrl: base.href, authOrigins: [base.origin],
+     }
+     const bytes = new TextEncoder().encode(username + ':' + password)
+     const headers = {Authorization: 'Basic ' + btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))}
+     const root = rootPath.trim()
+     if (root && root !== '/') account.baseUrl = base.href.replace(/\/$/, '') + '/' + root.replace(/^\//, '')
+     await testHttpConnection(account, headers, remoteController.signal)
+     remoteController.signal.throwIfAborted()
+     saved = await accountSave(account, {headers}, backupAddresses)
+    }
+   }
+   remoteDriveForm.password = ''
+   await connected(saved)
+  })
+ }
  async function sendGuangyaSmsCode(){await execute(async()=>{if(sms.value)await nativeCall('guangya_cancel',{sessionId:sms.value}).catch(()=>{});const result=await nativeCall<{sessionId:string}>('guangya_sms',{requestId,phoneNumber:phone.value.trim(),name:props.sourceName||''});if(!alive){await nativeCall('guangya_cancel',{sessionId:result.sessionId}).catch(()=>{});return}sms.value=result.sessionId})}
  async function submitGuangyaLogin(){await execute(async()=>{if(!sms.value)throw Error('请先获取短信验证码');const sessionId=sms.value;sms.value='';const account=await nativeCall<Account>('guangya_login',{requestId,sessionId,code:code.value});code.value='';await connected(account)})}
  async function submitPikPakLogin(){await execute(async()=>{const account=await nativeCall<Account>('pikpak_login',{requestId,name:props.sourceName||'',username:username.value,password:password.value});password.value='';await connected(account)})}

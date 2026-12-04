@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareBackupAdvanced from '@/features/sources/ShareBackupAdvanced.vue'
 import OperationProgressDialog from '@/features/library/detailDialogs/OperationProgressDialog.vue'
 import ConnectionFailureDialog from '@/features/library/detailDialogs/ConnectionFailureDialog.vue'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
@@ -249,6 +250,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
               <label v-if="loginProvider !== 'nfs'" class="remote-field"><span>{{ t('mediaServer.password') }}</span><a-input-password v-model="remoteDriveForm.password" :disabled="remoteDriveLoading" autocomplete="current-password" allow-clear /></label>
               <label class="remote-field"><span>{{ t('mediaServer.path') }}</span><a-input v-model="remoteDriveForm.rootPath" placeholder="/" :disabled="remoteDriveLoading" allow-clear /></label>
               <label v-if="loginProvider==='nfs'" class="remote-field"><span>Mount 端口</span><a-input v-model="remoteDriveForm.mountPort" placeholder="自动发现" :disabled="remoteDriveLoading" /></label>
+              <ShareBackupAdvanced v-if="loginProvider !== 'alist'" v-model="remoteDriveForm.backupAddresses" :disabled="remoteDriveLoading" />
               <a-button html-type="submit" type="primary" :loading="remoteDriveLoading">{{ t('mediaServer.connect') }}</a-button>
             </form>
           </div>

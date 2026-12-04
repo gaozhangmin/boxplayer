@@ -1,7 +1,8 @@
 import { nativeCall } from '@/platform/native'
 import type { Account, Credentials } from './contracts'
 export const accountsList = () => nativeCall<Account[]>('accounts_list')
-export const accountSave = (account: Account, credentials: Credentials) => nativeCall<Account>('account_save', { account, credentials })
+export const accountSave = (account: Account, credentials: Credentials, backupAddresses?: string) =>
+  nativeCall<Account>('account_save', { account, credentials, backupAddresses })
 export interface ResponseData { status: number; headers: Record<string,string>; body: number[]; finalUrl: string }
 export async function rawRequest(account: Account, method: string, url: string, body?: string, headers: Record<string,string> = {}, timeoutMs = 30000, signal?:AbortSignal): Promise<ResponseData> {
   if(signal?.aborted)throw new DOMException('Cancelled','AbortError')

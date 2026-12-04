@@ -18,6 +18,7 @@ import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, Di
 import { Button } from '@/components/ui/button'
 import { nativeCall } from '@/platform/native'
 import { accountSave } from './transport'
+import { t } from '@/features/files/electron/i18n'
 import type { Account } from './contracts'
 
 const props=defineProps<{folderCatalog?:FolderCatalog}>()
@@ -47,7 +48,7 @@ const groups = [
  { title: '云服务', ids: ['google','dropbox','onedrive','box','alipan-open','123','115','baidu','pikpak','quark','139','189','guangya'] },
  { title: '媒体服务器', ids: ['plex','emby','jellyfin'] }
 ]
-function chooseProvider(id: string) { browsing.value='';authorizing.value=false;void clearLocal();void clearPlex(); provider.value = id; name.value = ''; url.value = ''; username.value = ''; serverPort.value = ''; httpsMode.value = 'auto'; advanced.value = false;libraryMode.value=false }
+function chooseProvider(id: string) { browsing.value='';authorizing.value=false;void clearLocal();void clearPlex(); provider.value = id; name.value = ''; url.value = ''; username.value = ''; serverPort.value = ''; httpsMode.value = 'auto'; advanced.value = false;backupAddresses.value = '';libraryMode.value=false }
 async function back() {
  await clearQr()
  await clearLocal()
@@ -61,6 +62,9 @@ const alistToken = ref(false), otpCode = ref('')
 const name = ref(''), url = ref(''), username = ref(''), secret = ref('')
 const libraryMode=ref(false)
 const advanced = ref(false), serverPort = ref(''), httpsMode = ref('auto')
+const backupAddresses = ref('')
+const supportsBackupAddresses = computed(() => ['smb', 'nfs', 'ftp', 'webdav'].includes(provider.value))
+const hasHttpAdvancedOptions = computed(() => ['webdav', 'alist', 'jellyfin', 'emby'].includes(provider.value))
 const smsPhone = ref(''), smsCode = ref(''), smsSession = ref('')
 const busy = ref(false), error = ref('')
 const requestId = crypto.randomUUID()
@@ -168,7 +172,16 @@ async function save() {
       if(!alive||generation!==plexGeneration||provider.value!=='plex'){await nativeCall('plex_cancel_resources',{sessionId:result.sessionId}).catch(()=>{});return}
       plexDiscovery.value=result;plexSelected.value=result.resources.map(resource=>resource.id);return
     }
-    if(['smb','nfs','ftp'].includes(provider.value)){const saved=await nativeCall<Account>('network_share_connect',{requestId,provider:provider.value,name:name.value.trim()||'我的 '+title.value,address:url.value,username:username.value,password:secret.value,rootPath:'/'});secret.value='';emit('saved',saved);return}
+    if (['smb', 'nfs', 'ftp'].includes(provider.value)) {
+      const saved = await nativeCall<Account>('network_share_connect', {
+        requestId, provider: provider.value, name: name.value.trim() || '我的 ' + title.value,
+        address: url.value, username: username.value, password: secret.value,
+        rootPath: '/', backupAddresses: backupAddresses.value,
+      })
+      secret.value = ''
+      emit('saved', saved)
+      return
+    }
     const address = url.value.trim()
     if (address.includes('://') && !/^https?:\/\//i.test(address)) throw new Error('请输入 HTTP(S) 来源地址')
     const base = new URL(/^https?:\/\//i.test(address) ? address : `${httpsMode.value === 'https' ? 'https' : 'http'}://${address}`)
@@ -187,7 +200,14 @@ async function save() {
       const bytes = new TextEncoder().encode(`${username.value}:${secret.value}`)
       headers = { Authorization: `Basic ${btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))}` }
     } else headers = secret.value ? { Authorization: secret.value } : {}
-    const draft:Account={ id:'',providerId:provider.value as 'webdav'|'alist',name:name.value.trim()||'我的 '+title.value,baseUrl:base.href,authOrigins:[base.origin] };await testHttpConnection(draft,headers,httpTest?.signal);if(connectionCancelled.value||!alive)return;const saved=await accountSave(draft,{headers})
+    const draft: Account = {
+      id: '', providerId: provider.value as 'webdav' | 'alist',
+      name: name.value.trim() || '我的 ' + title.value, baseUrl: base.href, authOrigins: [base.origin],
+    }
+    const alternateHosts = draft.providerId === 'webdav' ? backupAddresses.value : undefined
+    await testHttpConnection(draft, headers, httpTest?.signal)
+    if (connectionCancelled.value || !alive) return
+    const saved = await accountSave(draft, {headers}, alternateHosts)
     secret.value = ''; emit('saved', saved)
   } catch (e) { if (qrProviders.includes(provider.value)) await clearQr(); if(!connectionCancelled.value)error.value = e instanceof Error ? e.message : (e as { message?: string })?.message || '无法保存来源' }
   finally { busy.value = false }
@@ -230,10 +250,16 @@ async function save() {
           <label v-if="!['guangya','139','nfs'].includes(provider) && !oauthProviders.includes(provider) && provider !== 'plex' && !qrProviders.includes(provider) && (provider !== 'alist' || !alistToken)">用户名<input v-model="username" :disabled="busy" placeholder="johnappleseed" autocomplete="off" /></label>
           <label v-if="!['guangya','139','nfs'].includes(provider) && !oauthProviders.includes(provider) && provider !== 'plex' && !qrProviders.includes(provider)">{{ provider === 'alist' && alistToken ? '访问令牌' : '密码' }}<input v-model="secret" :disabled="busy" placeholder="密码" type="password" autocomplete="off" /></label>
           <template v-if="provider === 'alist'"><label v-if="!alistToken">二步验证码<input v-model="otpCode" :disabled="busy" placeholder="可选" inputmode="numeric" autocomplete="one-time-code" /></label><button type="button" class="advanced-toggle" :disabled="busy" @click="alistToken=!alistToken;secret=''">{{ alistToken ? '使用用户名和密码' : '使用访问令牌' }}</button></template>
-          <template v-if="['webdav','alist','jellyfin','emby'].includes(provider)">
-            <button class="advanced-toggle" type="button" :aria-expanded="advanced" @click="advanced=!advanced">高级<ChevronDown :size="16" :style="{transform:advanced?'rotate(180deg)':undefined}"/></button>
-            <template v-if="advanced && !oauthProviders.includes(provider) && provider !== '115'"><label>端口<input v-model="serverPort" :disabled="busy" inputmode="numeric" :placeholder="provider === 'emby' || provider === 'jellyfin' ? '8096' : '默认'" /></label><label>HTTPS<select v-model="httpsMode" :disabled="busy"><option value="auto">自动</option><option value="https">启用</option><option value="http">停用</option></select></label><label v-if="['jellyfin','emby'].includes(provider)" class="library-mode">媒体库模式<input v-model="libraryMode" type="checkbox" :disabled="busy"/></label></template>
+          <template v-if="hasHttpAdvancedOptions || supportsBackupAddresses">
+            <button class="advanced-toggle" type="button" :aria-expanded="advanced" @click="advanced=!advanced">
+              {{ t('mediaServer.advanced') }}<ChevronDown :size="16" :style="{transform:advanced?'rotate(180deg)':undefined}" />
+            </button>
+            <template v-if="advanced && hasHttpAdvancedOptions"><label>端口<input v-model="serverPort" :disabled="busy" inputmode="numeric" :placeholder="provider === 'emby' || provider === 'jellyfin' ? '8096' : '默认'" /></label><label>HTTPS<select v-model="httpsMode" :disabled="busy"><option value="auto">自动</option><option value="https">启用</option><option value="http">停用</option></select></label><label v-if="['jellyfin','emby'].includes(provider)" class="library-mode">媒体库模式<input v-model="libraryMode" type="checkbox" :disabled="busy"/></label></template>
           </template>
+          <label v-if="advanced && supportsBackupAddresses">
+            {{ t('mediaServer.shareBackupAddresses') }}
+            <input v-model="backupAddresses" :placeholder="t('mediaServer.shareBackupHint')" :disabled="busy" />
+          </label>
           <template v-if="provider==='guangya'"><label>手机号<input v-model="smsPhone" :disabled="busy || !!smsSession" inputmode="tel" autocomplete="tel" required /></label><label v-if="smsSession">短信验证码<input v-model="smsCode" :disabled="busy" inputmode="numeric" autocomplete="one-time-code" required /></label><button v-if="smsSession" type="button" class="advanced-toggle" :disabled="busy" @click="clearSms">重新获取验证码</button></template>
           <img v-if="qrImage" :src="qrImage" :alt="qrNames[qrKind]+' 登录二维码'" width="240" height="240" />
           <p v-if="qrMessage" role="status">{{ qrMessage }}</p>

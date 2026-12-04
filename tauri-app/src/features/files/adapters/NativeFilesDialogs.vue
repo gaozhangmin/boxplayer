@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ShareBackupAdvanced from '@/features/sources/ShareBackupAdvanced.vue'
 import { asAppError, nativeCall } from '@/platform/native'
 import { isCoverDataUri } from '../coverImages'
 import { t } from '@/features/files/electron/i18n'
@@ -31,7 +32,7 @@ async function chooseCover() {
  <a-modal v-else :visible="!!sourceDialog" :title="sourceDialog?.action==='editShare'?'编辑共享':sourceDialog?.action==='renameCollection'?'重命名收藏夹':sourceDialog?.action==='cover'?'选择封面':'添加到收藏夹'" :footer="sourceDialog?.action==='editShare'?false:undefined" :confirm-loading="ports.busy.value" @cancel="ports.dialog.value=undefined" @ok="ports.saveDialog">
   <a-form v-if="sourceDialog?.action==='editShare'" :model="sourceDialog" layout="vertical" @submit-success="ports.saveDialog">
    <a-form-item label="名称"><a-input v-model="sourceDialog.name"/></a-form-item>
-   <template v-if="['webdav','smb','nfs','ftp'].includes(account?.providerId||'')"><a-form-item label="地址"><a-input v-model="sourceDialog.url"/></a-form-item><a-form-item v-if="account?.providerId!=='nfs'" label="用户名"><a-input v-model="sourceDialog.username"/></a-form-item><a-form-item v-if="account?.providerId!=='nfs'" label="密码"><a-input-password v-model="sourceDialog.password" placeholder="保留已保存的密码"/></a-form-item><a-form-item label="挂载路径"><a-input v-model="sourceDialog.rootPath"/></a-form-item><a-form-item :label="t('mediaServer.shareBackupAddresses')"><a-input v-model="sourceDialog.backupAddresses" :placeholder="t('mediaServer.shareBackupHint')" :disabled="ports.awaitingShareDetails.value"/></a-form-item></template>
+   <template v-if="['webdav','smb','nfs','ftp'].includes(account?.providerId||'')"><a-form-item label="地址"><a-input v-model="sourceDialog.url"/></a-form-item><a-form-item v-if="account?.providerId!=='nfs'" label="用户名"><a-input v-model="sourceDialog.username"/></a-form-item><a-form-item v-if="account?.providerId!=='nfs'" label="密码"><a-input-password v-model="sourceDialog.password" placeholder="保留已保存的密码"/></a-form-item><a-form-item label="挂载路径"><a-input v-model="sourceDialog.rootPath"/></a-form-item><ShareBackupAdvanced v-model="sourceDialog.backupAddresses" :disabled="ports.awaitingShareDetails.value" /></template>
    <a-button html-type="submit" type="primary" :loading="ports.busy.value" :disabled="ports.awaitingShareDetails.value">保存</a-button>
   </a-form>
   <div v-else-if="sourceDialog?.action==='cover'" class="source-cover-editor">

@@ -530,12 +530,17 @@ pub async fn network_share_connect(
     password: String,
     root_path: String,
     mount_port: Option<u16>,
+    backup_addresses: Option<String>,
 ) -> Result<Account, AppError> {
     let mut c = Config::parse(&provider, &address, username, password, &root_path)?;
     if mount_port == Some(0) {
         return Err(invalid());
     }
     c.mount_port = mount_port;
+    if let Some(input) = backup_addresses {
+        let base = url::Url::parse(&c.endpoint()).map_err(|_| invalid())?;
+        c.backup_addresses = self::backup_addresses(&base, &input)?;
+    }
     let job=crate::commands::AuthJob::start(&state,request_id)?;
     tokio::select!{result=tokio::time::timeout(TIMEOUT,list(&c,""))=>{result.map_err(|_|fail())??;},_=job.cancel.cancelled()=>return Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))};
     if job.cancel.is_cancelled(){return Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))}
