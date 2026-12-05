@@ -17,6 +17,10 @@ on:
         description: Build and verify the release packages without creating or updating a GitHub Release
         default: false
         type: boolean
+      source_run:
+        description: Reuse six verified platform packages from this release run and rebuild Universal
+        required: false
+        type: string
 
 concurrency:
   group: tauri-release-${{ inputs.tag }}
@@ -27,21 +31,53 @@ jobs:
     name: Verify notes for the exact source and previous stable release
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+      release_version: ${{ steps.source.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Resolve source and verify any reused platform packages
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          source_sha="$GITHUB_SHA"
+          if [[ -n "$SOURCE_RUN" ]]; then
+            [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
+            source_sha=$(jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed") | .head_sha' <<<"$run")
+            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100")
+            for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64; do
+              jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[];
+                .name==$target and .conclusion=="success" and
+                any(.steps[]; .name=="Verify playback from final release artifacts" and .conclusion=="success")
+              )' <<<"$jobs"
+            done
+          fi
+          version=$(git show "$source_sha:tauri-app/src-tauri/tauri.conf.json" | jq -er '.version')
+          if [[ "$RELEASE_TAG" != "v$version" && "$RELEASE_TAG" != "v$version-"* ]]; then
+            echo "Tag $RELEASE_TAG does not match source version $version" >&2
+            exit 1
+          fi
+          printf 'sha=%s\nversion=%s\n' "$source_sha" "${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
       - name: Render reviewed release notes
         if: ${{ !inputs.verify_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_SOURCE: ${{ steps.source.outputs.sha }}
         run: |
           set -euo pipefail
           baseline=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          python3 scripts/tauri-release-notes.py render --base-tag "$baseline" --source "$GITHUB_SHA" \
+          python3 scripts/tauri-release-notes.py render --base-tag "$baseline" --source "$RELEASE_SOURCE" \
             --tag "$RELEASE_TAG" > "$RUNNER_TEMP/tauri-release-notes.md"
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.verify_only }}
@@ -54,8 +90,7 @@ jobs:
   build-release:
     name: Build Tauri Release (${{ matrix.target_id }})
     needs: prepare-release-notes
-    outputs:
-      release_version: ${{ steps.tag_check.outputs.release_version }}
+    if: ${{ !inputs.source_run }}
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +148,6 @@ jobs:
             LICENSE
 
       - name: Verify release tag matches version in tauri.conf.json
-        id: tag_check
         shell: bash
         working-directory: tauri-app
         env:
@@ -128,7 +162,6 @@ jobs:
           fi
           ver="${input_tag#v}"
           echo "RELEASE_VERSION=${ver}" >> "$GITHUB_ENV"
-          echo "release_version=${ver}" >> "$GITHUB_OUTPUT"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -585,12 +618,19 @@ jobs:
 
   build-macos-universal:
     name: Build Tauri Release (macos-universal)
-    needs: build-release
+    needs: [prepare-release-notes, build-release]
+    if: ${{ !cancelled() && needs.prepare-release-notes.result == 'success' && (inputs.source_run || needs.build-release.result == 'success') }}
     runs-on: macos-15
     timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    env:
+      RELEASE_VERSION: ${{ needs.prepare-release-notes.outputs.release_version }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.prepare-release-notes.outputs.source_sha }}
           sparse-checkout: |
             tauri-app/scripts
             tauri-app/src-tauri/entitlements.mac.plist
@@ -599,11 +639,15 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ inputs.source_run && github.token || '' }}
+          run-id: ${{ inputs.source_run || github.run_id }}
           name: boxplayer-macos-app-arm64
           path: macos-bundles/arm64-zip
 
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ inputs.source_run && github.token || '' }}
+          run-id: ${{ inputs.source_run || github.run_id }}
           name: boxplayer-macos-app-x64
           path: macos-bundles/x64-zip
 
@@ -637,7 +681,6 @@ jobs:
       - name: Merge arm64 & x64 bundles, sign, and package Universal DMG
         shell: bash
         env:
-          RELEASE_VERSION: ${{ needs.build-release.outputs.release_version }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -730,10 +773,11 @@ jobs:
 
   publish-draft:
     name: Create Draft GitHub Release (Manual Publish Required)
-    needs: [build-release, build-macos-universal]
-    if: ${{ !inputs.verify_only }}
+    needs: [prepare-release-notes, build-macos-universal]
+    if: ${{ !cancelled() && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && needs.build-macos-universal.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/download-artifact@v4
@@ -741,15 +785,30 @@ jobs:
           name: tauri-release-notes
           path: ${{ runner.temp }}
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.source_run }}
         with:
           path: artifacts
           pattern: boxplayer-release-*
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.source_run }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          path: artifacts
+          pattern: boxplayer-release-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.source_run }}
+        with:
+          path: artifacts
+          name: boxplayer-release-macos-universal
 
       - name: Generate updater manifest, SHA256SUMS, and upload to Draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_VERSION: ${{ needs.build-release.outputs.release_version }}
+          RELEASE_VERSION: ${{ needs.prepare-release-notes.outputs.release_version }}
+          RELEASE_SOURCE: ${{ needs.prepare-release-notes.outputs.source_sha }}
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_REPO: ${{ github.repository }}
           RELEASE_NOTES: ${{ runner.temp }}/tauri-release-notes.md
@@ -805,7 +864,7 @@ jobs:
           fi
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             if ! gh release view "$TAG" --repo "$RELEASE_REPO" --json isDraft,targetCommitish | \
-              jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha'; then
+              jq -e --arg sha "$RELEASE_SOURCE" '.isDraft and .targetCommitish == $sha'; then
               echo "Release $TAG must be a draft for this exact source" >&2
               exit 1
             fi
@@ -813,7 +872,7 @@ jobs:
             gh release upload "$TAG" --repo "${{ github.repository }}" --clobber ./*
           else
             gh release create "$TAG" --repo "${{ github.repository }}" \
-              --target "$GITHUB_SHA" \
+              --target "$RELEASE_SOURCE" \
               --title "BoxPlayer ${TAG}" \
               --notes-file "$RELEASE_NOTES" \
               --draft ${PRERELEASE_FLAG} \
