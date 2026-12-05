@@ -36,8 +36,6 @@ pub(super) fn target(window: &tauri::WebviewWindow) -> Result<Target, AppError> 
             let RawDisplayHandle::Wayland(display) = display.as_raw() else { return Err(unavailable()) };
             (raw.surface.as_ptr() as usize, display.display.as_ptr() as usize, 2)
         }
-        RawWindowHandle::Xlib(raw) if raw.window != 0 => (raw.window as usize, 0, 1),
-        RawWindowHandle::Xcb(raw) => (raw.window.get() as usize, 0, 1),
         _ => return Err(unavailable()),
     };
     let size = window.inner_size().map_err(|_| unavailable())?;

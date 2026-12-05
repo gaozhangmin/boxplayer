@@ -73,6 +73,8 @@ pub struct Mpv {
     _library: Library,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     renderer: Option<super::soia::Renderer>,
+    #[cfg(target_os = "linux")]
+    software: Option<super::software_linux::Renderer>,
 }
 fn error() -> AppError {
     AppError::new(
@@ -135,13 +137,26 @@ impl Mpv {
     }
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(super) fn update_renderer(&self) {
+    pub(super) fn update_renderer(&mut self) {
         if let Some(renderer) = &self.renderer { renderer.update(); }
+        #[cfg(target_os = "linux")]
+        if let Some(renderer) = &mut self.software { renderer.update(); }
     }
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(super) fn resize_renderer(&self, width: u32, height: u32) {
+    pub(super) fn resize_renderer(&mut self, width: u32, height: u32) {
         if let Some(renderer) = &self.renderer { renderer.resize(width, height); }
+        #[cfg(target_os = "linux")]
+        if let Some(renderer) = &mut self.software { renderer.resize(width, height); }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn software(runtime: &Path, target: super::software_linux::Target) -> Result<Self, AppError> {
+        let mut mpv = Self::initialize(runtime, None, false, true)?;
+        mpv.set("vo", "libmpv")?;
+        mpv.set("hwdec", "no")?;
+        mpv.software = Some(super::software_linux::Renderer::new(&mpv._library, mpv.ctx, target)?);
+        Ok(mpv)
     }
 
     fn initialize(runtime: &Path, host: Option<usize>, audio: bool, renderer_managed: bool) -> Result<Self, AppError> {
@@ -174,6 +189,8 @@ impl Mpv {
                 _library: library,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
+                #[cfg(target_os = "linux")]
+                software: None,
             };
             mpv.ctx = create();
             if mpv.ctx.is_null() {
@@ -256,6 +273,8 @@ impl Mpv {
                 _library: library,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
+                #[cfg(target_os = "linux")]
+                software: None,
             };
             mpv.ctx = create();
             if mpv.ctx.is_null() {
@@ -665,6 +684,8 @@ mod raw_screenshot_tests {
 }
 impl Drop for Mpv {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        drop(self.software.take());
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         if self.renderer.as_ref().is_some_and(|renderer| renderer.uses_context) {
             drop(self.renderer.take());

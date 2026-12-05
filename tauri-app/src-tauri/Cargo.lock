@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "boxplayer"
-version = "6.0.3"
+version = "6.0.4"
 dependencies = [
  "async-stream",
  "axum",
@@ -486,6 +486,7 @@ dependencies = [
  "dbus-secret-service",
  "futures",
  "futures-util",
+ "gtk",
  "http",
  "hyper-util",
  "k256",

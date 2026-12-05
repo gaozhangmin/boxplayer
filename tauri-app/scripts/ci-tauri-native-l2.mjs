@@ -196,7 +196,8 @@ async function runNativeWebdriver(bin, dataDir, platform) {
       { kind: 'settings', view: 'general', file: 'l2-native-settings.png' },
       { kind: 'player', view: undefined, file: 'l2-native-player.png' },
     ]) {
-      if (platform === 'windows' && win.kind === 'player') {
+      const checkPlayback = win.kind === 'player'
+      if (checkPlayback) {
         const fixture = join(outDir, 'l2-video.mp4')
         const ffmpeg = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
           '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24',
@@ -208,7 +209,7 @@ async function runNativeWebdriver(bin, dataDir, platform) {
         await wdInvoke(sid, 'window_open', { kind: win.kind, view: win.view })
       }
       if (platform === 'linux') await new Promise(r => setTimeout(r, 1000))
-      const deadline = Date.now() + (platform === 'windows' ? 15000 : 0)
+      const deadline = Date.now() + (platform === 'windows' || checkPlayback ? 15000 : 0)
       let newHandle
       do {
         const handles = await wdReq('GET', `/session/${sid}/window/handles`)
@@ -217,14 +218,14 @@ async function runNativeWebdriver(bin, dataDir, platform) {
           knownHandles = new Set(handles)
           break
         }
-        if (platform === 'windows') await new Promise(r => setTimeout(r, 300))
+        if (platform === 'windows' || checkPlayback) await new Promise(r => setTimeout(r, 300))
       } while (Date.now() < deadline)
-      if (platform === 'windows' && !newHandle) throw new Error(`WebView2 did not open ${win.kind}`)
+      if ((platform === 'windows' || checkPlayback) && !newHandle) throw new Error(`Native WebDriver did not open ${win.kind}`)
       if (newHandle) {
         await wdReq('POST', `/session/${sid}/window`, { handle: newHandle })
         if (platform === 'windows') await waitForMounted(sid)
         else await new Promise(r => setTimeout(r, 600))
-        if (platform === 'windows' && win.kind === 'player') {
+        if (checkPlayback) {
           const playbackDeadline = Date.now() + 15000
           let snapshot
           do {

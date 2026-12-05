@@ -45,7 +45,7 @@ Plex 在当前版本的首个分片上提供转码音轨和主字幕。用户选
 
 Range、重定向、凭据、取消及一次刷新需沿网关实际调用者核对。Windows/Linux 嵌入、HDR 显示输出和 macOS 编译属于不同证据，不能相互替代。
 
-Linux 播放器以 soia 的窗口句柄约定接入原生输出。Wayland 传递 surface 和 display，X11 传递窗口 ID。Linux 打包需使用同一上游运行时的 libmpv 和 libsoia_utils。macOS 使用现有 NSView 输出。Linux 运行与正式分发仍待验收。
+Linux Wayland 使用 Soia 原生输出并传递 surface 和 display。X11 使用包内 libmpv 的软件渲染接口，将画面绘制在播放器控件下方的 GTK 图层。X11 输出分辨率最多为 1920×1080，保留视口宽高比。Linux 打包使用同一上游运行时的 libmpv 和 libsoia_utils。macOS 使用 NSView 输出。
 
 ## 验证与维护
 

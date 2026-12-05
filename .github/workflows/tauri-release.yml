@@ -173,8 +173,7 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm \
-            rpm2cpio \
-            cpio \
+            libarchive-tools \
             libfuse2t64 \
             squashfs-tools \
             desktop-file-utils \
@@ -522,7 +521,7 @@ jobs:
           dpkg-deb -x "$output/boxplayer-$RELEASE_VERSION-linux-$DEB_ARCH.deb" "$work/deb"
           verify_extracted "$work/deb"
           echo 'Verifying RPM'
-          rpm2cpio "$output/boxplayer-$RELEASE_VERSION-linux-$RPM_ARCH.rpm" | (cd "$work/rpm" && cpio -id --quiet)
+          bsdtar -xf "$output/boxplayer-$RELEASE_VERSION-linux-$RPM_ARCH.rpm" -C "$work/rpm"
           verify_extracted "$work/rpm"
           echo 'Verifying AppImage'
           appimage="$output/boxplayer-$RELEASE_VERSION-linux-$APPIMAGE_ARCH.AppImage"

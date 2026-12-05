@@ -1,6 +1,6 @@
 [package]
 name = "boxplayer"
-version = "6.0.3"
+version = "6.0.4"
 edition = "2021"
 license = "GPL-3.0-only"
 rust-version = "1.85"
@@ -67,6 +67,7 @@ keyring = { version = "3.6.3", features = ["windows-native"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus-secret-service = "4.1"
+gtk = "0.18"
 raw-window-handle = "0.6"
 keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
 

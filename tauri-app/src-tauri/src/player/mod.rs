@@ -1,5 +1,7 @@
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod soia;
+#[cfg(target_os = "linux")]
+mod software_linux;
 #[cfg(debug_assertions)]
 mod audit;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -673,6 +675,8 @@ fn run_worker(
         VideoOutput::Embedded(host) => ffi::Mpv::new(runtime, Some(host))?,
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         VideoOutput::Soia(target) => ffi::Mpv::soia(runtime, target)?,
+        #[cfg(target_os = "linux")]
+        VideoOutput::Software(target) => ffi::Mpv::software(runtime, target)?,
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         _ => return Err(AppError::new("RENDER_PLATFORM", "Native video output is unavailable", false)),
     };
@@ -1281,6 +1285,8 @@ pub(crate) enum VideoOutput {
     Unsupported,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Soia(soia::Target),
+    #[cfg(target_os = "linux")]
+    Software(software_linux::Target),
 }
 
 pub async fn render_host(window: tauri::WebviewWindow) -> Result<VideoOutput, AppError> {
@@ -1318,11 +1324,14 @@ pub async fn render_host(window: tauri::WebviewWindow) -> Result<VideoOutput, Ap
         let (send, receive) = tokio::sync::oneshot::channel();
         let target_window = window.clone();
         window.run_on_main_thread(move || {
-            let _ = send.send(soia::target(&target_window));
+            #[cfg(target_os = "windows")]
+            let target = soia::target(&target_window).map(VideoOutput::Soia);
+            #[cfg(target_os = "linux")]
+            let target = software_linux::target(&target_window);
+            let _ = send.send(target);
         }).map_err(|_| AppError::new("RENDER_HOST", "无法读取播放窗口", true))?;
         receive.await
             .map_err(|_| AppError::new("RENDER_HOST", "播放窗口已关闭", true))?
-            .map(VideoOutput::Soia)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     {
