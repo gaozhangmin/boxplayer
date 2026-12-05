@@ -509,14 +509,26 @@ jobs:
           verifier="$PWD/scripts/verify-packaged-playback.py"
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          mkdir -p "$work/deb" "$work/rpm" "$work/appimage"
-          dpkg-deb -x "$output/boxplayer-$RELEASE_VERSION-linux-$DEB_ARCH.deb" "$work/deb"
-          rpm2cpio "$output/boxplayer-$RELEASE_VERSION-linux-$RPM_ARCH.rpm" | (cd "$work/rpm" && cpio -id --quiet)
-          (cd "$work/appimage" && "$output/boxplayer-$RELEASE_VERSION-linux-$APPIMAGE_ARCH.AppImage" --appimage-extract >/dev/null)
-          for root in "$work/deb" "$work/rpm" "$work/appimage/squashfs-root"; do
-            test -x "$root/usr/bin/boxplayer-6"
+          verify_extracted() {
+            local root="$1"
+            if [[ ! -x "$root/usr/bin/boxplayer-6" ]]; then
+              echo "::error::Missing executable from extracted package: $root/usr/bin/boxplayer-6"
+              return 1
+            fi
             env -u LD_LIBRARY_PATH python3 "$verifier" "$root/usr/lib/BoxPlayer 6/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/linux
-          done
+          }
+          mkdir -p "$work/deb" "$work/rpm"
+          echo 'Verifying DEB'
+          dpkg-deb -x "$output/boxplayer-$RELEASE_VERSION-linux-$DEB_ARCH.deb" "$work/deb"
+          verify_extracted "$work/deb"
+          echo 'Verifying RPM'
+          rpm2cpio "$output/boxplayer-$RELEASE_VERSION-linux-$RPM_ARCH.rpm" | (cd "$work/rpm" && cpio -id --quiet)
+          verify_extracted "$work/rpm"
+          echo 'Verifying AppImage'
+          appimage="$output/boxplayer-$RELEASE_VERSION-linux-$APPIMAGE_ARCH.AppImage"
+          offset="$("$appimage" --appimage-offset)"
+          unsquashfs -no-progress -offset "$offset" -d "$work/appimage" "$appimage"
+          verify_extracted "$work/appimage"
 
       - name: Verify playback from final release artifacts
         if: matrix.os_id == 'windows'
