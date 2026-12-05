@@ -2,6 +2,8 @@
 mod soia;
 #[cfg(target_os = "linux")]
 mod software_linux;
+#[cfg(target_os = "linux")]
+mod disc_linux;
 #[cfg(debug_assertions)]
 mod audit;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -452,6 +454,15 @@ fn save(library: &Library, item: &PlayItem, snapshot: &Snapshot) {
         }
     }
 }
+fn is_remote_disc(item: &PlayItem) -> bool {
+    !item.media.url.starts_with("file://")
+        && [&item.title, &item.media.file_id].into_iter().any(|name| {
+            std::path::Path::new(name)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("iso"))
+        })
+}
+
 fn load(
     mpv: &mut ffi::Mpv,
     item: &PlayItem,
@@ -533,7 +544,7 @@ fn load(
     for property in ["vid", "aid", "sid"] {
         mpv.set(property, "auto")?;
     }
-    mpv.command(&["loadfile", &url, "replace"])?;
+    mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
 }
 fn tracks(mpv: &ffi::Mpv) -> Vec<Track> {
@@ -565,13 +576,14 @@ async fn retry_initial_load(
     gateway: &Gateway,
     proxy: &str,
     position: f64,
+    remote_disc: bool,
 ) -> Result<bool, AppError> {
     if !gateway.refresh_failed_start(proxy).await? {
         return Ok(false);
     }
     mpv.set("pause", "yes")?;
     mpv.set("start", &position.to_string())?;
-    mpv.command(&["loadfile", proxy, "replace"])?;
+    mpv.load_media(proxy, remote_disc)?;
     Ok(true)
 }
 
@@ -1078,7 +1090,7 @@ fn run_worker(
                                     {
                                         if let Some(url) = proxies.urls.first() {
                                             match tauri::async_runtime::block_on(retry_initial_load(
-                                                &mut mpv, gateway, url, state.position,
+                                                &mut mpv, gateway, url, state.position, is_remote_disc(&queue[index]),
                                             )) {
                                                 Ok(true) => {
                                                     log::info!("Retrying initial media load with a refreshed link");

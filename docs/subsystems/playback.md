@@ -47,6 +47,8 @@ Range、重定向、凭据、取消及一次刷新需沿网关实际调用者核
 
 Linux Wayland 使用 Soia 原生输出并传递 surface 和 display。X11 使用包内 libmpv 的软件渲染接口，将画面绘制在播放器控件下方的 GTK 图层。X11 输出分辨率最多为 1920×1080，保留视口宽高比。Linux 打包使用同一上游运行时的 libmpv 和 libsoia_utils。macOS 使用 NSView 输出。
 
+Linux 通过远程来源打开蓝光 ISO 时，包内 libbluray 根据盘内索引选择主标题。镜像扇区通过当前播放会话的媒体网关按范围读取，libmpv 解码标题的传输流。切换片源或关闭播放会话会取消镜像请求。发布检查同时验证 libbluray、libudfread 与 libmpv 自定义流接口在每种 Linux 安装包内可加载。
+
 ## 验证与维护
 
 先读 [开发与执行约束](../agent-development.md) 和 [代码标准](../code-standards.md)。验证按本次用户要求及平台限制执行；未运行的测试、构建和真实设备检查要明确标注。契约改变时同步本文，并核对旧调用者。

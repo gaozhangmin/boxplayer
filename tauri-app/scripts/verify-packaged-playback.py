@@ -96,6 +96,15 @@ def verify(directory, expected_architecture, staged=None):
             raise RuntimeError(f"{directory} omitted staged dependencies: {', '.join(missing)}")
     mpv_name, renderer_name = RUNTIMES[sys.platform]
     mpv = load(directory, mpv_name)
+    if sys.platform == "linux":
+        bluray = load(directory, "libbluray.so.2")
+        load(directory, "libudfread.so.0")
+        for symbol in (
+            "bd_init", "bd_open_stream", "bd_get_titles", "bd_get_main_title",
+            "bd_select_title", "bd_get_title_size", "bd_read", "bd_seek", "bd_close",
+        ):
+            getattr(bluray, symbol)
+        getattr(mpv, "mpv_stream_cb_add_ro")
     if renderer_name:
         renderer = load(directory, renderer_name)
         for symbol in RENDERER_SYMBOLS:

@@ -274,7 +274,7 @@ async fn libmpv_retries_an_initial_503_using_a_fresh_media_link() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
     assert_eq!(error, ffi::ERROR_LOADING_FAILED);
-    assert!(retry_initial_load(&mut mpv, &gateway, &url, 1.0).await.unwrap());
+    assert!(retry_initial_load(&mut mpv, &gateway, &url, 1.0, false).await.unwrap());
 
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut loaded = false;

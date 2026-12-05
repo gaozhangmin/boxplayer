@@ -75,6 +75,10 @@ pub struct Mpv {
     renderer: Option<super::soia::Renderer>,
     #[cfg(target_os = "linux")]
     software: Option<super::software_linux::Renderer>,
+    #[cfg(target_os = "linux")]
+    disc: Option<Box<super::disc_linux::DiscProtocol>>,
+    #[cfg(target_os = "linux")]
+    runtime: std::path::PathBuf,
 }
 fn error() -> AppError {
     AppError::new(
@@ -191,6 +195,10 @@ impl Mpv {
                 renderer: None,
                 #[cfg(target_os = "linux")]
                 software: None,
+                #[cfg(target_os = "linux")]
+                disc: None,
+                #[cfg(target_os = "linux")]
+                runtime: runtime.to_owned(),
             };
             mpv.ctx = create();
             if mpv.ctx.is_null() {
@@ -236,6 +244,28 @@ impl Mpv {
             mpv.set("pause", "yes")?;
             Ok(mpv)
         }
+    }
+    pub(super) fn load_media(&mut self, url: &str, remote_disc: bool) -> Result<(), AppError> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = remote_disc;
+        #[cfg(target_os = "linux")]
+        {
+            if remote_disc {
+                if self.disc.is_none() {
+                    self.disc = Some(super::disc_linux::DiscProtocol::register(
+                        &self._library,
+                        self.ctx,
+                        &self.runtime,
+                    )?);
+                }
+                let uri = self.disc.as_ref().unwrap().replace(url);
+                return self.command(&["loadfile", &uri, "replace"]);
+            }
+            if let Some(disc) = &self.disc {
+                disc.cancel();
+            }
+        }
+        self.command(&["loadfile", url, "replace"])
     }
     /// Independent software-only client; never changes the playback client or global locale.
     pub fn thumbnail(runtime: &Path) -> Result<Self, AppError> {
@@ -684,6 +714,10 @@ mod raw_screenshot_tests {
 }
 impl Drop for Mpv {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(disc) = &self.disc {
+            disc.cancel();
+        }
         #[cfg(target_os = "linux")]
         drop(self.software.take());
         #[cfg(any(target_os = "linux", target_os = "windows"))]

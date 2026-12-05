@@ -25,6 +25,8 @@ tar -xzf "$scratch/$asset" -C "$scratch"
 source_lib="$scratch/lib"
 test -s "$source_lib/libmpv.so.2"
 test -s "$source_lib/libsoia_utils.so"
+test -s "$source_lib/libbluray.so.2"
+test -s "$source_lib/libudfread.so.0"
 runtime=.local/runtime/linux
 mkdir -p "$runtime"
 # The pinned upstream release already sets its ELF runpaths to $ORIGIN.
