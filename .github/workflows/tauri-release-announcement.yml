@@ -2,53 +2,64 @@ name: Tauri release announcements
 
 on:
   release:
-    types: [published]
+    types: [published, released]
+  schedule:
+    - cron: '23,53 * * * *'
   workflow_dispatch:
     inputs:
       tag:
-        description: Published stable Tauri release tag
-        required: true
+        description: Published release tag (empty checks all releases since rollout)
         type: string
       verify_only:
         description: Check the release and configured channels without sending
         type: boolean
         default: true
+      retry_unconfirmed:
+        description: Retry an unconfirmed channel only after checking it manually
+        type: choice
+        options: [none, discord, telegram]
+        default: none
 
 permissions:
   contents: read
   statuses: write
 
-concurrency:
-  group: tauri-announce-${{ inputs.tag || github.event.release.tag_name }}
-  cancel-in-progress: false
-
 jobs:
   announce:
-    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'v5.'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         channel: [discord, telegram]
+    concurrency:
+      group: release-announcements-${{ matrix.channel }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      - name: Announce verified public release
+      - name: Deliver release announcements and save receipts
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
           CHANNEL: ${{ matrix.channel }}
           VERIFY_ONLY: ${{ inputs.verify_only }}
+          RETRY_UNCONFIRMED: ${{ inputs.retry_unconfirmed }}
           DISCORD_RELEASE_WEBHOOK: ${{ matrix.channel == 'discord' && secrets.DISCORD_RELEASE_WEBHOOK || '' }}
           TELEGRAM_BOT_TOKEN: ${{ matrix.channel == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_CHAT_ID: ${{ matrix.channel == 'telegram' && secrets.TELEGRAM_CHAT_ID || '' }}
         run: |
           set -euo pipefail
-          args=()
+          args=("$CHANNEL")
+          if [[ -n "$RELEASE_TAG" ]]; then
+            args+=(--tag "$RELEASE_TAG")
+          fi
           if [[ "$VERIFY_ONLY" == 'true' ]]; then
             args+=(--verify-only)
           fi
-          python3 scripts/tauri-release-announcement.py "$RELEASE_TAG" "$CHANNEL" "${args[@]}"
+          if [[ "$RETRY_UNCONFIRMED" == "$CHANNEL" ]]; then
+            args+=(--retry-unconfirmed)
+          fi
+          python3 scripts/tauri-release-announcement.py "${args[@]}"

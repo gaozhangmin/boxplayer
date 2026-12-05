@@ -34,16 +34,16 @@ python3 scripts/tauri-release-notes.py collect --base <上一正式版标签> --
 
 Tauri 发布 CI 以 GitHub 上一正式版为基线，验证源码指纹后才开始打包。GitHub Release 草稿和 `latest.json` 复用同一份三语说明，包恢复流程复用原构建所验证的说明。官网发布代理使用同一份审核内容生成官网分组记录。
 
-## 正式发布通知
+## 发布通知
 
-GitHub Release 的 `published` 事件启动 Tauri 的 Discord 和 Telegram 通知。两个频道独立运行，以版本标签和频道保存发送回执。流程只处理带安装包和更新清单的已发布正式版。通过 GitHub Actions 自带令牌完成公开发布时，发布代理显式调用同一通知工作流。
+GitHub Release 公开时，Discord 和 Telegram 独立发送并记录消息 ID。预发布和稳定版各有回执，同一标签转为稳定版时会发送正式发布通知。CI 自带令牌发布时显式调用通知工作流，每半小时补查发布记录以覆盖漏掉的事件。草稿不会发送。
 
 ```sh
-gh workflow run tauri-release-announcement.yml --ref main -f tag=<已发布标签> -F verify_only=true
-gh workflow run tauri-release-announcement.yml --ref main -f tag=<已发布标签> -F verify_only=false
+gh workflow run tauri-release-announcement.yml --ref main -f tag=<已公开标签> -F verify_only=true
+gh workflow run tauri-release-announcement.yml --ref main -f tag=<已公开标签> -F verify_only=false
 ```
 
-第一条核对版本、说明、频道配置和已有发送回执。第二条用于已获授权的群通知或补发，只发送没有回执的频道。遇到缺少确认回执的网络错误，先核对群里是否已收到，再决定重试。
+第一条检查说明、产物、频道配置和已有回执。第二条发送缺少回执的频道。提供方明确拒绝的请求可自动重试。超时、取消或回执保存失败会留下未确认状态并使工作流报错，需先核对群消息。确认群内无该消息后，用相同标签及 `-f retry_unconfirmed=discord` 或 `-f retry_unconfirmed=telegram` 重试指定频道。若群内已有消息，使用实际消息 ID 补记对应提交状态（context 为 `tauri-release/<标签>/<频道>` 或 `tauri-prerelease/<标签>/<频道>`）。
 
 ### Release publication authorization
 
