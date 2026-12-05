@@ -1,6 +1,7 @@
 """Load the runtime from an extracted release package and play a generated video."""
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import ctypes
 from pathlib import Path
 import platform
@@ -41,6 +42,47 @@ def bind(library, name, result, *arguments):
     return function
 
 
+@contextmanager
+def software_output(mpv, context, check):
+    """Exercise the same render API used by the Linux X11 player."""
+    handle = ctypes.c_void_p
+
+    class Param(ctypes.Structure):
+        _fields_ = [("kind", ctypes.c_int), ("value", handle)]
+
+    create = bind(mpv, "mpv_render_context_create", ctypes.c_int, ctypes.POINTER(handle), handle, ctypes.POINTER(Param))
+    render = bind(mpv, "mpv_render_context_render", ctypes.c_int, handle, ctypes.POINTER(Param))
+    update = bind(mpv, "mpv_render_context_update", ctypes.c_uint64, handle)
+    free = bind(mpv, "mpv_render_context_free", None, handle)
+    renderer = handle()
+    api = ctypes.create_string_buffer(b"sw")
+    params = (Param * 2)(Param(1, ctypes.addressof(api)), Param())
+    check(create(ctypes.byref(renderer), context, params), "Create software renderer")
+    try:
+        size = (ctypes.c_int * 2)(16, 16)
+        pixel_format = ctypes.create_string_buffer(b"bgr0")
+        stride = ctypes.c_size_t(64)
+        backing = ctypes.create_string_buffer(stride.value * 16 + 63)
+        aligned = (ctypes.addressof(backing) + 63) & ~63
+        params = (Param * 5)(
+            Param(17, ctypes.addressof(size)),
+            Param(18, ctypes.addressof(pixel_format)),
+            Param(19, ctypes.addressof(stride)),
+            Param(20, aligned),
+            Param(),
+        )
+
+        def frame():
+            if update(renderer) & 1:
+                check(render(renderer, params), "Draw software video frame")
+            pixel = ctypes.string_at(aligned + stride.value * 8 + 8 * 4, 3)
+            return any(pixel)
+
+        yield frame
+    finally:
+        free(renderer)
+
+
 def verify(directory, expected_architecture, staged=None):
     architecture = ARCHITECTURES.get(platform.machine().lower())
     if architecture != expected_architecture:
@@ -76,10 +118,13 @@ def verify(directory, expected_architecture, staged=None):
     if not context:
         raise RuntimeError("Packaged libmpv could not create a player")
     try:
-        for key, value in {"config": "no", "load-scripts": "no", "audio": "no", "vo": "null", "hwdec": "no"}.items():
+        linux = sys.platform == "linux"
+        video_output = "libmpv" if linux else "null"
+        for key, value in {"config": "no", "load-scripts": "no", "audio": "no", "vo": video_output, "hwdec": "no"}.items():
             check(set_option(context, key.encode(), value.encode()), f"Set {key}")
         check(initialize(context), "Initialize packaged libmpv")
-        with tempfile.TemporaryDirectory(prefix="boxplayer-release-playback-") as temporary:
+        renderer = software_output(mpv, context, check) if linux else nullcontext(lambda: True)
+        with renderer as picture_ready, tempfile.TemporaryDirectory(prefix="boxplayer-release-playback-") as temporary:
             fixture = Path(temporary) / "playback.y4m"
             frame = b"FRAME\n" + bytes([96]) * 256 + bytes([128]) * 128
             fixture.write_bytes(b"YUV4MPEG2 W16 H16 F25:1 Ip A1:1 C420jpeg\n" + frame * 50)
@@ -88,11 +133,11 @@ def verify(directory, expected_architecture, staged=None):
             position = ctypes.c_double()
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
-                if get_property(context, b"time-pos", 5, ctypes.byref(position)) == 0 and position.value >= 0.2:
+                if picture_ready() and get_property(context, b"time-pos", 5, ctypes.byref(position)) == 0 and position.value >= 0.2:
                     print(f"{directory}: native {expected_architecture} playback advanced to {position.value:.3f}s")
                     return
                 time.sleep(0.025)
-            raise RuntimeError("Packaged libmpv did not advance playback")
+            raise RuntimeError("Packaged libmpv did not render and advance playback")
     finally:
         destroy(context)
 
