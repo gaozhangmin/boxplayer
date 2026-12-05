@@ -305,6 +305,10 @@ impl Mpv {
                 renderer: None,
                 #[cfg(target_os = "linux")]
                 software: None,
+                #[cfg(target_os = "linux")]
+                disc: None,
+                #[cfg(target_os = "linux")]
+                runtime: runtime.to_owned(),
             };
             mpv.ctx = create();
             if mpv.ctx.is_null() {
