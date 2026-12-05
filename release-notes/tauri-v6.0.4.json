@@ -2,7 +2,7 @@
   "tag": "v6.0.4",
   "base_tag": "v6.0.3",
   "base_commit": "21f751ae529bf03570650da149b59821bc3658a3",
-  "diff_sha256": "0cd75fedc642aecf2132967ffae3373c03542969737352bea0fdf79e15577f91",
+  "diff_sha256": "ee00afa61611a5ab3a04dae2c20d81c95f9ad30962ff0d4c71db185362d56e81",
   "notes": {
     "zh-Hans": "### 修复\n\n- Linux 安装包现随附完整的播放器和渲染运行库。\n- 修复 Ubuntu 等 X11 桌面环境中视频无法出画的问题。\n- 修复 Linux 通过 NFS 等远程来源播放蓝光 ISO 时花屏和时长错误的问题。",
     "zh-Hant": "### 修復\n\n- Linux 安裝套件現隨附完整的播放器與渲染執行階段。\n- 修復 Ubuntu 等 X11 桌面環境中影片無法顯示畫面的問題。\n- 修復 Linux 從 NFS 等遠端來源播放藍光 ISO 時畫面破損與片長錯誤的問題。",
