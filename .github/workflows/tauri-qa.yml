@@ -99,7 +99,7 @@ jobs:
         with:
           workspaces: tauri-app/src-tauri
 
-      - name: Install Linux Tauri, WebDriver, libmpv, and ffmpeg dependencies
+      - name: Install Linux Tauri, WebDriver, and ffmpeg dependencies
         if: matrix.os_id == 'linux'
         shell: bash
         run: |
@@ -118,16 +118,15 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm \
-            libmpv-dev \
-            libmpv2 \
+            libegl1 \
+            libpulse0 \
             ffmpeg
-          MPV_LIB_PATH="$(ldconfig -p | awk '/libmpv\.so\.2/{print $NF; exit}')"
-          if [ -z "$MPV_LIB_PATH" ] || [ ! -f "$MPV_LIB_PATH" ]; then
-            echo "libmpv.so.2 not found after apt-get install" >&2
-            exit 1
-          fi
-          MPV_DIR="$(dirname "$MPV_LIB_PATH")"
-          echo "BOXPLAYER_MPV_RUNTIME=$MPV_DIR" >> "$GITHUB_ENV"
+
+      - name: Stage the same Linux playback runtime as Release
+        if: matrix.os_id == 'linux'
+        shell: bash
+        working-directory: tauri-app
+        run: bash scripts/stage-linux-mpv.sh
 
       - name: Prepare macOS libmpv and its dynamic libraries
         if: matrix.os_id == 'macos'
@@ -242,19 +241,21 @@ jobs:
               ;;
             Linux)
               NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
-                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"active":true,"linux":{"deb":{"depends":["libmpv2"]}}}}' -- --locked
+                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"active":true,"resources":{"../.local/runtime/linux/":"runtime/"},"linux":{"deb":{"depends":["libegl1","libpulse0"]},"rpm":{"depends":["libEGL.so.1()(64bit)","libpulse.so.0()(64bit)"]}}}}' -- --locked
               cp src-tauri/target/release/bundle/deb/*.deb "$output/"
               cp src-tauri/target/release/bundle/rpm/*.rpm "$output/"
               cp src-tauri/target/release/bundle/appimage/*.AppImage "$output/"
               test -f "$output"/*.rpm
               test -f "$output"/*.AppImage
               dpkg-deb --field "$output"/*.deb Package | grep -Fx box-player-6
-              dpkg-deb --field "$output"/*.deb Depends | grep -w libmpv2
               installed="$PWD/.local/qa-installed"
               dpkg-deb --extract "$output"/*.deb "$installed"
               grep -Eq '^Exec=.* %u$' "$installed"/usr/share/applications/*.desktop
               test -x "$installed/usr/bin/boxplayer-6"
               test -x "$installed/usr/bin/boxplayer-host"
+              runtime="$installed/usr/lib/BoxPlayer 6/runtime"
+              env -u LD_LIBRARY_PATH python3 scripts/verify-packaged-playback.py "$runtime" x64 --staged-runtime .local/runtime/linux
+              echo "BOXPLAYER_MPV_RUNTIME=$runtime" >> "$GITHUB_ENV"
               echo "BOXPLAYER_L2_BINARY=$installed/usr/bin/boxplayer-6" >> "$GITHUB_ENV"
               ;;
             macOS)

@@ -10,7 +10,11 @@
 
 `main` 使用 [Tauri QA](../../.github/workflows/tauri-qa.yml) 验证新桌面端。旧 Electron 构建与发布工作流保留在 [`electron` 分支](https://github.com/gaozhangmin/boxplayer/tree/electron/.github/workflows)。GitHub 的手动触发要求工作流存在于默认分支。旧 Electron 流程从 `main` 移除后，原有手动发布入口停用。Tauri 正式产物须采用独立的发布流程。[GitHub 手动触发说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
-三端 QA 稀疏检出 `tauri-app/`，用合成应用注册配置调用 Tauri CLI。Windows 使用 LZMA 生成 NSIS 安装程序，随包附带 Soia v0.41.0-r20 对应的 libmpv、libsoia_utils 及 DLL 依赖。Windows 原生窗口测试运行从安装器提取的程序，打开生成的样片并检查视频尺寸和播放进度。Linux 生成依赖 `libmpv2` 的 deb，使用移除调试符号的优化构建，原生窗口测试运行从 deb 提取的程序。macOS 生成包含 libmpv 及其动态库的应用压缩包。工作流核对原生程序和 sidecar，并运行前端、sidecar、Rust、UI 与播放器测试。Actions 产物供调试验收，正式发行的签名、公证和可再分发依赖另按发布流程核对。
+三端 QA 稀疏检出 `tauri-app/`，用合成应用注册配置调用 Tauri CLI。Windows 使用 LZMA 生成 NSIS 安装程序，和 Linux 一样随包附带 Soia v0.41.0-r20 对应的 libmpv、libsoia_utils 及依赖。Linux 按架构核对上游归档 SHA-256，使用包内成对运行库。Windows 与 Linux 原生窗口测试运行从安装器提取的程序，打开生成的样片并检查视频尺寸和播放进度。macOS 生成包含 libmpv 及其动态库的应用压缩包。工作流核对原生程序和 sidecar，并运行前端、sidecar、Rust、UI 与播放器测试。
+
+发行工作流在上传产物前，从每个最终 NSIS、DEB、RPM、AppImage、DMG 和 macOS 更新归档中验证运行库。检查已暂存的依赖是否都进入包内，再由对应原生架构加载 libmpv 和所需的 Soia 导出符号，确认生成样片的播放时间推进。Universal DMG 另检查双架构切片。恢复既有草稿时同样要求来源工作流的七个构建任务均已通过这一步；来源未执行、跳过或失败均停止。
+
+手动运行发行工作流时，可指定 `verify_only=true` 执行相同的打包和验证。产物只保存在工作流中，GitHub Release 保持原状。
 
 桌面安装包仅携带一份编译后的 Bun 宿主 `boxplayer-host`。媒体获取与传输分别启动独立进程，传输以 `--transfer` 进入上传协议。
 

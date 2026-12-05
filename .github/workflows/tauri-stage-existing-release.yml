@@ -28,7 +28,7 @@ jobs:
       SOURCE_RUN: ${{ inputs.source_run }}
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
-      - name: Verify build provenance and all six architecture jobs
+      - name: Verify build provenance and final-package playback checks
         run: |
           set -euo pipefail
           [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
@@ -38,8 +38,11 @@ jobs:
           gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json targetCommitish,isDraft,isPrerelease |
             jq -e --arg commit "$commit" '.targetCommitish==$commit and .isDraft and (.isPrerelease|not)'
           jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100")
-          for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64; do
-            jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[]; .name==$target and .conclusion=="success")' <<<"$jobs"
+          for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64 macos-universal; do
+            jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[];
+              .name==$target and .conclusion=="success" and
+              any(.steps[]; .name=="Verify playback from final release artifacts" and .conclusion=="success")
+            )' <<<"$jobs"
           done
 
       - name: Download source-verified release notes from the original run

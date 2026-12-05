@@ -13,6 +13,10 @@ on:
         required: false
         default: false
         type: boolean
+      verify_only:
+        description: Build and verify the release packages without creating or updating a GitHub Release
+        default: false
+        type: boolean
 
 concurrency:
   group: tauri-release-${{ inputs.tag }}
@@ -30,6 +34,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Render reviewed release notes
+        if: ${{ !inputs.verify_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
@@ -39,6 +44,7 @@ jobs:
           python3 scripts/tauri-release-notes.py render --base-tag "$baseline" --source "$GITHUB_SHA" \
             --tag "$RELEASE_TAG" > "$RUNNER_TEMP/tauri-release-notes.md"
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.verify_only }}
         with:
           name: tauri-release-notes
           path: ${{ runner.temp }}/tauri-release-notes.md
@@ -167,14 +173,28 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm \
+            rpm2cpio \
+            cpio \
             libfuse2t64 \
             squashfs-tools \
             desktop-file-utils \
             xdg-utils \
             libgtk-3-dev \
-            libmpv-dev \
-            libmpv2 \
+            libegl1 \
+            libpulse0 \
             ffmpeg
+
+      - name: Stage the paired Linux playback and renderer runtime
+        if: matrix.os_id == 'linux'
+        shell: bash
+        working-directory: tauri-app
+        run: bash scripts/stage-linux-mpv.sh
+
+      - uses: actions/setup-python@v6
+        if: matrix.os_id == 'windows'
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
 
       - name: Prepare macOS libmpv runtime
         if: matrix.os_id == 'macos'
@@ -418,10 +438,9 @@ jobs:
               fi
               ;;
             linux)
+              linux_cfg='{"bundle":{"resources":{"../.local/runtime/linux/":"runtime/"},"linux":{"deb":{"depends":["libegl1","libpulse0"]},"rpm":{"depends":["libEGL.so.1()(64bit)","libpulse.so.0()(64bit)"]}}}}'
               if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-                linux_cfg='{"bundle":{"createUpdaterArtifacts":true,"linux":{"deb":{"depends":["libmpv2"]}}}}'
-              else
-                linux_cfg='{"bundle":{"linux":{"deb":{"depends":["libmpv2"]}}}}'
+                linux_cfg="$(jq -c '.bundle.createUpdaterArtifacts = true' <<< "$linux_cfg")"
               fi
               ldd_shim="$(mktemp -d)"
               printf '#!/usr/bin/env bash\nfor arg in "$@"; do\n  if [[ "$(basename "$arg")" == "boxplayer-host" ]]; then\n    /usr/bin/ldd "$@" || exit 0\n    exit 0\n  fi\ndone\nexec /usr/bin/ldd "$@"\n' > "$ldd_shim/ldd"
@@ -475,6 +494,67 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Tauri updater signing after Authenticode failed" }
           }
 
+      - name: Verify playback from final release artifacts
+        if: matrix.os_id == 'linux'
+        shell: bash
+        working-directory: tauri-app
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
+          DEB_ARCH: ${{ matrix.deb_arch }}
+          RPM_ARCH: ${{ matrix.rpm_arch }}
+          APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
+        run: |
+          set -euo pipefail
+          output="$PWD/.local/release-artifacts"
+          verifier="$PWD/scripts/verify-packaged-playback.py"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          mkdir -p "$work/deb" "$work/rpm" "$work/appimage"
+          dpkg-deb -x "$output/boxplayer-$RELEASE_VERSION-linux-$DEB_ARCH.deb" "$work/deb"
+          rpm2cpio "$output/boxplayer-$RELEASE_VERSION-linux-$RPM_ARCH.rpm" | (cd "$work/rpm" && cpio -id --quiet)
+          (cd "$work/appimage" && "$output/boxplayer-$RELEASE_VERSION-linux-$APPIMAGE_ARCH.AppImage" --appimage-extract >/dev/null)
+          for root in "$work/deb" "$work/rpm" "$work/appimage/squashfs-root"; do
+            test -x "$root/usr/bin/boxplayer-6"
+            env -u LD_LIBRARY_PATH python3 "$verifier" "$root/usr/lib/BoxPlayer 6/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/linux
+          done
+
+      - name: Verify playback from final release artifacts
+        if: matrix.os_id == 'windows'
+        shell: pwsh
+        working-directory: tauri-app
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          $installer = ".local/release-artifacts/boxplayer-$env:RELEASE_VERSION-win-$env:RELEASE_ARCH.exe"
+          $installed = Join-Path $env:RUNNER_TEMP 'boxplayer-verified-installer'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x $installer "-o$installed" -y
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract the release NSIS installer" }
+          if (-not (Test-Path (Join-Path $installed 'boxplayer.exe'))) { throw "Missing BoxPlayer executable" }
+          python scripts/verify-packaged-playback.py (Join-Path $installed 'runtime') $env:RELEASE_ARCH --staged-runtime .local/runtime/windows
+          if ($LASTEXITCODE -ne 0) { throw "Installed playback runtime failed verification" }
+
+      - name: Verify playback from final release artifacts
+        if: matrix.os_id == 'macos'
+        shell: bash
+        working-directory: tauri-app
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          mount="$work/dmg"
+          mkdir -p "$mount" "$work/updater"
+          hdiutil attach ".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"; rm -rf "$work"' EXIT
+          test -x "$mount/BoxPlayer.app/Contents/MacOS/boxplayer"
+          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
+          archive=".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.app.tar.gz"
+          if [[ -f "$archive" ]]; then
+            tar -xzf "$archive" -C "$work/updater"
+            test -x "$work/updater/BoxPlayer.app/Contents/MacOS/boxplayer"
+            python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
+          fi
+
       - name: Upload unsigned macOS app for Universal merge
         if: matrix.os_id == 'macos'
         uses: actions/upload-artifact@v4
@@ -501,6 +581,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
+            tauri-app/scripts
             tauri-app/src-tauri/entitlements.mac.plist
             tauri-app/THIRD_PARTY_NOTICES.md
             LICENSE
@@ -615,6 +696,19 @@ jobs:
           fi
           cp LICENSE tauri-app/THIRD_PARTY_NOTICES.md out/
 
+      - name: Verify playback from final release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount=$(mktemp -d)
+          hdiutil attach "out/boxplayer-$RELEASE_VERSION-mac-universal.dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
+          bundle="$mount/BoxPlayer.app/Contents"
+          test -x "$bundle/MacOS/boxplayer"
+          lipo "$bundle/MacOS/boxplayer" -verify_arch arm64 x86_64
+          lipo "$bundle/Resources/runtime/libmpv.dylib" -verify_arch arm64 x86_64
+          python3 tauri-app/scripts/verify-packaged-playback.py "$bundle/Resources/runtime" arm64
+
       - name: Upload Universal macOS release artifact
         uses: actions/upload-artifact@v4
         with:
@@ -626,6 +720,7 @@ jobs:
   publish-draft:
     name: Create Draft GitHub Release (Manual Publish Required)
     needs: [build-release, build-macos-universal]
+    if: ${{ !inputs.verify_only }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
