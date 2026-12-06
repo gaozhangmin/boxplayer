@@ -206,14 +206,20 @@ async function waitForFrameColor(platform, color, other) {
 async function verifyPlayerTimeline(sessionId, platform) {
   const label = { label: 'player' }
   await wdInvoke(sessionId, 'plugin:window|set_position', { ...label, value: { Physical: { x: 40, y: 40 } } })
-  const state = await wdInvoke(sessionId, 'player_state')
   const control = (snapshot, action, value) => wdInvoke(sessionId, 'player_control', {
     control: { sessionId: snapshot.sessionId, action, value },
   })
-  await control(state, 'pause', 1)
-  await control(state, 'seek', 0.5)
+  // A slow native title-bar drag or desktop capture can outlast the short fixture.
+  // Restore the first queue entry before measuring a transition to the second.
+  const state = await wdInvoke(sessionId, 'player_state')
+  if (state.queueIndex !== 0) await control(state, 'queue', 0)
+  const first = await waitForPlayback(sessionId, 'The first timeline episode did not load',
+    s => s.queueIndex === 0 && s.videoReady)
+  await control(first, 'pause', 1)
+  await control(first, 'seek', 0.5)
   const paused = await waitForPlayback(sessionId, 'The first video did not pause near the start',
-    s => s.state === 'paused' && s.videoReady && Math.abs(s.position - 0.5) < 0.3)
+    s => s.sessionId === first.sessionId && s.queueIndex === 0 && s.state === 'paused'
+      && s.videoReady && Math.abs(s.position - 0.5) < 0.3)
   const beforeColor = await waitForFrameColor(platform, 'magenta', 'green')
   const getSlider = () => wdReq('POST', `/session/${sessionId}/execute/sync`, {
     script: `
@@ -246,7 +252,8 @@ async function verifyPlayerTimeline(sessionId, platform) {
     const releasedAt = performance.now()
     await send(up)
     const seeked = await waitForPlayback(sessionId, 'The mouse seek did not reach its target',
-      s => s.state === 'paused' && s.position > 5.5 && s.position < 7.2)
+      s => s.sessionId === paused.sessionId && s.queueIndex === 0
+        && s.state === 'paused' && s.position > 5.5 && s.position < 7.2)
     const releaseToPositionMs = Math.round(performance.now() - releasedAt)
     const afterColor = await waitForFrameColor(platform, 'green', 'magenta')
     const releaseToColorMs = Math.round(performance.now() - releasedAt)
