@@ -12,6 +12,7 @@ mod hdr;
 pub(crate) mod panel;
 pub(crate) mod quality;
 mod preferences;
+mod queue_load;
 mod sidecars;
 pub(crate) mod thumbnail;
 #[cfg(target_os = "macos")]
@@ -145,6 +146,7 @@ pub struct Snapshot {
     pub queue_index: usize,
     pub timeline_revision: u64,
     pub queue_length: usize,
+    pub queue_recoverable: bool,
     queue_revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     queue: Option<Arc<Vec<QueueEntry>>>,
@@ -183,6 +185,7 @@ impl Default for Snapshot {
             queue_index: 0,
             timeline_revision: 0,
             queue_length: 0,
+            queue_recoverable: false,
             queue_revision: String::new(),
             queue: Some(Arc::default()),
             error: None,
@@ -308,6 +311,7 @@ enum Message {
 struct Worker {
     sender: mpsc::Sender<Message>,
     cancel: CancellationToken,
+    queue: Arc<queue_load::QueueLoads>,
     thread: JoinHandle<()>,
 }
 impl Worker {
@@ -433,6 +437,23 @@ impl Player {
         let worker = guard
             .as_ref()
             .ok_or_else(|| AppError::new("PLAYER_IDLE", "Player is not running", false))?;
+        use queue_load::Move;
+        let direction = match control.action.as_str() {
+            "queue" => Some(Move::To(control.value.unwrap_or(0.0).max(0.0) as usize)),
+            "next" => Some(Move::Next),
+            "previous" => Some(Move::Previous),
+            _ => None,
+        };
+        if let Some(direction) = direction {
+            // A different playback worker may have replaced the one whose
+            // snapshot was first read, while we waited for its mutex.
+            let latest = self.snapshot();
+            if latest.queue_revision != current.queue_revision || worker.thread.is_finished() {
+                return Err(AppError::new("SESSION_STALE", "Player session changed", true));
+            }
+            worker.queue.select(direction);
+            return Ok(());
+        }
         worker
             .sender
             .send(Message::Control(control))
@@ -543,6 +564,8 @@ impl Player {
         let (sender, receiver) = mpsc::channel();
         let cancel = CancellationToken::new();
         let worker_cancel = cancel.clone();
+        let selection = Arc::new(queue_load::QueueLoads::new(cancel.clone(), index, queue.len()));
+        let worker_selection = selection.clone();
         let owner = self.clone();
         let thread = std::thread::Builder::new()
             .name("boxplayer-mpv".into())
@@ -560,9 +583,11 @@ impl Player {
                     initial.clone(),
                     receiver,
                     &worker_cancel,
+                    &worker_selection,
                 );
                 if let Err(error) = result {
                     let mut current = owner.snapshot();
+                    current.queue_recoverable = false;
                     if worker_cancel.is_cancelled() {
                         current.state = "idle".into();
                         current.video_ready = false;
@@ -575,7 +600,7 @@ impl Player {
                 }
             })
             .map_err(AppError::io)?;
-        *worker = Some(Worker { sender, cancel, thread });
+        *worker = Some(Worker { sender, cancel, queue: selection, thread });
         Ok(())
     }
 }
@@ -626,7 +651,7 @@ fn load(
     item: &PlayItem,
     gateway: &Arc<Gateway>,
     library: &Library,
-    proxies: &mut Vec<String>,
+    proxies: &mut ProxyLease,
     snapshot: &mut Snapshot,
     app: &tauri::AppHandle,
     cancel: &CancellationToken,
@@ -637,10 +662,7 @@ fn load(
     for subtitle in &mut current.subtitles {subtitle.media=gateway.canonical_media(&subtitle.media)?;}
     let original_media = &item.media;
     let item=&current;
-    for url in proxies.drain(..) {
-        tauri::async_runtime::block_on(gateway.revoke(&url));
-    }
-    snapshot.server_selection = None;
+    proxies.clear();
     let url = if item.media.url.starts_with("file://") {
         url::Url::parse(&item.media.url)
             .ok()
@@ -664,7 +686,7 @@ fn load(
                 gateway.register(media).await
             }
         }))?;
-        proxies.push(url.clone());
+        proxies.urls.push(url.clone());
         url
     };
     snapshot.display_path = if item.media.url.starts_with("file://") {
@@ -675,33 +697,24 @@ fn load(
     let resume = resume_position(&preferences, library, item, original_media)?;
     snapshot.item_id = item.media.file_id.clone();
     snapshot.source_id = item.media.source_id.clone();
-    snapshot.title = item.title.clone();
     snapshot.position = resume;
     if resume > 0.0 {
         log::info!("Resuming playback at {:.3} seconds", resume);
     }
-    snapshot.duration = 0.0;
-    snapshot.buffered_position = 0.0;
-    snapshot.buffering = false;
-    snapshot.video_ready = false;
-    snapshot.video_width = 0;
-    snapshot.video_height = 0;
     snapshot.cloud_quality = snapshot.server_selection.as_ref().map(|selection| selection.quality.clone());
     snapshot.server_playback = snapshot.server_selection.as_ref().and_then(|selection| selection.context.clone());
     snapshot.server_media_source_id = snapshot.server_selection.as_ref().map(|selection| selection.source_id().to_owned());
-    snapshot.tracks.clear();
-    snapshot.chapters.clear();
-    snapshot.captions = panel::Captions::default();
     mpv.set("sub-visibility", "yes")?;
     mpv.set("secondary-sub-visibility", "yes")?;
     mpv.set("secondary-sid", "no")?;
-    snapshot.state = "loading".into();
-    snapshot.error = None;
     preferences::apply(&preferences,|key,value|mpv.set(key,value))?;
     mpv.set("pause", "yes")?;
     mpv.set("start", &resume.to_string())?;
     for property in ["vid", "aid", "sid"] {
         mpv.set(property, "auto")?;
+    }
+    if cancel.is_cancelled() {
+        return Err(AppError::new("PLAYER_STOPPED", "Playback was stopped", false));
     }
     mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
@@ -824,12 +837,15 @@ impl RecoveryTracks {
         Ok(())
     }
 }
-impl Drop for ProxyLease {
-    fn drop(&mut self) {
+impl ProxyLease {
+    fn clear(&mut self) {
         for url in self.urls.drain(..) {
             tauri::async_runtime::block_on(self.gateway.revoke(&url));
         }
     }
+}
+impl Drop for ProxyLease {
+    fn drop(&mut self) { self.clear(); }
 }
 fn reconcile_queue(queue:&mut Vec<PlayItem>,remote_subtitles:&mut Vec<Subtitle>,state:&mut Snapshot,resolve:impl Fn(&ResolvedMedia)->Result<ResolvedMedia,AppError>)->Result<(),AppError>{
     let mut next=queue.clone();let mut subtitles=remote_subtitles.clone();
@@ -859,6 +875,7 @@ fn run_worker(
     mut state: Snapshot,
     receiver: mpsc::Receiver<Message>,
     cancel: &CancellationToken,
+    selection: &queue_load::QueueLoads,
 ) -> Result<(), AppError> {
     let mut proxies = ProxyLease {
         gateway: gateway.clone(),
@@ -885,16 +902,10 @@ fn run_worker(
     let mut audit = audit::Audit::new();
     state.engine_version = mpv.string("mpv-version").unwrap_or_default();
     log::info!("Player engine: {}", state.engine_version);
-    let mut playback_defaults=load(
-        &mut mpv,
-        &queue[index],
-        gateway,
-        library,
-        &mut proxies.urls,
-        &mut state,
-        app,
-        cancel,
-    )?;
+    let mut playback_defaults = preferences::current(app)?;
+    let mut first_load = true;
+    let mut load_failed = false;
+    let mut load_cancel = cancel.child_token();
     let mut published = Instant::now();
     let mut persisted = Instant::now();
     let mut loaded = false;
@@ -912,6 +923,69 @@ fn run_worker(
     let mut pending_quality: Option<PendingQuality> = None;
     let quality_unavailable = || AppError::new("PLAYER_QUALITY", "无法播放所选画质，已尝试恢复原播放", true);
     'playback: while !stopping && !cancel.is_cancelled() {
+        if let Some(request) = selection.take() {
+            if loaded {
+                save(library, &queue[index], &state);
+            }
+            if let Some(change) = pending_quality.take() {
+                let _ = change.reply.send(Err(quality::stale()));
+            }
+            index = request.index;
+            load_cancel = request.cancel;
+            if request.automatic { want_paused = false; }
+            if !first_load || index != state.queue_index {
+                state.session_id = uuid::Uuid::new_v4().to_string();
+            }
+            first_load = false;
+            state.queue_index = index;
+            state.queue_recoverable = false;
+            state.item_id = queue[index].media.file_id.clone();
+            state.source_id = queue[index].media.source_id.clone();
+            state.title = queue[index].title.clone();
+            state.display_path = state.title.clone();
+            state.position = 0.0;
+            state.duration = 0.0;
+            state.buffered_position = 0.0;
+            state.buffering = false;
+            state.video_ready = false;
+            state.video_width = 0;
+            state.video_height = 0;
+            state.tracks.clear();
+            state.chapters.clear();
+            state.captions = panel::Captions::default();
+            state.cloud_quality = None;
+            state.server_playback = None;
+            state.server_media_source_id = None;
+            state.server_selection = None;
+            state.state = "loading".into();
+            state.error = None;
+            loaded = false;
+            load_failed = false;
+            hls_recoveries = 0;
+            recovery_position = None;
+            recovery_tracks = None;
+            last_tracks = None;
+            remote_subtitles.clear();
+            sidecars.reset(&mut mpv);
+            owner.publish(app, state.clone());
+            let result = load(&mut mpv, &queue[index], gateway, library, &mut proxies,
+                &mut state, app, &load_cancel);
+            if load_cancel.is_cancelled() {
+                continue 'playback;
+            }
+            match result {
+                Ok(defaults) => playback_defaults = defaults,
+                Err(error) => {
+                    load_failed = true;
+                    let _ = mpv.command(&["stop"]);
+                    proxies.clear();
+                    state.state = "error".into();
+                    state.queue_recoverable = state.queue_length > 1;
+                    state.error = Some(error.message);
+                    owner.publish(app, state.clone());
+                }
+            }
+        }
         while let Ok(message) = receiver.try_recv() {
             match message {
                 Message::SubtitleFile { target, title, path, reply } => {
@@ -1074,42 +1148,6 @@ fn run_worker(
                                 }
                             }
                         }
-                        "next" | "previous" | "queue" => {
-                            let next = if control.action == "queue" {
-                                (value.max(0.0) as usize).min(queue.len() - 1)
-                            } else if control.action == "next" {
-                                index.saturating_add(1).min(queue.len() - 1)
-                            } else {
-                                index.saturating_sub(1)
-                            };
-                            if next != index {
-                                if let Some(change) = pending_quality.take() {
-                                    let _ = change.reply.send(Err(quality::stale()));
-                                }
-                                hls_recoveries = 0;
-                                recovery_position = None;
-                                sidecars.reset(&mut mpv);
-                                remote_subtitles.clear();
-                                recovery_tracks = None;
-                                last_tracks = None;
-                                save(library, &queue[index], &state);
-                                index = next;
-                                state.queue_index = index;
-                                state.session_id = uuid::Uuid::new_v4().to_string();
-                                loaded = false;
-                                playback_defaults=load(
-                                    &mut mpv,
-                                    &queue[index],
-                                    gateway,
-                                    library,
-                                    &mut proxies.urls,
-                                    &mut state,
-                                    app,
-                                    cancel,
-                                )?;
-                            }
-                            Ok(())
-                        }
                         _ => Ok(()),
                     };
                     if result.is_err() {
@@ -1132,6 +1170,9 @@ fn run_worker(
             reload_hls_session(&mut mpv, &proxies.urls[0])?;
         }
         let event = mpv.wait(if cfg!(target_os = "linux") { 0.008 } else { 0.04 });
+        if load_cancel.is_cancelled() {
+            continue 'playback;
+        }
         if !event.is_null() {
             unsafe {
                 match (*event).id {
@@ -1147,7 +1188,7 @@ fn run_worker(
                     ffi::EVENT_COMMAND_REPLY => {
                         sidecars.complete(&mut mpv, (*event).userdata, (*event).error >= 0);
                     }
-                    6 => { // MPV_EVENT_START_FILE
+                    6 if !load_failed => { // MPV_EVENT_START_FILE
                         sidecars.reset(&mut mpv);
                         state.video_ready = false;
                     }
@@ -1156,7 +1197,7 @@ fn run_worker(
                         mpv.update_renderer();
                         state.video_ready = true;
                     }
-                    8 => {
+                    8 if !load_failed => {
                         if let Some(change) = &pending_quality {
                             if mpv.string("path").as_deref() != Some(&change.replacement.proxy) {
                                 continue;
@@ -1269,7 +1310,7 @@ fn run_worker(
                         }
                         log::info!("Player file loaded into native view");
                     }
-                    7 => {
+                    7 if !load_failed => {
                         if !(*event).data.is_null() {
                             let end = &*((*event).data as *const ffi::EndFile);
                             if let Some(change) = &pending_quality {
@@ -1324,7 +1365,7 @@ fn run_worker(
                                     {
                                         if let Some(url) = proxies.urls.first() {
                                             match tauri::async_runtime::block_on(source_or_stop(
-                                                cancel, retry_initial_load(
+                                                &load_cancel, retry_initial_load(
                                                     &mut mpv, gateway, url, state.position,
                                                     is_remote_disc(&queue[index]),
                                                 ),
@@ -1335,6 +1376,7 @@ fn run_worker(
                                                 }
                                                 Ok(false) => {}
                                                 Err(_) if cancel.is_cancelled() => break 'playback,
+                                                Err(_) if load_cancel.is_cancelled() => continue 'playback,
                                                 Err(error) => log::warn!("Initial media refresh failed: {}", error.code),
                                             }
                                         }
@@ -1342,6 +1384,7 @@ fn run_worker(
                                     loaded = false;
                                     state.video_ready = false;
                                     state.state = "error".into();
+                                    state.queue_recoverable = state.queue_length > 1;
                                     state.error = Some(format!("mpv playback failed ({})", end.error));
                                     log::warn!("Media playback ended with mpv error {}", end.error);
                                     owner.publish(app, state.clone());
@@ -1433,44 +1476,23 @@ fn run_worker(
             owner.publish(app, state.clone());
             published = Instant::now();
             if let Some(next) = (state.state == "ended").then(|| next_queue_index(index,queue.len(),queue_loop)).flatten() {
-                save(library, &queue[index], &state);
-                index = next;
-                state.queue_index = index;
-                state.session_id = uuid::Uuid::new_v4().to_string();
-                loaded = false;
-                want_paused = false;
-                hls_recoveries = 0;
-                recovery_position = None;
-                sidecars.reset(&mut mpv);
-                remote_subtitles.clear();
-                recovery_tracks = None;
-                last_tracks = None;
-                playback_defaults=load(
-                    &mut mpv,
-                    &queue[index],
-                    gateway,
-                    library,
-                    &mut proxies.urls,
-                    &mut state,
-                    app,
-                    cancel,
-                )?;
-                // Publish loading under the new identity before any new progress.
-                owner.publish(app, state.clone());
+                selection.advance(next, &load_cancel);
             }
         }
-        if persisted.elapsed() >= Duration::from_secs(2) {
+        if loaded && persisted.elapsed() >= Duration::from_secs(2) {
             save(library, &queue[index], &state);
             persisted = Instant::now();
         }
     }
-    if let Some(position) = mpv.number("time-pos") {
-        state.position = position
+    if loaded {
+        if let Some(position) = mpv.number("time-pos") {
+            state.position = position
+        }
+        if let Some(duration) = mpv.number("duration") {
+            state.duration = duration
+        }
+        save(library, &queue[index], &state);
     }
-    if let Some(duration) = mpv.number("duration") {
-        state.duration = duration
-    }
-    save(library, &queue[index], &state);
     // Destroy mpv before its host window; native render callbacks can synchronously touch AppKit.
     sidecars.reset(&mut mpv);
     drop(mpv);
@@ -1639,9 +1661,9 @@ mod identity_tests {
     fn coordinator_waits_for_worker_ack_and_idle_player_is_noop(){
         let player=Player::new();player.reconcile_identities().unwrap();let(send,receive)=mpsc::channel();
         let thread=std::thread::spawn(move||match receive.recv().unwrap(){Message::Reconcile(reply)=>reply.send(Ok(())).unwrap(),_=>panic!("wrong message")});
-        *player.worker.lock().unwrap() = Some(Worker {
-            sender: send, cancel: CancellationToken::new(), thread,
-        });
+        let cancel = CancellationToken::new();
+        let queue = Arc::new(queue_load::QueueLoads::new(cancel.clone(), 0, 1));
+        *player.worker.lock().unwrap() = Some(Worker { sender: send, cancel, queue, thread });
         player.reconcile_identities().unwrap();
         player.stop();
     }

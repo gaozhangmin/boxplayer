@@ -82,6 +82,28 @@ it('shows a buffering overlay over the current frame and preserves the pause con
   }
 })
 
+it('keeps episode selection available after a recoverable queue error', async () => {
+  const queue = [{itemId: 'a', title: 'First'}, {itemId: 'b', title: 'Unavailable'}]
+  vi.mocked(native.playerState).mockResolvedValue({ ...initial, queue, queueLength: queue.length })
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const failure: PlayerSnapshot = { ...initial, queue, queueLength: queue.length, queueIndex: 1,
+      error: 'The source is unavailable', state: 'error', sessionId: 'failed-item', sequence: 2 }
+    listener({ payload: { ...failure, queueRecoverable: true } })
+    await flushPromises()
+    expect(wrapper.get('.soia-playback-error[role="alert"]').text()).toBe(failure.error)
+    await wrapper.get('[role="option"][title="First"]').trigger('click')
+    expect(native.playerControl).toHaveBeenCalledWith('failed-item', 'queue', 0, undefined)
+
+    listener({ payload: { ...failure, sequence: 3 } })
+    await flushPromises()
+    expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('sends play controls with the current session and rejects an older event', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 3, sessionId: 'session-b' } }); await flushPromises()

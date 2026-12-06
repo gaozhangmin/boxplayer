@@ -49,7 +49,8 @@ fn stopping_a_waiting_worker_drops_its_gateway_resolution() {
 
     started.recv_timeout(Duration::from_secs(2)).unwrap();
     let stop_at = Instant::now();
-    Worker { sender, thread, cancel }.stop();
+    let queue = Arc::new(queue_load::QueueLoads::new(cancel.clone(), 0, 1));
+    Worker { sender, thread, cancel, queue }.stop();
     let elapsed = stop_at.elapsed();
     println!("Joining the worker with a pending 2 s source took {elapsed:?}");
     assert_eq!(resolved.recv().unwrap().unwrap_err().code, "PLAYER_STOPPED");
