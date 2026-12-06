@@ -1,10 +1,10 @@
 import { plexFavorite, plexReport } from './plex'
 import { serverItemId } from './playlists'
-import { nativeCall, getSettings } from '@/platform/native'
+import { getSettings } from '@/platform/native'
 import { defaultServerPlayback } from '@/platform/contracts'
 import { buildMediaServerDeviceProfile, getMediaServerMaxStreamingBitrate } from './playbackQuality'
 import type { Account, SourceDriver, SourceEntry } from './contracts'
-import { endpoint, json, request } from './transport'
+import { endpoint, json, request, resolveNativeMedia } from './transport'
 import {getServerPlaybackSource} from './serverVersions'
 export {setServerPlaybackSource,getServerPlaybackSource} from './serverVersions'
 const segment=encodeURIComponent
@@ -29,10 +29,10 @@ export const mediaServer:SourceDriver={
   const data=await json<Items>(account,'GET',endpoint(account,`${playlist?'Playlists/'+segment(serverItemId(parent))+'/Items':'Users/'+segment(account.userId)+'/Items'}?${params}`))
   return{entries:data.Items.map(entry),nextCursor:data.Items.length>0&&start+data.Items.length<data.TotalRecordCount?String(start+data.Items.length):undefined}
  },
- async resolve(account,item){
+ async resolve(account,item,signal){
   const preferences=(await getSettings()).serverPlayback||defaultServerPlayback()
   const max=getMediaServerMaxStreamingBitrate(preferences.quality)
-  const result=await nativeCall<{media:import('./contracts').ResolvedMedia;context:{mediaSourceId:string;playSessionId:string;playMethod:string}}>('server_resolve',{accountId:account.id,itemId:item.id,profile:buildMediaServerDeviceProfile(max,preferences.compatibility,preferences.customProfile),maxBitrate:max??null,directOnly:preferences.compatibility==='directPlay',autoBitrate:preferences.quality==='auto',preferredSourceId:getServerPlaybackSource(account.id,item.id)})
+  const result=await resolveNativeMedia<{media:import('./contracts').ResolvedMedia;context:{mediaSourceId:string;playSessionId:string;playMethod:string}}>('server_resolve',{accountId:account.id,itemId:item.id,profile:buildMediaServerDeviceProfile(max,preferences.compatibility,preferences.customProfile),maxBitrate:max??null,directOnly:preferences.compatibility==='directPlay',autoBitrate:preferences.quality==='auto',preferredSourceId:getServerPlaybackSource(account.id,item.id)},signal)
   playbackContexts.set(`${account.id}:${item.id}`,result.context)
   return result.media
  }

@@ -31,9 +31,9 @@ export const alist:SourceDriver={
   })
   return {entries}
  },
- async resolve(account,entry){
+ async resolve(account,entry,signal){
   const check=readonlySourceCheck(account);check();if(account.providerId!=='alist'||entry.isDirectory)throw Error('AList文件无效')
-  const data=unwrap(await json<Envelope<{raw_url:string}>>(account,'POST',endpoint(account,'api/fs/get'),{path:location(entry.id),password:''}));check()
+  const data=unwrap(await json<Envelope<{raw_url:string}>>(account,'POST',endpoint(account,'api/fs/get'),{path:location(entry.id),password:''},undefined,{},signal));check()
   if(typeof data.raw_url!=='string'||!data.raw_url)throw Error('AList未返回播放地址')
   const url=new URL(data.raw_url,readonlyAListApiBase(account));if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw Error('AList返回的播放地址无效')
   return {schemaVersion:1,sourceId:account.id,accountId:account.id,fileId:entry.id,url:url.href,headers:{}}

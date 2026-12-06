@@ -36,6 +36,7 @@ import { useMembershipStore } from '@/stores/membership'
 import { createAutoSigner } from '@/features/sources/autoSign'
 import {useVideoCatalog} from '@/features/library/catalog'
 import {createQueueSubtitleLookup, type QueueSubtitleRequest} from '@/features/player/catalogQueue'
+import { listenForMediaRefresh } from '@/features/player/mediaRefresh'
 import type {SubtitleCandidate} from '@/features/player/subtitleCandidates'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import type {BrowseRoute} from '@/features/servers/workspace'
@@ -44,7 +45,6 @@ import type {OpenRequest} from '@/platform/contracts'
 import LibraryWorkspace from '@/features/library/LibraryWorkspace.vue'
 import {libraryTitle} from '@/features/library/navigation'
 import { createServerReporter } from '@/features/sources/reporting'
-import { driver } from '@/features/sources/drivers'
 import AppFrame from '@/components/AppFrame.vue'
 import WindowBar from '@/components/WindowBar.vue'
 import LibraryHeader from '@/features/library/electron/LibraryHeader.vue'
@@ -388,25 +388,9 @@ onMounted(async () => {
       addedLocalScans.add(payload)
       void scanAddedLocalFolders()
     })
-    refreshUnlisten = await listen<import('@/platform/contracts').RefreshRequest>('media:refresh-request', event => {
-      void run(async () => {
-        let media = null
-        try {
-          const { accountId, sourceId } = event.payload
-          if (accountId !== sourceId) return
-          let account = fileSources.accounts.find(a => a.id === accountId)
-          // A source saved in the Sources window can be played before main regains focus.
-          if (!account) {
-            await fileSources.refresh()
-            account = fileSources.accounts.find(a => a.id === accountId)
-          }
-          if (account) media = await driver(account).resolve(account, { id: event.payload.fileId, name: '', isDirectory: false, size: 0, playable: true })
-        } catch {
-          // The requester handles an unavailable refresh (including optional
-          // background thumbnails). Do not turn that failure into a global toast.
-        } finally { await nativeCall('media_refresh_complete', { requestId: event.payload.requestId, media }) }
-      })
-    })
+    const stopMediaRefresh = await listenForMediaRefresh(fileSources)
+    if (mainDisposed) { stopMediaRefresh(); return }
+    refreshUnlisten = stopMediaRefresh
     subtitleUnlisten = await listen<QueueSubtitleRequest>('media:subtitle-request', ({ payload }) => {
       void run(async () => {
         let subtitles: SubtitleCandidate[] = []

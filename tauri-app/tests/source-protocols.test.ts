@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import { nativeCall } from '@/platform/native'
 import { parseDav, webdav } from '@/features/sources/webdav'
+import { mediaRefreshController } from '@/features/sources/transport'
 import type { Account } from '@/features/sources/contracts'
 const account:Account={id:'a',providerId:'webdav',name:'dav',baseUrl:'https://example.test/dav/',authOrigins:['https://example.test']}
 describe('WebDAV listing boundary',()=>{
@@ -13,6 +14,26 @@ describe('WebDAV listing boundary',()=>{
  it('rejects a cross-origin or escaped root href',()=>{
   for(const path of ['https://evil.test/dav/a.mp4','/outside/a.mp4'])expect(()=>parseDav(account,'',`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${path}</d:href></d:response></d:multistatus>`)).toThrow()
  })
+})
+
+it('stops WebDAV backup probing after the playback refresh has been cancelled', async () => {
+ setActivePinia(createPinia())
+ const source = { ...account, authOrigins: ['https://example.test', 'https://backup.test'] }
+ useFileSourcesStore().accounts = [source]
+ const controller = mediaRefreshController('refresh-id')
+ const probes: string[] = []
+ vi.mocked(nativeCall).mockImplementation(async (command, args) => {
+  if (command === 'webdav_connection_info') return {backupAddresses: 'backup.test'} as never
+  if (command === 'http_cancel') return true as never
+  if (command !== 'http_request') throw Error('Unexpected native call: ' + command)
+  expect(args?.refreshId).toBe('refresh-id')
+  probes.push((args?.request as {url: string}).url)
+  controller.abort()
+  throw Error('Connection closed')
+ })
+ const movie = { id: 'https://example.test/dav/a.mp4', name: 'a.mp4', size: 0, playable: true, isDirectory: false }
+ await expect(webdav.resolve(source, movie, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+ expect(probes).toEqual([movie.id])
 })
 
 vi.mock('@/platform/native', async original => ({

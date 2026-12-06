@@ -1,7 +1,7 @@
 // Protocol slices ported from Electron src/{onedrive,dropbox,box,google,cloud123}.
 // Account and transport dependencies are replaced; no Electron stores are imported.
 import type { Account, SourceDriver, SourceEntry, ResolvedMedia } from './contracts'
-import { json, playable } from './transport'
+import { resolveNativeMedia, json, playable } from './transport'
 import {buildOneDriveChildrenPath,mapOneDriveItemToAliModel,type OneDriveItem} from '@/features/files/drive/electron/providers/oneDriveListModel'
 import {mapDropboxFileToAliModel} from '@/features/files/drive/electron/providers/dropboxListModel'
 import type {DropboxMetadata} from '@/features/files/drive/electron/providers/dropboxMetadata'
@@ -38,7 +38,7 @@ export const onedrive:SourceDriver={
   const data=await json<{value:GraphItem[];'@odata.nextLink'?:string}>(account,'GET',url)
   return{entries:data.value.map(i=>originalEntry(mapOneDriveItemToAliModel(i,account.id,parent))),nextCursor:data['@odata.nextLink']}
  },
- async resolve(account,item){const data=await json<GraphItem>(account,'GET',`${graph}/me/drive/items/${seg(item.id)}`);return media(account,item.id,data['@microsoft.graph.downloadUrl']||data['@content.downloadUrl']||'')}
+ async resolve(account,item,signal){const data=await json<GraphItem>(account,'GET',`${graph}/me/drive/items/${seg(item.id)}`,undefined,JSON.parse,{},signal);return media(account,item.id,data['@microsoft.graph.downloadUrl']||data['@content.downloadUrl']||'')}
 }
 const dbx='https://api.dropboxapi.com/2'
 export const dropbox:SourceDriver={
@@ -56,7 +56,7 @@ export const dropbox:SourceDriver={
   const data=await json<{entries:DropboxMetadata[];cursor:string;has_more:boolean}>(account,'POST',`${dbx}/files/list_folder${cursor?'/continue':''}`,cursor?{cursor}:{path:parent||'',limit:200,recursive:false,include_deleted:false})
   return{entries:data.entries.filter(i=>i['.tag']!=='deleted').map(i=>originalEntry(mapDropboxFileToAliModel(i,account.id,parent))),nextCursor:data.has_more?data.cursor:undefined}
  },
- async resolve(account,item){const data=await json<{link:string}>(account,'POST',`${dbx}/files/get_temporary_link`,{path:item.id});return media(account,item.id,data.link)}
+ async resolve(account,item,signal){const data=await json<{link:string}>(account,'POST',`${dbx}/files/get_temporary_link`,{path:item.id},JSON.parse,{},signal);return media(account,item.id,data.link)}
 }
 const boxApi='https://api.box.com/2.0'
 export const box:SourceDriver={
@@ -114,23 +114,23 @@ export const cloud123:SourceDriver={
   if(new Set(entries.map(row=>row.id)).size!==entries.length)throw Error('123 目录返回重复文件')
   return{entries,nextCursor:last>=0?String(last):undefined}
  },
- async resolve(account,item){const data=unwrap123(await json<Cloud123Result<{downloadUrl:string}>>(account,'GET',`https://open-api.123pan.com/api/v1/file/download_info?fileId=${seg(item.id)}`,undefined,JSON.parse,{Platform:'open_platform'}),'下载地址');return media(account,item.id,data.downloadUrl)}
+ async resolve(account,item,signal){const data=unwrap123(await json<Cloud123Result<{downloadUrl:string}>>(account,'GET',`https://open-api.123pan.com/api/v1/file/download_info?fileId=${seg(item.id)}`,undefined,JSON.parse,{Platform:'open_platform'},signal),'下载地址');return media(account,item.id,data.downloadUrl)}
 }
 
 export const drive115:SourceDriver={
  async search(account,query,cursor){const {searchDrive115}=await import('@/features/files/drive/drive115Search');return searchDrive115(account,query,cursor)},
  async list(account,parent,cursor){const {listDrive115}=await import('@/features/files/drive/drive115Listing');return listDrive115(account,parent,cursor)},
- async resolve(account,item){const {nativeCall}=await import('@/platform/native');return nativeCall<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id})}
+ async resolve(account,item,signal){return resolveNativeMedia<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id},signal)}
 }
 
 export const quark:SourceDriver={
  async list(account,parent,cursor){const {listQuark}=await import('@/features/files/drive/quarkListing');return listQuark(account,parent,cursor)},
  async search(account,query,cursor){const {searchQuark}=await import('@/features/files/drive/quarkListing');return searchQuark(account,query,cursor)},
- async resolve(account,item){const{nativeCall}=await import('@/platform/native');return nativeCall<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id})}
+ async resolve(account,item,signal){return resolveNativeMedia<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id},signal)}
 }
 
 export const baidu:SourceDriver={
  async list(account,parent,cursor){const {listBaidu}=await import('@/features/files/drive/baiduListing');return listBaidu(account,parent,cursor)},
  async search(account,query,cursor){const {searchBaidu}=await import('@/features/files/drive/baiduListing');return searchBaidu(account,query,cursor)},
- async resolve(account,item){const{nativeCall}=await import('@/platform/native');return nativeCall<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id})}
+ async resolve(account,item,signal){return resolveNativeMedia<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id},signal)}
 }

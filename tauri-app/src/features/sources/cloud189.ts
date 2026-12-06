@@ -21,7 +21,7 @@ function check(value: Item) {
   if (value.errorCode || value.success === false || value.res_code !== undefined && Number(value.res_code) !== 0 || value.code && value.code !== 'SUCCESS') throw new Error('天翼云盘请求失败，请检查账号或空间权限')
   return value
 }
-async function get(account: Account, action: string, params: Record<string, string>) { return check(await json<Item>(account, 'GET', api + action + '?' + new URLSearchParams(params),undefined,raw=>JSON.parse(preserveCloud189LargeIds(raw)))) }
+async function get(account: Account, action: string, params: Record<string, string>, signal?: AbortSignal) { return check(await json<Item>(account, 'GET', api + action + '?' + new URLSearchParams(params),undefined,raw=>JSON.parse(preserveCloud189LargeIds(raw)),{},signal)) }
 export {id as cloud189NativeId,scope as cloud189NativeScope}
 export const cloud189: SourceDriver = {
   async list(account, parent, cursor) {
@@ -74,7 +74,7 @@ export const cloud189: SourceDriver = {
     if(tokens.includes(token))throw new Error('天翼分页循环')
     return {entries,nextCursor:entries.length>=100?JSON.stringify({source:owner(account),parent:id(location),page:page+1,ids:[...previous,...ids],tokens:[...tokens,token]}):undefined}
   },
-  async resolve(account, entry) {
+  async resolve(account, entry, signal) {
     if (account.providerId !== '189' || entry.isDirectory) throw new Error('天翼文件无效')
     const active=accountCheck(account);active()
     const location = scope(entry.id)
@@ -82,7 +82,7 @@ export const cloud189: SourceDriver = {
     const params: Record<string, string> = { fileId: location.fileId }
     if (location.familyId) params.familyId = location.familyId
     else { params.dt = '3';params.flag = '1' }
-    const data = await get(account, (location.familyId ? 'family/file/' : '') + 'getFileDownloadUrl.action', params)
+    const data = await get(account, (location.familyId ? 'family/file/' : '') + 'getFileDownloadUrl.action', params, signal)
     active()
     const url = new URL(String(data.fileDownloadUrl || data.downloadUrl || data.url || '').replace(/&amp;/g, '&').replace(/^http:\/\//i, 'https://'))
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('天翼下载地址无效')

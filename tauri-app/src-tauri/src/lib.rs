@@ -821,6 +821,7 @@ pub fn run() {
             ali_text::ali_text_cancel,
             commands::http_cancel,
             commands::media_refresh_complete,
+            commands::media_refresh_pending,
             commands::media_subtitles_complete,
             commands::migration_export,
             commands::migration_import,

@@ -3,7 +3,7 @@ import {cloud139Id} from './cloud139Identity'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {listFromResponse,mapCloud139FileToAliModel,type Cloud139FileItem} from '@/features/files/drive/electron/providers/cloud139Metadata'
 import type { Account, SourceDriver } from './contracts'
-import { json,SourceHttpError } from './transport'
+import { json, SourceHttpError, type JsonRequestOptions } from './transport'
 type Item = Record<string, unknown>
 export class MissingRoute extends Error {}
 function object(value: unknown): Item { return value && typeof value === 'object' && !Array.isArray(value) ? value as Item : {} }
@@ -14,17 +14,18 @@ export function personalUrls(baseUrl: string, endpoint: string) {
   const alternate = new URL(fallback).pathname.replace(/\/+$/, '') ? fallback + endpoint : fallback + '/orchestration' + endpoint
   return [...new Set([primary, alternate])]
 }
-export async function cloud139Call(account: Account, urls: string[], body: unknown,check:()=>void=()=>{},observe?:(data:Item)=>void) {
+export async function cloud139Call(account: Account, urls: string[], body: unknown,check:()=>void=()=>{},observe?:(data:Item)=>void,signal?:AbortSignal) {
+  const requestOptions: JsonRequestOptions = signal ? [JSON.parse, {}, signal] : []
   for (let index = 0; index < urls.length; index++) {
     try {
-      check();const data = await json<Item>(account, 'POST', urls[index]!, body)
+      check();const data = await json<Item>(account, 'POST', urls[index]!, body, ...requestOptions)
       if(!data||typeof data!=='object'||Array.isArray(data))throw new Error('移动云盘响应无效')
       const message = String(data.message || data.msg || data.error_msg || '')
       if (/route not found/i.test(message)) throw new MissingRoute('移动云盘接口路径不存在')
       if (data.success === false || ['9000', '9008', '9100'].includes(String(data.code ?? ''))) throw new Cloud139RequestRejected('移动云盘请求失败，请检查账号或来源权限')
       observe?.(data);check();return data
     } catch (error) {
-      check();if(error instanceof Cloud139RequestRejected)throw error
+      signal?.throwIfAborted();check();if(error instanceof Cloud139RequestRejected)throw error
       const missing = error instanceof MissingRoute || error instanceof SourceHttpError&&error.status===404 || error instanceof Error && /（404）/.test(error.message)
       if (!missing) {if(error instanceof SourceHttpError&&error.status>=400&&error.status<500&&error.status!==408)throw new Cloud139RequestRejected(error.message);throw error}
       if (index === urls.length - 1) throw new MissingRoute('移动云盘接口路径不存在')
@@ -85,9 +86,9 @@ export const cloud139: SourceDriver = {
     check();const count=entries(data,account,parent).length
     return finish(data,'old',count>=100?offset+100:undefined)
   },
-  async resolve(account, entry) {
+  async resolve(account, entry, signal) {
     if (account.providerId !== '139' || entry.isDirectory || !entry.id) throw new Error('移动云盘文件无效')
-    const data = await cloud139Call(account, personalUrls(account.baseUrl, '/file/getDownloadUrl'), { fileId: entry.id });const raw = object(data.data ?? data)
+    const data = await cloud139Call(account, personalUrls(account.baseUrl, '/file/getDownloadUrl'), { fileId: entry.id }, undefined, undefined, signal);const raw = object(data.data ?? data)
     const url = new URL(String(raw.cdnUrl || raw.url || raw.downloadUrl || ''))
     if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('移动云盘下载地址无效')
     return { schemaVersion: 1, sourceId: account.id, accountId: account.id, fileId: entry.id, url: url.href, headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', Referer: 'https://yun.139.com/', Origin: 'https://yun.139.com' } }

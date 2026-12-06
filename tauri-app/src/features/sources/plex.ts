@@ -1,7 +1,6 @@
 import type { SourceDriver, Account } from './contracts'
-import { endpoint, json, request } from './transport'
+import { endpoint, json, request, resolveNativeMedia } from './transport'
 import {getServerPlaybackSource} from './serverVersions'
-import { nativeCall } from '@/platform/native'
 interface Metadata{ratingKey:string;title:string;type:string;userRating?:number;Media?:{Part:{key:string;size?:number}[]}[]}
 const isFolder=(i:Metadata)=>['show','season','artist','album','collection','folder','playlist'].includes(i.type)
 const mapped=(i:Metadata)=>({serverType:i.type,id:i.type==='playlist'?'playlist:'+i.ratingKey:i.ratingKey,name:i.title,isDirectory:isFolder(i),size:i.Media?.[0]?.Part?.[0]?.size||0,playable:['movie','episode','clip'].includes(i.type),favorite:(i.userRating||0)>=9})
@@ -24,8 +23,8 @@ export const plex:SourceDriver={
   const rows=data.MediaContainer.Metadata||[]
   return{entries:rows.map(mapped),nextCursor:rows.length>0&&start+rows.length<(data.MediaContainer.totalSize||0)?String(start+rows.length):undefined}
  },
- async resolve(account,item){
-  const result=await nativeCall<{media:import('./contracts').ResolvedMedia}>('server_resolve',{accountId:account.id,itemId:item.id,profile:{DirectPlayProfiles:[],TranscodingProfiles:[]},maxBitrate:null,directOnly:true,autoBitrate:false,preferredSourceId:getServerPlaybackSource(account.id,item.id)})
+ async resolve(account,item,signal){
+  const result=await resolveNativeMedia<{media:import('./contracts').ResolvedMedia}>('server_resolve',{accountId:account.id,itemId:item.id,profile:{DirectPlayProfiles:[],TranscodingProfiles:[]},maxBitrate:null,directOnly:true,autoBitrate:false,preferredSourceId:getServerPlaybackSource(account.id,item.id)},signal)
   return result.media
  }
 }

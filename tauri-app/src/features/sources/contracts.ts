@@ -10,5 +10,5 @@ export interface ResolvedMedia { schemaVersion: 1; sourceId: string; accountId: 
 export interface SourceDriver {
   search?(account: Account, query: string, cursor?: string, signal?:AbortSignal): Promise<SourcePage>
   list(account: Account, parent: string, cursor?: string, signal?:AbortSignal): Promise<SourcePage>
-  resolve(account: Account, entry: SourceEntry): Promise<ResolvedMedia>
+  resolve(account: Account, entry: SourceEntry, signal?: AbortSignal): Promise<ResolvedMedia>
 }

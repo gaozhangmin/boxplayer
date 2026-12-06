@@ -1,5 +1,5 @@
 import type { Account, SourceDriver, SourceEntry, SourcePage } from './contracts'
-import { json } from './transport'
+import { json, type JsonRequestOptions } from './transport'
 import {aliDirectoryEntry} from '@/features/files/drive/aliDirectoryModel'
 import { asAppError } from '@/platform/native'
 const openApi='https://openapi.alipan.com'
@@ -83,15 +83,16 @@ export const alipan:SourceDriver={
   if (cursor) return listOnChannel(account,parent,cursor,endpoint,signal)
   return withPairedAuthorization(() => listOnChannel(account,parent,undefined,endpoint,signal), listUsingOpenAuthorization)
  },
- async resolve(account,item){
+ async resolve(account,item,signal){
   const endpoint=channel(account)
   const {driveId,fileId}=location(item.id)
+  const requestOptions: JsonRequestOptions = signal ? [JSON.parse, {}, signal] : []
   const resolve = async (target: ReturnType<typeof channel>) => check(await json<{code?:string;url?:string;cdn_url?:string;expiration?:string}>(
     account, 'POST', target.api + target.download, {
       drive_id: driveId,
       file_id: fileId,
       ...(target.web ? {} : { expire_sec: 14400 }),
-    },
+    }, ...requestOptions,
   ))
   const data = endpoint.web
     ? await withPairedAuthorization(() => resolve(endpoint), () => resolve(openChannel))

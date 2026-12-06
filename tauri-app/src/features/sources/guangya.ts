@@ -1,5 +1,5 @@
 import type { SourceDriver } from './contracts'
-import { json } from './transport'
+import { json, type JsonRequestOptions } from './transport'
 
 const api = 'https://api.guangyapan.com'
 const GUANGYA_WEB_SIZE_LIMIT_CODE = 254
@@ -39,32 +39,35 @@ function extractDownloadUrl(data: Item): URL {
   }
   return url
 }
-async function resolveVodFallback(account: Parameters<SourceDriver['resolve']>[0], fileId: string): Promise<URL | null> {
+async function resolveVodFallback(account: Parameters<SourceDriver['resolve']>[0], fileId: string, signal?: AbortSignal): Promise<URL | null> {
   // When get_res_download_url rejects large files for web non-VIP accounts (code=254),
   // resolve the file's gcid and request GuangYaPan's VOD playback URL instead.
   try {
-    const detail = result(await json(account, 'POST', api + '/userres/v1/file/get_file_detail', { fileId }))
+    const requestOptions: JsonRequestOptions = signal ? [JSON.parse, {}, signal] : []
+    const detail = result(await json(account, 'POST', api + '/userres/v1/file/get_file_detail', { fileId }, ...requestOptions))
     const info = object(detail.fileInfo ?? detail.file ?? detail.fileDetail ?? detail)
     const gcid = String(info.gcid || detail.gcid || '').trim()
     if (!gcid) return null
-    const vod = result(await json(account, 'POST', api + '/userres/v1/file/get_vod_download_url', { fileId, gcid }))
+    const vod = result(await json(account, 'POST', api + '/userres/v1/file/get_vod_download_url', { fileId, gcid }, ...requestOptions))
     return extractDownloadUrl(vod)
   } catch {
+    signal?.throwIfAborted()
     return null
   }
 }
 export const guangya: SourceDriver = {
   async search(account,query,cursor){const {searchGuangya}=await import('@/features/files/drive/guangyaSearch');return searchGuangya(account,query,cursor)},
   async list(account,parent,cursor){const {listGuangya}=await import('@/features/files/drive/guangyaListing');return listGuangya(account,parent,cursor)},
-  async resolve(account, entry) {
+  async resolve(account, entry, signal) {
     if (account.providerId !== 'guangya' || entry.isDirectory || !entry.id) throw new Error('光鸭云盘文件无效')
     let url: URL
     try {
-      const data = result(await json(account, 'POST', api + '/nd.bizuserres.s/v1/get_res_download_url', { fileId: entry.id }))
+      const requestOptions: JsonRequestOptions = signal ? [JSON.parse, {}, signal] : []
+      const data = result(await json(account, 'POST', api + '/nd.bizuserres.s/v1/get_res_download_url', { fileId: entry.id }, ...requestOptions))
       url = extractDownloadUrl(data)
     } catch (error) {
       if (error instanceof GuangyaApiError && error.code === GUANGYA_WEB_SIZE_LIMIT_CODE) {
-        const fallback = await resolveVodFallback(account, entry.id)
+        const fallback = await resolveVodFallback(account, entry.id, signal)
         if (fallback) {
           url = fallback
         } else {

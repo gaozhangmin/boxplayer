@@ -14,7 +14,17 @@ use std::{
 };
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-type RefreshSender = tokio::sync::oneshot::Sender<Option<ResolvedMedia>>;
+use tokio_util::sync::CancellationToken;
+
+struct PendingMediaRefresh {
+    sender: tokio::sync::oneshot::Sender<Option<ResolvedMedia>>,
+    account_id: String,
+    cancel: CancellationToken,
+}
+
+tokio::task_local! {
+    static MEDIA_REFRESH_CANCEL: CancellationToken;
+}
 type SubtitleRequests = Mutex<HashMap<String, tokio::sync::oneshot::Sender<Vec<RemoteSubtitleEntry>>>>;
 pub struct Backend {
     pub library: Library,
@@ -25,7 +35,7 @@ pub struct Backend {
     pub gateway: Arc<Gateway>,
     pub transfers: Arc<crate::transfer::runtime::Service>,
     pub player: Arc<Player>,
-    refresh: Arc<Mutex<HashMap<String, RefreshSender>>>,
+    refresh: Arc<Mutex<HashMap<String, PendingMediaRefresh>>>,
     subtitle_requests: SubtitleRequests,
     pub exiting: AtomicBool,
     pub playback_transition: tokio::sync::Mutex<()>,
@@ -52,7 +62,7 @@ struct RefreshRequest {
 }
 impl Backend {
     pub fn new(app: tauri::AppHandle, dir: &Path) -> Result<Self, AppError> {
-        let refresh: Arc<Mutex<HashMap<String, RefreshSender>>> =
+        let refresh: Arc<Mutex<HashMap<String, PendingMediaRefresh>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let transfer_app=app.clone();
         let pending = refresh.clone();
@@ -65,21 +75,34 @@ impl Backend {
             Box::pin(async move {
                 let request_id = uuid::Uuid::new_v4().to_string();
                 struct PendingGuard {
-                    pending: Arc<Mutex<HashMap<String, RefreshSender>>>,
+                    app: tauri::AppHandle,
+                    pending: Arc<Mutex<HashMap<String, PendingMediaRefresh>>>,
                     id: String,
+                    cancel: CancellationToken,
                 }
                 impl Drop for PendingGuard {
                     fn drop(&mut self) {
-                        self.pending.lock().unwrap().remove(&self.id);
+                        self.cancel.cancel();
+                        let was_pending = self.pending.lock().unwrap().remove(&self.id).is_some();
+                        if was_pending {
+                            let _ = self.app.emit_to("main", "media:refresh-cancelled", &self.id);
+                        }
                     }
                 }
+                let cancel = CancellationToken::new();
                 let _guard = PendingGuard {
+                    app: app.clone(),
                     pending: pending.clone(),
                     id: request_id.clone(),
+                    cancel: cancel.clone(),
                 };
-                let (send, receive) = tokio::sync::oneshot::channel();
-                pending.lock().unwrap().insert(request_id.clone(), send);
+                let (sender, receive) = tokio::sync::oneshot::channel();
                 let request_account = media.account_id.clone();
+                pending.lock().unwrap().insert(request_id.clone(), PendingMediaRefresh {
+                    sender,
+                    account_id: request_account.clone(),
+                    cancel,
+                });
                 let request = RefreshRequest {
                     request_id: request_id.clone(),
                     source_id: media.source_id,
@@ -1161,6 +1184,7 @@ mod response_url_tests {
 pub async fn http_request(
     state: State<'_, Backend>,
     request: HttpRequest,
+    refresh_id: Option<String>,
 ) -> Result<HttpResponse, AppError> {
     let baidu = request.provider_id == "baidu";
     let cloud189 = request.provider_id == "189";
@@ -1171,7 +1195,8 @@ pub async fn http_request(
         .ok()
         .map(|u| u.path().to_string())
         .unwrap_or_default();
-    let mut response = state.request(request).await?;
+    let cancel = media_refresh_token(&state.refresh, refresh_id.as_deref(), &request.account_id)?;
+    let mut response = state.request_for_media_refresh(request, cancel).await?;
     if guangya_media {
         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) {
             let code = value["code"]
@@ -1224,16 +1249,38 @@ pub fn media_refresh_complete(
     deliver_media_refresh(&state.refresh, &request_id, media);
 }
 
+#[tauri::command]
+pub fn media_refresh_pending(window: tauri::WebviewWindow, state: State<'_, Backend>, request_id: String) -> bool {
+    window.label() == "main" && state.refresh.lock().unwrap().contains_key(&request_id)
+}
+
+fn media_refresh_cancelled() -> AppError {
+    AppError::new("CANCELLED", "Media resolution cancelled", false)
+}
+
+fn media_refresh_token(
+    pending: &Mutex<HashMap<String, PendingMediaRefresh>>,
+    refresh_id: Option<&str>,
+    account_id: &str,
+) -> Result<Option<CancellationToken>, AppError> {
+    let Some(id) = refresh_id else { return Ok(None) };
+    pending.lock().unwrap().get(id)
+        .filter(|entry| entry.account_id == account_id && !entry.cancel.is_cancelled())
+        .map(|entry| Some(entry.cancel.clone()))
+        .ok_or_else(media_refresh_cancelled)
+}
+
 fn deliver_media_refresh(
-    pending: &Mutex<HashMap<String, RefreshSender>>,
+    pending: &Mutex<HashMap<String, PendingMediaRefresh>>,
     request_id: &str,
     media: Option<ResolvedMedia>,
 ) {
-    let sender = pending.lock().unwrap().remove(request_id);
-    if let Some(sender) = sender {
+    let entry = pending.lock().unwrap().remove(request_id);
+    if let Some(entry) = entry {
+        entry.cancel.cancel();
         // The requester owns the timeout and prepares credentials after receiving
         // the reply. Late or duplicate completions can be acknowledged silently.
-        let _ = sender.send(media);
+        let _ = entry.sender.send(media);
     }
 }
 
@@ -1241,13 +1288,19 @@ fn deliver_media_refresh(
 mod media_refresh_tests {
     use super::*;
 
+    fn request(
+        sender: tokio::sync::oneshot::Sender<Option<ResolvedMedia>>,
+    ) -> PendingMediaRefresh {
+        PendingMediaRefresh { sender, account_id: "test".into(), cancel: CancellationToken::new() }
+    }
+
     #[test]
     fn obsolete_refresh_completions_do_not_affect_the_current_request() {
         let (cancelled, closed) = tokio::sync::oneshot::channel();
         let (current, mut waiting) = tokio::sync::oneshot::channel();
         let pending = Mutex::new(HashMap::from([
-            ("cancelled".into(), cancelled),
-            ("current".into(), current),
+            ("cancelled".into(), request(cancelled)),
+            ("current".into(), request(current)),
         ]));
         drop(closed);
 
@@ -1276,9 +1329,14 @@ mod media_refresh_tests {
     #[test]
     fn an_active_resolution_failure_reaches_the_requester() {
         let (send, mut waiting) = tokio::sync::oneshot::channel();
-        let pending = Mutex::new(HashMap::from([("active".into(), send)]));
+        let pending = Mutex::new(HashMap::from([("active".into(), request(send))]));
+        let token = media_refresh_token(&pending, Some("active"), "test").unwrap().unwrap();
+        assert!(media_refresh_token(&pending, Some("active"), "another-account").is_err());
         deliver_media_refresh(&pending, "active", None);
         assert!(waiting.try_recv().unwrap().is_none());
+        assert!(token.is_cancelled());
+        assert!(media_refresh_token(&pending, Some("active"), "test").is_err());
+        assert!(media_refresh_token(&pending, None, "test").unwrap().is_none());
     }
 }
 #[derive(Serialize)]
@@ -1587,6 +1645,28 @@ pub async fn server_login(
 }
 
 impl Backend {
+    async fn request_for_media_refresh(
+        &self, request: HttpRequest, cancel: Option<CancellationToken>,
+    ) -> Result<HttpResponse, AppError> {
+        let response = self.request(request);
+        match cancel {
+            Some(cancel) => MEDIA_REFRESH_CANCEL.scope(cancel, response).await,
+            None => response.await,
+        }
+    }
+
+    pub(crate) async fn run_media_resolution<T>(
+        &self,
+        refresh_id: Option<&str>,
+        account_id: &str,
+        resolve: impl std::future::Future<Output = Result<T, AppError>>,
+    ) -> Result<T, AppError> {
+        match media_refresh_token(&self.refresh, refresh_id, account_id)? {
+            Some(cancel) => cancel.run_until_cancelled(resolve).await.ok_or_else(media_refresh_cancelled)?,
+            None => resolve.await,
+        }
+    }
+
     pub async fn request(&self,request:HttpRequest)->Result<HttpResponse,AppError>{self.request_controlled(request,None).await}
     pub(crate) async fn request_controlled(
         &self,
@@ -1603,7 +1683,9 @@ impl Backend {
         request: HttpRequest,
         flow: Option<crate::transfer::upload::UploadFlow>,
     ) -> Result<HttpResponse, AppError> {
-        let active = gateway.start_request(&request)?;
+        let parent = MEDIA_REFRESH_CANCEL.try_with(Clone::clone).ok();
+        let active = gateway.start_child_request(&request, parent.as_ref())?;
+        active.check_cancelled()?;
         let result =
             Self::send_provider_request(accounts, gateway, token_refresh, request, flow, &active)
                 .await;
@@ -1956,6 +2038,22 @@ pub async fn resolve_protected_media(
     state: State<'_, Backend>,
     account_id: String,
     file_id: String,
+    refresh_id: Option<String>,
+) -> Result<ResolvedMedia, AppError> {
+    let cancel = media_refresh_token(&state.refresh, refresh_id.as_deref(), &account_id)?;
+    let resolve = resolve_protected_media_inner(&state, &account_id, &file_id);
+    // Provider requests inherit cancellation. Allow an already-started
+    // credential rotation to finish saving credentials before returning.
+    match cancel {
+        Some(cancel) => MEDIA_REFRESH_CANCEL.scope(cancel, resolve).await,
+        None => resolve.await,
+    }
+}
+
+async fn resolve_protected_media_inner(
+    state: &Backend,
+    account_id: &str,
+    file_id: &str,
 ) -> Result<ResolvedMedia, AppError> {
     let provider = state
         .accounts
@@ -1965,10 +2063,10 @@ pub async fn resolve_protected_media(
         .map(|a| a.provider_id)
         .ok_or_else(|| AppError::new("ACCOUNT_MISSING", "账号不存在", false))?;
     match provider.as_str() {
-        "115" => crate::drive115::resolve(&state, &account_id, &file_id).await,
-        "quark" => crate::quark::resolve(&state, &account_id, &file_id).await,
-        "baidu" => crate::baidu::resolve(&state, &account_id, &file_id).await,
-        "pikpak" => crate::pikpak::resolve(&state, &account_id, &file_id).await,
+        "115" => crate::drive115::resolve(state, account_id, file_id).await,
+        "quark" => crate::quark::resolve(state, account_id, file_id).await,
+        "baidu" => crate::baidu::resolve(state, account_id, file_id).await,
+        "pikpak" => crate::pikpak::resolve(state, account_id, file_id).await,
         _ => Err(AppError::new(
             "PROVIDER_INVALID",
             "不支持此来源取链方式",
@@ -2138,8 +2236,9 @@ pub async fn server_resolve(
     direct_only: bool,
     auto_bitrate: bool,
     preferred_source_id: Option<String>,
+    refresh_id: Option<String>,
 ) -> Result<crate::server_playback::Resolution, AppError> {
-    crate::server_playback::resolve_selected(
+    let resolve = crate::server_playback::resolve_selected(
         &state.accounts,
         &state.gateway,
         &state.prepared_media,
@@ -2150,8 +2249,8 @@ pub async fn server_resolve(
         direct_only,
         auto_bitrate,
         preferred_source_id.as_deref(),
-    )
-    .await
+    );
+    state.run_media_resolution(refresh_id.as_deref(), &account_id, resolve).await
 }
 #[tauri::command]
 pub async fn server_bitrate_test(

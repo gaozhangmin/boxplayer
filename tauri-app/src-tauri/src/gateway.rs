@@ -507,10 +507,18 @@ impl Gateway {
     }
 
     pub(crate) fn start_request(&self, request: &HttpRequest) -> Result<ActiveRequest<'_>, AppError> {
+        self.start_child_request(request, None)
+    }
+
+    pub(crate) fn start_child_request(
+        &self,
+        request: &HttpRequest,
+        parent: Option<&CancellationToken>,
+    ) -> Result<ActiveRequest<'_>, AppError> {
         if request.request_id.is_empty() {
             return Err(failure("REQUEST_INVALID", "Request ID is required"));
         }
-        let cancel = CancellationToken::new();
+        let cancel = parent.map_or_else(CancellationToken::new, CancellationToken::child_token);
         {
             let mut requests = self.requests.lock().unwrap();
             if requests.contains_key(&request.request_id) {

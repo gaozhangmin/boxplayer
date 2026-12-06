@@ -58,13 +58,13 @@ async function webdavRoutes(account: Account) {
  })
 }
 
-async function davProbe(account: Account, target: URL, routes: URL[], list: boolean) {
+async function davProbe(account: Account, target: URL, routes: URL[], list: boolean, signal?: AbortSignal) {
  let firstError: unknown
  for (const route of [target, ...routes]) {
   const url = replaceOrigin(target, route)
   try {
    const response = await rawRequest(account, 'PROPFIND', url.href, list ? listingQuery : fileQuery,
-    {Depth: list ? '1' : '0', 'Content-Type':'application/xml'}, 6000)
+    {Depth: list ? '1' : '0', 'Content-Type':'application/xml'}, 6000, signal)
    if (response.status < 200 || response.status >= 300) throw new SourceHttpError(response.status, `WebDAV 请求失败（${response.status}）`)
    if (!list && response.status === 207) {
     const xml = text(response)
@@ -78,6 +78,7 @@ async function davProbe(account: Account, target: URL, routes: URL[], list: bool
    }
    return { url, response }
   } catch (error) {
+   signal?.throwIfAborted()
    firstError ??= error
   }
  }
@@ -104,12 +105,13 @@ export const webdav: SourceDriver = {
    return { ...entry, id, electronModel: { ...entry.electronModel, file_id:id, parent_file_id:parent } } as SourceEntry
   }) }
  },
- async resolve(account,entry){
+ async resolve(account,entry,signal){
   const check=readonlySourceCheck(account);check()
   if(account.providerId!=='webdav'||entry.isDirectory)throw Error('WebDAV文件无效')
   const primary=davUrl(account,entry.id)
   const routes=await webdavRoutes(account)
-  const url=routes.length ? (await davProbe(account,primary,routes,false)).url : primary
+  signal?.throwIfAborted()
+  const url=routes.length ? (await davProbe(account,primary,routes,false,signal)).url : primary
   check()
   return {schemaVersion:1,sourceId:account.id,accountId:account.id,fileId:entry.id,url:url.href,headers:{}}
  }

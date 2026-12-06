@@ -655,8 +655,19 @@ pub async fn network_share_resolve(
     state: tauri::State<'_, Backend>,
     account_id: String,
     file_id: String,
+    refresh_id: Option<String>,
 ) -> Result<ResolvedMedia, AppError> {
-    let c = config(&state.accounts, &account_id)?;
+    let resolve = resolve_share(app, &state, &account_id, &file_id);
+    state.run_media_resolution(refresh_id.as_deref(), &account_id, resolve).await
+}
+
+async fn resolve_share(
+    app: tauri::AppHandle,
+    state: &Backend,
+    account_id: &str,
+    file_id: &str,
+) -> Result<ResolvedMedia, AppError> {
+    let c = config(&state.accounts, account_id)?;
     let file = path(file_id.strip_prefix("network:/").ok_or_else(invalid)?)?;
     if file.is_empty() {
         return Err(invalid());
@@ -693,7 +704,7 @@ pub async fn network_share_resolve(
     grants.insert(
         key.clone(),
         Grant {
-            account: account_id.clone(),
+            account: account_id.into(),
             file: file.clone(),
             endpoint,
             created: Instant::now(),
@@ -702,9 +713,9 @@ pub async fn network_share_resolve(
     drop(grants);
     state.prepared_media.insert(ResolvedMedia {
         schema_version: 1,
-        source_id: account_id.clone(),
-        account_id,
-        file_id,
+        source_id: account_id.into(),
+        account_id: account_id.into(),
+        file_id: file_id.into(),
         url: format!("http://{addr}/share/{key}"),
         headers: Default::default(),
         expires_at: None,
