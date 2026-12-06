@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -157,6 +157,72 @@ async function verifyPlayerWindowDrag(sessionId, platform) {
   return { before, after }
 }
 
+async function verifyPlayerQueue(sessionId, mainHandle, video) {
+  const directory = await mkdtemp(join(dirname(video), 'queue-'))
+  const count = 500
+  try {
+    const filenames = Array.from({ length: count }, (_, index) => `Episode ${index + 1}.mp4`)
+    await Promise.all(filenames.map(name => link(video, join(directory, name))))
+    const manifest = join(directory, 'queue.m3u')
+    await writeFile(manifest, '#EXTM3U\n' + filenames.join('\n') + '\n')
+    await wdInvoke(sessionId, 'player_open_file', { path: manifest })
+    const result = await wdReq('POST', `/session/${sessionId}/execute/async`, {
+      script: `
+        const count = arguments[0]
+        const done = arguments[arguments.length - 1]
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+        const toggle = () => document.querySelector('.electron-queue-toggle')
+        const key = (list, key, code = key) => list.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true }))
+        async function verify() {
+          for (let pass = 0; !toggle() && pass < 120; pass++) await frame()
+          toggle().click()
+          await frame()
+          const list = document.querySelector('.electron-queue-scroll')
+          const rows = list.querySelectorAll('[role="option"]').length
+          if (rows === 0 || rows >= 20) throw Error('Unexpected number of rendered rows: ' + rows)
+          list.scrollTop = list.scrollHeight - list.clientHeight
+          await frame()
+          await frame()
+          const last = list.querySelector('[aria-posinset="' + count + '"]')
+          if (!last || last.getBoundingClientRect().bottom > list.getBoundingClientRect().bottom + 1) {
+            throw Error('The end of the queue is not visible after scrolling')
+          }
+          list.focus()
+          key(list, 'Home')
+          await frame()
+          const active = () => document.getElementById(list.getAttribute('aria-activedescendant'))
+          if (active()?.getAttribute('aria-posinset') !== '1') throw Error('Home did not focus the first row')
+          key(list, 'End')
+          await frame()
+          if (active()?.getAttribute('aria-posinset') !== String(count)) throw Error('End did not focus the last row')
+          key(list, ' ', 'Space')
+          for (let pass = 0; active()?.getAttribute('aria-current') !== 'true' && pass < 120; pass++) await frame()
+          if (active()?.getAttribute('aria-current') !== 'true') throw Error('The last episode did not become current')
+          key(list, 'Escape')
+          await frame()
+          if (document.activeElement !== toggle()) throw Error('Escape did not return focus to the queue button')
+          return { rows, count }
+        }
+        verify().then(done, error => done({error: String(error)}))
+      `,
+      args: [count],
+    })
+    if (result?.error || result?.count !== count) throw new Error(`Native playback queue failed: ${JSON.stringify(result)}`)
+    const snapshot = await wdInvoke(sessionId, 'player_state')
+    if (snapshot.queueIndex !== count - 1 || snapshot.queueLength !== count) {
+      throw new Error('Native player did not select the last queue entry')
+    }
+    return result
+  } finally {
+    await wdReq('POST', `/session/${sessionId}/window`, { handle: mainHandle })
+    try {
+      await wdInvoke(sessionId, 'player_close')
+    } finally {
+      await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+    }
+  }
+}
+
 async function runNativeWebdriver(bin, dataDir, platform) {
   const summary = { mode: `${platform}-webdriver`, dataDir, windows: [], screenshots: [] }
   await waitForHttp(`${WD_URL}/status`, 30000)
@@ -238,8 +304,8 @@ async function runNativeWebdriver(bin, dataDir, platform) {
       { kind: 'player', view: undefined, file: 'l2-native-player.png' },
     ]) {
       const checkPlayback = win.kind === 'player'
+      const fixture = join(outDir, 'l2-video.mp4')
       if (checkPlayback) {
-        const fixture = join(outDir, 'l2-video.mp4')
         const ffmpeg = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
           '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24',
           '-t', '8', '-c:v', 'mpeg4', '-an', fixture,
@@ -284,7 +350,8 @@ async function runNativeWebdriver(bin, dataDir, platform) {
         await wdScreenshot(sid, win.file)
         summary.windows.push(win.kind)
         summary.screenshots.push(win.file)
-        await wdReq('POST', `/session/${sid}/window`, { handle: mainHandle })
+        if (checkPlayback) summary.playerQueue = await verifyPlayerQueue(sid, mainHandle, fixture)
+        else await wdReq('POST', `/session/${sid}/window`, { handle: mainHandle })
       }
     }
   } finally {

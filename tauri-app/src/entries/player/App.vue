@@ -329,7 +329,7 @@ function key(event: KeyboardEvent) {
     }
     return
   }
-  if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable="true"]')) return
+  if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable="true"],[role="listbox"]')) return
   if (event.code === 'Escape') { infoOpen.value = false; error.value = '' }
   if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button,[role="button"]')) return
   const action = resolvePlayerShortcut(event)

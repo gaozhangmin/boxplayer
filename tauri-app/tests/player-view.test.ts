@@ -142,6 +142,52 @@ it('sends play controls with the current session and rejects an older event', as
   wrapper.unmount()
 })
 
+it('only mounts nearby playback queue rows and navigates by absolute index', async () => {
+  const items = Array.from({ length: 5000 }, (_, index) => ({ itemId: String(index), title: `Episode ${index}` }))
+  const playing = { ...initial, queue: items, queueIndex: 2500, queueLength: items.length, queueRevision: 'big' }
+  vi.mocked(native.playerState).mockResolvedValue(playing)
+  const wrapper = mount(Player, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const toggle = wrapper.get('.electron-queue-toggle')
+    await toggle.trigger('click')
+    const list = wrapper.get<HTMLElement>('[role="listbox"]')
+    const active = () => list.get(`[id="${list.attributes('aria-activedescendant')}"]`)
+    expect(list.findAll('[role="option"]').length).toBeLessThan(20)
+    expect(active().text()).toBe('Episode 2500')
+    expect(active().attributes('aria-selected')).toBe('true')
+
+    list.element.focus()
+    await list.trigger('keydown', { key: 'End', code: 'End' })
+    expect(active().text()).toBe('Episode 4999')
+    expect(active().attributes('aria-posinset')).toBe('5000')
+    expect(active().attributes('aria-setsize')).toBe('5000')
+    expect(active().attributes('aria-selected')).toBe('false')
+    await list.trigger('keydown', { key: 'ArrowUp', code: 'ArrowUp' })
+    expect(active().text()).toBe('Episode 4998')
+    expect(native.playerControl).not.toHaveBeenCalled()
+    await list.trigger('keydown', { key: ' ', code: 'Space' })
+    expect(native.playerControl).toHaveBeenCalledExactlyOnceWith(playing.sessionId, 'queue', 4998, undefined)
+
+    listener({ payload: { ...playing, queue: undefined, queueIndex: 4998, sequence: 2 } })
+    await flushPromises()
+    expect(active().attributes('aria-selected')).toBe('true')
+    await list.trigger('keydown', { key: 'Escape', code: 'Escape' })
+    expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(toggle.element)
+    await toggle.trigger('click')
+    expect(wrapper.get('.electron-queue-option[aria-current="true"]').text()).toBe('Episode 4998')
+
+    const reopened = wrapper.get<HTMLElement>('[role="listbox"]')
+    reopened.element.scrollTop = 0
+    await reopened.trigger('scroll')
+    await reopened.get('[aria-posinset="1"]').trigger('click')
+    expect(native.playerControl).toHaveBeenLastCalledWith(playing.sessionId, 'queue', 0, undefined)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('keeps the same playback controls when opening a catalog item after a direct file', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
   await flushPromises()

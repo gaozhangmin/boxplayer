@@ -9,6 +9,7 @@ import { asAppError, nativeCall, playerControl } from '@/platform/native'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
 import { formatTime } from './formatTime'
 import PlaybackSettings from './ElectronPlaybackSettings.vue'
+import PlaybackQueue from './PlaybackQueue.vue'
 import SkipDialog from './PlaybackSkipDialog.vue'
 import { aspectRatios, defaultSubtitleStyle, defaultTuning, playbackSpeeds, type DanmakuPresentation, type PlaybackPanelRequest, type PlaybackTab, type PlaybackTuning, type SubtitleStyle, type VideoFilter } from './electronPlaybackModel'
 import './electronPlayback.css'
@@ -52,6 +53,7 @@ const emit = defineEmits<{
 
 const tuning = ref(defaultTuning())
 const menu = ref<'more' | 'volume' | 'speed' | 'aspect' | 'quality' | 'queue' | 'subtitles' | null>(null)
+const queueToggle = ref<HTMLButtonElement>()
 const hasQueue = computed(() => props.snapshot.queueLength >= 2)
 watch(hasQueue, available => {
   if (!available && menu.value === 'queue') menu.value = null
@@ -334,6 +336,7 @@ function openSearch(kind: 'subtitle' | 'danmaku') {
 function closeLayer(event: KeyboardEvent) {
   if (!menu.value && !panel.value) return
   event.stopPropagation()
+  if (menu.value === 'queue') queueToggle.value?.focus()
   if (menu.value === 'aspect' || menu.value === 'speed') menu.value = 'more'
   else if (menu.value) menu.value = null
   else panel.value = null
@@ -363,24 +366,20 @@ function closeLayer(event: KeyboardEvent) {
             <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="act('next')"><SkipForward :size="21" fill="currentColor" /></button>
           </div>
           <div class="electron-window-actions">
-            <button v-if="hasQueue" class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
+            <button v-if="hasQueue" ref="queueToggle" class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" aria-haspopup="listbox" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
+            <PlaybackQueue v-if="menu === 'queue'" :items="snapshot.queue" :current-index="snapshot.queueIndex" @select="act('queue', $event)" />
             <button class="electron-icon" title="画质" aria-label="画质" type="button" :aria-expanded="menu === 'quality'" @click="toggleMenu('quality')"><Monitor :size="21" /></button>
             <button class="electron-icon" title="字幕轨道" aria-label="字幕轨道" type="button" :aria-expanded="menu === 'subtitles'" @click="toggleMenu('subtitles')"><Captions :size="21" /></button>
             <button class="electron-icon" title="播放选项" aria-label="播放选项" type="button" :aria-expanded="menu === 'more' || menu === 'speed' || menu === 'aspect'" @click="toggleMenu('more')"><Settings :size="21" /></button>
             <button class="electron-icon" title="画中画" aria-label="画中画" type="button" :aria-pressed="Boolean(mini)" @click="emit('mini')"><PictureInPicture2 :size="23" /></button>
             <button class="electron-icon" :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" type="button" @click="emit('fullscreen')"><Minimize2 v-if="fullscreen" :size="23" /><Maximize2 v-else :size="23" /></button>
           </div>
-          <section v-if="menu === 'queue'" v-memo="[snapshot.queue, snapshot.queueIndex]" class="electron-queue-popover" aria-label="播放队列">
-            <h2>播放队列</h2>
-            <button v-for="(item, index) in snapshot.queue" :key="index" type="button" class="electron-queue-option" :aria-current="index === snapshot.queueIndex" :title="item.title" @click="act('queue', index)">{{ item.title }}</button>
-            <p v-if="!snapshot.queue?.length" class="electron-playback-empty">暂无播放列表</p>
-          </section>
-          <section v-else-if="menu === 'subtitles'" class="electron-options-menu electron-subtitle-popover" aria-label="字幕轨道">
+          <section v-if="menu === 'subtitles'" class="electron-options-menu electron-subtitle-popover" aria-label="字幕轨道">
             <h2>字幕轨道</h2>
             <SubtitleTrackSelect :snapshot="snapshot" @track="setTrack" />
             <button type="button" @click="menu = null; emit('addSubtitle')">加载字幕…</button>
           </section>
-          <div v-else-if="menu && menu !== 'volume'" class="electron-options-menu" :aria-label="menu === 'quality' ? '画质选项' : '播放选项'">
+          <div v-else-if="menu && menu !== 'volume' && menu !== 'queue'" class="electron-options-menu" :aria-label="menu === 'quality' ? '画质选项' : '播放选项'">
             <template v-if="menu === 'quality'">
               <p class="electron-quality-resolution">{{ currentResolution ? `当前画质 · ${currentResolution}` : '等待视频信息' }}</p>
               <p v-if="qualityLoading || qualityChanging" class="electron-quality-resolution" role="status">{{ qualityChanging ? '正在切换画质' : '正在获取画质' }}</p>

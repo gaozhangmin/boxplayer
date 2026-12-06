@@ -217,9 +217,6 @@
   right: 0;
   bottom: calc(100% + 20px);
   width: min(320px, calc(100vw - 32px));
-  max-height: min(320px, 46vh);
-  overflow: auto;
-  overscroll-behavior: contain;
   box-sizing: border-box;
   padding: 10px;
   border: 1px solid rgb(255 255 255 / 17%);
@@ -233,11 +230,20 @@
   font-size: 12px;
   font-weight: 500;
 }
+.electron-queue-scroll {
+  max-height: clamp(32px, calc(46vh - 46px), 274px);
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+.electron-queue-rows { box-sizing: border-box; }
 .electron-queue-option {
   display: block;
   width: 100%;
+  height: var(--queue-row-height);
+  box-sizing: border-box;
   overflow: hidden;
-  padding: 8px;
+  padding: 0 8px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -250,6 +256,10 @@
 .electron-queue-option:hover,
 .electron-queue-option[aria-current="true"] { background: rgb(255 255 255 / 12%); }
 .electron-queue-option[aria-current="true"] { color: #c1e8f8; font-weight: 600; }
+.electron-queue-scroll:focus-visible .electron-queue-option[data-focused="true"] {
+  outline: 1px solid #c1e8f8;
+  outline-offset: -1px;
+}
 
 
 .electron-trickplay-preview {
