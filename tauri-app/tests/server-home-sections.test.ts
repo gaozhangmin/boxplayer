@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 import {createPinia} from 'pinia'
-import {h} from 'vue'
+import {h,KeepAlive,ref} from 'vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
 import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
@@ -338,6 +338,59 @@ it('cancels stale aggregate Home poster reads when the server endpoint changes',
   if (wrapper.exists()) wrapper.unmount()
   load.mockReset()
   browse.mockReset()
+  vi.unstubAllGlobals()
+ }
+})
+
+it('releases decoded and pending server artwork while Home is cached and reloads images without browsing again', async () => {
+ mockVisibleArtwork()
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['latest'], favorites: [] }))
+ const browse = vi.mocked(browseServer)
+ const load = vi.mocked(serverArtwork)
+ browse.mockImplementation(async (_account, route) => ({
+  items: route.kind === 'root' ? [] : [
+   { ...media('ready', 'Ready'), imagePath: 'Items/ready/Images/Primary' },
+   { ...media('pending', 'Pending'), imagePath: 'Items/pending/Images/Primary' },
+  ],
+ }))
+ let finishOld!: (url: string) => void
+ load.mockResolvedValueOnce('blob:ready')
+  .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+  .mockResolvedValueOnce('blob:restored')
+  .mockResolvedValueOnce('blob:completed')
+ const revoke = vi.spyOn(URL, 'revokeObjectURL')
+ const shown = ref(true)
+ const accounts = [account]
+ const wrapper = mount({
+  setup: () => () => h(KeepAlive, null, {
+   default: () => shown.value ? h(ServerHomeSections, { accounts, hideFavorites: true }) : h('main', 'Files'),
+  }),
+ }, { attachTo: document.body, global: { plugins: [createPinia()], stubs: { HomeShelfViewport: viewportStub } } })
+ try {
+  await flushPromises()
+  expect(wrapper.get('img[alt="Ready"]').attributes('src')).toBe('blob:ready')
+  const oldSignal = load.mock.calls[1]?.[2]
+  const browseCount = browse.mock.calls.length
+  shown.value = false
+  await flushPromises()
+  expect(wrapper.text()).toBe('Files')
+  expect(oldSignal?.aborted).toBe(true)
+  expect(revoke).toHaveBeenCalledWith('blob:ready')
+  finishOld('blob:obsolete')
+  await flushPromises()
+  expect(revoke).toHaveBeenCalledWith('blob:obsolete')
+  expect(load).toHaveBeenCalledTimes(2)
+
+  shown.value = true
+  await flushPromises()
+  expect(wrapper.get('img[alt="Ready"]').attributes('src')).toBe('blob:restored')
+  expect(wrapper.get('img[alt="Pending"]').attributes('src')).toBe('blob:completed')
+  expect(browse).toHaveBeenCalledTimes(browseCount)
+ } finally {
+  wrapper.unmount()
+  load.mockReset()
+  browse.mockReset()
+  revoke.mockRestore()
   vi.unstubAllGlobals()
  }
 })

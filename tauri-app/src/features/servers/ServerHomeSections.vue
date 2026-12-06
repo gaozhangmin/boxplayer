@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isLocalCoverData, validServerCover } from './cover'
 import {useErrorNotice} from '@/lib/useErrorNotice'
-import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import {computed,onDeactivated,onMounted,onUnmounted,ref,watch} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
 import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
@@ -117,10 +117,9 @@ function pruneArtwork() {
   return keys
  })
 }
-onUnmounted(() => {
- homeArtwork.cancelPending()
- homeArtwork.retain(() => new Set())
-})
+function releaseArtwork() { homeArtwork.retain(() => new Set()) }
+onDeactivated(releaseArtwork)
+onUnmounted(releaseArtwork)
 const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
 function originalServerRow(server:ServerHome,row:HomeRow):UnifiedLibraryRow {

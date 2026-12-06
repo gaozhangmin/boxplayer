@@ -22,7 +22,7 @@ function observeArtwork(target: Element, callback: (visible: boolean) => void) {
 <script setup lang="ts">
 import MediaPosterPlaceholder from '../library/electron/MediaPosterPlaceholder.vue'
 import { Folder } from 'lucide-vue-next'
-import { computed, ref, useTemplateRef, watch, onBeforeUnmount } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, useTemplateRef, watch } from 'vue'
 import type { Account } from '../sources/contracts'
 import { isLocalCoverData } from './cover'
 import { serverArtwork } from '../sources/serverMetadata'
@@ -30,10 +30,11 @@ import type { HomeArtworkSource } from './homeArtwork'
 const props = defineProps<{ account?: Account; path?: string; alt?: string; folderFallback?: boolean; deferUntilVisible?: boolean; homeSource?: HomeArtworkSource }>()
 const artwork = useTemplateRef<HTMLElement>('artwork')
 const slots = defineSlots<{ fallback?: () => unknown }>()
+const active = ref(true)
 const visible = ref(false)
 const observesVisibility = computed(() => props.deferUntilVisible && !slots.fallback && typeof IntersectionObserver !== 'undefined')
 // The card's image box stays mounted as the placeholder and image replace each other.
-watch(() => observesVisibility.value ? artwork.value?.parentElement : undefined, (element, _, onCleanup) => {
+watch(() => active.value && observesVisibility.value ? artwork.value?.parentElement : undefined, (element, _, onCleanup) => {
   if (!element) return
   const stop = observeArtwork(element, inView => { visible.value = inView })
   onCleanup(() => {
@@ -49,6 +50,11 @@ function clear() {
   url.value = ''
   ownsBlob = false
 }
+onActivated(() => { active.value = true })
+onDeactivated(() => {
+  active.value = false
+  if (props.homeSource || ownsBlob) clear()
+})
 
 const identity = computed((previous?: (string | undefined)[]) => {
   const { account = props.account, path = props.path } = props.homeSource ?? {}
@@ -56,9 +62,9 @@ const identity = computed((previous?: (string | undefined)[]) => {
   return previous && source.every((part, index) => part === previous[index]) ? previous : source
 })
 const canRead = computed(() => !observesVisibility.value || visible.value)
-watch([identity, canRead, () => props.homeSource?.revision], async ([source, inView], [previous], onCleanup) => {
+watch([identity, canRead, active, () => props.homeSource?.revision], async ([source, inView, shown], [previous], onCleanup) => {
   if (source !== previous) clear()
-  if (url.value) return
+  if (!shown || url.value) return
   const account = props.homeSource?.account ?? props.account
   const path = props.homeSource?.path ?? props.path
   const read = props.homeSource?.read
@@ -72,7 +78,7 @@ watch([identity, canRead, () => props.homeSource?.revision], async ([source, inV
   onCleanup(() => { if (pending) controller.abort() })
   try {
     const value = await (read ?? serverArtwork)(account, path, controller.signal)
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || !active.value) {
       if (!read) URL.revokeObjectURL(value)
     } else {
       url.value = value
