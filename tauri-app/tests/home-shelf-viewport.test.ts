@@ -18,7 +18,7 @@ it('keeps the same shelf in the layout after leaving and reentering the viewport
   })
   const snapshot = { height: 280, scrollLeft: 30 }
   const wrapper = mount(HomeShelfViewport, {
-    props: { snapshot },
+    props: { snapshot, reserveHeight: true },
     slots: { default: '<div class="horizontal-row">Shelf</div>' }
   })
   try {
@@ -27,6 +27,9 @@ it('keeps the same shelf in the layout after leaving and reentering the viewport
     await nextTick()
     await nextTick()
     const row = wrapper.get<HTMLElement>('.horizontal-row').element
+    expect(wrapper.element.style.minHeight).toBe('280px')
+    await wrapper.setProps({ reserveHeight: false })
+    expect(wrapper.element.style.minHeight).toBe('')
     expect(row.scrollLeft).toBe(30)
     row.scrollLeft = 90
 

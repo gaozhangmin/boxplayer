@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
-const props = defineProps<{ landscape?: boolean; snapshot: { height?: number; scrollLeft?: number } }>()
+const props = defineProps<{ landscape?: boolean; reserveHeight?: boolean; snapshot: { height?: number; scrollLeft?: number } }>()
 const emit = defineEmits<{ (event: 'visible', visible: boolean): void }>()
 const host = ref<HTMLElement>()
 const mounted = ref(false)
@@ -31,14 +31,14 @@ onMounted(() => {
   resize = new ResizeObserver(() => {
     // Measure the natural mounted height, including the row's bottom margin.
     // A minimum height here would prevent shorter shelves from ever shrinking.
-    const measured = host.value?.firstElementChild ? host.value.getBoundingClientRect().height : 0
+    const measured = !props.reserveHeight && host.value?.firstElementChild ? host.value.getBoundingClientRect().height : 0
     if (measured > 0) props.snapshot.height = height.value = measured
   })
   if (host.value) resize.observe(host.value)
 })
 onBeforeUnmount(() => { saveScroll(); observer?.disconnect(); resize?.disconnect(); emit('visible', false) })
 </script>
-<template><div ref="host" class="home-shelf-viewport" :style="mounted ? undefined : { height: height + 'px' }"><slot v-if="mounted" /></div></template>
+<template><div ref="host" class="home-shelf-viewport" :style="!mounted ? { height: height + 'px' } : reserveHeight ? { minHeight: height + 'px' } : undefined"><slot v-if="mounted" /></div></template>
 <style scoped>
 /* Keep the shelf margin inside its measured placeholder rather than allowing
    it to collapse through the wrapper when content is mounted. */

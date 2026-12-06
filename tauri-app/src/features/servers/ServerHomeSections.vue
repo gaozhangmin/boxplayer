@@ -32,7 +32,7 @@ import ServerArtwork from './ServerArtwork.vue'
 const props=defineProps<{accounts:Account[];manager?:boolean;favoritesOnly?:boolean;hideFavorites?:boolean;unifiedLead?:boolean;hasLocalResume?:boolean}>()
 const emit=defineEmits<{navigate:[accountId:string,route:BrowseRoute];items:[items:HomeManagementItem[]];loading:[value:boolean];content:[visible:boolean];leadKind:[kind:'resume'|'latest']}>()
 interface HomeChoice { key: string; title: string; route: BrowseRoute }
-interface HomeRow extends HomeChoice { items: ServerItem[]; error?: string; loading: boolean }
+interface HomeRow extends HomeChoice { items: ServerItem[]; error?: string; loading: boolean; needsPreview: boolean }
 interface ServerHome {
  account: Account
  preferences: ServerPreferences
@@ -45,7 +45,7 @@ const navigation=useLibraryNavigation(),sources=useFileSourcesStore(),sourceMana
 const servers=ref<ServerHome[]>([])
 const loading=computed(()=>servers.value.some(server=>server.discovering || server.rows.some(row=>row.loading)))
 watch(() => loading.value && props.accounts.length > 0, value => emit('loading', value), { immediate: true })
-watch(() => servers.value.some(server => !!server.error || server.rows.some(row => row.loading || !!row.error || row.items.length > 0)),
+watch(() => servers.value.some(server => !!server.error || server.rows.some(row => row.needsPreview || row.loading || !!row.error || row.items.length > 0)),
   visible => emit('content', visible), { immediate: true })
 
 const sourceContext=ref<{id:string;x:number;y:number}>(),ratingItem=ref<ServerItem>(),ratingAccount=ref(''),shareItem=ref<ServerItem>()
@@ -172,7 +172,7 @@ function selectedRows(server: ServerHome): HomeRow[] {
   const choice=available.find(option=>option.key===key)
   if(!choice)return []
   const row=server.rows.find(previous=>previous.key===key)
-  return row ? Object.assign(row,choice) : {...choice,items:[],loading:false}
+  return row ? Object.assign(row,choice) : {...choice,items:[],loading:false,needsPreview:key.startsWith('library:')}
  })
 }
 
@@ -181,7 +181,7 @@ async function loadRow(server: ServerHome, row: HomeRow, { controller, request }
  if(row.loading||session.aborted||!servers.value.includes(server)||!server.rows.includes(row))return
  row.loading=true
  try{
-  const result=await request(server.account,row.route,24)
+  const result=await request(server.account,row.route,24,visibleShelves.has(server.account.id+':'+row.key))
   if(session.aborted||!server.rows.includes(row))return
   row.items=result.items
   row.error=undefined
@@ -189,7 +189,10 @@ async function loadRow(server: ServerHome, row: HomeRow, { controller, request }
   if(visibleShelves.has(server.account.id+':'+row.key))void visibleArtwork(server,row,true)
  }catch(cause){
   if(!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
- }finally{row.loading=false}
+ }finally{
+  row.needsPreview=false
+  row.loading=false
+ }
 }
 
 async function discover(server: ServerHome, sessionLoad: HomeLoad) {
@@ -207,7 +210,13 @@ async function discover(server: ServerHome, sessionLoad: HomeLoad) {
  if(session.aborted)return
  server.rows=selectedRows(server)
  pruneArtwork()
- await Promise.all(server.rows.filter(row=>row.key.startsWith('library:')).map(row=>loadRow(server,row,sessionLoad)))
+ await Promise.all(server.rows.filter(row=>row.needsPreview && visibleShelves.has(server.account.id+':'+row.key))
+  .map(row=>loadRow(server,row,sessionLoad)))
+}
+
+function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean) {
+ void visibleArtwork(server,row,visible)
+ if(visible && row.needsPreview && !server.discovering && homeLoad)void loadRow(server,row,homeLoad)
 }
 
 function retryRow(server: ServerHome,row: HomeRow) {
@@ -231,7 +240,7 @@ async function load() {
    server.account.userId===account.userId)
   const server: ServerHome = {
    account,preferences:readPreferences(account.id),libraries:cached?.libraries??[],
-   rows:cached?.rows.map(row=>({...row,loading:false}))??[],
+   rows:cached?.rows.map(row=>({...row,loading:false,needsPreview:row.key.startsWith('library:')}))??[],
    discovering:false,error:cached?.error
   }
   server.rows=selectedRows(server)
@@ -269,9 +278,10 @@ watch(leadSources, sources => {
 }, { flush:'post' })
 function shownRows(server: ServerHome) {
  return server.rows.filter(row=> {
-  if (!props.unifiedLead) return row.items.length || row.error || row.loading
+  const shown = row.items.length || row.error || row.loading || row.needsPreview
+  if (!props.unifiedLead) return shown
   if (row.key==='resume' || row.key==='latest' && leadKind.value==='latest') return row.error && !row.items.length
-  return server.preferences.home.includes(row.key) && (row.items.length || row.error || row.loading)
+  return server.preferences.home.includes(row.key) && shown
  })
 }
 watch([()=>JSON.stringify(props.accounts.map(account=>[account.id,account.providerId,account.baseUrl,account.userId])),()=>props.manager,()=>props.favoritesOnly,()=>props.unifiedLead],()=>void load(),{immediate:true})
@@ -290,7 +300,7 @@ useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
     <section v-if="!hideFavorites" class="server-home-favorites"><header><h2>{{server.account.name}}</h2><button @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})">查看全部</button></header><div class="server-home-cards"><div role="button" tabindex="0" class="server-source-card" @contextmenu.prevent="sourceContext={id:server.account.id,x:$event.clientX,y:$event.clientY}" @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})"><img v-if="sourceCover(server.account.id)" class="source-symbol source-cover-image" :src="sourceCover(server.account.id)" alt=""/><span v-else class="source-symbol">▣</span><strong>{{server.account.name}}</strong><span v-if="reordering"><button aria-label="前移来源" @click.stop="moveSource(server.account.id,-1)">↑</button><button aria-label="后移来源" @click.stop="moveSource(server.account.id,1)">↓</button><button @click.stop="reordering=false">完成</button></span></div><button v-for="favorite in server.preferences.favorites.filter(favorite=>favoritesOnly||!favorite.hiddenOnHome)" :key="favorite.key" @click="emit('navigate',server.account.id,favorite.route)" @contextmenu.prevent="openMenu($event,server,favorite.route,undefined,favorite)"><div class="favorite-art"><ServerArtwork v-if="favorite.cover" :account="server.account" :path="favorite.cover" :alt="favorite.title"/><span v-else>☆</span></div><strong>{{favorite.title}}</strong></button></div></section>
     <UnifiedMediaRow v-if="server.error && !server.rows.some(row => row.error)" :retrying="server.discovering"
       :row="{ key: server.account.id, title: server.account.name, cards: [], error: server.error, retry: () => retryDiscovery(server), more: () => emit('navigate', server.account.id, { kind: 'root', title: '媒体库' }) }" />
-    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>visibleArtwork(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait"><UnifiedMediaRow :row="originalServerRow(server,row)" :retrying="row.loading"/></HomeShelfViewport></template>
+    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>setShelfVisibility(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait" :reserve-height="row.needsPreview&&!row.items.length"><UnifiedMediaRow :row="originalServerRow(server,row)" :retrying="row.loading"/></HomeShelfViewport></template>
 
    </template>
   </template>

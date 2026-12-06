@@ -14,7 +14,7 @@ vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({playMany:vi.fn(
 vi.mock('@/features/sources/mediaServer',async original=>({...await original<typeof import('@/features/sources/mediaServer')>(),serverFavorite:vi.fn()}))
 const account={id:'server',providerId:'jellyfin' as const,name:'Living Room',baseUrl:'https://server.test',authOrigins:['https://server.test'],userId:'user'}
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks()})
-const viewportStub={template:'<div><slot/></div>'}
+const viewportStub={template:'<div><slot/></div>',mounted(){(this as unknown as {$emit: (name:string,visible:boolean)=>void}).$emit('visible',true)}}
 function media(id:string,name:string){return normalizeItem({Id:id,Name:name,Type:'Movie'},false)}
 it('keeps source cards and hidden favorites available on Favorites while Home respects hiding',async()=>{
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:[],favorites:[{key:'hidden',title:'Hidden',hiddenOnHome:true,route:{kind:'category',category:'movies',title:'Movies'}}]}))
@@ -193,6 +193,7 @@ it('bounds a 12-server refresh and still publishes healthy shelves while one sou
   plugins:[createPinia()],stubs:{HomeShelfViewport:viewportStub}
  }})
  try{
+  expect(browse.mock.calls.map(([,route])=>route.kind)).toEqual(Array(4).fill('root'))
   await vi.advanceTimersByTimeAsync(400)
   expect(wrapper.text()).toContain('Film from Room 1')
   expect(wrapper.text()).not.toContain('Film from Room 0')
@@ -204,6 +205,40 @@ it('bounds a 12-server refresh and still publishes healthy shelves while one sou
   expect(browse).toHaveBeenCalledTimes(108)
   expect({peak,sourcePeak}).toEqual({peak:6,sourcePeak:2})
  }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
+})
+
+it('reads selected library shelves on viewport demand and refreshes only the visible ones', async () => {
+ const libraries=['first','second','third'].map(id=>normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:libraries.map(library=>`library:${library.id}`),favorites:[]}))
+ const browse=vi.mocked(browseServer)
+ browse.mockImplementation(async (_account,route)=>({items:route.kind==='root'?libraries:[media(route.id!,`Film ${route.id}`)]}))
+ const wrapper=mount(ServerHomeSections,{props:{accounts:[account],hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:{
+   name:'HomeShelfViewport',emits:['visible'],template:'<div><slot/></div>',
+  }},
+ }})
+ const viewport=()=>wrapper.findAllComponents({name:'HomeShelfViewport'})
+ try{
+  await flushPromises()
+  expect(viewport()).toHaveLength(3)
+  expect(browse.mock.calls.map(([,route])=>route.id)).toEqual([undefined])
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([false])
+  viewport()[0]!.vm.$emit('visible',true)
+  await flushPromises()
+  expect(wrapper.text()).toContain('Film first')
+  expect(browse.mock.calls.map(([,route])=>route.id)).toEqual([undefined,'first'])
+  viewport()[0]!.vm.$emit('visible',false)
+  viewport()[1]!.vm.$emit('visible',true)
+  await flushPromises()
+  expect(wrapper.text()).toContain('Film second')
+  window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+  await flushPromises()
+  expect(wrapper.text()).toContain('Film first')
+  expect(browse.mock.calls.map(([,route])=>route.id)).toEqual([undefined,'first','second',undefined,'second'])
+  viewport()[0]!.vm.$emit('visible',true)
+  await flushPromises()
+  expect(browse.mock.calls.at(-1)?.[1].id).toBe('first')
+ }finally{wrapper.unmount();browse.mockReset()}
 })
 
 it('starts built-in reads during discovery and gives a discovered library its full deadline', async () => {
