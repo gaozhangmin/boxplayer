@@ -4,9 +4,8 @@ import {useLocale as useSortLocale} from '@/features/files/electron/i18n'
 import {fileLabels} from '@/features/files/fileLabels'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {intelligenceFetch as fetch} from '@/features/intelligence/streamFetch'
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 import { Search, X, File, Folder, ArrowUpRight, Film, Tv, Monitor, Clock, ChevronRight, Sparkles } from 'lucide-vue-next'
-import { useAppStore, useSettingStore } from '../store'
 import { humanSize } from '../utils/format'
 import { searchAllDrives, GlobalSearchError, searchResultGroupTitle, type SearchSourceIssue, type GlobalSearchResult } from '../utils/globalSearch'
 import { createPanHubFetch, searchPanHubStream, type PanHubMergedLinks } from '../utils/panHubSearch'
@@ -15,9 +14,9 @@ import PanHubHotSearches from './PanHubHotSearches.vue'
 import PanHubTrending from './PanHubTrending.vue'
 import PanHubMediaResults, { type TmdbMediaResult } from './PanHubMediaResults.vue'
 import PanHubSearchBox from './PanHubSearchBox.vue'
+import GlobalSearchResultWindow from './GlobalSearchResultWindow.vue'
 import { checkAndIncrement } from '../utils/usageLimit'
 import message from '../utils/message'
-import { resolveQuarkSearchDirectory } from '../utils/quarkSearchNavigation'
 import Config from '../config'
 import MediaAcquisitionTargetModal from '../components/MediaAcquisitionTargetModal.vue'
 import type { MediaAcquisitionRequest, MediaAcquisitionState } from '@shared/types/mediaAcquisition'
@@ -25,7 +24,6 @@ import { listMediaAcquisitionStates } from '../services/mediaAcquisition/client'
 import { t } from '../i18n'
 import { isDocumentInsightFile, openDocumentInsight, toDocumentInsightSource } from '../services/documents/insight'
 
-const appStore = useAppStore()
 const HISTORY_KEY = 'global_search_history'
 const MAX_HISTORY = 20
 const PANHUB_API_BASE = `${Config.BOXPLAYER_API_URL.replace(/\/+$/, '')}/api`
@@ -33,13 +31,14 @@ const panHubFetch = createPanHubFetch(undefined,fetch)
 
 const searchMode = ref<'local' | 'panhub'>('local')
 const keyword = ref('')
-const inputRef = ref<HTMLInputElement>()
-const cloudResults = ref<GlobalSearchResult[]>([])
-const msResults = ref<GlobalSearchResult[]>([])
+const searchBox = ref<InstanceType<typeof PanHubSearchBox>>()
+const resultsElement = ref<HTMLElement>()
+const results = shallowRef<GlobalSearchResult[]>([])
 const searching = ref(false)
+const searchFinished = ref(false)
 const searchIssues = ref<SearchSourceIssue[]>([])
-const selectedSection = ref<'cloud' | 'ms' | null>(null)
-const selectedIndex = ref(0)
+const selectedKey = ref<string>()
+let keyboardSelection = false
 const searchTimer = ref<ReturnType<typeof setTimeout>>()
 const searchId = ref(0)
 const history = ref<string[]>([])
@@ -86,58 +85,85 @@ function clearHistory() {
 function useHistoryItem(query: string) {
   keyword.value = query
   nextTick(() => {
-    if (inputRef.value) inputRef.value.focus()
+    searchBox.value?.focusInput?.()
   })
 }
 
-const cloudGroups = computed(() => {
-  const groups: { key: string; title: string; items: GlobalSearchResult[] }[] = []
-  const map = new Map<string, GlobalSearchResult[]>()
-  for (const r of cloudResults.value) {
-    const key = searchResultGroupTitle(r)
-    if (!map.has(key)) {
-      map.set(key, [])
-      groups.push({ key, title: key, items: map.get(key)! })
+type SearchGroup = { key: string; title: string; items: GlobalSearchResult[] }
+
+function resultKey(item: GlobalSearchResult) {
+  return JSON.stringify([item.source, item.user_id, item.mediaServerId, item.id])
+}
+
+const sections = computed(() => {
+  const cloud = { key: 'cloud' as const, title: 'search.cloudFiles' as const, icon: Folder, groups: [] as SearchGroup[], count: 0 }
+  const ms = { key: 'ms' as const, title: 'search.mediaServers' as const, icon: Tv, groups: [] as SearchGroup[], count: 0 }
+  const groups = new Map<string, SearchGroup>()
+  for (const item of results.value) {
+    const section = item.source === 'cloud' ? cloud : ms
+    const title = searchResultGroupTitle(item)
+    const key = JSON.stringify([section.key, title])
+    let group = groups.get(key)
+    if (!group) {
+      group = { key, title, items: [] }
+      groups.set(key, group)
+      section.groups.push(group)
     }
-    map.get(key)!.push(r)
+    group.items.push(item)
+    section.count++
   }
-  return groups
+  return [cloud, ms].filter(section => section.count)
 })
 
-const msGroups = computed(() => {
-  const groups: { key: string; title: string; items: GlobalSearchResult[] }[] = []
-  const map = new Map<string, GlobalSearchResult[]>()
-  for (const r of msResults.value) {
-    const key = searchResultGroupTitle(r)
-    if (!map.has(key)) {
-      map.set(key, [])
-      groups.push({ key, title: key, items: map.get(key)! })
+const navigation = computed(() => {
+  const rows: { groupKey: string; index: number; result: GlobalSearchResult }[] = []
+  const indices = new Map<string, number>()
+  for (const section of sections.value) {
+    for (const group of section.groups) {
+      if (collapsedGroups.value.has(group.key)) continue
+      group.items.forEach((result, index) => {
+        indices.set(resultKey(result), rows.length)
+        rows.push({ groupKey: group.key, index, result })
+      })
     }
-    map.get(key)!.push(r)
   }
-  return groups
+  return { rows, indices }
+})
+watch(navigation, ({ rows, indices }) => {
+  if (!selectedKey.value || !indices.has(selectedKey.value)) {
+    selectedKey.value = rows[0] && resultKey(rows[0].result)
+    keyboardSelection = false
+  }
 })
 
-const allItems = computed(() => {
-  const items: { section: 'cloud' | 'ms'; groupIndex: number; itemIndex: number; result: GlobalSearchResult }[] = []
-  cloudGroups.value.forEach((group, gi) => {
-    group.items.forEach((result, ii) => {
-      items.push({ section: 'cloud', groupIndex: gi, itemIndex: ii, result })
-    })
-  })
-  msGroups.value.forEach((group, gi) => {
-    group.items.forEach((result, ii) => {
-      items.push({ section: 'ms', groupIndex: gi, itemIndex: ii, result })
-    })
-  })
-  return items
-})
+const windows = new Map<string, InstanceType<typeof GlobalSearchResultWindow>>()
+function setResultWindow(key: string, instance: Element | ComponentPublicInstance | null) {
+  if (instance) windows.set(key, instance as InstanceType<typeof GlobalSearchResultWindow>)
+  else windows.delete(key)
+}
 
 const hasInput = computed(() => keyword.value.trim().length >= 2)
-const totalCloud = computed(() => cloudResults.value.length)
-const totalMs = computed(() => msResults.value.length)
 const showHistoryDrop = computed(() => !hasInput.value && history.value.length > 0)
-const hasBoth = computed(() => totalCloud.value > 0 && totalMs.value > 0)
+const hasBoth = computed(() => sections.value.length === 2)
+
+// Keep the visible result at its previous vertical offset when a second pane arrives.
+watch(hasBoth, async () => {
+  const visible = resultsElement.value?.querySelectorAll<HTMLElement>('[data-result-key]')
+  if (!visible) return
+  for (const row of visible) {
+    const scroller = row.closest<HTMLElement>('.gs-split-left, .gs-split-right, .gs-page-body')
+    if (!scroller) continue
+    const viewport = scroller.getBoundingClientRect()
+    const rect = row.getBoundingClientRect()
+    if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
+    const key = row.dataset.resultKey
+    const offset = rect.top - viewport.top - scroller.clientTop
+    await nextTick()
+    const target = key ? navigation.value.rows[navigation.value.indices.get(key) ?? -1] : undefined
+    if (target) windows.get(target.groupKey)?.reveal(target.index, offset)
+    break
+  }
+})
 
 const isLocalMode = () => searchMode.value === 'local'
 const isPanHubMode = () => searchMode.value === 'panhub'
@@ -243,10 +269,10 @@ async function phDoSearch(){
     phMerged.value=result.merged;phTotal.value=result.total
     if(result.successfulSources===0&&result.failedSources>0)phError.value=t('search.sourcesUnavailable')
   }catch(e:any){if(phController!==controller||controller.signal.aborted||e?.name==='AbortError')return;phError.value=t('search.networkFailed')}
-  finally{if(phController===controller){phLoading.value=false;phElapsedMs.value=Date.now()-start;phController=null}}
+  finally{if(phController===controller){phLoading.value=false;phElapsedMs.value=Date.now()-start}}
 }
 function phReset(){if(phController)phController.abort();phController=null;phLoading.value=false;phSearched.value=false;phError.value='';phTotal.value=0;phMerged.value={};phTmdbItems.value=[];phTmdbError.value='';phTmdbLoading.value=false;keyword.value=''}
-function phHotSelect(term:string){keyword.value=term;nextTick(()=>{if(searchTimer.value)clearTimeout(searchTimer.value);phDoSearch()})}
+function phHotSelect(term: string) { keyword.value = term; nextTick(onSearchBoxSubmit) }
 function phCopy(url:string){navigator.clipboard.writeText(url).catch(()=>{})}
 function phConfirmMagnetDownload(_url:string,_title:string){message.warning('请通过媒体获取把磁力资源转存到网盘；此版本不提供独立磁力下载管理')}
 
@@ -259,52 +285,59 @@ function onSearchBoxSubmit() {
 
 let searchController: AbortController | undefined
 
+function pauseSearch() {
+  if (searchTimer.value) clearTimeout(searchTimer.value)
+  if (isPanHubMode()) {
+    phController?.abort()
+    phController = null
+    phLoading.value = false
+    phTmdbLoading.value = false
+  } else {
+    searchId.value++
+    searchController?.abort()
+    searching.value = false
+  }
+}
+
 function doSearch(preserveResults = false) {
   if (searchMode.value === 'panhub') { phDoSearch(); return }
   const q = keyword.value.trim()
   if (q.length < 2) {
-    cloudResults.value = []
-    msResults.value = []
-    selectedSection.value = null
-    selectedIndex.value = 0
+    results.value = []
+    selectedKey.value = undefined
     return
   }
   addToHistory(q)
   const id = ++searchId.value
   searching.value = true
+  searchFinished.value = false
   searchIssues.value = []
   searchController?.abort()
   searchController = new AbortController()
-  if (!preserveResults) { cloudResults.value = []; msResults.value = [] }
+  if (!preserveResults) results.value = []
   const publish = (items: GlobalSearchResult[]) => {
     if (id !== searchId.value) return
-    const selected = allItems.value[selectedIndex.value]?.result
-    cloudResults.value = items.filter((r) => r.source === 'cloud')
-    msResults.value = items.filter((r) => r.source === 'media_server')
-    const retained = selected ? allItems.value.findIndex(({ result: item }) => item.id === selected.id && item.user_id === selected.user_id && item.mediaServerId === selected.mediaServerId) : -1
-    if (retained >= 0) selectedIndex.value = retained
-    else if (items.length) {
-      selectedSection.value = items[0].source === 'cloud' ? 'cloud' : 'ms'
-      selectedIndex.value = 0
-    } else {
-      selectedSection.value = null
-      selectedIndex.value = -1
-    }
+    if (items.length === results.value.length && items.every((item, index) => item === results.value[index])) return
+    results.value = items
   }
   searchAllDrives(q, { signal: searchController.signal, onUpdate: publish }).then(publish).catch(error => {if(id===searchId.value&&error?.name!=='AbortError'){searchIssues.value=error instanceof GlobalSearchError?error.issues:[{accountId:'',name:'',reason:'failed'}]}}).finally(() => {
-    if (id === searchId.value) searching.value = false
+    if (id === searchId.value) {
+      searching.value = false
+      searchFinished.value = true
+    }
   })
 }
 
 watch(keyword, () => {
   searchId.value++
+  searchFinished.value = false
   searchIssues.value = []
   searchController?.abort()
   phController?.abort(); phController=null; phLoading.value=false; phTmdbLoading.value=false; phError.value=''; phTmdbError.value=''; phMerged.value={}; phTmdbItems.value=[]; phSearched.value=false
-  cloudResults.value = []; msResults.value = []
+  results.value = []
   if (searchTimer.value) clearTimeout(searchTimer.value)
-  selectedSection.value = null; selectedIndex.value = 0
-  if (keyword.value.trim().length < 2) { cloudResults.value = []; msResults.value = []; phMerged.value = {}; phTmdbItems.value = []; phTmdbError.value = ''; phTmdbLoading.value = false; searching.value = false; return }
+  selectedKey.value = undefined; keyboardSelection = false
+  if (keyword.value.trim().length < 2) { searching.value = false; return }
   if (searchMode.value === 'panhub') { searchTimer.value = setTimeout(doSearch, 300); return }
   searching.value = true; searchTimer.value = setTimeout(doSearch, 300)
 })
@@ -333,54 +366,35 @@ function openDocumentAI(result: GlobalSearchResult, initialPrompt = '') {
 }
 
 function handleKeyDown(event: KeyboardEvent) {
+  if (!isLocalMode() || event.isComposing) return
   if (event.key === 'Escape') {
-    inputRef.value?.blur()
+    searchBox.value?.blurInput?.()
+    keyboardSelection = false
     return
   }
-  const total = allItems.value.length
-  if (!total) return
-  if (event.key === 'ArrowDown') {
+  if ((event.target as HTMLElement | null)?.closest?.('button, summary')) return
+  const { rows, indices } = navigation.value
+  const current = selectedKey.value ? indices.get(selectedKey.value) ?? -1 : -1
+  if (event.key === 'Enter') {
+    if (current < 0 || (!keyboardSelection && event.target instanceof HTMLInputElement)) return
     event.preventDefault()
-    selectedIndex.value = (selectedIndex.value + 1) % total
-    updateSelectedSection()
-    scrollToSelected()
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault()
-    selectedIndex.value = (selectedIndex.value - 1 + total) % total
-    updateSelectedSection()
-    scrollToSelected()
-  } else if (event.key === 'Enter') {
-    event.preventDefault()
-    if (document.activeElement === inputRef.value) {
-      if (searchTimer.value) clearTimeout(searchTimer.value)
-      doSearch()
-      return
-    }
-    const item = allItems.value[selectedIndex.value]
-    if (item) handleClick(item.result)
+    event.stopPropagation()
+    handleClick(rows[current]!.result)
+    return
   }
+  if (!rows.length || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  event.preventDefault()
+  const step = event.key === 'ArrowDown' ? 1 : -1
+  const next = current < 0 ? (step > 0 ? 0 : rows.length - 1) : (current + step + rows.length) % rows.length
+  const row = rows[next]!
+  selectedKey.value = resultKey(row.result)
+  keyboardSelection = true
+  windows.get(row.groupKey)?.reveal(row.index)
 }
 
-function updateSelectedSection() {
-  const item = allItems.value[selectedIndex.value]
-  if (item) selectedSection.value = item.section
-}
-
-function scrollToSelected() {
-  nextTick(() => {
-    const el = document.querySelector('.gs-page-result-item.selected')
-    if (el) el.scrollIntoView({ block: 'nearest' })
-  })
-}
-
-function selectItem(section: 'cloud' | 'ms', gi: number, ii: number) {
-  const idx = allItems.value.findIndex(
-    (item) => item.section === section && item.groupIndex === gi && item.itemIndex === ii
-  )
-  if (idx >= 0) {
-    selectedIndex.value = idx
-    selectedSection.value = section
-  }
+function selectItem(item: GlobalSearchResult) {
+  selectedKey.value = resultKey(item)
+  keyboardSelection = false
 }
 
 function getExtBadge(ext: string) {
@@ -408,7 +422,7 @@ function handleOpenPanHubSearch(event: Event) {
   if (requestedKeyword) sessionStorage.removeItem('boxplayer:pending-panhub-search')
   searchMode.value = 'panhub'
   keyword.value = requestedKeyword
-  nextTick(() => phDoSearch())
+  nextTick(onSearchBoxSubmit)
 }
 
 function consumePendingPanHubSearch() {
@@ -423,7 +437,7 @@ onMounted(() => {
   window.addEventListener('boxplayer:open-panhub-search', handleOpenPanHubSearch)
   consumePendingPanHubSearch()
   nextTick(() => {
-    if (inputRef.value) inputRef.value.focus()
+    searchBox.value?.focusInput?.()
   })
 })
 
@@ -440,7 +454,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 </script>
 
 <template>
-  <div class="gs-page" @keydown="handleKeyDown">
+  <div class="gs-page" @keydown.capture="handleKeyDown">
     <div class="gs-page-header">
       <div class="gs-page-tabs">
         <button :class="['gs-page-tab', searchMode === 'local' ? 'active' : '']" @click="searchMode = 'local'">{{ t('search.mine') }}</button>
@@ -448,12 +462,13 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
       </div>
 
       <PanHubSearchBox
+        ref="searchBox"
         v-model="keyword"
         :loading="searchMode === 'local' ? searching : phLoading"
-        :searched="searchMode === 'local' ? (searching === false && hasInput) : phSearched"
+        :searched="searchMode === 'local' ? searchFinished : phSearched"
         :placeholder="searchMode === 'panhub' ? t('search.placeholderPanHub') : t('search.placeholderLocal')"
         @search="onSearchBoxSubmit()"
-        @pause="phController?.abort(); phLoading = false"
+        @pause="pauseSearch"
         @reset="searchMode === 'local' ? (keyword = '') : phReset()"
       />
 
@@ -484,10 +499,10 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
       </div>
     </div>
 
-    <div class="gs-page-body">
+    <div class="gs-page-body" :class="{ 'gs-page-body-split': isLocalMode() && hasBoth }">
       <template v-if="isLocalMode()">
       <div v-if="searchIssues.length && hasInput" class="gs-search-notice" role="status" aria-live="polite">
-        <span>{{ t(totalCloud + totalMs > 0 ? 'search.partialFailure' : 'search.unavailable') }}</span>
+        <span>{{ t(results.length > 0 ? 'search.partialFailure' : 'search.unavailable') }}</span>
         <details><summary>{{ t('search.sourceStatus') }}</summary>
           <ul><li v-for="issue in searchIssues" :key="issue.accountId">{{ issue.name }}{{ issue.name ? ' · ' : '' }}{{ t(issue.reason === 'unsupported' ? 'search.unsupportedSource' : 'search.sourceFailed') }}</li></ul>
         </details>
@@ -500,142 +515,72 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
         <div class="gs-page-empty-sub">{{ t('search.startSub') }}</div>
       </div>
       <div
-        v-else-if="hasInput && !searching && !searchIssues.length && totalCloud === 0 && totalMs === 0"
+        v-else-if="hasInput && searchFinished && !searchIssues.length && !results.length"
         class="gs-page-status"
       >
         {{ t('search.noResults', { keyword }) }}
       </div>
 
-      <div v-if="totalCloud > 0 || totalMs > 0" class="gs-page-results" :class="{ 'gs-split-mode': hasBoth }">
-
-        <!-- Split layout: both cloud + media server -->
-        <div v-if="hasBoth" class="gs-split">
-          <div class="gs-split-left">
+      <div v-if="sections.length" ref="resultsElement" class="gs-page-results" :class="{ 'gs-split-mode': hasBoth }">
+        <div :class="{ 'gs-split': hasBoth }">
+          <div v-for="section in sections" :key="section.key" :class="hasBoth ? (section.key === 'cloud' ? 'gs-split-left' : 'gs-split-right') : undefined">
             <div class="gs-section">
               <div class="gs-section-header">
-                <Folder :size="16" :stroke-width="1.5" />
-                <span>{{ t('search.cloudFiles') }}</span>
-                <span class="gs-section-count">{{ totalCloud }}</span>
+                <component :is="section.icon" :size="hasBoth ? 16 : 18" :stroke-width="1.5" />
+                <span>{{ t(section.title) }}</span>
+                <span class="gs-section-count">{{ section.count }}</span>
               </div>
-              <div v-for="(group, gi) in cloudGroups" :key="group.key" class="gs-page-group">
-                <div class="gs-page-group-title" @click="toggleGroup(group.key)">
+              <div v-for="group in section.groups" :key="group.key" :class="section.key === 'cloud' ? 'gs-page-group' : 'gs-ms-group'">
+                <button type="button" class="gs-page-group-title" :aria-expanded="!collapsedGroups.has(group.key)" @click="toggleGroup(group.key)">
                   <ChevronRight :size="12" :stroke-width="2.5" class="gs-chevron" :class="{ open: !collapsedGroups.has(group.key) }" />
                   {{ group.title }} ({{ group.items.length }})
-                </div>
-                <div v-show="!collapsedGroups.has(group.key)">
-                  <div v-for="(item, ii) in group.items" :key="item.id" class="gs-page-result-item gs-cloud-item" :class="{ selected: allItems[selectedIndex]?.section === 'cloud' && allItems[selectedIndex]?.groupIndex === gi && allItems[selectedIndex]?.itemIndex === ii }" @click="handleClick(item)" @mouseenter="selectItem('cloud', gi, ii)">
-                    <div class="gs-page-result-icon">
-                      <Folder v-if="item.isDir" :size="18" :stroke-width="1.5" />
-                      <File v-else :size="18" :stroke-width="1.5" />
-                    </div>
-                    <div class="gs-page-result-body">
-                      <div class="gs-page-result-name">{{ item.name }}</div>
-                      <div v-if="item.path" class="gs-page-result-path">{{ item.path }}</div>
-                      <div class="gs-page-result-meta">
-                        <span v-if="item.ext" class="gs-page-ext">{{ getExtBadge(item.ext) }}</span>
-                        <span v-if="item.size > 0">{{ humanSize(item.size) }}</span>
-                        <span class="gs-page-source">{{ item.providerName }}</span>
+                </button>
+                <GlobalSearchResultWindow
+                  v-if="!collapsedGroups.has(group.key)"
+                  :ref="instance => setResultWindow(group.key, instance)"
+                  :count="group.items.length"
+                  :posters="section.key === 'ms'"
+                  :split="hasBoth"
+                  :class="{ 'gs-ms-grid': section.key === 'ms' }"
+                  v-slot="{ start, end }"
+                >
+                  <template v-for="item in group.items.slice(start, end)" :key="resultKey(item)">
+                    <div v-if="section.key === 'cloud'" class="gs-page-result-item gs-cloud-item"
+                      :class="{ selected: selectedKey === resultKey(item) }" :data-result-key="resultKey(item)"
+                      @click="handleClick(item)" @pointermove="selectItem(item)">
+                      <div class="gs-page-result-icon">
+                        <component :is="item.isDir ? Folder : File" :size="hasBoth ? 18 : 20" :stroke-width="1.5" />
                       </div>
-                    </div>
-                    <button v-if="canAskDocument(item)" type="button" class="gs-document-ai" title="使用 BoxPlayer AI 问答" @click.stop="openDocumentAI(item)"><Sparkles :size="14" />AI 问答</button>
-                    <ArrowUpRight :size="14" :stroke-width="1.5" class="gs-page-result-go" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="gs-split-right">
-            <div class="gs-section">
-              <div class="gs-section-header">
-                <Tv :size="16" :stroke-width="1.5" />
-                <span>{{ t('search.mediaServers') }}</span>
-                <span class="gs-section-count">{{ totalMs }}</span>
-              </div>
-              <div v-for="(group, gi) in msGroups" :key="group.key" class="gs-ms-group">
-                <div class="gs-page-group-title" @click="toggleGroup(group.key)">
-                  <ChevronRight :size="12" :stroke-width="2.5" class="gs-chevron" :class="{ open: !collapsedGroups.has(group.key) }" />
-                  {{ group.title }} ({{ group.items.length }})
-                </div>
-                <div v-show="!collapsedGroups.has(group.key)" class="gs-ms-grid">
-                  <div v-for="(item, ii) in group.items" :key="item.id" class="gs-ms-card" :class="{ selected: allItems[selectedIndex]?.section === 'ms' && allItems[selectedIndex]?.groupIndex === gi && allItems[selectedIndex]?.itemIndex === ii }" @click="handleClick(item)" @mouseenter="selectItem('ms', gi, ii)">
-                    <div class="gs-ms-poster-wrap">
-                      <img v-if="item.poster" :src="item.poster" class="gs-ms-poster" loading="lazy" @error="($event.target as HTMLImageElement).style.display='none'" />
-                      <div v-else class="gs-ms-poster-fallback">
-                        <component :is="mediaKindIcon(item.itemType)" :size="24" :stroke-width="1.3" />
+                      <div class="gs-page-result-body">
+                        <div class="gs-page-result-name">{{ item.name }}</div>
+                        <div v-if="item.path" class="gs-page-result-path">{{ item.path }}</div>
+                        <div class="gs-page-result-meta">
+                          <span v-if="item.ext" class="gs-page-ext">{{ getExtBadge(item.ext) }}</span>
+                          <span v-if="item.size > 0">{{ humanSize(item.size) }}</span>
+                          <span class="gs-page-source">{{ item.providerName }}</span>
+                        </div>
                       </div>
-                      <div class="gs-ms-type-badge">{{ mediaKindLabel(item.itemType) }}</div>
+                      <button v-if="canAskDocument(item)" type="button" class="gs-document-ai" title="使用 BoxPlayer AI 问答" @click.stop="openDocumentAI(item)"><Sparkles :size="14" />AI 问答</button>
+                      <ArrowUpRight :size="hasBoth ? 14 : 16" :stroke-width="1.5" class="gs-page-result-go" />
                     </div>
-                    <div class="gs-ms-title">{{ item.name }}</div>
-                    <div class="gs-ms-source">{{ item.providerName }}</div>
-                  </div>
-                </div>
+                    <div v-else class="gs-ms-card" :class="{ selected: selectedKey === resultKey(item) }" :data-result-key="resultKey(item)"
+                      @click="handleClick(item)" @pointermove="selectItem(item)">
+                      <div class="gs-ms-poster-wrap">
+                        <img v-if="item.poster" :src="item.poster" class="gs-ms-poster" loading="lazy" @error="($event.target as HTMLImageElement).style.display='none'" />
+                        <div v-else class="gs-ms-poster-fallback">
+                          <component :is="mediaKindIcon(item.itemType)" :size="hasBoth ? 24 : 28" :stroke-width="1.3" />
+                        </div>
+                        <div class="gs-ms-type-badge">{{ mediaKindLabel(item.itemType) }}</div>
+                      </div>
+                      <div class="gs-ms-title">{{ item.name }}</div>
+                      <div class="gs-ms-source">{{ item.providerName }}</div>
+                    </div>
+                  </template>
+                </GlobalSearchResultWindow>
               </div>
             </div>
           </div>
         </div>
-
-        <!-- Single layout: only one type -->
-      <template v-else>
-          <div v-if="totalCloud > 0" class="gs-section">
-            <div class="gs-section-header">
-              <Folder :size="18" :stroke-width="1.5" />
-              <span>{{ t('search.cloudFiles') }}</span>
-              <span class="gs-section-count">{{ totalCloud }}</span>
-            </div>
-            <div v-for="(group, gi) in cloudGroups" :key="group.key" class="gs-page-group">
-              <div class="gs-page-group-title" @click="toggleGroup(group.key)">
-                <ChevronRight :size="12" :stroke-width="2.5" class="gs-chevron" :class="{ open: !collapsedGroups.has(group.key) }" />
-                {{ group.title }} ({{ group.items.length }})
-              </div>
-              <div v-show="!collapsedGroups.has(group.key)">
-                <div v-for="(item, ii) in group.items" :key="item.id" class="gs-page-result-item gs-cloud-item" :class="{ selected: allItems[selectedIndex]?.section === 'cloud' && allItems[selectedIndex]?.groupIndex === gi && allItems[selectedIndex]?.itemIndex === ii }" @click="handleClick(item)" @mouseenter="selectItem('cloud', gi, ii)">
-                  <div class="gs-page-result-icon">
-                    <Folder v-if="item.isDir" :size="20" :stroke-width="1.5" />
-                    <File v-else :size="20" :stroke-width="1.5" />
-                  </div>
-                  <div class="gs-page-result-body">
-                    <div class="gs-page-result-name">{{ item.name }}</div>
-                    <div v-if="item.path" class="gs-page-result-path">{{ item.path }}</div>
-                    <div class="gs-page-result-meta">
-                      <span v-if="item.ext" class="gs-page-ext">{{ getExtBadge(item.ext) }}</span>
-                      <span v-if="item.size > 0">{{ humanSize(item.size) }}</span>
-                      <span class="gs-page-source">{{ item.providerName }}</span>
-                    </div>
-                  </div>
-                  <button v-if="canAskDocument(item)" type="button" class="gs-document-ai" title="使用 BoxPlayer AI 问答" @click.stop="openDocumentAI(item)"><Sparkles :size="14" />AI 问答</button>
-                  <ArrowUpRight :size="16" :stroke-width="1.5" class="gs-page-result-go" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-if="totalMs > 0" class="gs-section">
-            <div class="gs-section-header">
-              <Tv :size="18" :stroke-width="1.5" />
-              <span>{{ t('search.mediaServers') }}</span>
-              <span class="gs-section-count">{{ totalMs }}</span>
-            </div>
-            <div v-for="(group, gi) in msGroups" :key="group.key" class="gs-ms-group">
-              <div class="gs-page-group-title" @click="toggleGroup(group.key)">
-                <ChevronRight :size="12" :stroke-width="2.5" class="gs-chevron" :class="{ open: !collapsedGroups.has(group.key) }" />
-                {{ group.title }} ({{ group.items.length }})
-              </div>
-              <div v-show="!collapsedGroups.has(group.key)" class="gs-ms-grid">
-                <div v-for="(item, ii) in group.items" :key="item.id" class="gs-ms-card" :class="{ selected: allItems[selectedIndex]?.section === 'ms' && allItems[selectedIndex]?.groupIndex === gi && allItems[selectedIndex]?.itemIndex === ii }" @click="handleClick(item)" @mouseenter="selectItem('ms', gi, ii)">
-                  <div class="gs-ms-poster-wrap">
-                    <img v-if="item.poster" :src="item.poster" class="gs-ms-poster" loading="lazy" @error="($event.target as HTMLImageElement).style.display='none'" />
-                    <div v-else class="gs-ms-poster-fallback">
-                      <component :is="mediaKindIcon(item.itemType)" :size="28" :stroke-width="1.3" />
-                    </div>
-                    <div class="gs-ms-type-badge">{{ mediaKindLabel(item.itemType) }}</div>
-                  </div>
-                  <div class="gs-ms-title">{{ item.name }}</div>
-                  <div class="gs-ms-source">{{ item.providerName }}</div>
-                </div>
-              </div>
-            </div>
-          </div>
-          </template>
       </div>
       </template>
       <template v-else-if="isPanHubMode()">
@@ -808,6 +753,15 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   overflow-y: auto;
 }
 
+.gs-page-body-split {
+  display: flex;
+  flex-direction: column;
+}
+
+.gs-page-body-split > :is(.gs-page-status, .gs-search-notice) {
+  flex-shrink: 0;
+}
+
 .gs-page-empty {
   display: flex;
   flex-direction: column;
@@ -865,9 +819,11 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 }
 
 .gs-page-results.gs-split-mode {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
   max-width: none;
   padding: 0;
-  height: 100%;
   overflow: hidden;
 }
 
@@ -891,7 +847,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 }
 
 .gs-split-right .gs-ms-grid {
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  --gs-poster-min: 130px;
   gap: 12px;
 }
 
@@ -941,6 +897,11 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 
 .gs-page-group-title {
   display: flex;
+  width: 100%;
+  background: none;
+  border: 0;
+  font-family: inherit;
+  text-align: start;
   align-items: center;
   gap: 4px;
   padding: 6px 0 8px;
@@ -969,6 +930,8 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 
 .gs-page-result-item {
   display: flex;
+  min-width: 0;
+  border: 1px solid transparent;
   align-items: center;
   gap: 12px;
   padding: 10px 12px;
@@ -1066,7 +1029,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 
 .gs-ms-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  --gs-poster-min: 140px;
   gap: 14px;
   margin-top: 4px;
 }
@@ -1075,6 +1038,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   cursor: pointer;
   border-radius: 8px;
   overflow: hidden;
+  border: 1px solid transparent;
   transition: background 0.15s, transform 0.15s;
 }
 
@@ -1139,6 +1103,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 }
 
 .gs-ms-source {
+  line-height: 16px;
   padding: 0 2px 4px;
   font-size: 11px;
   color: var(--color-text-4);
@@ -1311,7 +1276,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   }
 
   .gs-ms-grid {
-    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+    --gs-poster-min: 110px;
     gap: 10px;
   }
   .ph-hero-row { flex-direction: column; margin: 0 16px; }

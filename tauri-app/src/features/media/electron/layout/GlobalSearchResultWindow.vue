@@ -1,0 +1,105 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { virtualCardRange } from '@/features/library/electron/virtualCardRange'
+
+const props = defineProps<{ count: number; posters: boolean; split: boolean }>()
+const element = ref<HTMLElement>()
+const columns = ref(1)
+const stride = ref(82)
+const gap = ref(0)
+const top = ref(0)
+const height = ref(600)
+let scroller: HTMLElement | undefined
+let observer: ResizeObserver | undefined
+let frame: number | undefined
+
+const range = computed(() => {
+  const rows = Math.ceil(props.count / columns.value)
+  if (top.value >= rows * stride.value) return { start: props.count, end: props.count, top: rows * stride.value, bottom: 0 }
+  if (top.value + height.value <= 0) return { start: 0, end: 0, top: 0, bottom: rows * stride.value }
+  return virtualCardRange(props.count, columns.value, stride.value, top.value, height.value + Math.min(0, top.value))
+})
+const windowStyle = computed(() => {
+  const empty = range.value.start === range.value.end
+  const trailingGap = props.count ? gap.value : 0
+  return {
+    gridTemplateColumns: props.posters ? `repeat(${columns.value}, minmax(0, 1fr))` : undefined,
+    gridAutoRows: `${stride.value - gap.value}px`,
+    paddingTop: `${range.value.top - (empty && range.value.top ? trailingGap : 0)}px`,
+    paddingBottom: `${range.value.bottom - (empty && range.value.bottom ? trailingGap : 0)}px`,
+  }
+})
+
+function measure() {
+  const grid = element.value
+  if (!grid || !scroller) return
+  const width = grid.clientWidth
+  if (props.posters && width > 0) {
+    const style = getComputedStyle(grid)
+    const minimum = Number.parseFloat(style.getPropertyValue('--gs-poster-min')) || 140
+    gap.value = Number.parseFloat(style.rowGap) || 0
+    columns.value = Math.max(1, Math.floor((width + gap.value) / (minimum + gap.value)))
+    const cardWidth = (width - (columns.value - 1) * gap.value) / columns.value
+    // Poster ratio plus the title, source line, and space for the card border.
+    stride.value = (cardWidth - 2) * 1.5 + 47 + gap.value
+  }
+  const viewport = scroller.getBoundingClientRect()
+  top.value = viewport.top + scroller.clientTop - grid.getBoundingClientRect().top
+  height.value = scroller.clientHeight || 600
+}
+
+function scheduleMeasure() {
+  if (frame !== undefined) return
+  frame = requestAnimationFrame(() => {
+    frame = undefined
+    measure()
+  })
+}
+
+function observeViewport() {
+  const grid = element.value
+  scroller?.removeEventListener('scroll', scheduleMeasure)
+  observer?.disconnect()
+  scroller = grid?.closest<HTMLElement>('.gs-split-left, .gs-split-right, .gs-page-body') ?? undefined
+  if (!grid || !scroller) return
+  scroller.addEventListener('scroll', scheduleMeasure, { passive: true })
+  if (typeof ResizeObserver !== 'undefined') {
+    observer = new ResizeObserver(scheduleMeasure)
+    for (const target of new Set([grid, scroller, grid.closest('.gs-section'), grid.closest('.gs-page-results')])) {
+      if (target) observer.observe(target)
+    }
+  }
+  measure()
+}
+
+function reveal(index: number, offset?: number) {
+  if (!scroller || !element.value || index < 0 || index >= props.count) return
+  measure()
+  const row = Math.floor(index / columns.value) * stride.value
+  if (offset !== undefined) scroller.scrollTop += row - top.value - offset
+  else if (row < top.value) scroller.scrollTop += row - top.value
+  else if (row + stride.value - gap.value > top.value + height.value) scroller.scrollTop += row + stride.value - gap.value - top.value - height.value
+  measure()
+}
+
+onMounted(observeViewport)
+watch(() => props.split, observeViewport, { flush: 'post' })
+onBeforeUnmount(() => {
+  scroller?.removeEventListener('scroll', scheduleMeasure)
+  observer?.disconnect()
+  if (frame !== undefined) cancelAnimationFrame(frame)
+})
+defineExpose({ reveal })
+</script>
+
+<template>
+  <div ref="element" class="gs-result-window" :style="windowStyle">
+    <slot :start="range.start" :end="range.end" />
+  </div>
+</template>
+
+<style scoped>
+.gs-result-window {
+  display: grid;
+}
+</style>

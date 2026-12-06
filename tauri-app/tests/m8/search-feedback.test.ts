@@ -61,3 +61,105 @@ it('aborts public search on keyword changes and discards late network errors',as
  wrapper.vm.setQuery('');await flushPromises();expect(signal.aborted).toBe(true)
  reject(Error('raw server detail'));await flushPromises();expect(wrapper.find('.ph-error').exists()).toBe(false);expect(wrapper.text()).not.toContain('raw server detail');wrapper.unmount()
 })
+
+const searchStubs = {
+ PanHubSearchBox: true, PanHubResultGroup: true, PanHubHotSearches: true,
+ PanHubTrending: true, PanHubMediaResults: true, MediaAcquisitionTargetModal: true,
+}
+function searchFixture(index: number, source: 'cloud' | 'media_server' = 'cloud') {
+ return {
+  id: String(index), name: `Result ${index}`, ext: 'mkv', size: 42, isDir: false,
+  file_id: String(index), parent_file_id: 'root', drive_id: source, user_id: source,
+  source, provider: source, providerName: source, userName: source, icon: '',
+ }
+}
+
+it('bounds both panes and makes keyboard wrap reveal an unmounted result', async () => {
+ const cloud = Array.from({ length: 1000 }, (_, index) => searchFixture(index))
+ const media = Array.from({ length: 1000 }, (_, index) => searchFixture(index + 1000, 'media_server'))
+ state.search.mockResolvedValueOnce([...cloud, ...media])
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ const opened = vi.fn()
+ window.addEventListener('boxplayer:search-open-result', opened)
+ try {
+  wrapper.vm.setQuery('fixture')
+  await vi.advanceTimersByTimeAsync(310)
+  await flushPromises()
+  expect(wrapper.findAll('.gs-cloud-item').length).toBeLessThan(100)
+  expect(wrapper.findAll('.gs-ms-card').length).toBeLessThan(100)
+  const scroller = wrapper.get<HTMLElement>('.gs-split-right').element
+  const grid = wrapper.get<HTMLElement>('.gs-ms-grid').element
+  Object.defineProperties(scroller, {
+   clientHeight: { value: 480 },
+   getBoundingClientRect: { value: () => ({ top: 0, bottom: 480 }) },
+  })
+  Object.defineProperties(grid, {
+   clientWidth: { value: 450 },
+   getBoundingClientRect: { value: () => ({ top: 40 - scroller.scrollTop }) },
+  })
+  await wrapper.trigger('keydown', { key: 'ArrowUp' })
+  expect(scroller.scrollTop).toBeGreaterThan(1000)
+  expect(wrapper.get('.gs-ms-card.selected').text()).toContain('Result 1999')
+  await wrapper.trigger('keydown', { key: 'Enter' })
+  expect(opened.mock.calls[0]?.[0].detail).toEqual(media.at(-1))
+  await wrapper.get('.gs-split-right .gs-page-group-title').trigger('click')
+  expect(wrapper.findAll('.gs-ms-card')).toHaveLength(0)
+  await wrapper.trigger('keydown', { key: 'ArrowUp' })
+  await wrapper.trigger('keydown', { key: 'Enter' })
+  expect(opened.mock.calls[1]?.[0].detail).toEqual(cloud.at(-1))
+ } finally {
+  window.removeEventListener('boxplayer:search-open-result', opened)
+  wrapper.unmount()
+ }
+})
+
+it('cancels local searches during debounce and discards responses after stopping', async () => {
+ let publish!: (items: ReturnType<typeof searchFixture>[]) => void
+ state.search.mockImplementationOnce((_query, options) => {
+  publish = options.onUpdate
+  return new Promise(() => {})
+ })
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ const box = wrapper.getComponent({ name: 'PanHubSearchBox' })
+ wrapper.vm.setQuery('first')
+ await flushPromises()
+ box.vm.$emit('pause')
+ await vi.advanceTimersByTimeAsync(310)
+ expect(state.search).not.toHaveBeenCalled()
+ wrapper.vm.setQuery('second')
+ await vi.advanceTimersByTimeAsync(310)
+ const signal = state.search.mock.calls[0]?.[1].signal
+ expect(signal.aborted).toBe(false)
+ box.vm.$emit('pause')
+ expect(signal.aborted).toBe(true)
+ publish([searchFixture(42)])
+ await flushPromises()
+ expect(wrapper.find('.gs-cloud-item').exists()).toBe(false)
+ expect(wrapper.text()).not.toContain('search.noResults')
+ wrapper.unmount()
+})
+
+it('aborts TMDB lookup when the query changes after public links finish', async () => {
+ let tmdbSignal: AbortSignal | undefined
+ let resolveTmdb!: (data: unknown) => void
+ state.fetch.mockImplementation((url: string, options: RequestInit) => {
+  if (!url.includes('/tmdb/')) return Promise.resolve({ ok: true })
+  tmdbSignal = options.signal ?? undefined
+  return new Promise(resolve => { resolveTmdb = resolve })
+ })
+ state.panSearch.mockResolvedValueOnce({ merged: {}, total: 0, successfulSources: 1, failedSources: 0 })
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
+ wrapper.vm.setQuery('first')
+ await vi.advanceTimersByTimeAsync(310)
+ await flushPromises()
+ expect(wrapper.find('.ph-stats-bar').exists()).toBe(true)
+ expect(tmdbSignal?.aborted).toBe(false)
+ wrapper.vm.setQuery('second')
+ await flushPromises()
+ expect(tmdbSignal?.aborted).toBe(true)
+ resolveTmdb({ ok: true, json: async () => ({ results: [{ id: 1, media_type: 'movie' }] }) })
+ await flushPromises()
+ expect(wrapper.findComponent({ name: 'PanHubMediaResults' }).exists()).toBe(false)
+ wrapper.unmount()
+})

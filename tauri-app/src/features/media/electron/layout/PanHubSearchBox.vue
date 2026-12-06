@@ -8,8 +8,9 @@ const isFocused = ref(false)
 const inputEl = ref<HTMLInputElement|null>(null)
 
 function handleSearch() { (document.activeElement as HTMLElement)?.blur(); emit('search') }
-function handleKeydown(e: KeyboardEvent) { if(e.key==='Enter'){e.preventDefault();e.stopPropagation();handleSearch()} }
+function handleKeydown(e: KeyboardEvent) { if(!e.isComposing&&e.key==='Enter'){e.preventDefault();e.stopPropagation();handleSearch()} }
 function handleReset() { emit('update:modelValue',''); emit('reset') }
+defineExpose({ focusInput: () => inputEl.value?.focus(), blurInput: () => inputEl.value?.blur() })
 </script>
 
 <template>
