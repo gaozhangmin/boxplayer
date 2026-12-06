@@ -49,6 +49,8 @@ Linux Wayland 使用 Soia 原生输出并传递 surface 和 display。X11 使用
 
 Linux 通过远程来源打开蓝光 ISO 时，包内 libbluray 根据盘内索引选择主标题。镜像扇区通过当前播放会话的媒体网关按范围读取，libmpv 解码标题的传输流。切换片源或关闭播放会话会取消镜像请求。发布检查同时验证 libbluray、libudfread 与 libmpv 自定义流接口在每种 Linux 安装包内可加载。
 
+支持原生 Blu-ray 的 libmpv 打开本地 ISO 时，先按最长标题读取时长和进度。当前条目加载失败时，应用使用普通媒体读取器重试一次。macOS 发布检查验证安装包内的运行库支持原生 Blu-ray。
+
 ## 验证与维护
 
 ## 既有产品规则

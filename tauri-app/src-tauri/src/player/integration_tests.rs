@@ -8,6 +8,66 @@ fn test_mpv_runtime() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos")
 }
 
+#[test]
+#[ignore = "Requires Blu-ray-enabled libmpv and BOXPLAYER_TEST_BLURAY_ISO"]
+fn local_iso_uses_disc_timing_and_falls_back_for_non_bluray_media() {
+    let disc = std::env::var("BOXPLAYER_TEST_BLURAY_ISO").unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    assert!(mpv.string("options/bluray-device").is_some());
+    let wait_for_file = |mpv: &mut ffi::Mpv| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let event = mpv.wait(0.05);
+            if !event.is_null() {
+                let event = unsafe { &*event };
+                if matches!(event.id, 7 | 8) {
+                    return (event.id, (!event.data.is_null() && event.id == 7).then(|| {
+                        let end = unsafe { &*event.data.cast::<ffi::EndFile>() };
+                        (end.error, end.playlist_entry_id)
+                    }));
+                }
+            }
+        }
+        panic!("Expected a file load or failure event");
+    };
+
+    mpv.load_media(&disc, false).unwrap();
+    assert_eq!(wait_for_file(&mut mpv), (8, None));
+    assert_eq!(mpv.string("file-format").as_deref(), Some("disc"));
+    let duration = mpv.number("duration").unwrap();
+    assert!(duration > 20.0);
+    mpv.command(&["seek", "10", "absolute+exact"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        mpv.wait(0.05);
+        if mpv.number("time-pos").is_some_and(|position| (9.9..10.2).contains(&position)) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "Blu-ray seek did not reach 10 seconds");
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("fallback sample.iso");
+    let mut fixture = b"YUV4MPEG2 W16 H16 F25:1 Ip A1:1 C420jpeg\n".to_vec();
+    for _ in 0..50 {
+        fixture.extend_from_slice(b"FRAME\n");
+        fixture.extend_from_slice(&[128; 384]);
+    }
+    std::fs::write(&path, fixture).unwrap();
+    // A fresh client isolates the expected load error from the prior disc's stop event.
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.load_media(path.to_str().unwrap(), false).unwrap();
+    let (event, end) = wait_for_file(&mut mpv);
+    assert_eq!(event, 7);
+    let (error, entry) = end.unwrap();
+    assert_eq!(error, ffi::ERROR_LOADING_FAILED);
+    assert!(!mpv.retry_non_bluray_iso(entry + 1).unwrap());
+    assert!(mpv.retry_non_bluray_iso(entry).unwrap());
+    assert!(!mpv.retry_non_bluray_iso(entry).unwrap());
+    assert_eq!(wait_for_file(&mut mpv), (8, None));
+    assert_eq!(mpv.string("file-format").as_deref(), Some("yuv4mpegpipe"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "Requires prepared libmpv runtime; run explicitly for M2 media acceptance"]
 async fn libmpv_decodes_header_authenticated_http_after_403_and_loads_separate_subtitle() {

@@ -591,12 +591,12 @@ jobs:
           hdiutil attach ".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.dmg" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"; rm -rf "$work"' EXIT
           test -x "$mount/BoxPlayer.app/Contents/MacOS/boxplayer"
-          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
+          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos --native-bluray
           archive=".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.app.tar.gz"
           if [[ -f "$archive" ]]; then
             tar -xzf "$archive" -C "$work/updater"
             test -x "$work/updater/BoxPlayer.app/Contents/MacOS/boxplayer"
-            python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
+            python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos --native-bluray
           fi
 
       - name: Upload unsigned macOS app for Universal merge
@@ -761,7 +761,7 @@ jobs:
           test -x "$bundle/MacOS/boxplayer"
           lipo "$bundle/MacOS/boxplayer" -verify_arch arm64 x86_64
           lipo "$bundle/Resources/runtime/libmpv.dylib" -verify_arch arm64 x86_64
-          python3 tauri-app/scripts/verify-packaged-playback.py "$bundle/Resources/runtime" arm64
+          python3 tauri-app/scripts/verify-packaged-playback.py "$bundle/Resources/runtime" arm64 --native-bluray
 
       - name: Upload Universal macOS release artifact
         uses: actions/upload-artifact@v4

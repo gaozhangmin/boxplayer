@@ -83,7 +83,7 @@ def software_output(mpv, context, check):
         free(renderer)
 
 
-def verify(directory, expected_architecture, staged=None):
+def verify(directory, expected_architecture, staged=None, native_bluray=False):
     architecture = ARCHITECTURES.get(platform.machine().lower())
     if architecture != expected_architecture:
         raise RuntimeError(f"Expected native {expected_architecture} verification, running {platform.machine()}")
@@ -131,6 +131,8 @@ def verify(directory, expected_architecture, staged=None):
         video_output = "libmpv" if linux else "null"
         for key, value in {"config": "no", "load-scripts": "no", "audio": "no", "vo": video_output, "hwdec": "no"}.items():
             check(set_option(context, key.encode(), value.encode()), f"Set {key}")
+        if native_bluray:
+            check(set_option(context, b"bluray-device", b""), "Check native Blu-ray reader")
         check(initialize(context), "Initialize packaged libmpv")
         renderer = software_output(mpv, context, check) if linux else nullcontext(lambda: True)
         with renderer as picture_ready, tempfile.TemporaryDirectory(prefix="boxplayer-release-playback-") as temporary:
@@ -156,8 +158,9 @@ if __name__ == "__main__":
     parser.add_argument("runtime_directory", type=Path)
     parser.add_argument("architecture", choices=("x64", "arm64"))
     parser.add_argument("--staged-runtime", type=Path)
+    parser.add_argument("--native-bluray", action="store_true")
     args = parser.parse_args()
     try:
-        verify(args.runtime_directory.resolve(), args.architecture, args.staged_runtime)
+        verify(args.runtime_directory.resolve(), args.architecture, args.staged_runtime, args.native_bluray)
     except (OSError, RuntimeError, AttributeError) as error:
         sys.exit(str(error))

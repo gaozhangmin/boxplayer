@@ -1078,6 +1078,12 @@ fn run_worker(
                                 continue;
                             }
                             if end.error < 0 {
+                                if !loaded && end.error == ffi::ERROR_LOADING_FAILED
+                                    && mpv.retry_non_bluray_iso(end.playlist_entry_id)?
+                                {
+                                    log::info!("Retrying local ISO through the regular media reader");
+                                    continue;
+                                }
                                 let recovery = proxies
                                     .urls
                                     .first()

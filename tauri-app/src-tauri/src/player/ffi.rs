@@ -71,6 +71,7 @@ pub struct Mpv {
     free: Free,
     free_node: FreeNode,
     _library: Library,
+    iso_fallback: Option<(i64, String)>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     renderer: Option<super::soia::Renderer>,
     #[cfg(target_os = "linux")]
@@ -191,6 +192,7 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
+                iso_fallback: None,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
                 #[cfg(target_os = "linux")]
@@ -246,6 +248,7 @@ impl Mpv {
         }
     }
     pub(super) fn load_media(&mut self, url: &str, remote_disc: bool) -> Result<(), AppError> {
+        self.iso_fallback = None;
         #[cfg(not(target_os = "linux"))]
         let _ = remote_disc;
         #[cfg(target_os = "linux")]
@@ -265,8 +268,34 @@ impl Mpv {
                 disc.cancel();
             }
         }
+        let path = Path::new(url);
+        if path.is_absolute()
+            && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("iso"))
+            && self.string("options/bluray-device").is_some()
+        {
+            // Carry the local device in mpv's disc URL so it cannot leak to the next item.
+            let disc = format!("bd://longest/{url}");
+            self.command(&["loadfile", &disc, "replace"])?;
+            self.iso_fallback = self
+                .json("playlist/0/id")
+                .and_then(|value| value.as_i64())
+                .map(|entry| (entry, url.to_owned()));
+            return Ok(());
+        }
         self.command(&["loadfile", url, "replace"])
     }
+
+    pub(super) fn retry_non_bluray_iso(&mut self, entry: i64) -> Result<bool, AppError> {
+        if !self.iso_fallback.as_ref().is_some_and(|(id, _)| *id == entry) {
+            return Ok(false);
+        }
+        let Some((_, path)) = self.iso_fallback.take() else {
+            return Ok(false);
+        };
+        self.command(&["loadfile", &path, "replace"])?;
+        Ok(true)
+    }
+
     /// Independent software-only client; never changes the playback client or global locale.
     pub fn thumbnail(runtime: &Path) -> Result<Self, AppError> {
         Self::thumbnail_config(runtime, false)
@@ -301,6 +330,7 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
+                iso_fallback: None,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
                 #[cfg(target_os = "linux")]
