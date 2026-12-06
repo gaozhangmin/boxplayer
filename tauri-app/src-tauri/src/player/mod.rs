@@ -691,6 +691,9 @@ fn reconcile_queue(queue:&mut Vec<PlayItem>,remote_subtitles:&mut Vec<Subtitle>,
     state.queue=next.iter().map(|item|QueueEntry{item_id:item.media.file_id.clone(),title:item.title.clone()}).collect();
     state.queue_length=next.len();*queue=next;*remote_subtitles=subtitles;Ok(())
 }
+const TRACK_LIST_OBSERVER: u64 = 1;
+const CHAPTER_LIST_OBSERVER: u64 = 2;
+
 fn run_worker(
     owner: &Player,
     app: &tauri::AppHandle,
@@ -717,6 +720,10 @@ fn run_worker(
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         _ => return Err(AppError::new("RENDER_PLATFORM", "Native video output is unavailable", false)),
     };
+    let observes_tracks = mpv.observe_changes("track-list", TRACK_LIST_OBSERVER);
+    let observes_chapters = mpv.observe_changes("chapter-list", CHAPTER_LIST_OBSERVER);
+    let mut tracks_changed = true;
+    let mut chapters_changed = true;
     let mut hdr = hdr::HdrOutput::default();
     #[cfg(target_os = "macos")]
     let sdr_cleanup_done = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -937,6 +944,15 @@ fn run_worker(
         if !event.is_null() {
             unsafe {
                 match (*event).id {
+                    ffi::EVENT_PROPERTY_CHANGE => match (*event).userdata {
+                        TRACK_LIST_OBSERVER => tracks_changed = true,
+                        CHAPTER_LIST_OBSERVER => chapters_changed = true,
+                        _ => {}
+                    },
+                    ffi::EVENT_QUEUE_OVERFLOW => {
+                        tracks_changed = true;
+                        chapters_changed = true;
+                    }
                     6 => { // MPV_EVENT_START_FILE
                         state.video_ready = false;
                     }
@@ -975,6 +991,8 @@ fn run_worker(
                             }
                         }
                         loaded = true;
+                        tracks_changed = true;
+                        chapters_changed = true;
                         if let Some(position) = recovery_position.take() {
                             intro_pending=false; // Recovery restores the session, not per-file start defaults.
                             mpv.command(&["seek", &position.to_string(), "absolute+exact"])?;
@@ -1175,8 +1193,14 @@ fn run_worker(
             state.speed = mpv.number("speed").unwrap_or(state.speed);
             state.video_width = mpv.number("width").unwrap_or(0.0) as u32;
             state.video_height = mpv.number("height").unwrap_or(0.0) as u32;
-            state.tracks = tracks(&mpv);
-            state.chapters = panel::chapters(&mpv);
+            if tracks_changed || !observes_tracks {
+                state.tracks = tracks(&mpv);
+                tracks_changed = false;
+            }
+            if chapters_changed || !observes_chapters {
+                state.chapters = panel::chapters(&mpv);
+                chapters_changed = false;
+            }
             state.captions = panel::captions(&mpv, capture_captions);
             if state.state != "error" {
                 last_tracks = Some(RecoveryTracks::capture(&mpv));

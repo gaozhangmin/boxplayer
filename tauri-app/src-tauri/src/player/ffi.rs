@@ -14,6 +14,8 @@ pub struct Event {
     pub data: *mut c_void,
 }
 pub const ERROR_LOADING_FAILED: i32 = -13;
+pub(super) const EVENT_PROPERTY_CHANGE: i32 = 22;
+pub(super) const EVENT_QUEUE_OVERFLOW: i32 = 24;
 
 #[repr(C)]
 pub struct EndFile {
@@ -454,6 +456,17 @@ impl Mpv {
             let value = node_value(&node, 0);
             (self.free_node)(&mut node);
             Some(value)
+        }
+    }
+    pub(super) fn observe_changes(&self, key: &str, observer: u64) -> bool {
+        type Observe = unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
+        let Ok(key) = c(key) else { return false };
+        unsafe {
+            let Ok(observe) = self._library.get::<Observe>(b"mpv_observe_property\0") else {
+                return false;
+            };
+            // MPV_FORMAT_NONE supplies a change notification without copying the property.
+            observe(self.ctx, observer, key.as_ptr(), 0) >= 0
         }
     }
     // The returned pointer is only valid until the next wait_event on this client.

@@ -9,6 +9,88 @@ fn test_mpv_runtime() -> PathBuf {
 }
 
 #[test]
+#[ignore = "Requires the staged playback runtime"]
+fn mpv_notifies_when_chapters_and_subtitle_tracks_change() {
+    let temporary = tempfile::tempdir().unwrap();
+    let video = temporary.path().join("video.y4m");
+    let metadata = temporary.path().join("chapters.ffmetadata");
+    let subtitle = temporary.path().join("sidecar.srt");
+    let mut frames = b"YUV4MPEG2 W16 H16 F25:1 Ip A1:1 C420jpeg\n".to_vec();
+    for _ in 0..100 {
+        frames.extend_from_slice(b"FRAME\n");
+        frames.extend_from_slice(&[128; 384]);
+    }
+    std::fs::write(&video, frames).unwrap();
+    std::fs::write(
+        &metadata,
+        ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=4000\ntitle=Test chapter\n",
+    ).unwrap();
+    std::fs::write(
+        &subtitle,
+        "1\n00:00:00,000 --> 00:00:02,000\nTest subtitle\n",
+    )
+    .unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.set("pause", "yes").unwrap();
+    mpv.set("chapters-file", metadata.to_str().unwrap()).unwrap();
+    assert!(mpv.observe_changes("track-list", TRACK_LIST_OBSERVER));
+    assert!(mpv.observe_changes("chapter-list", CHAPTER_LIST_OBSERVER));
+
+    let drain_events = |mpv: &mut ffi::Mpv| {
+        while unsafe { mpv.wait(0.0).as_ref() }.is_some_and(|event| event.id != 0) {}
+    };
+    let await_update = |mpv: &mut ffi::Mpv, observer, visible: &dyn Fn(&ffi::Mpv) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut notified = false;
+        while Instant::now() < deadline {
+            if let Some(event) = unsafe { mpv.wait(0.025).as_ref() } {
+                notified |= event.id == ffi::EVENT_PROPERTY_CHANGE && event.userdata == observer;
+            }
+            if notified && visible(mpv) {
+                return;
+            }
+        }
+        panic!("libmpv observer {observer} did not notify for the expected metadata");
+    };
+
+    drain_events(&mut mpv);
+    mpv.load_media(video.to_str().unwrap(), false).unwrap();
+    await_update(&mut mpv, CHAPTER_LIST_OBSERVER, &|mpv| panel::chapters(mpv).len() == 1);
+    assert_eq!(
+        serde_json::to_value(panel::chapters(&mpv)).unwrap()[0]["title"],
+        "Test chapter"
+    );
+
+    drain_events(&mut mpv);
+    mpv.command(&["sub-add", subtitle.to_str().unwrap(), "select"]).unwrap();
+    await_update(&mut mpv, TRACK_LIST_OBSERVER, &|mpv| {
+        tracks(mpv).iter().any(|track| track.kind == "sub" && track.selected)
+    });
+    let track_id = tracks(&mpv)
+        .into_iter()
+        .find(|track| track.kind == "sub")
+        .unwrap()
+        .id;
+
+    drain_events(&mut mpv);
+    mpv.set("sid", "no").unwrap();
+    await_update(&mut mpv, TRACK_LIST_OBSERVER, &|mpv| {
+        tracks(mpv).iter().any(|track| track.kind == "sub" && !track.selected)
+    });
+
+    drain_events(&mut mpv);
+    mpv.command(&["sub-remove", &track_id.to_string()]).unwrap();
+    await_update(&mut mpv, TRACK_LIST_OBSERVER, &|mpv| {
+        tracks(mpv).iter().all(|track| track.kind != "sub")
+    });
+
+    drain_events(&mut mpv);
+    mpv.set("chapters-file", "").unwrap();
+    mpv.load_media(video.to_str().unwrap(), false).unwrap();
+    await_update(&mut mpv, CHAPTER_LIST_OBSERVER, &|mpv| panel::chapters(mpv).is_empty());
+}
+
+#[test]
 #[ignore = "Requires the staged playback runtime and BOXPLAYER_TEST_BLURAY_ISO"]
 fn local_iso_uses_disc_timing_and_falls_back_for_non_bluray_media() {
     let disc = std::env::var("BOXPLAYER_TEST_BLURAY_ISO").unwrap();
