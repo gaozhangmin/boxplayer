@@ -98,7 +98,7 @@ export interface PlaybackStats {
 export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
-  position: number; duration: number; bufferedPosition?: number; volume: number; speed: number; tracks: PlayerTrack[]
+  position: number; duration: number; bufferedPosition?: number; buffering?: boolean; volume: number; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   cloudQuality?: string | null
   serverMediaSourceId?: string | null

@@ -118,6 +118,7 @@ pub struct Snapshot {
     pub position: f64,
     pub duration: f64,
     pub buffered_position: f64,
+    pub buffering: bool,
     pub volume: f64,
     pub speed: f64,
     pub tracks: Vec<Track>,
@@ -152,6 +153,7 @@ impl Default for Snapshot {
             position: 0.0,
             duration: 0.0,
             buffered_position: 0.0,
+            buffering: false,
             volume: 70.0,
             speed: 1.0,
             tracks: Vec::new(),
@@ -244,6 +246,7 @@ impl Player {
         self.snapshot.lock().unwrap().clone()
     }
     fn publish(&self, app: &tauri::AppHandle, mut snapshot: Snapshot) {
+        snapshot.buffering &= snapshot.state == "playing";
         let mut current = self.snapshot.lock().unwrap();
         snapshot.sequence = current.sequence + 1;
         *current = snapshot.clone();
@@ -549,6 +552,7 @@ fn load(
     }
     snapshot.duration = 0.0;
     snapshot.buffered_position = 0.0;
+    snapshot.buffering = false;
     snapshot.video_ready = false;
     snapshot.video_width = 0;
     snapshot.video_height = 0;
@@ -991,6 +995,7 @@ fn run_worker(
                             }
                         }
                         loaded = true;
+                        state.buffering = false;
                         tracks_changed = true;
                         chapters_changed = true;
                         if let Some(position) = recovery_position.take() {
@@ -1222,6 +1227,7 @@ fn run_worker(
                 mpv.command(&["seek",&state.duration.to_string(),"absolute+exact"])?;
                 state.position=state.duration;state.state="ended".into();
             }
+            state.buffering = state.state == "playing" && mpv.flag("paused-for-cache") == Some(true);
             #[cfg(target_os = "macos")]
             let was_hdr = hdr.enabled();
             if loaded {

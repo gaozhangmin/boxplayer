@@ -52,6 +52,36 @@ it('does not drag the fullscreen player', async () => {
     wrapper.unmount()
   }
 })
+
+it('shows a buffering overlay over the current frame and preserves the pause control', async () => {
+  const ready = { ...initial, state: 'playing', videoReady: true } satisfies PlayerSnapshot
+  vi.mocked(native.playerState).mockResolvedValue(ready)
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(wrapper.find('.soia-loading').exists()).toBe(false)
+
+    listener({ payload: { ...ready, buffering: true, sequence: 2 } })
+    await flushPromises()
+    expect(wrapper.find('.soia-loading').exists()).toBe(true)
+    expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
+    expect(wrapper.get('.soia-container').classes()).not.toContain('video-background')
+    await wrapper.get('button[title="暂停"]').trigger('click')
+    expect(native.playerControl).toHaveBeenCalledWith(ready.sessionId, 'pause', 1, undefined)
+
+    listener({ payload: { ...ready, state: 'paused', buffering: true, sequence: 3 } })
+    await flushPromises()
+    expect(wrapper.find('.soia-loading').exists()).toBe(false)
+    listener({ payload: { ...ready, buffering: false, sequence: 4 } })
+    listener({ payload: { ...ready, buffering: true, sequence: 2 } })
+    await flushPromises()
+    expect(wrapper.find('.soia-loading').exists()).toBe(false)
+    expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('sends play controls with the current session and rejects an older event', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 3, sessionId: 'session-b' } }); await flushPromises()
