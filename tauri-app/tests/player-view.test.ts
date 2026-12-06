@@ -229,3 +229,23 @@ it('switches primary and secondary subtitles directly from the playback controls
     wrapper.unmount()
   }
 })
+
+it('keeps one snapshot read in flight and ignores duplicate and out-of-order snapshots', async () => {
+  vi.useFakeTimers()
+  let finishRead!: (value: PlayerSnapshot) => void
+  vi.mocked(native.playerState).mockReturnValue(new Promise(resolve => { finishRead = resolve }))
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(native.playerState).toHaveBeenCalledTimes(1)
+    listener({ payload: { ...initial, displayPath: undefined, title: 'Current', sequence: 3 } })
+    finishRead({ ...initial, displayPath: undefined, title: 'Old', sequence: 2 })
+    listener({ payload: { ...initial, displayPath: undefined, title: 'Duplicate', sequence: 3 } })
+    await flushPromises()
+    expect((wrapper.get('input.top-bar__input').element as HTMLInputElement).value).toBe('Current')
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})

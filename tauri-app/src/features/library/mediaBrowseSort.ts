@@ -3,11 +3,36 @@ export const mediaBrowseSortOrder: MediaBrowseSort[] = ['title', 'fileName', 'ad
 export function nextMediaBrowseSort(sort: MediaBrowseSort): MediaBrowseSort {
   return mediaBrowseSortOrder[(mediaBrowseSortOrder.indexOf(sort) + 1) % mediaBrowseSortOrder.length]
 }
-interface SortValues { fileName?: string; title: string; addedAt?: string | number | Date; premiereDate?: string }
-export function compareMediaBrowseValues(a: SortValues, b: SortValues, sort: MediaBrowseSort, descending = sort === 'addedAt' || sort === 'premiereDate'): number {
-  const text = (x: string, y: string) => x.localeCompare(y, undefined, { numeric: true })
-  if (sort === 'fileName') return (text(a.fileName || a.title, b.fileName || b.title) || text(a.title, b.title)) * (descending ? -1 : 1)
-  if (sort === 'title') return text(a.title, b.title) * (descending ? -1 : 1)
-  const timestamp = (value: string | number | Date | undefined) => value === undefined || value === '' ? 0 : new Date(value).getTime() || 0
-  return (timestamp(a[sort]) - timestamp(b[sort])) * (descending ? -1 : 1) || text(a.title, b.title)
+
+interface SortValues {
+  fileName?: string
+  title: string
+  addedAt?: string | number | Date
+  premiereDate?: string
+}
+
+const compareText = new Intl.Collator(undefined, { numeric: true }).compare
+
+export function sortMediaBrowseItems<T>(
+  items: readonly T[],
+  values: (item: T) => SortValues,
+  sort: MediaBrowseSort,
+  descending = sort === 'addedAt' || sort === 'premiereDate',
+): T[] {
+  const direction = descending ? -1 : 1
+  const ranks = items.map(item => {
+    const { title, fileName, addedAt, premiereDate } = values(item)
+    const date = sort === 'addedAt' ? addedAt : sort === 'premiereDate' ? premiereDate : undefined
+    const time = date === undefined || date === '' ? 0 : new Date(date).getTime() || 0
+    return { item, title, fileName: fileName || title, time }
+  })
+
+  if (sort === 'fileName') {
+    ranks.sort((a, b) => (compareText(a.fileName, b.fileName) || compareText(a.title, b.title)) * direction)
+  } else if (sort === 'title') {
+    ranks.sort((a, b) => compareText(a.title, b.title) * direction)
+  } else {
+    ranks.sort((a, b) => (a.time - b.time) * direction || compareText(a.title, b.title))
+  }
+  return ranks.map(rank => rank.item)
 }
