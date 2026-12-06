@@ -2,7 +2,7 @@
 import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { usePlaybackQuality } from './usePlaybackQuality'
 import { useTrickplayPreview } from './trickplay'
-import { computed, ref, watch, type CSSProperties } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type CSSProperties } from 'vue'
 import { Captions, Check, ChevronLeft, ChevronRight, Flag, Gauge, ListVideo, ListEnd, Maximize2, MessageSquare, Minimize2, Monitor, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
 import { toSimplified, toTraditional } from 'chinese-simple2traditional'
 import { asAppError, nativeCall, playerControl } from '@/platform/native'
@@ -68,6 +68,8 @@ let introApplied = false
 let outroApplied = false
 const previewSeek = ref<number | null>(null)
 let scrubTarget: PlayerSnapshot | undefined
+let scrubPointerId: number | null = null
+const seekKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'])
 const trickplayPreview = useTrickplayPreview(computed(() => props.snapshot), previewSeek)
 const position = computed(() => previewSeek.value ?? props.snapshot.position)
 const playing = computed(() => props.snapshot.state === 'playing')
@@ -138,10 +140,39 @@ function sameSeekTarget(previous: PlayerSnapshot, current: PlayerSnapshot) {
     && previous.sourceId === current.sourceId && previous.queueIndex === current.queueIndex
     && previous.cloudQuality === current.cloudQuality && previous.serverMediaSourceId === current.serverMediaSourceId
 }
-function beginScrub() {
+function beginPointerScrub(event: PointerEvent) {
+  if (event.button !== 0 || scrubPointerId !== null) return
+  scrubPointerId = event.pointerId
   scrubTarget = props.snapshot
 }
+function beginKeyboardScrub(event: KeyboardEvent) {
+  if (!seekKeys.has(event.key)) return
+  if (scrubPointerId !== null) {
+    event.preventDefault()
+    return
+  }
+  scrubTarget = props.snapshot
+}
+function endPointerScrub(event: PointerEvent) {
+  if (event.pointerId !== scrubPointerId) return
+  scrubPointerId = null
+  if (event.type === 'pointercancel') cancelScrub()
+}
+function cancelActivePointerScrub() {
+  if (scrubPointerId !== null) cancelScrub()
+}
+onMounted(() => {
+  window.addEventListener('pointerup', endPointerScrub, true)
+  window.addEventListener('pointercancel', endPointerScrub, true)
+  window.addEventListener('blur', cancelActivePointerScrub)
+})
+onUnmounted(() => {
+  window.removeEventListener('pointerup', endPointerScrub, true)
+  window.removeEventListener('pointercancel', endPointerScrub, true)
+  window.removeEventListener('blur', cancelActivePointerScrub)
+})
 function cancelScrub() {
+  scrubPointerId = null
   scrubTarget = undefined
   previewSeek.value = null
 }
@@ -424,7 +455,7 @@ function closeLayer(event: KeyboardEvent) {
           <span>{{ formatTime(position) }}</span>
           <input aria-label="播放进度" type="range" min="0" :max="Math.max(snapshot.duration, 1)" step=".1" :disabled="snapshot.duration <= 0"
             :value="position" :style="{ '--played': progress + '%', '--buffered': buffered + '%' }"
-            @pointerdown="beginScrub" @keydown="beginScrub" @input="scrub" @change="commitScrub" @pointercancel="cancelScrub" />
+            @pointerdown="beginPointerScrub" @keydown="beginKeyboardScrub" @input="scrub" @change="commitScrub" />
           <span>−{{ formatTime(Math.max(0, snapshot.duration - position)) }}</span>
         </div>
       </div>

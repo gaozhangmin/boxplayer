@@ -262,7 +262,21 @@ async function verifyPlayerTimeline(sessionId, platform) {
     await control(next, 'pause', 1)
     const nextPaused = await waitForPlayback(sessionId, 'The next episode did not pause',
       s => s.queueIndex === 1 && s.state === 'paused')
-    await send(up)
+    const focused = await wdReq('POST', `/session/${sessionId}/execute/sync`, {
+      script: `
+        const slider = document.querySelector('.electron-playback-progress input[type="range"]')
+        slider?.focus({ preventScroll: true })
+        return slider && document.activeElement === slider
+      `,
+      args: [],
+    })
+    if (!focused) throw new Error('The timeline did not take keyboard focus in the replacement episode')
+    await wdReq('POST', `/session/${sessionId}/actions`, {
+      actions: [{ type: 'key', id: 'timeline-keyboard', actions: [
+        { type: 'keyDown', value: '\uE008' }, { type: 'keyUp', value: '\uE008' },
+      ] }],
+    })
+    await send(move(afterSeek, 0.86, 120), up)
     await new Promise(resolve => setTimeout(resolve, 500))
     const afterRelease = await wdInvoke(sessionId, 'player_state')
     if (nextPaused.position >= 3 || afterRelease.queueIndex !== 1 || afterRelease.state !== 'paused'

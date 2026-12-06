@@ -562,11 +562,18 @@ it('discards a drag started on a previous queue entry and still accepts a new se
   host.listeners.get('player:state')!({ payload: changed })
   await flushPromises()
   const seekCalls = () => vi.mocked(native.playerControl).mock.calls.filter(([, action]) => action === 'seek')
+  await slider.trigger('keydown', { key: 'Shift' })
+  const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+  slider.element.dispatchEvent(arrow)
+  expect(arrow.defaultPrevented).toBe(true)
+  slider.element.value = '55'
+  await slider.trigger('input')
+  window.dispatchEvent(new Event('pointerup'))
   await slider.trigger('change')
   expect(seekCalls()).toHaveLength(0)
-  await slider.trigger('pointerdown')
-  slider.element.value = '70'
+  await slider.trigger('keydown', { key: 'End' })
+  slider.element.value = '100'
   await slider.trigger('input')
   await slider.trigger('change')
-  expect(seekCalls()).toEqual([['session-a', 'seek', 70, undefined, changed]])
+  expect(seekCalls()).toEqual([['session-a', 'seek', 100, undefined, changed]])
 })
