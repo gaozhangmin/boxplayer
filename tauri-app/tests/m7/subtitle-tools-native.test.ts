@@ -21,16 +21,54 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 it('routes real subtitle search and download builders through native transport then attaches to the current session',async()=>{
- const view=mount(Tools,{props:{sessionId:'session',title:'Fixture'}})
+ const view=mount(Tools,{props:{sessionId:'session',title:'Fixture',timelineRevision:1}})
  try{
   await view.get('form').trigger('submit');await flushPromises();expect(view.text()).toContain('Fixture subtitle')
   const search = vi.mocked(nativeCall).mock.calls.find(([command]) => command === 'media_fetch')
   expect(new URL(String(search?.[1]?.url)).searchParams.get('languages')).toBe('zh-cn,zh-tw,ze')
   await view.get('li button').trigger('click');await flushPromises()
-  expect(nativeCall).toHaveBeenCalledWith('player_download_subtitle',{sessionId:'session',url:'https://fixture.example/sub.srt',name:'fixture.srt'})
+  expect(nativeCall).toHaveBeenCalledWith('player_download_subtitle',{sessionId:'session',timelineRevision:1,url:'https://fixture.example/sub.srt',name:'fixture.srt'})
   expect(view.emitted('close')).toHaveLength(1);expect(fetch).not.toHaveBeenCalled()
  }finally{view.unmount()}
 })
+it.each(['link lookup', 'native download'])('discards the old subtitle operation during %s after a same-item stream change', async phase => {
+  const view = mount(Tools, { props: { sessionId: 'session', title: 'Fixture', timelineRevision: 1 } })
+  try {
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    const original = vi.mocked(nativeCall).getMockImplementation()!
+    let finish!: (response: unknown) => void
+    vi.mocked(nativeCall).mockImplementation((command, args) => {
+      if (phase === 'link lookup' || command === 'player_download_subtitle') {
+        return new Promise(resolve => { finish = resolve })
+      }
+      return original(command, args)
+    })
+    await view.get('li button').trigger('click')
+    await flushPromises()
+    await view.setProps({ timelineRevision: 2 })
+    expect(view.get('li button').attributes('disabled')).toBeUndefined()
+    finish(phase === 'native download' ? undefined : {
+      status: 200, headers: {}, body: btoa(JSON.stringify({ link: 'https://fixture.example/old.srt', file_name: 'old.srt' })),
+    })
+    await flushPromises()
+    const downloads = vi.mocked(nativeCall).mock.calls.filter(([command]) => command === 'player_download_subtitle')
+    expect(downloads).toHaveLength(phase === 'link lookup' ? 0 : 1)
+    if (phase === 'native download') expect(downloads[0][1]).toMatchObject({ timelineRevision: 1 })
+    expect(view.emitted('close')).toBeUndefined()
+
+    vi.mocked(nativeCall).mockImplementation(original)
+    await view.get('li button').trigger('click')
+    await flushPromises()
+    expect(nativeCall).toHaveBeenLastCalledWith('player_download_subtitle', {
+      sessionId: 'session', timelineRevision: 2, url: 'https://fixture.example/sub.srt', name: 'fixture.srt',
+    })
+    expect(view.emitted('close')).toHaveLength(1)
+  } finally {
+    view.unmount()
+  }
+})
+
 it('routes real anime, episode and comment builders through native transport and emits parsed comments',async()=>{
  const view=mount(Tools,{props:{sessionId:'session',title:'Fixture'}})
  try{

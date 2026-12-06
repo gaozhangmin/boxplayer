@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { sameTimeline } from '@/features/player/timelineTarget'
+import { sameTimeline, timelineArgument } from '@/features/player/timelineTarget'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {danmakuPreferences,danmakuPreferencesError,initializeDanmakuPreferences,setDanmakuPreference} from '@/features/player/danmakuPreferences'
 import SubtitleTools from '@/features/player/SubtitleTools.vue'
@@ -174,7 +174,16 @@ const danmakuFilter=computed(()=>danmakuPreferences.filter),danmakuEnabled=compu
 const subtitleTools = ref(false), danmaku = ref<any[]>([])
 const subAppearance=ref({font:'',size:55,color:'#FFFFFF',position:100})
 watch([()=>snapshot.value?.sessionId,()=>snapshot.value?.itemId],()=>{danmaku.value=[];subtitleTools.value=false})
-async function chooseSubtitle(){if(!snapshot.value?.sessionId)return;try{await nativeCall('player_choose_subtitle',{sessionId:snapshot.value.sessionId})}catch(e){error.value=asAppError(e).message}}
+async function chooseSubtitle() {
+  const target = snapshot.value
+  if (!target?.sessionId) return
+  try {
+    await nativeCall('player_choose_subtitle', { sessionId: target.sessionId, ...timelineArgument(target.timelineRevision) })
+  } catch (cause) {
+    const current = snapshot.value
+    if (current && sameTimeline(target, current)) error.value = asAppError(cause).message
+  }
+}
 function isCurrentFile(sessionId: string, itemId: string) { return snapshot.value?.sessionId === sessionId && snapshot.value?.itemId === itemId }
 async function appearance(key: 'font'|'size'|'color'|'position', value: string|number) {
   const current = snapshot.value
@@ -383,7 +392,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
   <AppFrame>
     <div class="soia-container" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'electron-playing': active, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @click.self="wake">
       <DanmakuOverlay :comments="danmaku" :position="snapshot?.position||0" :playing="!paused && !buffering" :speed="snapshot?.speed||1" :enabled="danmakuEnabled" :filter="danmakuFilter" :presentation="danmakuPresentation"/>
-      <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
+      <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :timeline-revision="snapshot.timelineRevision" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
       <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url || snapshot?.displayPath || snapshot?.title || ''" :media-title="snapshot?.title || ''" :is-url-modified="!!url" :is-file-loaded="!!active" :is-info-open="infoOpen" hide-playlist :is-playlist-open="false" :is-loading="snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="playbackStats?.videoBitrate ?? 0" :hwdec-current="playbackStats?.hardwareDecoder ?? ''" :stats-rows="statsRows" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="choose" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" @window-error="error = asAppError($event).message" @mousedown.capture="dragPlayerHeader" />
       <ContentLoading v-if="waitingForVideo" class="soia-loading" :label="t('loadingVideo')" />
       <p v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-error" role="alert">{{ snapshot.error }}</p>

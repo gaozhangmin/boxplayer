@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import type { PlayerSnapshot } from '@/platform/contracts'
 import { asAppError, nativeCall } from '@/platform/native'
+import { timelineArgument } from './timelineTarget'
 
 interface PlaybackQuality {
   id: string
@@ -54,7 +55,7 @@ export function usePlaybackQuality(open: Readonly<Ref<boolean>>, snapshot: Reado
     changing.value = true
     error.value = ''
     try {
-      await nativeCall('player_set_cloud_quality', { ...target, qualityId })
+      await nativeCall('player_set_cloud_quality', { ...target, ...timelineArgument(snapshot.value?.timelineRevision), qualityId })
     } catch (cause) {
       if (request === switchRequest) error.value = asAppError(cause).message
     } finally {

@@ -288,6 +288,26 @@ fn target(
     Ok(snapshot)
 }
 
+async fn switch_target<'a>(
+    window: &WebviewWindow,
+    player: &'a Player,
+    session: &str,
+    item: &str,
+    timeline_revision: Option<u64>,
+) -> Result<(tokio::sync::MutexGuard<'a, ()>, Snapshot), AppError> {
+    let captured = target(window, player, session, item)?.timeline_revision;
+    let revision = timeline_revision.unwrap_or(captured);
+    if revision != captured {
+        return Err(stale());
+    }
+    let guard = player.server_switch.lock().await;
+    let current = target(window, player, session, item)?;
+    if current.timeline_revision != revision {
+        return Err(stale());
+    }
+    Ok((guard, current))
+}
+
 fn cloud_account(backend: &Backend, snapshot: &Snapshot) -> Result<Option<Account>, AppError> {
     Ok(backend.accounts.list()?.into_iter().find(|account| {
         account.id == snapshot.source_id
@@ -409,10 +429,11 @@ pub(crate) async fn player_set_server_track(
     session_id: String,
     item_id: String,
     track: TrackChange,
+    timeline_revision: Option<u64>,
 ) -> Result<(), AppError> {
     let backend = window.state::<Backend>();
-    let _switch = backend.player.server_switch.lock().await;
-    let snapshot = target(&window, &backend.player, &session_id, &item_id)?;
+    let (_switch, snapshot) =
+        switch_target(&window, &backend.player, &session_id, &item_id, timeline_revision).await?;
     let selection = snapshot.server_selection.clone()
         .ok_or_else(|| failure("当前来源没有可切换的服务器轨道"))?;
     let quality = snapshot.cloud_quality.clone().unwrap_or_else(|| selection.quality.clone());
@@ -427,10 +448,11 @@ pub(crate) async fn player_set_cloud_quality(
     session_id: String,
     item_id: String,
     quality_id: String,
+    timeline_revision: Option<u64>,
 ) -> Result<(), AppError> {
     let backend = window.state::<Backend>();
-    let _switch = backend.player.server_switch.lock().await;
-    let snapshot = target(&window, &backend.player, &session_id, &item_id)?;
+    let (_switch, snapshot) =
+        switch_target(&window, &backend.player, &session_id, &item_id, timeline_revision).await?;
     if snapshot.cloud_quality.as_deref().unwrap_or(ORIGINAL) == quality_id {
         return Ok(());
     }

@@ -13,3 +13,7 @@ export function sameTimeline(previous: PlayerSnapshot, current: PlayerSnapshot) 
     && previous.timelineRevision === current.timelineRevision
     && previous.cloudQuality === current.cloudQuality && previous.serverMediaSourceId === current.serverMediaSourceId
 }
+
+export function timelineArgument(timelineRevision?: number) {
+  return timelineRevision === undefined ? {} : { timelineRevision }
+}

@@ -3,12 +3,14 @@ import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {ref,onMounted,onUnmounted,watch} from 'vue'
 import {nativeFetch} from '@/features/media/nativeHttp'
 import {nativeCall,asAppError} from '@/platform/native'
+import { timelineArgument } from './timelineTarget'
 import {searchSubtitles,getSubtitleDownload,type SubtitleSearchResult} from '@/features/media/electron/utils/subtitleApi'
 import {searchAnime,searchDanmakuMatches,getBangumiDetail,loadDanmakuComments,type DanmakuSearchAnime,type DanmakuEpisode} from '@/features/media/electron/utils/danmakuApi'
-const props=defineProps<{sessionId:string;title:string;initialTab?:'subtitle'|'danmaku';filter?:string;enabled?:boolean}>(),emit=defineEmits<{close:[];comments:[any[]];filter:[string];enabled:[boolean]}>()
+const props=defineProps<{sessionId:string;timelineRevision?:number;title:string;initialTab?:'subtitle'|'danmaku';filter?:string;enabled?:boolean}>(),emit=defineEmits<{close:[];comments:[any[]];filter:[string];enabled:[boolean]}>()
 const queryInput = ref<HTMLInputElement | null>(null)
 const noMatches = ref(false)
 const query=ref(props.title),language=ref('zh-cn,zh-tw,ze'),tab=ref(props.initialTab || 'subtitle'),loading=ref(false),error=ref(''),results=ref<SubtitleSearchResult[]>([]),anime=ref<DanmakuSearchAnime[]>([]),episodes=ref<DanmakuEpisode[]>([]),apiURL=ref(localStorage.getItem('tauri.danmakuApi')||'https://api.dandanplay.net');let generation=0
+let attaching: number | undefined
 const api=()=>({id:'user',name:'弹幕服务',url:apiURL.value})
 async function search() {
   if (!query.value.trim()) return
@@ -36,7 +38,34 @@ async function search() {
     if (revision === generation) loading.value = false
   }
 }
-async function attach(result:SubtitleSearchResult){const revision=++generation,session=props.sessionId;loading.value=true;try{const value=await getSubtitleDownload(result.fileId,nativeFetch);if(revision!==generation||session!==props.sessionId)return;await nativeCall('player_download_subtitle',{sessionId:session,url:value.link,name:value.fileName});if(revision===generation)emit('close')}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}
+async function attach(result: SubtitleSearchResult) {
+  const request = ++generation
+  attaching = request
+  const { sessionId, timelineRevision } = props
+  const isCurrent = () => request === generation && sessionId === props.sessionId
+    && timelineRevision === props.timelineRevision
+  loading.value = true
+  error.value = ''
+  try {
+    const value = await getSubtitleDownload(result.fileId, nativeFetch)
+    if (!isCurrent()) return
+    await nativeCall('player_download_subtitle', {
+      sessionId, ...timelineArgument(timelineRevision), url: value.link, name: value.fileName,
+    })
+    if (isCurrent()) emit('close')
+  } catch (cause) {
+    if (isCurrent()) error.value = asAppError(cause).message
+  } finally {
+    if (attaching === request) attaching = undefined
+    if (request === generation) loading.value = false
+  }
+}
+watch(() => props.timelineRevision, () => {
+  if (attaching !== generation) return
+  attaching = undefined
+  generation++
+  loading.value = false
+})
 function selectTab(value:'subtitle'|'danmaku'){if(tab.value===value)return;generation++;tab.value=value;loading.value=false;noMatches.value=false;error.value=''}
 async function chooseAnime(id:number){const revision=++generation;loading.value=true;error.value='';try{const details=await getBangumiDetail(id,api(),nativeFetch);if(revision===generation)episodes.value=details.episodes}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}
 async function chooseEpisode(id:number){const revision=++generation;loading.value=true;try{const rows=await loadDanmakuComments(id,api(),nativeFetch);if(revision!==generation)return;if(rows.length>50000)throw Error('弹幕数量超过50000条，请选择较小的弹幕源');emit('comments',rows);emit('close')}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}

@@ -1,4 +1,4 @@
-use super::{ffi::Mpv, Snapshot};
+use super::{ffi::Mpv, PlaybackTarget, Snapshot};
 use crate::{commands::Backend, settings::AppError};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -258,11 +258,17 @@ pub async fn player_panel_set(
     window: WebviewWindow,
     session_id: String,
     setting: Setting,
+    timeline_revision: Option<u64>,
 ) -> Result<(), AppError> {
     authorize(&window)?;
     let player = state.player.clone();
+    let target = if matches!(setting, Setting::VideoTrack(_) | Setting::Crop(_)) {
+        player.capture_timeline(session_id, timeline_revision)?
+    } else {
+        PlaybackTarget::session(session_id)
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        player.apply_panel(session_id, Request::Set(setting))
+        player.apply_panel(target, Request::Set(setting))
     })
     .await
     .map_err(|_| option_error())?
@@ -273,9 +279,12 @@ pub async fn player_panel_add_track(
     window: WebviewWindow,
     session_id: String,
     audio: bool,
+    timeline_revision: Option<u64>,
 ) -> Result<bool, AppError> {
     authorize(&window)?;
     let app = window.app_handle().clone();
+    let player = app.state::<Backend>().player.clone();
+    let target = player.capture_timeline(session_id, timeline_revision)?;
     let picker = app.clone();
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         let file = picker.dialog().file();
@@ -304,9 +313,8 @@ pub async fn player_panel_add_track(
     if !metadata.is_file() || (!audio && metadata.len() > 8 * 1024 * 1024) {
         return Err(option_error());
     }
-    let player = app.state::<Backend>().player.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        player.apply_panel(session_id, Request::AddTrack { path, audio })
+        player.apply_panel(target, Request::AddTrack { path, audio })
     })
     .await
     .map_err(|_| option_error())??;

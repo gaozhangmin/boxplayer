@@ -24,10 +24,13 @@ pub async fn player_choose_subtitle(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
     session_id: String,
+    timeline_revision: Option<u64>,
 ) -> Result<bool, AppError> {
     if window.label() != "player" {
         return Err(AppError::new("SUBTITLE_OWNER", "不是播放窗口", false));
     }
+    let player = app.state::<Backend>().player.clone();
+    let target = player.capture_timeline(session_id, timeline_revision)?;
     let picker = app.clone();
     let chosen = tauri::async_runtime::spawn_blocking(move || {
         picker
@@ -50,8 +53,7 @@ pub async fn player_choose_subtitle(
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let player = app.state::<Backend>().player.clone();
-    tauri::async_runtime::spawn_blocking(move || player.add_subtitle(session_id, title, path))
+    tauri::async_runtime::spawn_blocking(move || player.add_subtitle(target, title, path))
         .await
         .map_err(|_| AppError::new("SUBTITLE_ADD", "字幕添加线程失败", true))??;
     Ok(true)
@@ -79,6 +81,7 @@ pub async fn player_download_subtitle(
     session_id: String,
     url: String,
     name: String,
+    timeline_revision: Option<u64>,
 ) -> Result<(), AppError> {
     use futures_util::StreamExt;
     if window.label() != "player" || name.len() > 2048 {
@@ -89,6 +92,8 @@ pub async fn player_download_subtitle(
     if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(AppError::new("SUBTITLE_URL", "在线字幕仅支持HTTPS", false));
     }
+    let player = app.state::<Backend>().player.clone();
+    let target = player.capture_timeline(session_id, timeline_revision)?;
     let directory = std::sync::Arc::new(
         tempfile::Builder::new()
             .prefix("boxplayer-subtitle-")
@@ -125,11 +130,9 @@ pub async fn player_download_subtitle(
     std::fs::write(&path, data).map_err(AppError::io)?;
     path_valid(&path)?;
     let lease = crate::media_assets::temporary("player", path.clone(), directory)?;
-    let player = app.state::<Backend>().player.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || player.add_subtitle(session_id, name, path))
-            .await
-            .map_err(|_| AppError::new("SUBTITLE_ADD", "字幕添加线程失败", true))?;
+    let result = tauri::async_runtime::spawn_blocking(move || player.add_subtitle(target, name, path))
+        .await
+        .unwrap_or_else(|_| Err(AppError::new("SUBTITLE_ADD", "字幕添加线程失败", true)));
     if result.is_err() {
         crate::media_assets::discard_temporary("player", &lease);
     }

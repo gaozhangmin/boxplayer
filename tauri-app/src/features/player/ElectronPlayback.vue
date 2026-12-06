@@ -8,7 +8,7 @@ import { toSimplified, toTraditional } from 'chinese-simple2traditional'
 import { asAppError, nativeCall, playerControl } from '@/platform/native'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
 import { formatTime } from './formatTime'
-import { sameTimeline, targetsTimeline } from './timelineTarget'
+import { sameTimeline, targetsTimeline, timelineArgument } from './timelineTarget'
 import PlaybackSettings from './ElectronPlaybackSettings.vue'
 import PlaybackQueue from './PlaybackQueue.vue'
 import SkipDialog from './PlaybackSkipDialog.vue'
@@ -125,12 +125,18 @@ async function act(action: string, value?: number, id?: number, target = props.s
   }
 }
 async function setNative(setting: PlaybackPanelRequest) {
-  const { sessionId, itemId } = props.snapshot
+  const target = props.snapshot
+  const streamSpecific = setting.kind === 'videoTrack' || setting.kind === 'crop'
+  const isCurrent = () => streamSpecific
+    ? sameTimeline(target, props.snapshot)
+    : target.sessionId === props.snapshot.sessionId && target.itemId === props.snapshot.itemId
   try {
-    await nativeCall('player_panel_set', { sessionId, setting })
-    return sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId
+    await nativeCall('player_panel_set', {
+      sessionId: target.sessionId, setting, ...timelineArgument(streamSpecific ? target.timelineRevision : undefined),
+    })
+    return isCurrent()
   } catch (cause) {
-    if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message)
+    if (isCurrent()) emit('error', asAppError(cause).message)
     return false
   }
 }
@@ -274,13 +280,15 @@ watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, () => props.
 })
 async function setServerTrack(kind: 'audio' | 'subtitle', index: number) {
   if (serverTrackBusy.value || props.snapshot.state === 'loading') return
-  const { sessionId, itemId, serverPlayback } = props.snapshot
+  const { sessionId, itemId, timelineRevision, serverPlayback } = props.snapshot
   const current = kind === 'audio' ? serverPlayback?.audioStreamIndex : serverPlayback?.subtitleStreamIndex
   if (current === index) return
   const request = ++serverTrackRequest
   serverTrackBusy.value = true
   try {
-    await nativeCall('player_set_server_track', { sessionId, itemId, track: { kind, index } })
+    await nativeCall('player_set_server_track', {
+      sessionId, itemId, ...timelineArgument(timelineRevision), track: { kind, index },
+    })
   } catch (cause) {
     if (request === serverTrackRequest) emit('error', asAppError(cause).message)
   } finally {
@@ -356,9 +364,12 @@ function resetStyle(index: 0 | 1) {
   tuning.value.subtitles[index] = { ...defaultSubtitleStyle(), opacity, conversion }
 }
 async function addAudio() {
-  const { sessionId, itemId } = props.snapshot
-  try { await nativeCall('player_panel_add_track', { sessionId, audio: true }) }
-  catch (cause) { if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message) }
+  const target = props.snapshot
+  try {
+    await nativeCall('player_panel_add_track', { sessionId: target.sessionId, ...timelineArgument(target.timelineRevision), audio: true })
+  } catch (cause) {
+    if (sameTimeline(target, props.snapshot)) emit('error', asAppError(cause).message)
+  }
 }
 function openSearch(kind: 'subtitle' | 'danmaku') {
   panel.value = null

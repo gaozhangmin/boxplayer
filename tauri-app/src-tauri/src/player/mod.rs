@@ -264,9 +264,29 @@ impl Control {
     }
 }
 
+pub(crate) struct PlaybackTarget {
+    session: String,
+    timeline_revision: Option<u64>,
+}
+
+impl PlaybackTarget {
+    fn session(session: String) -> Self {
+        Self { session, timeline_revision: None }
+    }
+
+    fn validate(&self, state: &Snapshot) -> Result<(), AppError> {
+        if self.session.is_empty() || self.session != state.session_id
+            || self.timeline_revision.is_some_and(|revision| revision != state.timeline_revision)
+        {
+            return Err(AppError::new("SESSION_STALE", "播放会话已变化", true));
+        }
+        Ok(())
+    }
+}
+
 enum Message {
     Control(Control),
-    Panel { session: String, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
+    Panel { target: PlaybackTarget, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
     PanelStats {
         session: String,
         source: String,
@@ -276,7 +296,7 @@ enum Message {
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Resize(u32, u32),
     Reconcile(mpsc::Sender<Result<(), AppError>>),
-    SubtitleFile{session:String,title:String,path:PathBuf,reply:mpsc::Sender<Result<(),AppError>>},
+    SubtitleFile { target: PlaybackTarget, title: String, path: PathBuf, reply: mpsc::Sender<Result<(), AppError>> },
     Appearance{session:String,key:String,value:String,reply:mpsc::Sender<Result<(),AppError>>},
     SwitchStream {
         expected: Box<Snapshot>,
@@ -418,19 +438,41 @@ impl Player {
             .send(Message::Control(control))
             .map_err(|_| AppError::new("PLAYER_CLOSED", "Player has closed", true))
     }
-    pub fn add_subtitle(&self,session:String,title:String,path:PathBuf)->Result<(),AppError>{
-        if self.snapshot().session_id!=session{return Err(AppError::new("SESSION_STALE","播放会话已变化",true))}
-        let (reply,receive)=mpsc::channel();let guard=self.worker.lock().unwrap();let worker=guard.as_ref().ok_or_else(||AppError::new("PLAYER_IDLE","播放器未运行",false))?;worker.sender.send(Message::SubtitleFile{session,title,path,reply}).map_err(|_|AppError::new("PLAYER_CLOSED","播放器已关闭",true))?;drop(guard);receive.recv_timeout(Duration::from_secs(5)).map_err(|_|AppError::new("SUBTITLE_TIMEOUT","字幕添加未确认",true))?
+    pub(crate) fn capture_timeline(
+        &self, session: String, timeline_revision: Option<u64>,
+    ) -> Result<PlaybackTarget, AppError> {
+        let state = self.snapshot.lock().unwrap();
+        let target = PlaybackTarget {
+            session,
+            timeline_revision: timeline_revision.or(Some(state.timeline_revision)),
+        };
+        target.validate(&state)?;
+        Ok(target)
+    }
+
+    pub(crate) fn add_subtitle(
+        &self, target: PlaybackTarget, title: String, path: PathBuf,
+    ) -> Result<(), AppError> {
+        target.validate(&self.snapshot.lock().unwrap())?;
+        let (reply, receive) = mpsc::channel();
+        let guard = self.worker.lock().unwrap();
+        let worker = guard.as_ref().ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
+        worker.sender.send(Message::SubtitleFile { target, title, path, reply })
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        drop(guard);
+        receive.recv_timeout(Duration::from_secs(5))
+            .map_err(|_| AppError::new("SUBTITLE_TIMEOUT", "字幕添加未确认", true))?
     }
     pub fn subtitle_appearance(&self,session:String,key:String,value:String)->Result<(),AppError>{
         if !valid_subtitle_appearance(&key,&value){return Err(AppError::new("SUBTITLE_STYLE","字幕外观参数无效",false))}
         let (reply,receive)=mpsc::channel();let guard=self.worker.lock().unwrap();let worker=guard.as_ref().ok_or_else(||AppError::new("PLAYER_IDLE","播放器未运行",false))?;worker.sender.send(Message::Appearance{session,key,value,reply}).map_err(|_|AppError::new("PLAYER_CLOSED","播放器已关闭",true))?;drop(guard);receive.recv_timeout(Duration::from_secs(5)).map_err(|_|AppError::new("SUBTITLE_TIMEOUT","字幕设置未确认",true))?
     }
-    fn apply_panel(&self, session: String, request: panel::Request) -> Result<(), AppError> {
+    fn apply_panel(&self, target: PlaybackTarget, request: panel::Request) -> Result<(), AppError> {
+        target.validate(&self.snapshot.lock().unwrap())?;
         let (reply, receive) = mpsc::channel();
         let guard = self.worker.lock().unwrap();
         let worker = guard.as_ref().ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
-        worker.sender.send(Message::Panel { session, request, reply })
+        worker.sender.send(Message::Panel { target, request, reply })
             .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
         drop(guard);
         receive.recv_timeout(Duration::from_secs(5))
@@ -872,9 +914,9 @@ fn run_worker(
     'playback: while !stopping && !cancel.is_cancelled() {
         while let Ok(message) = receiver.try_recv() {
             match message {
-                Message::SubtitleFile { session, title, path, reply } => {
-                    let result = if state.session_id != session {
-                        Err(AppError::new("SESSION_STALE", "播放会话已变化", true))
+                Message::SubtitleFile { target, title, path, reply } => {
+                    let result = if let Err(error) = target.validate(&state) {
+                        Err(error)
                     } else if !loaded {
                         Err(AppError::new("PLAYER_LOADING", "视频加载中，请稍后添加字幕", true))
                     } else {
@@ -905,9 +947,9 @@ fn run_worker(
                     stopping = true;
                     break;
                 }
-                Message::Panel { session, request, reply } => {
-                    let result = if session != state.session_id {
-                        Err(AppError::new("SESSION_STALE", "播放会话已变化", true))
+                Message::Panel { target, request, reply } => {
+                    let result = if let Err(error) = target.validate(&state) {
+                        Err(error)
                     } else if !loaded {
                         Err(AppError::new("PLAYER_LOADING", "视频加载中，请稍后调整", true))
                     } else {
@@ -1648,8 +1690,30 @@ mod playback_appearance_defaults_tests {
 
 #[cfg(test)]
 mod timeline_target_tests {
-    use super::{Control, ControlTarget, Snapshot};
+    use super::{panel, Control, ControlTarget, PlaybackTarget, Player, Snapshot};
     use serde_json::json;
+
+    #[test]
+    fn deferred_attachments_keep_the_timeline_that_started_them() {
+        let player = Player::new();
+        {
+            let mut state = player.snapshot.lock().unwrap();
+            state.session_id = "session".into();
+            state.timeline_revision = 1;
+        }
+        let subtitle = player.capture_timeline("session".into(), None).unwrap();
+        let audio = player.capture_timeline("session".into(), Some(1)).unwrap();
+        assert!(subtitle.validate(&player.snapshot()).is_ok());
+
+        player.snapshot.lock().unwrap().timeline_revision = 2;
+        assert!(player.capture_timeline("session".into(), Some(1)).is_err());
+        assert_eq!(player.add_subtitle(subtitle, "subtitle".into(), "fixture.srt".into()).unwrap_err().code, "SESSION_STALE");
+        assert_eq!(player.apply_panel(audio, panel::Request::AddTrack {
+            path: "fixture.mka".into(), audio: true,
+        }).unwrap_err().code, "SESSION_STALE");
+        assert!(player.capture_timeline("session".into(), Some(2)).is_ok());
+        assert!(PlaybackTarget::session("session".into()).validate(&player.snapshot()).is_ok());
+    }
 
     #[test]
     fn queued_controls_cannot_reach_a_replacement_with_the_same_visible_identity() {

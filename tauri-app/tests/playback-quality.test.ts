@@ -15,7 +15,7 @@ beforeEach(() => invoke.mockReset())
 it('retrieves the current item’s quality choices and switches the selected stream', async () => {
   const sessionId = 'session-a'
   const itemId = 'file-a'
-  const snapshot = ref({ sessionId, itemId } as PlayerSnapshot)
+  const snapshot = ref({ sessionId, itemId, timelineRevision: 3 } as PlayerSnapshot)
   const open = ref(false)
   const scope = effectScope()
   const quality = scope.run(() => usePlaybackQuality(open, snapshot))!
@@ -28,7 +28,7 @@ it('retrieves the current item’s quality choices and switches the selected str
     expect(quality.qualities.value).toEqual(qualities)
     expect(quality.selected.value).toBe('original')
     await quality.select('LD')
-    expect(invoke).toHaveBeenCalledWith('player_set_cloud_quality', { sessionId, itemId, qualityId: 'LD' })
+    expect(invoke).toHaveBeenCalledWith('player_set_cloud_quality', { sessionId, itemId, timelineRevision: 3, qualityId: 'LD' })
     expect(quality.selected.value).toBe('original')
     snapshot.value = { ...snapshot.value, cloudQuality: 'LD' }
     expect(quality.selected.value).toBe('LD')
