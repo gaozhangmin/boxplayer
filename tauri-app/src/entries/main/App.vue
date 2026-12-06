@@ -337,6 +337,11 @@ function drainOpenRequests() {
   }))
   return openRequests
 }
+function startOpenRequests() {
+  if (mainDisposed || openRequestsReady) return
+  openRequestsReady = true
+  void drainOpenRequests()
+}
 let catalogUnlisten:(()=>void)|undefined
 let libraryUnlisten: (() => void) | undefined
 let stopLandingScan:(()=>void)|undefined
@@ -373,7 +378,9 @@ onMounted(async () => {
       }catch(error){message=asAppError(error).message}
       await nativeCall('favorite_handoff_complete',{id,message}).catch(()=>{})
     })()})
-    unlisten = await listen('shell:open', () => { if (openRequestsReady) void drainOpenRequests() })
+    const stopOpenRequests = await listen('shell:open', () => { if (openRequestsReady) void drainOpenRequests() })
+    if (mainDisposed) { stopOpenRequests(); return }
+    unlisten = stopOpenRequests
     reportUnlisten = await listen<import('@/platform/contracts').PlayerSnapshot>('player:state', event => {void reportServer(event.payload);void videoCatalog.recordProgress(event.payload).catch(()=>{})})
     catalogUnlisten=await listen<number>('catalog:changed',({payload})=>void videoCatalog.handleCatalogChanged(payload))
     libraryUnlisten = await listen('library:changed', () => void run(() => fileSources.refresh()))
@@ -417,6 +424,7 @@ onMounted(async () => {
         }
       })
     })
+    startOpenRequests()
     await recoverFileState()
     transferSystemUnlisten=await listen<{message:string}>('transfer:system-error',event=>toast.error(event.payload.message))
     transferShutdownUnlisten=await listen<number>('transfer:shutdown-pending',()=>toast.warning(settings.value.language==='en'?'All transfers completed. Shutting down in 60 seconds.':'传输已完成，将在 60 秒后关机。',{id:'transfer-shutdown',duration:Infinity,action:{label:settings.value.language==='en'?'Cancel':'取消关机',onClick:()=>{void nativeCall('transfer_cancel_shutdown').then(()=>toast.dismiss('transfer-shutdown')).catch(error=>toast.error(asAppError(error).message))}}}))
@@ -429,10 +437,7 @@ onMounted(async () => {
     if(recoveryReady)void scanScheduler.tick()
     await membership.refresh()
   } catch (e) { toast.error(asAppError(e).message) }
-  finally {
-    openRequestsReady = true
-    await drainOpenRequests()
-  }
+  finally { startOpenRequests() }
 })
 function openSearchResult(event:Event){const result=(event as CustomEvent<GlobalSearchResult>).detail;void run(async()=>{if(result.source==='media_server'&&result.mediaServerId){openServer(result.mediaServerId,{kind:'detail',id:result.file_id,title:result.name});return}selectSourceId(result.user_id);await nextTick();await fileWorkspace.value?.revealTransferLocation({fileId:result.file_id,parentId:result.parent_file_id,isDirectory:result.isDir,name:result.name,providerId:result.provider})})}
 function onAgentKeydown(event: KeyboardEvent) {
