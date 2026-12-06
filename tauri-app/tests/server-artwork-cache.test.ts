@@ -30,3 +30,32 @@ it('cancels the same native poster request and skips decoding obsolete bytes', a
   vi.unstubAllGlobals()
  }
 })
+
+it.each([true, false])('decodes valid native artwork with or without the WebView byte decoder (%s)', async useNativeDecoder => {
+ const decoder = vi.fn((value: string) => new Uint8Array(Buffer.from(value, 'base64')))
+ const original = Uint8Array as typeof Uint8Array & { fromBase64?: typeof decoder }
+ const descriptor = Object.getOwnPropertyDescriptor(original, 'fromBase64')
+ Object.defineProperty(original, 'fromBase64', { configurable: true, value: useNativeDecoder ? decoder : undefined })
+ const urls = vi.fn((_blob: Blob) => 'blob:verified-artwork')
+ vi.stubGlobal('URL', class extends URL { static createObjectURL = urls })
+ const account = { id: 'server-a', providerId: 'jellyfin' as const, name: 'Fixture',
+  baseUrl: 'https://fixture.invalid', authOrigins: [] }
+ const load = vi.mocked(nativeCall)
+ try {
+  load.mockResolvedValueOnce('data:image/webp;base64,gP8AEA==')
+  expect(await serverArtwork(account, 'Items/a/Images/Primary')).toBe('blob:verified-artwork')
+  expect(decoder).toHaveBeenCalledTimes(useNativeDecoder ? 1 : 0)
+  const blob = urls.mock.calls[0]![0]
+  expect(blob.type).toBe('image/webp')
+  expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([128, 255, 0, 16])
+
+  load.mockResolvedValueOnce('data:image/svg+xml;base64,AAAA')
+  await expect(serverArtwork(account, 'Items/a/Images/Primary')).rejects.toThrow('服务器封面格式无效')
+  expect(urls).toHaveBeenCalledTimes(1)
+ } finally {
+  if (descriptor) Object.defineProperty(original, 'fromBase64', descriptor)
+  else delete original.fromBase64
+  load.mockReset()
+  vi.unstubAllGlobals()
+ }
+})

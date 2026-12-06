@@ -10,6 +10,18 @@ export async function serverMetadata(account:Account,id:string):Promise<ServerMe
  const item=await json<Record<string,any>>(account,'GET',endpoint(account,`Users/${encodeURIComponent(account.userId||'')}/Items/${encodeURIComponent(id)}`))
  return{name:item.Name,overview:item.Overview,year:item.ProductionYear?String(item.ProductionYear):undefined,rating:item.CommunityRating,genres:item.Genres||[],certification:item.OfficialRating,type:item.Type==='Movie'?'movie':['Series','Season','Episode'].includes(item.Type)?'tv':'unmatched',watched:!!item.UserData?.Played,favorite:!!item.UserData?.IsFavorite,seriesId:item.SeriesId,seriesName:item.SeriesName,seasonNumber:item.ParentIndexNumber,episodeNumber:item.IndexNumber,imagePath:item.ImageTags?.Primary?`Items/${encodeURIComponent(id)}/Images/Primary?maxWidth=400&tag=${encodeURIComponent(item.ImageTags.Primary)}`:undefined,networks:(item.Studios||[]).map((studio:any)=>studio.Name)}
 }
+
+function decodeArtworkBytes(base64: string): Uint8Array<ArrayBuffer> {
+ const decoder = Uint8Array as typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array<ArrayBuffer> }
+ if (decoder.fromBase64) return decoder.fromBase64(base64)
+
+ // Older WebViews can still decode the image without iterating the string by code point.
+ const decoded = atob(base64)
+ const bytes = new Uint8Array(decoded.length)
+ for (let index = 0; index < decoded.length; index++) bytes[index] = decoded.charCodeAt(index)
+ return bytes
+}
+
 export async function serverArtwork(account: Account, path: string, signal?: AbortSignal) {
  const invalid = () => new Error('服务器封面格式无效')
  if (/^https?:/i.test(path) || path.startsWith('//')) throw new Error('服务器封面地址无效')
@@ -20,7 +32,7 @@ export async function serverArtwork(account: Account, path: string, signal?: Abo
    : await nativeCall<string>('server_artwork', args)
   const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(data)
   if (!match) throw invalid()
-  const bytes = Uint8Array.from(atob(match[2]!), char => char.charCodeAt(0))
+  const bytes = decodeArtworkBytes(match[2]!)
   return URL.createObjectURL(new Blob([bytes], { type: match[1] }))
  }
  const response = await request(account, 'GET', endpoint(account, path), undefined, {}, signal)
