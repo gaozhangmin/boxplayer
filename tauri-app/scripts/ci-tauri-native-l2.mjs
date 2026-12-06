@@ -209,12 +209,12 @@ async function verifyPlayerTimeline(sessionId, platform) {
   const control = (snapshot, action, value) => wdInvoke(sessionId, 'player_control', {
     control: { sessionId: snapshot.sessionId, action, value },
   })
-  // A slow native title-bar drag or desktop capture can outlast the short fixture.
-  // Restore the first queue entry before measuring a transition to the second.
+  // Pause before selecting the first entry so a replacement stays at its start.
   const state = await wdInvoke(sessionId, 'player_state')
+  await control(state, 'pause', 1)
   if (state.queueIndex !== 0) await control(state, 'queue', 0)
   const first = await waitForPlayback(sessionId, 'The first timeline episode did not load',
-    s => s.queueIndex === 0 && s.videoReady)
+    s => s.queueIndex === 0 && s.videoReady && (state.queueIndex === 0 || s.sessionId !== state.sessionId))
   await control(first, 'pause', 1)
   await control(first, 'seek', 0.5)
   const paused = await waitForPlayback(sessionId, 'The first video did not pause near the start',
@@ -253,7 +253,7 @@ async function verifyPlayerTimeline(sessionId, platform) {
     await send(up)
     const seeked = await waitForPlayback(sessionId, 'The mouse seek did not reach its target',
       s => s.sessionId === paused.sessionId && s.queueIndex === 0
-        && s.state === 'paused' && s.position > 5.5 && s.position < 7.2)
+        && s.state === 'paused' && Math.abs(s.position - 0.78 * paused.duration) < 0.9)
     const releaseToPositionMs = Math.round(performance.now() - releasedAt)
     const afterColor = await waitForFrameColor(platform, 'green', 'magenta')
     const releaseToColorMs = Math.round(performance.now() - releasedAt)
@@ -452,7 +452,7 @@ async function runNativeWebdriver(bin, dataDir, platform) {
       if (checkPlayback) {
         const ffmpeg = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
           '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xD024D8:s=320x180:r=24:d=4',
-          '-f', 'lavfi', '-i', 'color=c=0x2FC43C:s=320x180:r=24:d=4',
+          '-f', 'lavfi', '-i', 'color=c=0x2FC43C:s=320x180:r=24:d=20',
           '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'mpeg4', '-an', fixture,
         ], { encoding: 'utf8' })
         if (ffmpeg.status !== 0) throw new Error(`Could not generate playback fixture: ${ffmpeg.stderr || ffmpeg.error}`)
@@ -495,8 +495,8 @@ async function runNativeWebdriver(bin, dataDir, platform) {
             await new Promise(r => setTimeout(r, 200))
           } while (Date.now() < playbackDeadline)
           if (!summary.nativePlayback) throw new Error(`Native player did not decode and advance: ${JSON.stringify(snapshot)}`)
-          summary.playerWindowDrag = await verifyPlayerWindowDrag(sid, platform)
           summary.playerTimeline = await verifyPlayerTimeline(sid, platform)
+          summary.playerWindowDrag = await verifyPlayerWindowDrag(sid, platform)
         }
         await wdScreenshot(sid, win.file)
         summary.windows.push(win.kind)
