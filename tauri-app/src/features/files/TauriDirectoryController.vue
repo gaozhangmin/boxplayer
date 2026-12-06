@@ -35,7 +35,7 @@ import { isMountedPlaylist, supportsMountedPlaylists } from '@/features/sources/
 import type { SourceEntry } from '@/features/sources/contracts'
 import { useI18n } from '@/lib/i18n'
 import { useFileSourcesStore } from '@/stores/fileSources'
-import { isNative, asAppError, localList, playLocal } from '@/platform/native'
+import { asAppError, localList, playLocal } from '@/platform/native'
 import type { LocalEntry, LocalListing } from '@/platform/contracts'
 import type { FileSidebarEntry } from './sidebar'
 const props = defineProps<{ source?: FileSidebarEntry; toolbarTarget?: string; searchQuery?: string; searchRevision?: number; folderCatalog?: { scanFolder(sourceId:string,path:string):Promise<unknown>; removeFolder(sourceId:string,path:string):Promise<unknown> } }>()
@@ -70,14 +70,29 @@ const stagingBadgeSummary = computed(() => {
   if (!match) return ''
   return `${agentStore.activePlan?.title || '待审批整理'}（${agentStore.pendingStagingCount} 项）`
 })
-onMounted(()=>{if(isNative())void catalog.load()})
 const gridView=useFileBrowseMode()
 const openedBookmark=ref<string>()
 const currentBookmark=computed(()=>sources.findBookmark(props.source?.favoriteId||openedBookmark.value))
 
 
 const selection=ref(false), selected=ref<string[]>([]),assignment=ref<{kind:'playlists'|'series';name:string;names:string[]}>()
-function selectedFolderItems(){const source=props.source?.sourceId;if(!source)return [];const local=canBrowse.value;return (local?localEntries.value:orderedRemoteEntries.value).filter(row=>row.playable&&!row.isDirectory&&selected.value.includes('relativePath'in row?row.relativePath:row.id)).map(row=>{const fileId='relativePath'in row?row.relativePath:row.id;return catalog.items.find(item=>item.sourceId===source&&item.fileId===fileId)||{id:JSON.stringify([source,row.id]),sourceId:source,fileId,fileName:row.name,name:row.name,type:'unmatched' as const,local,addedAt:new Date().toISOString(),genres:[],size:row.size,folderPath:local?listing.value?.relativePath||'':remotePath.value,catalogRoots:[currentBookmark.value?.path||'']} as VideoItem})}
+function selectedFolderItems(): VideoItem[] {
+ const sourceId = props.source?.sourceId
+ if (!sourceId) return []
+ const local = canBrowse.value
+ const selection = new Set(selected.value)
+ const rows = local ? localEntries.value : orderedRemoteEntries.value
+ return rows.flatMap(row => {
+  const fileId = 'relativePath' in row ? row.relativePath : row.id
+  if (!row.playable || row.isDirectory || !selection.has(fileId)) return []
+  return [firstCatalogFile(fileId) ?? {
+   id: JSON.stringify([sourceId, row.id]), sourceId, fileId, fileName: row.name, name: row.name,
+   type: 'unmatched', local, addedAt: new Date().toISOString(), genres: [], size: row.size,
+   folderPath: local ? listing.value?.relativePath || '' : remotePath.value,
+   catalogRoots: [currentBookmark.value?.path || ''],
+  }]
+ })
+}
 async function selectedWatched(value:boolean){try{const items=selectedFolderItems();await catalog.update(draft=>{for(const item of items){const stored=draft.items.find(value=>value.id===item.id);if(stored){stored.watched=value;stored.progress=value?100:0}else draft.items.push({...item,watched:value,progress:value?100:0})}})}catch(cause){error.value=asAppError(cause).message}}
 async function playFolder(mode:'play'|'loop'|'shuffle'){
  const source=props.source?.sourceId;if(!source)return
@@ -128,25 +143,52 @@ async function saveFavorite() {
 
 function toggleFolder(path:string,name:string,local:boolean){if(props.source?.sourceId)void changeBookmark(props.source.sourceId,path,name,local)}
 function isBookmarked(path:string){return sources.preferences.favorites.some(f=>f.sourceId===props.source?.sourceId&&f.path===path)}
-function sortedVisible<T extends LocalEntry|SourceEntry>(rows:T[]):T[]{
+function visibleFileRows<T extends LocalEntry|SourceEntry>(rows:T[]):T[]{
  const sourceId=props.source?.sourceId||''
- return sortedFiles(rows.filter(row=>matchesFileFilter(row,sources.preferences.filter)).map(row=>{
+ return rows.filter(row=>matchesFileFilter(row,sources.preferences.filter)).map(row=>{
   const id='relativePath'in row?row.relativePath:row.id
-  const item=catalog.items.find(item=>item.sourceId===sourceId&&item.fileId===id)
+  const item=firstCatalogFile(id)
   const times=entryTimes(row)
   return {...row,added:timestamp(item?.addedAt)||times.added,watched:sources.preferences.watchedFiles[JSON.stringify([sourceId,id])]||timestamp(item?.lastWatched)}
- }),sources.preferences.sort,sources.preferences.descending)
+ })
 }
-const localEntries=computed(()=>sortedVisible((listing.value?.entries||[]).filter(row=>!props.searchQuery||row.name.toLowerCase().includes(props.searchQuery.toLowerCase()))))
-const presentationIndex=computed(()=>{
- const files=new Map<string,typeof catalog.items[number]>(),folders=new Map<string,typeof catalog.items[number]>()
- for(const item of catalog.items||[]){files.set(JSON.stringify([item.sourceId,item.fileId]),item);if(item.type==='unmatched')continue;for(const path of new Set(['',...(item.folderAncestors||[]),...(item.folderPath===undefined?[]:[item.folderPath])])){const key=JSON.stringify([item.sourceId,path]);if(!folders.has(key)||(!folders.get(key)?.poster&&item.poster))folders.set(key,item)}}
- return {files,folders}
+const visibleLocalRows = computed(() => {
+ const query = props.searchQuery?.toLowerCase()
+ return visibleFileRows((listing.value?.entries || []).filter(row => !query || row.name.toLowerCase().includes(query)))
 })
-function metadataFor(path:string,directory=false,sourceId=props.source?.sourceId){return (directory?presentationIndex.value.folders:presentationIndex.value.files).get(JSON.stringify([sourceId,path]))}
+const localEntries = computed(() => sortedFiles(visibleLocalRows.value, sources.preferences.sort, sources.preferences.descending))
+const presentationIndex = computed(() => {
+ const sourceId = props.source?.sourceId || ''
+ const files = new Map<string, VideoItem>()
+ const firstVersions = new Map<string, VideoItem>()
+ const folders = new Map<string, VideoItem>()
+ for (const item of catalog.items) {
+  if (item.sourceId !== sourceId) continue
+  const previous = files.get(item.fileId)
+  // Existing duplicates use the first version for sorting and selection and the last for display.
+  if (previous && !firstVersions.has(item.fileId)) firstVersions.set(item.fileId, previous)
+  files.set(item.fileId, item)
+  if (item.type === 'unmatched') continue
+  for (const path of new Set(['', ...(item.folderAncestors || []), ...(item.folderPath === undefined ? [] : [item.folderPath])])) {
+   const current = folders.get(path)
+   if (!current || (!current.poster && item.poster)) folders.set(path, item)
+  }
+ }
+ return { files, firstVersions, folders }
+})
+function firstCatalogFile(fileId: string) {
+ const { files, firstVersions } = presentationIndex.value
+ return firstVersions.get(fileId) ?? files.get(fileId)
+}
 const browserFiles=computed<BrowserFile[]>(()=>{const sourceId=props.source?.sourceId||'';return (canBrowse.value?localEntries.value:orderedRemoteEntries.value).map(row=>{const local='relativePath'in row,id=local?row.relativePath:row.id;return {file_id:local?encodeLocal(sourceId,id):id,drive_id:local?'local':sourceId,name:row.name,isDir:row.isDirectory,category:row.playable||!local&&isMountedPlaylist(remoteAccount.value,row)?'video':'',thumbnail:'thumbnail'in row&&row.thumbnail?row.thumbnail:'electronModel'in row?row.electronModel?.thumbnail:undefined,size:row.size,sizeStr:size(row.size),timeStr:'modified'in row?modifiedDate(Number(row.modified)||0):'',path:local?encodeLocal(sourceId,id):id}})})
 const rawBrowserId=(id:string)=>canBrowse.value?decodeLocal(id)[1]:id
-const browserMedia=computed(()=>new Map(browserFiles.value.flatMap(file=>{const item=metadataFor(rawBrowserId(file.file_id),file.isDir);return item?[[file.file_id,item] as const]:[]})))
+const browserMedia = computed(() => {
+ const { files, folders } = presentationIndex.value
+ return new Map(browserFiles.value.flatMap(file => {
+  const item = (file.isDir ? folders : files).get(rawBrowserId(file.file_id))
+  return item ? [[file.file_id, item] as const] : []
+ }))
+})
 const browserPosters = computed(() => new Map([...browserMedia.value].flatMap(([id, item]) => {
   const poster = cachedArtwork(item.poster)
   return poster ? [[id, poster] as const] : []
@@ -165,7 +207,8 @@ const collectionRows=computed(()=>assignment.value?Object.entries(catalog.data[a
 async function toggleCollection(name:string){const value=assignment.value;if(!value)return;value.names=value.names.includes(name)?value.names.filter(entry=>entry!==name):[...value.names,name];await saveAssignmentSelection(false)}
 async function saveAssignmentSelection(close:boolean){const target=assignment.value;if(!target)return;const items=selectedFolderItems();await catalog.update(draft=>{for(const item of items)if(!draft.items.some(row=>row.id===item.id))draft.items.push(item);for(const [name,ids] of Object.entries(draft[target.kind]))draft[target.kind][name]=target.names.includes(name)?[...new Set([...ids,...items.map(item=>item.id)])]:ids.filter(id=>!items.some(item=>item.id===id))});if(close)assignment.value=undefined}
 async function createCollection(){const target=assignment.value,name=collectionName.value.trim();if(!target||!name)return;await catalog.update(draft=>{draft[target.kind][name]||=[]});collectionName.value='';collectionEditing.value=null}
-const orderedRemoteEntries=computed(()=>sortedVisible(remoteEntries.value))
+const visibleRemoteRows = computed(() => visibleFileRows(remoteEntries.value))
+const orderedRemoteEntries = computed(() => sortedFiles(visibleRemoteRows.value, sources.preferences.sort, sources.preferences.descending))
 
 function closeDetail(){}
 onUnmounted(()=>{requestSequence++})
