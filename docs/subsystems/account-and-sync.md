@@ -23,8 +23,6 @@ Linux 登录使用桌面会话的 Secret Service 保存加密凭据的密钥。�
 
 ## 验证与维护
 
-先读 [开发与执行约束](../agent-development.md) 和 [代码标准](../code-standards.md)。验证按本次用户要求及平台限制执行；未运行的测试、构建和真实设备检查要明确标注。契约改变时同步本文，并核对旧调用者。
-
 ### Tauri 应用账号入口（2026-11-14）
 
 主侧栏底部“账号管理”按钮与Pro卡片均打开BoxPlayerAccount，承载BoxPlayer登录、退出和会员权益。网盘/媒体服务器账号仅由文件来源及对应来源管理入口管理，不在该应用账号面板枚举。改变UI入口不删除账号或解绑来源；BoxPlayerAccount仍仅接受providerId=boxplayer的账号。

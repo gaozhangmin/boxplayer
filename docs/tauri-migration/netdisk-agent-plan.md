@@ -13,7 +13,7 @@
 1. **独立工作目录与只读范围**：所有新开发均位于 `tauri-app/`（Rust `src-tauri/`、Vue `src/`、Sidecar `native/boxplayer/`），不修改根目录旧 Electron 代码（`electron/` 只读），不引入 React 运行时，不接入 `clouddrive-cli`。
 2. **数据与凭据隔离**：继续使用开发期独立数据目录与 `SystemVault`；所有模型/网盘凭据留在 Rust 侧，不进 `agent_ledger.db`、前端 Pinia 或日志。
 3. **测试与构建纪律**：按 [开发与执行约束](../agent-development.md) 执行——每阶段区分“静态检查/源码审计”“Rust / Vitest / Bun 合成回归”“macOS 原生包启动实屏”“真实网盘账号与真实模型验证”四层证据；每完成一个里程碑停止并核对验收表后再进入下一阶段。
-4. **代码拆分标准**：遵循 [代码与交付标准](../code-standards.md)，前端会话编排、上下文桥接、Diff 树展示和工具执行分离成单一职责小模块，禁止复刻旧 Electron 2000 行级别的巨型 composable。
+4. **代码拆分标准**：遵循 [仓库规则](../../AGENTS.md)，前端会话编排、上下文桥接、Diff 树展示和工具执行分离成单一职责小模块，禁止复刻旧 Electron 2000 行级别的巨型 composable。
 
 ---
 

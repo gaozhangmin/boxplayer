@@ -1,0 +1,50 @@
+name: Agent guidance and release-note checks
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - AGENTS.md
+      - CLAUDE.md
+      - 'docs/subsystems/**'
+      - .github/workflows/client-guides.yml
+      - scripts/tauri-release-notes.py
+      - 'scripts/tests/**'
+  push:
+    branches: [main]
+    paths:
+      - AGENTS.md
+      - CLAUDE.md
+      - 'docs/subsystems/**'
+      - .github/workflows/client-guides.yml
+      - scripts/tauri-release-notes.py
+      - 'scripts/tests/**'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check instruction entry points and release-note trailer
+        shell: bash
+        run: |
+          test "$(wc -c < AGENTS.md)" -le 1100
+          printf '@AGENTS.md\n' | cmp - CLAUDE.md
+          notes="$(git log -1 --format='%(trailers:key=Release-Note,valueonly)')"
+          if [[ -n "$notes" ]]; then
+            distinct="$(printf '%s\n' "$notes" | sort -u)"
+            if [[ "$distinct" != none ]]; then
+              while IFS= read -r note; do
+                if [[ ! "$note" =~ ^(added|changed|fixed)\ -\ [^[:space:]] ]]; then
+                  printf 'Invalid Release-Note trailer: %s\n' "$note" >&2
+                  exit 1
+                fi
+              done <<< "$notes"
+            fi
+          fi
+      - name: Run offline release-note regressions
+        run: python3 -m unittest discover -s scripts/tests -p 'test_reviewed_release_notes.py'

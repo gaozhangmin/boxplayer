@@ -53,8 +53,6 @@ tauri-app PageMusic 视觉设置 → 歌词外观支持普通/流光（默认普
 
 ## 验证与维护
 
-先读 [开发与执行约束](../agent-development.md) 和 [代码标准](../code-standards.md)。验证按本次用户要求及平台限制执行；未运行的测试、构建和真实设备检查要明确标注。契约改变时同步本文，并核对旧调用者。
-
 ## 既有产品规则
 
 ## Home Category Context Menus

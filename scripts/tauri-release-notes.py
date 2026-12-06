@@ -64,14 +64,21 @@ def render(base, source, tag, base_tag, notes_file):
         raise ValueError("Previous release tag does not resolve to the reviewed baseline")
     path = f"release-notes/tauri-{tag}.json"
     contents = notes_file.read_bytes() if notes_file else git("show", f"{source}:{path}")
-    record = json.loads(contents)
+    try:
+        record = json.loads(contents)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise ValueError("Reviewed release notes contain invalid JSON") from error
+    if not isinstance(record, dict):
+        raise ValueError("Reviewed release notes must be a JSON object")
     expected = {"tag": tag, "base_tag": base_tag, "base_commit": base,
                 "diff_sha256": fingerprint(base, source)}
     if any(record.get(key) != value for key, value in expected.items()):
         raise ValueError("Release notes do not match the previous stable release and the build source. Review the new range.")
 
-    notes = record["notes"]
-    if not isinstance(notes, dict) or set(notes) != set(LOCALES) or any(not isinstance(note, str) or not note.strip() for note in notes.values()):
+    notes = record.get("notes")
+    if not isinstance(notes, dict) or set(notes) != set(LOCALES) or any(
+        not isinstance(note, str) or not note.strip() for note in notes.values()
+    ):
         raise ValueError("Provide complete zh-Hans, zh-Hant, and en-US release notes")
     blocks = [f"<!-- tauri-release-notes: base={base_tag} source={source} -->"]
     blocks.extend(f"## {heading}\n\n{notes[locale].strip()}" for locale, heading in LOCALES.items())
