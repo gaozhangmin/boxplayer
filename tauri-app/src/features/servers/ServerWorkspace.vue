@@ -49,11 +49,13 @@ const sortMenu=ref<{x:number;y:number}>()
 function openSort(event:MouseEvent){const box=(event.currentTarget as HTMLElement).getBoundingClientRect();sortMenu.value={x:box.right-220,y:box.bottom+6}}
 function chooseSort(value:string){if(options.value.sort===value)options.value.descending=!options.value.descending;else options.value.sort=value as BrowseOptions['sort'];sortMenu.value=undefined;changeSort()}
 const libraryRoot: BrowseRoute = { kind: 'root', title: '媒体库' }
-const route = ref<BrowseRoute>({ ...libraryRoot }), history = ref<BrowseRoute[]>([])
+interface BrowseHistoryEntry { route: BrowseRoute; options: BrowseOptions; seed: number }
+const route = ref<BrowseRoute>({ ...libraryRoot }), history = ref<BrowseHistoryEntry[]>([])
 const preferences = ref(readPreferences(props.account.id)), items = ref<ServerItem[]>([]), libraries = ref<ServerItem[]>([])
 interface HomeRow { key: string; title: string; route: BrowseRoute; items: ServerItem[]; loading: boolean; error?: string }
 const homeRows = ref<HomeRow[]>([])
-let homeLoad: { controller: AbortController; request: ReturnType<typeof createServerHomeRequestQueue> } | undefined
+let activeLoad: AbortController | undefined
+let homeLoad: ReturnType<typeof createServerHomeRequestQueue> | undefined
 const homeStatistics=ref<Awaited<ReturnType<typeof serverHomeStatistics>>>()
 const seasonEpisodes=ref<ServerItem[]>(),selectedSeasonId=ref('')
 const facets = ref<FacetEntry[]>([]), detailChildren = ref<ServerItem[]>([]), similar = ref<ServerItem[]>([]), childrenOffset = ref<number>(), detailError = ref('')
@@ -81,8 +83,14 @@ function message(e: unknown) { return e instanceof Error ? e.message : (e as { m
 async function safely(action: () => Promise<void>) { if (working.value) return; const current = ++operation; working.value = true; error.value = ''; try { await action() } catch (e) { if (current === operation) error.value = message(e) } finally { if (current === operation) working.value = false } }
 function save(value: ServerPreferences) { writePreferences(props.account.id, value); preferences.value = value; emit('preferences-change', props.account.id, JSON.parse(JSON.stringify(value))); window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed', { detail: props.account.id })) }
 function changePreference(patch: Partial<ServerPreferences>) { try { save({ ...preferences.value, ...patch }) } catch (e) { error.value = message(e) } }
-function navigate(target: BrowseRoute,browseOptions:BrowseOptions={}, replace = false) { if (!replace) history.value.push({ ...route.value }); route.value = { ...target }; selected.value = []; selecting.value = false; menu.value = undefined; options.value = { sort: target.category === 'latest' ? 'addedAt' : 'sortName', descending: target.category === 'latest',...browseOptions }; void load() }
-function goBack() { const target = history.value.pop(); if (!target) { emit('go-back'); return false } route.value = target; selected.value = []; selecting.value = false; menu.value = undefined; void load(); return true }
+function defaultBrowseOptions(target: BrowseRoute): BrowseOptions {
+  return target.category === 'latest' ? { sort: 'addedAt', descending: true } : { sort: 'sortName', descending: false }
+}
+function rememberRoute() {
+  history.value.push({ route: { ...route.value }, options: { ...options.value }, seed: seed.value })
+}
+function navigate(target: BrowseRoute,browseOptions:BrowseOptions={}, replace = false) { if (!replace) rememberRoute(); route.value = { ...target }; selected.value = []; selecting.value = false; menu.value = undefined; options.value = { ...defaultBrowseOptions(target),...browseOptions }; void load() }
+function goBack() { const target = history.value.pop(); if (!target) { emit('go-back'); return false } route.value = target.route; options.value = target.options; seed.value = target.seed; selected.value = []; selecting.value = false; menu.value = undefined; void load(); return true }
 function openPersonSection(kind:string){navigate({...route.value,kind:'category',category:kind==='movie'?'movies':kind==='series'?'shows':'all',title:route.value.title+' - '+(kind==='movie'?'电影':kind==='episode'?'剧集':'电视剧')},{type:kind==='movie'?'Movie':kind==='episode'?'Episode':'Series'})}
 const pageLoadFailed = ref(false)
 const pageEnd = ref<HTMLElement>()
@@ -111,7 +119,7 @@ async function loadHomeRow(row: HomeRow) {
   const current = generation, account = { ...props.account }
   row.loading = true
   try {
-    const page = await homeLoad.request(account, row.route, 20)
+    const page = await homeLoad(account, row.route, 20)
     if (current !== generation) return
     row.items = page.items
     row.error = undefined
@@ -124,7 +132,8 @@ async function loadHomeRow(row: HomeRow) {
 async function load(append = false) {
   if (append && (loading.value || nextOffset.value === undefined)) return
   const current = ++generation, account = { ...props.account }, target = { ...route.value }, offset = append ? nextOffset.value! : 0
-  homeLoad?.controller.abort()
+  activeLoad?.abort()
+  const controller = activeLoad = new AbortController()
   homeLoad = undefined
   const cacheKey = JSON.stringify([account.id, account.providerId, account.baseUrl, account.userId])
   loading.value = true; error.value = ''; appendError.value = ''; pageLoadFailed.value = false
@@ -142,9 +151,8 @@ async function load(append = false) {
       } catch { /* Some server virtual folders have no detail endpoint; retain directory browsing. */ }
     }
     if (target.kind === 'home') {
-      const controller = new AbortController()
       const request = createServerHomeRequestQueue(controller.signal)
-      homeLoad = { controller, request }
+      homeLoad = request
       const root = await request(account, { kind: 'root', title: '媒体库' }, 60)
       if (current !== generation) return
       libraries.value = root.items
@@ -167,7 +175,8 @@ async function load(append = false) {
       const page = await browseServer(account, { ...target, kind: 'category', category: 'all', id: target.libraryId }, { ...options.value, offset }); if (current === generation) applyPage(page, append, offset)
     }
     else {
-      const result = needsLocalSort(account, options.value.sort) ? { items: await allServerItems(account, target, options.value), nextOffset: undefined, total: undefined } : await browseServer(account, target, { ...options.value, offset })
+      const browseOptions = { ...options.value, signal: controller.signal }
+      const result = needsLocalSort(account, options.value.sort) ? { items: await allServerItems(account, target, browseOptions), nextOffset: undefined, total: undefined } : await browseServer(account, target, { ...browseOptions, offset })
       if (current !== generation) return
       applyPage(result, append, offset)
       if (target.kind === 'root') {
@@ -201,12 +210,13 @@ function toVideo(item: ServerItem, account: Account): VideoItem { return { id: J
 async function play(target: BrowseRoute, mode: 'play' | 'loop' | 'shuffle' = 'play', item?: ServerItem, tracks?: import('./workspace').StreamSelection) {
   const account = { ...props.account }, scope = generation
   await safely(async () => {
+    const previousRoute = history.value.at(-1)?.route
     const playlistRoute = target.id?.startsWith('playlist:')
       ? target
       : route.value.id?.startsWith('playlist:')
         ? route.value
-        : route.value.kind === 'detail' && history.value.at(-1)?.id?.startsWith('playlist:')
-          ? history.value.at(-1)
+        : route.value.kind === 'detail' && previousRoute?.id?.startsWith('playlist:')
+          ? previousRoute
           : undefined
     const episode = !playlistRoute && item?.kind === 'episode' && item.playable ? item : undefined
     const seasonId = seasonEpisodes.value?.some(row => row.id === episode?.id) ? selectedSeasonId.value : undefined
@@ -324,17 +334,18 @@ watch(() => props.searchRevision, () => {
   navigate({ kind: 'search', title: `搜索：${query}`, query }, {}, route.value.kind === 'search')
 })
 watch([() => props.account.id, () => props.account.baseUrl, () => props.account.userId, () => JSON.stringify(props.initialRoute), () => props.navigationRevision], () => {
-  generation++; operation++; working.value = false; route.value = { ...(props.initialRoute || libraryRoot) }; history.value = route.value.kind === 'root' ? [] : [{ ...libraryRoot }]; preferences.value = readPreferences(props.account.id); options.value = { sort: 'sortName', descending: false }; selected.value = []; selecting.value = false; menu.value = undefined; prompt.value = undefined; manager.value = false; playlistDialog.value = false; ratingItem.value = undefined; shareItem.value = undefined; libraries.value = []; favoriteQueue.value = []; status.value = ''
+  generation++; operation++; working.value = false; route.value = { ...(props.initialRoute || libraryRoot) }; history.value = route.value.kind === 'root' ? [] : [{ route: { ...libraryRoot }, options: defaultBrowseOptions(libraryRoot), seed: seed.value }]; preferences.value = readPreferences(props.account.id); options.value = defaultBrowseOptions(route.value); selected.value = []; selecting.value = false; menu.value = undefined; prompt.value = undefined; manager.value = false; playlistDialog.value = false; ratingItem.value = undefined; shareItem.value = undefined; libraries.value = []; favoriteQueue.value = []; status.value = ''
   const query = props.searchQuery?.trim()
   if (query && route.value.kind !== 'search') {
-    history.value.push(route.value)
+    rememberRoute()
     route.value = { kind: 'search', title: `搜索：${query}`, query }
+    options.value = defaultBrowseOptions(route.value)
   }
   void load()
 }, { immediate: true })
 function syncPreferences(event: Event) { if (event instanceof CustomEvent && event.detail !== props.account.id || event instanceof StorageEvent && event.key !== preferenceKey(props.account.id)) return; const value = readPreferences(props.account.id); if (JSON.stringify(value) === JSON.stringify(preferences.value)) return; preferences.value = value; if (route.value.kind === 'home') void load() }
 window.addEventListener('boxplayer:server-home-changed', syncPreferences); window.addEventListener('storage', syncPreferences)
-onBeforeUnmount(() => { alive = false; generation++; operation++; homeLoad?.controller.abort(); window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
+onBeforeUnmount(() => { alive = false; generation++; operation++; activeLoad?.abort(); window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
 defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate({ kind: 'root', title: '媒体库' }), openCategory: (category: Category, title?: string) => navigate(categoryRoute(category, title || categories.find(c => c.id === category)?.title || category)), playServerCategory, favoriteSelectedLibraries, openFavorite: (favorite: Favorite) => navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route), getPreferences: () => JSON.parse(JSON.stringify(preferences.value)) as ServerPreferences })
 </script>
 

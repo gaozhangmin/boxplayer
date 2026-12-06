@@ -163,6 +163,9 @@ export async function browseServer(account: Account, route: BrowseRoute, options
     const roots = await browseServer(account, { kind: 'root', title: '' }, { signal: options.signal })
     const types = category === 'movies' ? ['movie'] : category === 'shows' ? ['show'] : ['movie', 'show', 'video']
     const selected = roots.items.filter(item => types.includes(item.libraryType || ''))
+    if (category === 'latest' && (!options.sort || options.sort === 'addedAt') && options.descending !== false) {
+      return browsePlexRecent(account, route, selected, options, offset, limit)
+    }
     const merged: ServerItem[] = []
     for (const library of selected) merged.push(...await allServerItems(account, { ...route, id: library.id }, options))
     const unique = [...new Map(merged.map(item => [item.id, item])).values()].sort((a,b) => compareItems(a,b,options.sort || (category === 'latest' ? 'addedAt' : 'sortName'),options.descending ?? category === 'latest'))
@@ -238,6 +241,59 @@ export async function browseServer(account: Account, route: BrowseRoute, options
   const nextPage = next && (!collectionIndex || items.length > 0)
   return { items, total: collectionIndex && items.length !== rows.length ? undefined : total, nextOffset: nextPage && rows.length && (typeof total === 'number' ? offset + rows.length < total : rows.length === limit) ? offset + rows.length : undefined }
 }
+
+function plexAddedAt(item: ServerItem) {
+  const value = item.sortValues?.addedAt
+  if (value == null || value === '') return Number.NEGATIVE_INFINITY
+  const timestamp = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  return typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : undefined
+}
+
+async function readPlexRecentPrefix(account: Account, route: BrowseRoute, options: BrowseOptions, needed: number) {
+  const pageSize = Math.min(needed + 1, 100)
+  const seen = new Map<string, ServerItem>()
+  let offset = 0, lastAddedAt = Number.POSITIVE_INFINITY
+  let cutoff: number | undefined
+  while (true) {
+    options.signal?.throwIfAborted()
+    const page = await browseServer(account, route, { ...options, sort: 'addedAt', descending: true, offset, limit: pageSize })
+    const previousCount = seen.size
+    for (const item of page.items) {
+      const addedAt = plexAddedAt(item)
+      if (addedAt === undefined || addedAt > lastAddedAt) {
+        // Preserve the full local sort for servers that return unusable date ordering.
+        return { items: await allServerItems(account, route, options), complete: true }
+      }
+      lastAddedAt = addedAt
+      if (seen.has(item.id)) continue
+      seen.set(item.id, item)
+      if (seen.size === needed) cutoff = addedAt
+    }
+    if (page.nextOffset === undefined) return { items: [...seen.values()], complete: true }
+    if (seen.size === previousCount || page.nextOffset <= offset) throw new Error('服务器未推进分页')
+    // The server orders by timestamp. Read beyond equal timestamps so the
+    // local name and ID tie-breakers still determine the selected cards.
+    if (cutoff !== undefined && lastAddedAt < cutoff) return { items: [...seen.values()], complete: false }
+    offset = page.nextOffset
+  }
+}
+
+async function browsePlexRecent(account: Account, route: BrowseRoute, libraries: ServerItem[], options: BrowseOptions, offset: number, limit: number): Promise<ServerPage> {
+  const end = offset + limit
+  // One extra distinct item establishes whether there is a next page.
+  const needed = end + 1
+  if (!Number.isSafeInteger(needed)) throw new Error('分页参数无效')
+  const merged = new Map<string, ServerItem>()
+  let complete = true
+  for (const library of libraries) {
+    const result = await readPlexRecentPrefix(account, { ...route, id: library.id }, options, needed)
+    complete &&= result.complete
+    for (const item of result.items) merged.set(item.id, item)
+  }
+  const ordered = [...merged.values()].sort((a, b) => compareItems(a, b, 'addedAt', true))
+  return { items: ordered.slice(offset, end), nextOffset: end < ordered.length ? end : undefined, total: complete ? ordered.length : undefined }
+}
+
 export class ServerItemNotFoundError extends Error {}
 
 export async function serverDetail(account: Account, id: string, type?: 'person') {

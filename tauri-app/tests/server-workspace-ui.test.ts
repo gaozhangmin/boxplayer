@@ -46,6 +46,24 @@ it('defaults to library-root, emits title/back state, disables favoriteSelected 
  await button(wrapper,'添加到收藏夹').trigger('click'); await wrapper.find('[role=dialog] input').setValue('My library'); await wrapper.find('[role=dialog]').trigger('submit'); await flushPromises()
  expect(readPreferences(account.id).favorites[0]?.title).toBe('My library'); expect(readPreferences(account.id).home).toEqual(['resume','nextup','latest']); wrapper.unmount()
 })
+it('uses the newest-first sort when Recent opens from Home and restores it on return from detail', async () => {
+ const recent={kind:'category',category:'latest',title:'Recently added'} as const
+ const owner={...account,providerId:'plex' as const}
+ const wrapper=mount(ServerWorkspace,{props:{account:owner,initialRoute:recent},global:{stubs}})
+ try{
+  await flushPromises()
+  expect(browseServer).toHaveBeenCalledWith(owner,recent,expect.objectContaining({sort:'addedAt',descending:true,offset:0}))
+  const initialSignal=vi.mocked(browseServer).mock.lastCall?.[2]?.signal
+  const workspace=wrapper.vm as unknown as {navigate:(route:{kind:'detail';id:string;title:string})=>void;goBack:()=>boolean}
+  vi.mocked(serverDetail).mockResolvedValueOnce(film)
+  workspace.navigate({kind:'detail',id:film.id,title:film.name})
+  await flushPromises()
+  expect(initialSignal?.aborted).toBe(true)
+  expect(workspace.goBack()).toBe(true)
+  await flushPromises()
+  expect(vi.mocked(browseServer).mock.lastCall?.[2]).toMatchObject({sort:'addedAt',descending:true,offset:0})
+ }finally{wrapper.unmount()}
+})
 it('renders a ready Home shelf while another is pending and aborts the old reads on navigation', async () => {
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['nextup','latest','movies','shows'],favorites:[]}))
  let finishSlow!: (value: {items: typeof film[]}) => void
@@ -111,7 +129,13 @@ it('shows a top error banner and retries the same server route', async () => {
 
  await button(wrapper, '重试').trigger('click')
  await flushPromises()
- expect(vi.mocked(browseServer).mock.calls[1]).toEqual(vi.mocked(browseServer).mock.calls[0])
+ const [firstAccount, firstRoute, firstOptions] = vi.mocked(browseServer).mock.calls[0]!
+ const [retryAccount, retryRoute, retryOptions] = vi.mocked(browseServer).mock.calls[1]!
+ const {signal:firstSignal,...firstQuery}=firstOptions!
+ const {signal:retrySignal,...retryQuery}=retryOptions!
+ expect([retryAccount,retryRoute,retryQuery]).toEqual([firstAccount,firstRoute,firstQuery])
+ expect(firstSignal?.aborted).toBe(true)
+ expect(retrySignal?.aborted).toBe(false)
  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
  expect(wrapper.get('.library-card h4').text()).toBe(library.name)
  wrapper.unmount()

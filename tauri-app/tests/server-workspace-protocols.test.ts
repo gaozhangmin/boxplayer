@@ -39,6 +39,69 @@ it('library roots preserve returned libraries and Plex section IDs', async () =>
   { id: 'section:1', kind: 'folder', isDirectory: true }, { id: 'section:2', libraryType: 'artist' }
  ])
 })
+it('reads only the newest prefixes of large Plex libraries for Recent', async () => {
+ const read=vi.mocked(json)
+ const size=6000
+ const sections=[{key:'1',title:'Films',type:'movie'},{key:'2',title:'Shows',type:'show'},{key:'3',title:'Music',type:'artist'}]
+ read.mockImplementation(async (_owner,_method,href)=>{
+  const url=new URL(href)
+  if(url.pathname.endsWith('/sections'))return {MediaContainer:{Directory:sections}}
+  const section=sections[Number(url.pathname.split('/').at(-2))-1]!
+  const offset=Number(url.searchParams.get('X-Plex-Container-Start')),limit=Number(url.searchParams.get('X-Plex-Container-Size'))
+  const newest=url.searchParams.get('sort')==='addedAt:desc'
+  const rows=Array.from({length:Math.min(limit,size-offset)},(_,index)=>{
+   const rank=newest?offset+index:size-1-offset-index
+   return {ratingKey:`${section.key}:${rank}`,title:`${section.title} ${rank}`,type:section.type,addedAt:100000-2*rank-Number(section.key)}
+  })
+  return {MediaContainer:{Metadata:rows,totalSize:size}}
+ })
+ try{
+  const route={kind:'category',category:'latest',title:'Recent'} as const
+  const preview=await browseServer(account('plex'),route,{limit:24})
+  expect(preview.items.map(item=>item.id)).toEqual(Array.from({length:12},(_,index)=>[`1:${index}`,`2:${index}`]).flat())
+  expect(preview.nextOffset).toBe(24)
+  expect(preview.total).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(read.mock.calls.slice(1).map(call=>new URL(call[2]).searchParams.get('X-Plex-Container-Size'))).toEqual(['26','26'])
+  const next=await browseServer(account('plex'),route,{offset:24,limit:2,sort:'addedAt',descending:true})
+  expect(next.items.map(item=>item.id)).toEqual(['1:12','2:12'])
+  expect(next.nextOffset).toBe(26)
+ }finally{read.mockReset()}
+})
+it('keeps exact Plex recent ordering across a timestamp tie that spans pages', async () => {
+ const read=vi.mocked(json)
+ const item=(ratingKey:string,title:string,addedAt:number)=>({ratingKey,type:'movie',title,addedAt})
+ read.mockResolvedValueOnce({MediaContainer:{Directory:[{key:'1',title:'Films',type:'movie'},{key:'2',title:'Other films',type:'movie'}]}})
+  .mockResolvedValueOnce({MediaContainer:{Metadata:[item('z','Zulu',100),item('y','Yankee',100),item('x','X-Ray',100)],totalSize:5}})
+  .mockResolvedValueOnce({MediaContainer:{Metadata:[item('a','Alpha',100),item('older','Old',99)],totalSize:5}})
+  .mockResolvedValueOnce({MediaContainer:{Metadata:[item('a','Alpha',100)],totalSize:1}})
+ const result=await browseServer(account('plex'),{kind:'category',category:'latest',title:'Recent'},{limit:1})
+ expect(result.items.map(row=>row.id)).toEqual(['a'])
+ expect(result).toMatchObject({nextOffset:1,total:5})
+ expect(new URL(read.mock.calls[2]![2]).searchParams.get('X-Plex-Container-Start')).toBe('3')
+})
+it('retains the exhaustive ordering fallback when a Plex response ignores date sorting', async () => {
+ const read=vi.mocked(json)
+ const reply={MediaContainer:{Metadata:[{ratingKey:'old',title:'A',type:'movie',addedAt:99},{ratingKey:'new',title:'Z',type:'movie',addedAt:100}],totalSize:2}}
+ read.mockResolvedValueOnce({MediaContainer:{Directory:[{key:'1',title:'Films',type:'movie'}]}})
+  .mockResolvedValueOnce(reply).mockResolvedValueOnce(reply)
+ const result=await browseServer(account('plex'),{kind:'category',category:'latest',title:'Recent'},{limit:1})
+ expect(result.items.map(row=>row.id)).toEqual(['new'])
+ expect(result).toMatchObject({nextOffset:1,total:2})
+ expect(read.mock.calls.slice(1).map(call=>new URL(call[2]).searchParams.get('sort'))).toEqual(['addedAt:desc','titleSort:desc'])
+})
+it('does not request later Plex libraries when their route is cancelled', async () => {
+ const read=vi.mocked(json)
+ const controller=new AbortController()
+ read.mockResolvedValueOnce({MediaContainer:{Directory:[{key:'1',title:'Films',type:'movie'},{key:'2',title:'Shows',type:'show'}]}})
+  .mockImplementationOnce(async ()=>{
+   controller.abort(new Error('Left Recent'))
+   return {MediaContainer:{Metadata:[{ratingKey:'1',title:'Film',type:'movie',addedAt:100}],totalSize:1}}
+  })
+ await expect(browseServer(account('plex'),{kind:'category',category:'latest',title:'Recent'},{limit:24,signal:controller.signal})).rejects.toThrow('Left Recent')
+ expect(read).toHaveBeenCalledTimes(2)
+ expect(read.mock.calls.every(call=>call[6]===controller.signal)).toBe(true)
+})
 it('requests only audio tracks inside the selected Emby music library', async () => {
  vi.mocked(json).mockResolvedValue({ Items: [{ Id: 'track', Name: 'Track', Type: 'Audio' }], TotalRecordCount: 1 })
  const result = await browseServer(account('emby'), { kind: 'category', category: 'music', id: 'music-lib', title: 'Music' })
