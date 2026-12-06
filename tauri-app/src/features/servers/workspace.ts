@@ -114,6 +114,11 @@ function plexPublicRating(row: Record<string, any>, type: 'audience' | 'critic',
   return publicRating(fallback, 10)
 }
 
+function plexNonnegativeInteger(value: unknown) {
+  const number = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0 ? number : undefined
+}
+
 export function normalizeItem(row: Record<string, any>, plex: boolean, root = false): ServerItem {
   const kind = root ? 'folder' : String(plex ? row.type || '' : row.Type || '').toLowerCase()
   const rawId = String(plex ? row.ratingKey ?? row.key : row.Id)
@@ -123,6 +128,8 @@ export function normalizeItem(row: Record<string, any>, plex: boolean, root = fa
   const criticRating = plex ? (plexCritic === undefined ? undefined : plexCritic * 10) : publicRating(row.CriticRating, 100)
   const primaryTag = row.ImageTags?.Primary || row.PrimaryImageTag
   const thumbTag = root && row.ImageTags?.Thumb
+  const plexDuration = plex ? plexNonnegativeInteger(row.duration) ?? 0 : 0
+  const plexOffset = plex ? Math.min(plexNonnegativeInteger(row.viewOffset) ?? 0, plexDuration) : 0
   return { id, ...serverIdentity(row, plex), parentId: (plex ? row.parentRatingKey : row.SeasonId || row.ParentId)?.toString(), libraryType: root ? String(plex ? row.type : row.CollectionType || '') : undefined, people: (plex ? [...(row.Role || []), ...(row.Director || []), ...(row.Writer || [])] : row.People || []).filter((p: any) => plex ? p.id != null || p.key : p.Id).map((p: any) => ({ id: String(plex ? p.id ?? p.key : p.Id), name: String(plex ? p.tag : p.Name), role: plex ? p.role : p.Role || p.Type, imagePath: plex ? p.thumb : p.PrimaryImageTag ? `Items/${enc(p.Id)}/Images/Primary?maxWidth=180&tag=${enc(p.PrimaryImageTag)}` : undefined })), name: String(plex ? row.title : row.Name), kind, serverType: kind, size: Number(plex?row.Media?.[0]?.Part?.[0]?.size||0:row.MediaSources?.[0]?.Size||row.Size||0),
     isDirectory: root || ['show', 'series', 'season', 'folder', 'collectionfolder', 'userview', 'boxset', 'collection', 'playlist'].includes(kind),
     playable: ['movie', 'episode', 'video', 'clip', 'musicvideo'].includes(kind),
@@ -135,8 +142,8 @@ export function normalizeItem(row: Record<string, any>, plex: boolean, root = fa
     versions:mediaVersions(row,plex),criticRating,
     backdropPath:plex?row.art:row.BackdropImageTags?.[0]?`Items/${enc(rawId)}/Images/Backdrop?maxWidth=1920&tag=${enc(row.BackdropImageTags[0])}`:undefined,
     logoPath:!plex&&row.ImageTags?.Logo?`Items/${enc(rawId)}/Images/Logo?tag=${enc(row.ImageTags.Logo)}`:undefined,
-    duration:plex?Number(row.duration||0)/1000:Number(row.RunTimeTicks||0)/10000000,
-    progress:plex?(row.duration?Number(row.viewOffset||0)/row.duration*100:0):(row.RunTimeTicks?Number(row.UserData?.PlaybackPositionTicks||0)/row.RunTimeTicks*100:0),
+    duration:plex?plexDuration/1000:Number(row.RunTimeTicks||0)/10000000,
+    progress:plex?(plexDuration?plexOffset/plexDuration*100:0):(row.RunTimeTicks?Number(row.UserData?.PlaybackPositionTicks||0)/row.RunTimeTicks*100:0),
     height:plex?row.Media?.[0]?.height:row.MediaSources?.[0]?.MediaStreams?.find((stream:any)=>stream.Type==='Video')?.Height,
     childCount:plex?row.leafCount:row.ChildCount,
     genres: plex ? (row.Genre || []).map((g: any) => g.tag) : row.Genres || [],
@@ -144,11 +151,11 @@ export function normalizeItem(row: Record<string, any>, plex: boolean, root = fa
     season: plex ? row.parentIndex : row.ParentIndexNumber, episode: plex ? row.index : row.IndexNumber,
     sortValues: { title: plex ? row.title : row.Name, sortName: plex ? row.titleSort || row.title : row.SortName || row.Name,
       premiereDate: plex ? row.originallyAvailableAt : row.PremiereDate, createdAt: plex ? row.addedAt : row.DateCreated, addedAt: plex ? row.addedAt : row.DateCreated,
-      rating, criticRating, runtimeMinutes: plex ? row.duration : row.RunTimeTicks,
+      rating, criticRating, runtimeMinutes: plex ? plexDuration || undefined : row.RunTimeTicks,
       year: plex ? row.year : row.ProductionYear, playCount: plex ? row.viewCount : row.UserData?.PlayCount, videoBitrate: plex ? row.Media?.[0]?.bitrate : row.MediaSources?.[0]?.Bitrate,
       airTime: plex ? undefined : row.AirTime, studio: plex ? row.studio : row.Studios?.[0]?.Name, artist: plex ? row.Artist?.[0]?.tag : row.Artists?.[0],
       officialRating: plex ? row.contentRating : row.OfficialRating, seriesTitle: plex ? row.grandparentTitle || row.parentTitle : row.SeriesName,
-      seriesDatePlayed: plex ? row.lastViewedAt : row.UserData?.LastPlayedDate,
+      seriesDatePlayed: plex ? plexNonnegativeInteger(row.lastViewedAt) || undefined : row.UserData?.LastPlayedDate,
       airOrder: plex ? row.parentIndex == null || row.index == null ? undefined : row.parentIndex * 100000 + row.index : row.ParentIndexNumber == null || row.IndexNumber == null ? undefined : row.ParentIndexNumber * 100000 + row.IndexNumber } }
 }
 export interface ServerPage { items: ServerItem[]; nextOffset?: number; total?: number }
@@ -245,8 +252,7 @@ export async function browseServer(account: Account, route: BrowseRoute, options
 function plexAddedAt(item: ServerItem) {
   const value = item.sortValues?.addedAt
   if (value == null || value === '') return Number.NEGATIVE_INFINITY
-  const timestamp = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
-  return typeof timestamp === 'number' && Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : undefined
+  return plexNonnegativeInteger(value)
 }
 
 async function readPlexRecentPrefix(account: Account, route: BrowseRoute, options: BrowseOptions, needed: number) {

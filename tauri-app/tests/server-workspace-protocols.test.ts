@@ -5,6 +5,17 @@ import { json, request } from '@/features/sources/transport'
 vi.mock('@/features/sources/transport', async original => ({ ...await original<typeof import('@/features/sources/transport')>(), json: vi.fn(), request: vi.fn() }))
 const account = (providerId: Account['providerId'] = 'jellyfin'): Account => ({ id: providerId + '-account', providerId, name: 'Synthetic', baseUrl: 'https://synthetic.test/prefix', authOrigins: ['https://synthetic.test'], userId: 'u/a' })
 beforeEach(() => vi.clearAllMocks())
+it.each([
+ [60000, '15000', 60, 25],
+ [60000, 65000, 60, 100],
+ [60000, -5, 60, 0],
+ [0, 5000, 0, 0],
+ ['invalid', 5000, 0, 0],
+ [60000, Number.MAX_SAFE_INTEGER + 1, 60, 0],
+] as const)('keeps Plex duration and progress finite for %s ms and %s ms', (duration, viewOffset, seconds, progress) => {
+ const item = normalizeItem({ratingKey:'synthetic-movie',type:'movie',duration,viewOffset},true)
+ expect(item).toMatchObject({duration:seconds,progress})
+})
 it('separates playable extras and trailers using the owning media server', async () => {
   const plex = account('plex')
   const media = [{ id: 1, Part: [{ key: '/library/parts/7/file.mp4' }] }]
