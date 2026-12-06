@@ -1,4 +1,5 @@
 //! Playback defaults are applied at file boundaries, never on settings save.
+use super::ServerResume;
 use crate::settings::{AppError, PlaybackPreferences};
 use tauri::Manager;
 
@@ -23,7 +24,12 @@ pub fn apply(preferences:&PlaybackPreferences,mut set:impl FnMut(&str,&str)->Res
     Ok(())
 }
 
-pub fn start_position(preferences:&PlaybackPreferences,saved:Option<(f64,f64)>)->f64 {
+pub fn start_position(
+    preferences: &PlaybackPreferences,
+    saved: Option<(f64, f64)>,
+    server_resume: Option<ServerResume>,
+) -> f64 {
+    let saved = saved.or_else(|| server_resume.map(|resume| (resume.position, resume.duration)));
     let resume=saved.filter(|(position,duration)|position.is_finite()&&duration.is_finite()&&*duration>0.0&&*position>0.0&&*position<*duration*0.95)
         .map(|(position,_)|(position-preferences.resume_offset_seconds as f64).max(0.0)).unwrap_or(0.0);
     resume
@@ -50,6 +56,17 @@ pub fn outro_reached(preferences:&PlaybackPreferences,position:f64,duration:f64,
 mod tests {
     use super::*;
     #[test]
+    fn server_resume_is_used_only_without_local_history() {
+        let settings = PlaybackPreferences { resume_offset_seconds: 5, ..Default::default() };
+        let server = Some(ServerResume { position: 55.0, duration: 100.0 });
+        assert_eq!(start_position(&settings, None, server), 50.0);
+        assert_eq!(start_position(&settings, Some((30.0, 100.0)), server), 25.0);
+        assert_eq!(start_position(&settings, Some((0.0, 100.0)), server), 0.0);
+        let invalid = Some(ServerResume { position: 101.0, duration: 100.0 });
+        assert_eq!(start_position(&settings, None, invalid), 0.0);
+    }
+
+    #[test]
     fn playback_defaults_apply_to_actual_mpv_property_sink_and_fail_visibly(){
         let mut settings=PlaybackPreferences::default();
         settings.hardware_decode=false;settings.subtitle_font="Example Font".into();settings.subtitle_size=66;
@@ -67,18 +84,18 @@ mod tests {
     fn playback_default_seek_and_resume_preserve_existing_behavior_and_clamp_offsets(){
         let defaults=PlaybackPreferences::default();
         assert_eq!(seek_target(&defaults,true,10.0,100.0),15.0);assert_eq!(seek_target(&defaults,false,2.0,100.0),0.0);
-        assert_eq!(start_position(&defaults,Some((50.0,100.0))),50.0);
-        assert_eq!(start_position(&defaults,Some((96.0,100.0))),0.0);
+        assert_eq!(start_position(&defaults,Some((50.0,100.0)),None),50.0);
+        assert_eq!(start_position(&defaults,Some((96.0,100.0)),None),0.0);
         let custom=PlaybackPreferences{seek_forward_seconds:30,seek_backward_seconds:10,resume_offset_seconds:8,skip_intro_seconds:20,..defaults};
-        assert_eq!(start_position(&custom,Some((50.0,100.0))),42.0);assert_eq!(start_position(&custom,None),0.0);
-        assert_eq!(start_position(&custom,Some((3.0,100.0))),0.0);
+        assert_eq!(start_position(&custom,Some((50.0,100.0)),None),42.0);assert_eq!(start_position(&custom,None,None),0.0);
+        assert_eq!(start_position(&custom,Some((3.0,100.0)),None),0.0);
         assert_eq!(seek_target(&custom,true,90.0,100.0),100.0);assert_eq!(seek_target(&custom,false,20.0,100.0),10.0);
-        assert_eq!(start_position(&custom,Some((f64::NAN,100.0))),0.0);
+        assert_eq!(start_position(&custom,Some((f64::NAN,100.0)),None),0.0);
     }
     #[test]
     fn playback_intro_waits_for_actual_duration_and_never_skips_the_whole_short_file(){
         let settings=PlaybackPreferences{skip_intro_seconds:20,..Default::default()};
-        assert_eq!(start_position(&settings,None),0.0);
+        assert_eq!(start_position(&settings,None,None),0.0);
         assert_eq!(loaded_start_position(&settings,0.0,0.0),None);
         assert_eq!(loaded_start_position(&settings,0.0,f64::NAN),None);
         assert_eq!(loaded_start_position(&settings,0.0,10.0),Some(0.0));

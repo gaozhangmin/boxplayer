@@ -10,7 +10,8 @@ vi.mock('@/features/sources/serverMetadata',async original=>({
  ...await original<typeof import('@/features/sources/serverMetadata')>(),serverArtwork:vi.fn()
 }))
 vi.mock('@/features/servers/workspace',async original=>({...await original<typeof import('@/features/servers/workspace')>(),browseServer:vi.fn(async(_account,route)=>({items:route.kind==='root'?[{id:'lib',name:'Library',isDirectory:true}]:[{id:'movie',name:'Film',kind:'movie',year:'2026',genres:[],isDirectory:false,playable:true}]}))}))
-vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({playMany:vi.fn()})}))
+const { playMany } = vi.hoisted(() => ({ playMany: vi.fn() }))
+vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({playMany})}))
 vi.mock('@/features/sources/mediaServer',async original=>({...await original<typeof import('@/features/sources/mediaServer')>(),serverFavorite:vi.fn()}))
 const account={id:'server',providerId:'jellyfin' as const,name:'Living Room',baseUrl:'https://server.test',authOrigins:['https://server.test'],userId:'user'}
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks()})
@@ -62,6 +63,28 @@ it('does not restart an unchanged account refresh and releases loading on the di
  } finally {
   wrapper.unmount()
   vi.useRealTimers()
+ }
+})
+
+it('passes the server-only resume position when playing a home card', async () => {
+ const plex = { ...account, providerId: 'plex' as const }
+ localStorage.setItem(preferenceKey(plex.id), JSON.stringify({ version: 1, home: ['resume'], favorites: [] }))
+ vi.mocked(browseServer).mockResolvedValueOnce({ items: [] })
+ vi.mocked(browseServer).mockResolvedValueOnce({ items: [normalizeItem({
+  ratingKey: 'resume', type: 'movie', title: 'Resume film', duration: 60000, viewOffset: 15321,
+ }, true)] })
+ const wrapper = mount(ServerHomeSections, {
+  props: { accounts: [plex], hideFavorites: true },
+  global: { plugins: [createPinia()], stubs: { HomeShelfViewport: viewportStub } },
+ })
+ try {
+  await flushPromises()
+  await wrapper.get('.media-card').trigger('click')
+  await vi.waitFor(() => expect(playMany).toHaveBeenCalledWith([
+   expect.objectContaining({ sourceId: plex.id, fileId: 'resume', serverResume: { position: 15.321, duration: 60 } }),
+  ], 'play'))
+ } finally {
+  wrapper.unmount()
  }
 })
 

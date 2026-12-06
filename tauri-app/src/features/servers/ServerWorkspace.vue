@@ -24,7 +24,8 @@ import type { Account } from '../sources/contracts'
 import {getServerPlaybackSource} from '../sources/serverVersions'
 import { serverFavorite } from '../sources/mediaServer'
 import { nativeCall } from '@/platform/native'
-import { useVideoCatalog, type VideoItem } from '../library/catalog'
+import { useVideoCatalog } from '../library/catalog'
+import { serverPlaybackItem } from './playbackItem'
 import { createServerPlaylist, deleteServerPlaylist, deleteServerMedia, listServerPlaylists, serverPlaylistMembership, setServerPlaylistMembership, type ServerPlaylist } from '../sources/playlists'
 import { browseServer, serverHomeStatistics, serverDetail, setWatched, isServerPlaylistCandidate, collectPlayable, collectEpisodeQueue, categories, favoriteTypes, sortFields, facetNames, serverFacets, similarServerItems, needsLocalSort, compareItems, allServerItems, type BrowseRoute, type BrowseOptions, type ServerItem, type Category, type FacetEntry, type ServerPerson } from './workspace'
 import { readPreferences, writePreferences, putFavorite, routeKey, type ServerPreferences, type Favorite } from './preferences'
@@ -204,9 +205,8 @@ const serverSearch=ref(route.value.query || props.searchQuery || '')
 watch(()=>props.searchQuery,value=>serverSearch.value=value||'')
 watch(()=>route.value.query,value=>{if (route.value.kind === 'search') serverSearch.value=value||''})
 const searchSections=computed(()=>!route.value.query?.trim()?[{key:'suggestions',title:'推荐剧集',items:visibleItems.value}]:[{key:'series',title:'电视剧',items:visibleItems.value.filter(i=>['series','show'].includes(i.kind))},{key:'movie',title:'电影',items:visibleItems.value.filter(i=>i.kind==='movie')},{key:'episode',title:'剧集',items:visibleItems.value.filter(i=>i.kind==='episode')},{key:'person',title:'演职人员',items:visibleItems.value.filter(i=>i.kind==='person')},{key:'other',title:'其他',items:visibleItems.value.filter(i=>!['series','show','movie','episode','person'].includes(i.kind))}].filter(s=>s.items.length))
-const detailMenuEntries=computed(()=>detail.value?videoPosterMenu(toVideo(detail.value,props.account),true,false,true):[])
+const detailMenuEntries=computed(()=>detail.value?videoPosterMenu(serverPlaybackItem(detail.value,props.account),true,false,true):[])
 function detailAction(action:string,item:ServerItem){if(action==='download-season'||action==='download-series'){void downloadCollection(action==='download-season'?'season':'series');return}if(action==='menu'){openMenu(itemRoute(item),item);return}if(action==='watched'||action==='favorite'){void updateItem(item,action);return}if(action==='rating'){ratingItem.value=item;return}if(action==='share'){shareItem.value=item;return}if(action==='download'){if(['show','series','season','episode'].includes(item.kind)||['show','series','season'].includes(detail.value?.kind||''))downloadChoice.value=item;else void download(item);return}if(action==='playlist'){void openPlaylists(item);return}if(['play','loop','shuffle'].includes(action)){void play(itemRoute(item),action as 'play'|'loop'|'shuffle',item);return}if(action==='refresh'){void load();return}if(action==='delete')prompt.value={kind:'delete',route:itemRoute(item),item,value:item.name}}
-function toVideo(item: ServerItem, account: Account): VideoItem { return { id: JSON.stringify([account.id, item.id]), sourceId: account.id, fileId: item.id, fileName: item.name, name: item.name, type: item.kind === 'movie' ? 'movie' : 'tv', local: false, addedAt: '', genres: item.genres, size: item.size, year: item.year, watched: item.watched, favorite: item.favorite } }
 async function play(target: BrowseRoute, mode: 'play' | 'loop' | 'shuffle' = 'play', item?: ServerItem, tracks?: import('./workspace').StreamSelection) {
   const account = { ...props.account }, scope = generation
   await safely(async () => {
@@ -230,7 +230,7 @@ async function play(target: BrowseRoute, mode: 'play' | 'loop' | 'shuffle' = 'pl
         : item?.playable ? [item]
         : await collectPlayable(account, item?.isDirectory ? { kind: 'children', id: item.id, title: item.name } : target.kind === 'detail' ? { ...target, kind: 'children' } : target.kind === 'person' ? { ...target, kind: 'category', category: 'all', id: target.libraryId } : target, options.value)
     if (scope !== generation || !isCurrentAccount(account)) return
-    const rows = queue.map(row => ({ ...toVideo(row, account), tracks: row.id === item?.id ? tracks : undefined }))
+    const rows = queue.map(row => ({ ...serverPlaybackItem(row, account), tracks: row.id === item?.id ? tracks : undefined }))
     const activeId = playlistRoute ? item?.id : episode?.id
     const index = activeId ? queue.findIndex(row => row.id === activeId) : -1
     const selected = rows[index]
@@ -382,7 +382,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
     :item="detail" :account="account" :children="detailChildren" :episodes="seasonEpisodes"
     :selected-season-id="selectedSeasonId" :similar="similar" :busy="working" :menu-entries="detailMenuEntries"
     @back="goBack" @play="(item, tracks) => play(itemRoute(item), 'play', item, tracks)" @action="detailAction"
-    @play-extra="clip => safely(() => useVideoCatalog().play(toVideo(clip, account)))"
+    @play-extra="clip => safely(() => useVideoCatalog().play(serverPlaybackItem(clip, account)))"
     @select="select" @person="openPerson" @season="loadSeason"
     @facet="(facet, value) => navigate({ kind: 'category', category: 'all', id: route.libraryId, libraryId: route.libraryId, facet, value, title: value })">
     <section v-if="childrenOffset != null || detailError || status" class="tags-section">

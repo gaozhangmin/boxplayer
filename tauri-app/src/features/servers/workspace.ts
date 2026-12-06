@@ -68,7 +68,7 @@ export interface ServerItem extends SourceEntry {
   externalLinks?:{title:string;url:string}[];
   birthday?:string;birthPlace?:string;deathDate?:string;
   versions?:ServerVersion[];criticRating?:number;
-  backdropPath?:string;logoPath?:string;duration?:number;progress?:number;height?:number;childCount?:number;
+  backdropPath?:string;logoPath?:string;duration?:number;resumePosition?:number;progress?:number;height?:number;childCount?:number;
   tmdbId?: number; imdbId?: string; parentId?: string; libraryType?: string; people?: ServerPerson[]; kind: string; overview: string; year?: string; rating?: number; watched: boolean; imagePath?: string
   genres: string[]; studios: string[]; season?: number; episode?: number; sortValues?: Partial<Record<keyof typeof sortFields, string | number>>
 }
@@ -143,6 +143,7 @@ export function normalizeItem(row: Record<string, any>, plex: boolean, root = fa
     backdropPath:plex?row.art:row.BackdropImageTags?.[0]?`Items/${enc(rawId)}/Images/Backdrop?maxWidth=1920&tag=${enc(row.BackdropImageTags[0])}`:undefined,
     logoPath:!plex&&row.ImageTags?.Logo?`Items/${enc(rawId)}/Images/Logo?tag=${enc(row.ImageTags.Logo)}`:undefined,
     duration:plex?plexDuration/1000:Number(row.RunTimeTicks||0)/10000000,
+    resumePosition: plex ? plexOffset / 1000 : Number(row.UserData?.PlaybackPositionTicks || 0) / 10000000,
     progress:plex?(plexDuration?plexOffset/plexDuration*100:0):(row.RunTimeTicks?Number(row.UserData?.PlaybackPositionTicks||0)/row.RunTimeTicks*100:0),
     height:plex?row.Media?.[0]?.height:row.MediaSources?.[0]?.MediaStreams?.find((stream:any)=>stream.Type==='Video')?.Height,
     childCount:plex?row.leafCount:row.ChildCount,
@@ -350,7 +351,13 @@ export async function collectEpisodeQueue(account: Account, episode: ServerItem,
   const parentId = seasonId || episode.parentId || (await serverDetail(account, episode.id)).parentId
   if (!parentId) return [episode]
   const episodes = await collectPlayable(account, { kind: 'children', id: parentId, title: episode.name }, { sort: 'sortName' })
-  return episodes.some(item => item.id === episode.id) ? episodes : [episode]
+  const selected = episodes.findIndex(item => item.id === episode.id)
+  if (selected === -1) return [episode]
+  if (episode.resumePosition && episode.duration) {
+    const item = episodes[selected]!
+    episodes[selected] = { ...item, resumePosition: episode.resumePosition, duration: episode.duration }
+  }
+  return episodes
 }
 
 export function needsLocalSort(account: Account, sort?: keyof typeof sortFields) { return sort === 'random' || account.providerId === 'plex' && ['videoBitrate', 'airTime', 'artist', 'seriesTitle', 'airOrder'].includes(sort || '') }

@@ -6,7 +6,8 @@ import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
 import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
 import {createServerHomeRequestQueue} from './homeRequests'
-import {useVideoCatalog,type VideoItem} from '../library/catalog'
+import {useVideoCatalog} from '../library/catalog'
+import {serverPlaybackItem} from './playbackItem'
 import {serverFavorite} from '../sources/mediaServer'
 import {serverArtwork} from '../sources/serverMetadata'
 import {deleteServerMedia} from '../sources/playlists'
@@ -63,11 +64,7 @@ async function action(id:string){const target=context.value;if(!target)return;co
   const episode = target.item?.kind === 'episode' && target.item.playable ? target.item : undefined
   const rows = episode ? await collectEpisodeQueue(account, episode)
     : target.item?.playable ? [target.item] : await collectPlayable(account, target.route)
-  const items: VideoItem[] = rows.map(item => ({
-    id: JSON.stringify([account.id, item.id]), sourceId: account.id, fileId: item.id,
-    fileName: item.name, name: item.name, type: item.kind === 'movie' ? 'movie' : 'tv',
-    local: false, addedAt: '', genres: item.genres || [], size: 0,
-  }))
+  const items = rows.map(item => serverPlaybackItem(item, account))
   const index = episode ? rows.findIndex(row => row.id === episode.id) : -1
   const selected = items[index]
   if (selected && id === 'play') await catalog.play(selected, items)

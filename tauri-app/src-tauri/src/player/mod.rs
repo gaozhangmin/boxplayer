@@ -42,7 +42,16 @@ pub struct PlayItem {
     pub title: String,
     pub subtitles: Vec<Subtitle>,
     pub tracks: Option<StreamSelection>,
+    pub server_resume: Option<ServerResume>,
 }
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServerResume {
+    position: f64,
+    duration: f64,
+}
+
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StreamChoice {
@@ -558,7 +567,7 @@ fn load(
     } else {
         library.position(&item.media.key())?.map(|position| (position.position, position.duration))
     };
-    let resume = preferences::start_position(&preferences, saved_position);
+    let resume = preferences::start_position(&preferences, saved_position, item.server_resume);
     snapshot.item_id = item.media.file_id.clone();
     snapshot.source_id = item.media.source_id.clone();
     snapshot.title = item.title.clone();
@@ -1442,7 +1451,7 @@ mod integration_tests;
 mod identity_tests {
     use super::*;
     fn media(source:&str,id:&str)->ResolvedMedia {ResolvedMedia{schema_version:1,source_id:source.into(),account_id:source.into(),file_id:id.into(),url:"https://example.invalid/old".into(),headers:Default::default(),expires_at:Some(1)}}
-    fn item(source:&str,id:&str)->PlayItem {PlayItem{direct_file:false,media:media(source,id),title:format!("Title {id}"),tracks:None,subtitles:vec![Subtitle{title:"Custom subtitle".into(),media:media(source,"sub")}]}}
+    fn item(source:&str,id:&str)->PlayItem {PlayItem{direct_file:false,media:media(source,id),title:format!("Title {id}"),tracks:None,server_resume:None,subtitles:vec![Subtitle{title:"Custom subtitle".into(),media:media(source,"sub")}]}}
     fn resolve(value:&ResolvedMedia)->Result<ResolvedMedia,AppError>{let mut next=value.clone();if next.source_id=="ali" {next.file_id=format!("mapped-{}",next.file_id);next.url="boxplayer-queue:".into();next.headers.clear();next.expires_at=None;}Ok(next)}
     #[test]
     fn remaps_active_queue_and_subtitles_without_restarting_or_losing_controls(){

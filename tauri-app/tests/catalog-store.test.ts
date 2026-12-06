@@ -46,6 +46,21 @@ it('opens an exact mixed-source queue and preserves each account identity',async
  await catalog.playMany([first,remote],'loop')
  expect(nativeCall).toHaveBeenLastCalledWith('player_open_catalog_queue',{entries:[{sourceId:'s',fileId:'local',title:'local',local:true},{sourceId:'other',fileId:'remote',title:'remote',local:false}],index:0,loopPlayback:true})
 })
+it('passes the selected server resume position through the catalog queue', async () => {
+ const first = video('local')
+ const selected = video('episode', {
+  sourceId: 'server', local: false, serverResume: { position: 15.321, duration: 60 },
+ })
+ await useVideoCatalog().play(selected, [first, selected])
+ expect(nativeCall).toHaveBeenLastCalledWith('player_open_catalog_queue', {
+  entries: [
+   { sourceId: 's', fileId: 'local', title: 'local', local: true },
+   { sourceId: 'server', fileId: 'episode', title: 'episode', local: false, serverResume: { position: 15.321, duration: 60 } },
+  ],
+  index: 1,
+  loopPlayback: false,
+ })
+})
 it('skips newly discovered extras while preserving existing catalog memberships',async()=>{
  vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Synthetic',path:'/synthetic'}])
  const row=(path:string,isDirectory=false)=>({

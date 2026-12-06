@@ -13,5 +13,5 @@ export async function catalogQueueEntries(items:VideoItem[]){
  return matchingSubtitles(item.fileName, networkParent === undefined ? rows
   : rows.filter(row => networkSidecarParent(account.providerId, row.id) === networkParent))
  }
- const result=[];for(const item of items){const subtitles=await discover(item);result.push({sourceId:item.sourceId,fileId:item.fileId,title:item.seriesName?`${item.seriesName} · ${item.name}`:item.name,local:item.local,tracks:item.tracks,...(subtitles.length?{subtitles}:{})})};return result
+ const result=[];for(const item of items){const subtitles=await discover(item);result.push({sourceId:item.sourceId,fileId:item.fileId,title:item.seriesName?`${item.seriesName} · ${item.name}`:item.name,local:item.local,tracks:item.tracks,...(item.serverResume?{serverResume:item.serverResume}:{}),...(subtitles.length?{subtitles}:{})})};return result
 }

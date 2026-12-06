@@ -562,6 +562,7 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
             .into_owned(),
         subtitles,
         tracks: None,
+        server_resume: None,
     })
 }
 async fn start(app: tauri::AppHandle, queue: Vec<PlayItem>, index: usize) -> Result<(), AppError> {
@@ -673,6 +674,7 @@ fn public_video_queue(entries: Vec<crate::video_playlist::RemoteEntry>) -> Vec<P
             title: entry.title,
             subtitles: Vec::new(),
             tracks: None,
+            server_resume: None,
         }
     }).collect()
 }
@@ -741,6 +743,7 @@ pub async fn player_open_remote(
             title,
             subtitles,
             tracks: None,
+            server_resume: None,
         }],
         0,
     )
@@ -811,6 +814,7 @@ pub async fn player_open_source_queue(
             },
             title: entry.title,
             tracks: None,
+            server_resume: None,
             subtitles: {
                 if entry.subtitles.len()>32||entry.subtitles.iter().any(|s|s.file_id.is_empty()||s.file_id.len()>4096||s.title.len()>2048){return Err(AppError::new("SUBTITLE_INVALID","同目录字幕列表无效",false))}
                 entry.subtitles.into_iter().map(|subtitle|Subtitle{title:subtitle.title,media:ResolvedMedia{schema_version:1,source_id:account_id.clone(),account_id:account_id.clone(),file_id:subtitle.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}}).collect()
@@ -822,7 +826,15 @@ pub async fn player_open_source_queue(
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CatalogQueueEntry { source_id: String, file_id: String, title: String, local: bool, tracks: Option<player::StreamSelection>, #[serde(default)]subtitles:Vec<RemoteSubtitleEntry> }
+pub struct CatalogQueueEntry {
+    source_id: String,
+    file_id: String,
+    title: String,
+    local: bool,
+    tracks: Option<player::StreamSelection>,
+    #[serde(default)] subtitles: Vec<RemoteSubtitleEntry>,
+    server_resume: Option<player::ServerResume>,
+}
 #[tauri::command]
 pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<CatalogQueueEntry>, index: usize, loop_playback: bool) -> Result<(), AppError> {
     if entries.is_empty() || entries.len() > 1000 || index >= entries.len() { return Err(AppError::new("QUEUE_INVALID", "播放列表无效或超过1000项", false)); }
@@ -834,8 +846,35 @@ pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<Catal
         let mut item = if entry.local {
             local_item(&backend.library.resolve(&entry.source_id,&entry.file_id)?,&entry.source_id)?
         } else {
-            if !accounts.iter().any(|account| account.id==entry.source_id && account.provider_id!="boxplayer") { return Err(AppError::new("ACCOUNT_MISSING", "来源账号不存在", false)); }
-            {if entry.subtitles.len()>32||entry.subtitles.iter().any(|s|s.file_id.is_empty()||s.file_id.len()>4096||s.title.len()>2048){return Err(AppError::new("SUBTITLE_INVALID","字幕列表无效",false))}let subtitles=entry.subtitles.into_iter().map(|sub|Subtitle{title:sub.title,media:ResolvedMedia{schema_version:1,source_id:entry.source_id.clone(),account_id:entry.source_id.clone(),file_id:sub.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}}).collect();PlayItem { direct_file: false, media: ResolvedMedia { schema_version:1,source_id:entry.source_id.clone(),account_id:entry.source_id,file_id:entry.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None },title:String::new(),subtitles,tracks:None }}
+            let account = accounts.iter().find(|account| account.id == entry.source_id && account.provider_id != "boxplayer")
+                .ok_or_else(|| AppError::new("ACCOUNT_MISSING", "来源账号不存在", false))?;
+            let server_resume = entry.server_resume.filter(|_| matches!(account.provider_id.as_str(), "plex" | "emby" | "jellyfin"));
+            if entry.subtitles.len() > 32 || entry.subtitles.iter().any(|sub| {
+                sub.file_id.is_empty() || sub.file_id.len() > 4096 || sub.title.len() > 2048
+            }) {
+                return Err(AppError::new("SUBTITLE_INVALID", "字幕列表无效", false));
+            }
+            let queued_media = |file_id: String| ResolvedMedia {
+                schema_version: 1,
+                source_id: account.id.clone(),
+                account_id: account.id.clone(),
+                file_id,
+                url: "boxplayer-queue:".into(),
+                headers: Default::default(),
+                expires_at: None,
+            };
+            let subtitles = entry.subtitles.into_iter().map(|sub| Subtitle {
+                title: sub.title,
+                media: queued_media(sub.file_id),
+            }).collect();
+            PlayItem {
+                direct_file: false,
+                media: queued_media(entry.file_id),
+                title: String::new(),
+                subtitles,
+                tracks: None,
+                server_resume,
+            }
         };
         item.title=entry.title;item.tracks=entry.tracks;queue.push(item);
     }
