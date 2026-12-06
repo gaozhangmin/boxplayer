@@ -96,15 +96,19 @@ def verify(directory, expected_architecture, staged=None, native_bluray=False):
             raise RuntimeError(f"{directory} omitted staged dependencies: {', '.join(missing)}")
     mpv_name, renderer_name = RUNTIMES[sys.platform]
     mpv = load(directory, mpv_name)
+    patterns = {"linux": "libbluray.so.2", "win32": "libbluray-*.dll", "darwin": "libbluray.*.dylib"}
+    bluray_path = next(iter(sorted(directory.glob(patterns[sys.platform]))), None)
+    if bluray_path is None:
+        raise RuntimeError(f"Packaged Blu-ray library missing from {directory}")
+    bluray = load(directory, bluray_path.name)
     if sys.platform == "linux":
-        bluray = load(directory, "libbluray.so.2")
         load(directory, "libudfread.so.0")
-        for symbol in (
-            "bd_init", "bd_open_stream", "bd_get_titles", "bd_get_main_title",
-            "bd_select_title", "bd_get_title_size", "bd_read", "bd_seek", "bd_close",
-        ):
-            getattr(bluray, symbol)
-        getattr(mpv, "mpv_stream_cb_add_ro")
+    for symbol in (
+        "bd_init", "bd_open_stream", "bd_get_titles", "bd_get_main_title",
+        "bd_select_title", "bd_get_title_size", "bd_read", "bd_seek", "bd_close",
+    ):
+        getattr(bluray, symbol)
+    getattr(mpv, "mpv_stream_cb_add_ro")
     if renderer_name:
         renderer = load(directory, renderer_name)
         for symbol in RENDERER_SYMBOLS:

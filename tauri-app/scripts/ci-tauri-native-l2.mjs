@@ -116,6 +116,47 @@ async function wdScreenshot(sessionId, filename) {
   await writeFile(join(outDir, filename), Buffer.from(b64, 'base64'))
 }
 
+async function verifyPlayerWindowDrag(sessionId, platform) {
+  const label = { label: 'player' }
+  // Give the OS gesture room to move even on small CI desktops.
+  await wdInvoke(sessionId, 'plugin:window|set_position', { ...label, value: { Physical: { x: 40, y: 40 } } })
+  const point = await wdReq('POST', `/session/${sessionId}/execute/async`, {
+    script: `
+      const done = arguments[arguments.length - 1]
+      document.querySelector('.soia-container').dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      requestAnimationFrame(() => {
+        const rect = document.querySelector('.top-bar__input').getBoundingClientRect()
+        done(rect.width ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null)
+      })
+    `,
+    args: [],
+  })
+  if (!point) throw new Error('Player title is not visible')
+  const scale = platform === 'windows' ? await wdInvoke(sessionId, 'plugin:window|scale_factor', label) : 1
+  const x = String(Math.round(point.x * scale))
+  const y = String(Math.round(point.y * scale))
+  const before = await wdInvoke(sessionId, 'plugin:window|outer_position', label)
+  if (platform === 'windows') {
+    const gesture = spawnSync('pwsh', ['-NoProfile', '-File', join(scriptDir, 'ci-player-drag-windows.ps1'), '-X', x, '-Y', y], { encoding: 'utf8' })
+    if (gesture.status !== 0) throw new Error(gesture.stderr || gesture.error)
+  } else {
+    const search = spawnSync('xdotool', ['search', '--onlyvisible', '--name', '^BoxPlayer · Player$'], { encoding: 'utf8' })
+    const window = search.stdout?.trim().split('\n').at(-1)
+    if (!window) throw new Error('Missing X11 player window')
+    const gesture = spawnSync('xdotool', [
+      'windowactivate', '--sync', window, 'mousemove', '--window', window, x, y,
+      'sleep', '0.18', 'mousedown', '1', 'sleep', '0.18', 'mousemove_relative', '42', '30',
+      'sleep', '0.18', 'mousemove_relative', '42', '30', 'sleep', '0.2', 'mouseup', '1',
+    ], { encoding: 'utf8' })
+    if (gesture.status !== 0) throw new Error(gesture.stderr || gesture.error)
+  }
+  const after = await wdInvoke(sessionId, 'plugin:window|outer_position', label)
+  if (after.x - before.x < 40 || after.y - before.y < 25) {
+    throw new Error(`Dragging the player header did not move the native window: ${JSON.stringify({ before, after })}`)
+  }
+  return { before, after }
+}
+
 async function runNativeWebdriver(bin, dataDir, platform) {
   const summary = { mode: `${platform}-webdriver`, dataDir, windows: [], screenshots: [] }
   await waitForHttp(`${WD_URL}/status`, 30000)
@@ -238,6 +279,7 @@ async function runNativeWebdriver(bin, dataDir, platform) {
             await new Promise(r => setTimeout(r, 200))
           } while (Date.now() < playbackDeadline)
           if (!summary.nativePlayback) throw new Error(`Native player did not decode and advance: ${JSON.stringify(snapshot)}`)
+          summary.playerWindowDrag = await verifyPlayerWindowDrag(sid, platform)
         }
         await wdScreenshot(sid, win.file)
         summary.windows.push(win.kind)

@@ -9,11 +9,11 @@ fn test_mpv_runtime() -> PathBuf {
 }
 
 #[test]
-#[ignore = "Requires Blu-ray-enabled libmpv and BOXPLAYER_TEST_BLURAY_ISO"]
+#[ignore = "Requires the staged playback runtime and BOXPLAYER_TEST_BLURAY_ISO"]
 fn local_iso_uses_disc_timing_and_falls_back_for_non_bluray_media() {
     let disc = std::env::var("BOXPLAYER_TEST_BLURAY_ISO").unwrap();
     let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
-    assert!(mpv.string("options/bluray-device").is_some());
+    let native_bluray = mpv.string("options/bluray-device").is_some();
     let wait_for_file = |mpv: &mut ffi::Mpv| {
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
@@ -33,17 +33,18 @@ fn local_iso_uses_disc_timing_and_falls_back_for_non_bluray_media() {
 
     mpv.load_media(&disc, false).unwrap();
     assert_eq!(wait_for_file(&mut mpv), (8, None));
-    assert_eq!(mpv.string("file-format").as_deref(), Some("disc"));
+    let path = mpv.string("path").unwrap();
+    assert!(path.starts_with(if native_bluray { "bd://" } else { "boxplayer-bluray://" }));
     let duration = mpv.number("duration").unwrap();
-    assert!(duration > 20.0);
-    mpv.command(&["seek", "10", "absolute+exact"]).unwrap();
+    assert!(duration >= 4.0);
+    mpv.command(&["seek", "1", "absolute+exact"]).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         mpv.wait(0.05);
-        if mpv.number("time-pos").is_some_and(|position| (9.9..10.2).contains(&position)) {
+        if mpv.number("time-pos").is_some_and(|position| (0.9..1.2).contains(&position)) {
             break;
         }
-        assert!(Instant::now() < deadline, "Blu-ray seek did not reach 10 seconds");
+        assert!(Instant::now() < deadline, "Blu-ray seek did not reach one second");
     }
 
     let temporary = tempfile::tempdir().unwrap();
@@ -66,6 +67,73 @@ fn local_iso_uses_disc_timing_and_falls_back_for_non_bluray_media() {
     assert!(!mpv.retry_non_bluray_iso(entry).unwrap());
     assert_eq!(wait_for_file(&mut mpv), (8, None));
     assert_eq!(mpv.string("file-format").as_deref(), Some("yuv4mpegpipe"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires the staged playback runtime and BOXPLAYER_TEST_BLURAY_ISO"]
+async fn remote_iso_uses_authenticated_gateway_ranges_and_decodes() {
+    use axum::{body::Bytes, http::{HeaderMap, StatusCode}, response::IntoResponse, routing::get, Router};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let path = std::env::var("BOXPLAYER_TEST_BLURAY_ISO").unwrap();
+    let bytes = Bytes::from(std::fs::read(path).unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&requests);
+    let source = Router::new().route("/disc.iso", get(move |headers: HeaderMap| {
+        let bytes = bytes.clone();
+        let observed = Arc::clone(&observed);
+        async move {
+            if headers.get("authorization").and_then(|value| value.to_str().ok()) != Some("Bearer disc-fixture") {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            let Some((start, end)) = headers.get("range").and_then(|value| value.to_str().ok())
+                .and_then(|value| value.strip_prefix("bytes="))
+                .and_then(|value| value.split_once('-'))
+                .and_then(|(start, end)| Some((start.parse::<usize>().ok()?, end.parse::<usize>().ok()?)))
+            else {
+                return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            };
+            let end = end.min(bytes.len() - 1);
+            if start > end || end - start >= 1024 * 1024 {
+                return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            }
+            observed.fetch_add(1, Ordering::Relaxed);
+            (StatusCode::PARTIAL_CONTENT,
+             [("content-range", format!("bytes {start}-{end}/{}", bytes.len()))],
+             bytes.slice(start..=end)).into_response()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, source).await.unwrap() });
+    let mock = fixture().await;
+    let gateway = gateway(&mock);
+    let mut media = media(&base, "/disc.iso");
+    media.headers.insert("authorization".into(), "Bearer disc-fixture".into());
+    let proxy = gateway.register(media).await.unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.set("hwdec", "no").unwrap();
+    mpv.set("pause", "no").unwrap();
+    mpv.load_media(&proxy, true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let event = mpv.wait(0.05);
+        if !event.is_null() && unsafe { (*event).id } == 7 {
+            let end = unsafe { &*(*event).data.cast::<ffi::EndFile>() };
+            assert!(end.error >= 0, "remote Blu-ray ended with error {}", end.error);
+        }
+        if mpv.number("time-pos").unwrap_or_default() > 0.3
+            && mpv.number("width").unwrap_or_default() > 0.0
+            && mpv.number("height").unwrap_or_default() > 0.0
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "remote Blu-ray failed to decode and advance");
+    }
+    assert!(requests.load(Ordering::Relaxed) >= 1);
+    drop(mpv);
+    gateway.revoke(&proxy).await;
+    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]

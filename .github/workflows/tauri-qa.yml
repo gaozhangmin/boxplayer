@@ -108,6 +108,8 @@ jobs:
             libwebkit2gtk-4.1-dev \
             webkit2gtk-driver \
             xvfb \
+            openbox \
+            xdotool \
             build-essential \
             curl \
             wget \
@@ -264,6 +266,9 @@ jobs:
               test -x "$app/Contents/MacOS/boxplayer"
               test -x "$app/Contents/MacOS/boxplayer-host"
               test -f "$app/Contents/Resources/runtime/libmpv.dylib"
+              runtime="$app/Contents/Resources/runtime"
+              python3 scripts/verify-packaged-playback.py "$runtime" "$(uname -m | sed -e s/x86_64/x64/)" --staged-runtime .local/runtime/macos --native-bluray
+              echo "BOXPLAYER_MPV_RUNTIME=$PWD/$runtime" >> "$GITHUB_ENV"
               ditto -c -k --sequesterRsrc --keepParent "$app" "$output/BoxPlayer-macos-debug.zip"
               ;;
           esac
@@ -284,6 +289,8 @@ jobs:
           $staged = Get-ChildItem '.local/runtime/windows' -Filter '*.dll' | Select-Object -ExpandProperty Name
           $packaged = Get-ChildItem $runtime -Filter '*.dll' | Select-Object -ExpandProperty Name
           if (Compare-Object $staged $packaged) { throw "Installer DLLs differ from the staged runtime" }
+          python scripts/verify-packaged-playback.py $runtime x64 --staged-runtime .local/runtime/windows
+          if ($LASTEXITCODE -ne 0) { throw "Packaged playback runtime verification failed" }
           "BOXPLAYER_MPV_RUNTIME=$runtime" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $executable = Join-Path $installed 'boxplayer.exe'
           if (-not (Test-Path $executable)) { throw "The installer did not package the BoxPlayer executable" }
@@ -404,9 +411,11 @@ jobs:
           export BOXPLAYER_DEV_DATA_DIR="$DATA_DIR"
           trap 'rm -rf "$DATA_DIR"' EXIT
           dbus-run-session -- xvfb-run -a bash -c '
+            openbox >/tmp/boxplayer-openbox.log 2>&1 &
+            WM_PID=$!
             tauri-driver --port 4444 >/tmp/tauri-driver.log 2>&1 &
             TD_PID=$!
-            trap "kill $TD_PID 2>/dev/null || true" EXIT
+            trap "kill $TD_PID $WM_PID 2>/dev/null || true" EXIT
             sleep 2
             node scripts/ci-tauri-native-l2.mjs --mode linux-webdriver
           '
@@ -450,6 +459,20 @@ jobs:
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_decodes_header_authenticated_http_after_403_and_loads_separate_subtitle -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_decodes_authenticated_nested_hls_without_exposing_segment_credentials -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::hls_fmp4_test::authenticated_fmp4_initialization_segments_reload_and_resume -- --ignored --nocapture
+
+      - name: Verify local and authenticated remote Blu-ray ISO playback
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_playback_tests) }}
+        shell: bash
+        working-directory: tauri-app
+        run: |
+          export BOXPLAYER_TEST_BLURAY_ISO="$(node -p 'require("node:path").resolve(".local", "bluray color bars.iso")')"
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import { gunzipSync } from 'node:zlib'
+          writeFileSync(process.env.BOXPLAYER_TEST_BLURAY_ISO, gunzipSync(readFileSync('tests/fixtures/bluray-color-bars.iso.gz')))
+          JS
+          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::local_iso_uses_disc_timing -- --ignored --nocapture
+          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::remote_iso_uses_authenticated_gateway -- --ignored --nocapture
 
       - name: Verify local video preview with the packaged Windows runtime
         if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}

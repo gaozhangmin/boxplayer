@@ -7,6 +7,8 @@ use reqwest::{
 use std::{
     cell::{Cell, UnsafeCell},
     ffi::{c_char, c_int, c_void, CStr},
+    fs::File,
+    io::{Read, Seek, SeekFrom},
     path::Path,
     slice,
     sync::{Arc, Mutex},
@@ -54,7 +56,16 @@ fn unavailable() -> AppError {
 impl Bluray {
     fn load(runtime: &Path) -> Result<Self, AppError> {
         unsafe {
-            let library = Library::new(runtime.join("libbluray.so.2")).map_err(|_| unavailable())?;
+            let mut libraries = std::fs::read_dir(runtime)
+                .map_err(|_| unavailable())?
+                .filter_map(Result::ok)
+                .filter(|entry| is_bluray_library(&entry.file_name().to_string_lossy()))
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>();
+            libraries.sort_unstable();
+            let library = libraries.into_iter()
+                .find_map(|path| super::ffi::load_runtime_library(path).ok())
+                .ok_or_else(unavailable)?;
             macro_rules! symbol {
                 ($name:literal) => {
                     *library.get(concat!($name, "\0").as_bytes()).map_err(|_| unavailable())?
@@ -76,10 +87,32 @@ impl Bluray {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn is_bluray_library(name: &str) -> bool {
+    name == "libbluray.so.2"
+}
+
+#[cfg(target_os = "macos")]
+fn is_bluray_library(name: &str) -> bool {
+    name.starts_with("libbluray.") && name.ends_with(".dylib")
+}
+
+#[cfg(target_os = "windows")]
+fn is_bluray_library(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("libbluray-") && name.ends_with(".dll")
+}
+
+#[derive(Clone)]
+pub(super) enum DiscImage {
+    Local(std::path::PathBuf),
+    Remote(String),
+}
+
 #[derive(Clone)]
 struct Source {
     uri: String,
-    gateway_url: String,
+    image: DiscImage,
     cancel: CancellationToken,
 }
 
@@ -114,12 +147,12 @@ impl DiscProtocol {
         Ok(protocol)
     }
 
-    pub(super) fn replace(&self, gateway_url: &str) -> String {
+    pub(super) fn replace(&self, image: DiscImage) -> String {
         self.cancel();
         let uri = format!("boxplayer-bluray://{}.m2ts", uuid::Uuid::new_v4());
         *self.source.lock().unwrap() = Some(Source {
             uri: uri.clone(),
-            gateway_url: gateway_url.to_owned(),
+            image,
             cancel: CancellationToken::new(),
         });
         uri
@@ -133,7 +166,8 @@ impl DiscProtocol {
 }
 
 struct RangeReader {
-    source: Source,
+    url: String,
+    cancel: CancellationToken,
     client: Client,
     start: u64,
     total: Option<u64>,
@@ -149,7 +183,7 @@ fn returned_range(value: &str) -> Option<(u64, u64, u64)> {
 
 impl RangeReader {
     fn read(&mut self, start: u64, output: &mut [u8]) -> Option<()> {
-        if self.source.cancel.is_cancelled() {
+        if self.cancel.is_cancelled() {
             return None;
         }
         let count = output.len();
@@ -162,7 +196,7 @@ impl RangeReader {
             let requested_end = self.total.map_or(limit, |total| total.min(limit)) - 1;
             let (total, bytes) = tauri::async_runtime::block_on(async {
                 tokio::select! {
-                    _ = self.source.cancel.cancelled() => None,
+                    _ = self.cancel.cancelled() => None,
                     result = self.fetch(start, requested_end) => result,
                 }
             })?;
@@ -176,7 +210,7 @@ impl RangeReader {
     }
 
     async fn fetch(&self, start: u64, requested_end: u64) -> Option<(u64, Vec<u8>)> {
-        let mut response = self.client.get(&self.source.gateway_url)
+        let mut response = self.client.get(&self.url)
             .header(RANGE, format!("bytes={start}-{requested_end}"))
             .send().await.ok()?;
         if response.status() != StatusCode::PARTIAL_CONTENT {
@@ -198,11 +232,28 @@ impl RangeReader {
     }
 }
 
+enum Reader {
+    Local(File),
+    Remote(RangeReader),
+}
+
+impl Reader {
+    fn read(&mut self, start: u64, output: &mut [u8]) -> Option<()> {
+        match self {
+            Self::Local(file) => {
+                file.seek(SeekFrom::Start(start)).ok()?;
+                file.read_exact(output).ok()
+            }
+            Self::Remote(range) => range.read(start, output),
+        }
+    }
+}
+
 struct Disc {
     library: Arc<Bluray>,
     handle: *mut c_void,
     // libbluray calls read_blocks synchronously and keeps this address until bd_close.
-    reader: Box<UnsafeCell<RangeReader>>,
+    reader: Box<UnsafeCell<Reader>>,
     position: Cell<i64>,
     size: i64,
     cancel: CancellationToken,
@@ -210,6 +261,12 @@ struct Disc {
 
 impl Disc {
     fn open(library: Arc<Bluray>, source: Source, client: Client) -> Option<Self> {
+        let reader = match source.image {
+            DiscImage::Local(path) => Reader::Local(File::open(path).ok()?),
+            DiscImage::Remote(url) => Reader::Remote(RangeReader {
+                url, cancel: source.cancel.clone(), client, start: 0, total: None, bytes: Vec::new(),
+            }),
+        };
         let handle = unsafe { (library.init)() };
         if handle.is_null() {
             return None;
@@ -218,7 +275,7 @@ impl Disc {
         let mut disc = Self {
             library,
             handle,
-            reader: Box::new(UnsafeCell::new(RangeReader { source, client, start: 0, total: None, bytes: Vec::new() })),
+            reader: Box::new(UnsafeCell::new(reader)),
             position: Cell::new(0),
             size: 0,
             cancel,
@@ -255,7 +312,7 @@ unsafe extern "C" fn read_blocks(state: *mut c_void, output: *mut c_void, lba: c
     let Some(length) = (count as usize).checked_mul(BLOCK_SIZE).filter(|length| *length <= READ_AHEAD) else {
         return -1;
     };
-    let reader = &mut *state.cast::<RangeReader>();
+    let reader = &mut *state.cast::<Reader>();
     match reader.read(lba as u64 * BLOCK_SIZE as u64, slice::from_raw_parts_mut(output.cast(), length)) {
         Some(()) => count,
         None => -1,
@@ -271,7 +328,7 @@ unsafe extern "C" fn open(context: *mut c_void, uri: *const c_char, info: *mut S
     };
     source.cancel = source.cancel.child_token();
     let Some(disc) = Disc::open(protocol.bluray.clone(), source, protocol.client.clone()) else {
-        log::warn!("Unable to open the Blu-ray title from the media gateway");
+        log::warn!("Unable to open a Blu-ray title from the disc image");
         return OPEN_FAILED;
     };
     info.write(StreamInfo {

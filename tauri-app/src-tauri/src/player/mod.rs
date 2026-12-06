@@ -2,8 +2,7 @@
 mod soia;
 #[cfg(target_os = "linux")]
 mod software_linux;
-#[cfg(target_os = "linux")]
-mod disc_linux;
+mod disc;
 #[cfg(debug_assertions)]
 mod audit;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -478,12 +477,15 @@ fn save(library: &Library, item: &PlayItem, snapshot: &Snapshot) {
     }
 }
 fn is_remote_disc(item: &PlayItem) -> bool {
-    !item.media.url.starts_with("file://")
-        && [&item.title, &item.media.file_id].into_iter().any(|name| {
-            std::path::Path::new(name)
-                .extension()
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("iso"))
-        })
+    if item.media.url.starts_with("file://") {
+        return false;
+    }
+    let is_iso = |name: &str| {
+        std::path::Path::new(name).extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("iso"))
+    };
+    is_iso(&item.title) || is_iso(&item.media.file_id)
+        || url::Url::parse(&item.media.url).is_ok_and(|url| is_iso(url.path()))
 }
 
 fn load(

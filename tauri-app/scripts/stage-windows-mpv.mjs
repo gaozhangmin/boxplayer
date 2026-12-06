@@ -14,13 +14,15 @@ const files = new Map(
 )
 const mpv = 'libmpv-2.dll'
 const renderer = 'libsoia_utils.dll'
+const bluray = [...files.keys()].find(name => /^libbluray-\d+\.dll$/.test(name))
+if (!bluray) throw new Error(`Missing libbluray in ${source}`)
 for (const required of [mpv, renderer]) {
   if (!files.has(required)) throw new Error(`Missing ${required} in ${source}`)
 }
 
 // mpv can load the Vulkan loader and VapourSynth at runtime.
 const dynamic = ['vulkan-1.dll', 'libvapoursynth-script-0.dll'].filter(name => files.has(name))
-const pending = [mpv, renderer, ...dynamic]
+const pending = [mpv, renderer, bluray, ...dynamic]
 const staged = new Set()
 while (pending.length > 0) {
   const name = pending.pop()

@@ -76,9 +76,7 @@ pub struct Mpv {
     renderer: Option<super::soia::Renderer>,
     #[cfg(target_os = "linux")]
     software: Option<super::software_linux::Renderer>,
-    #[cfg(target_os = "linux")]
-    disc: Option<Box<super::disc_linux::DiscProtocol>>,
-    #[cfg(target_os = "linux")]
+    disc: Option<Box<super::disc::DiscProtocol>>,
     runtime: std::path::PathBuf,
 }
 fn error() -> AppError {
@@ -197,9 +195,7 @@ impl Mpv {
                 renderer: None,
                 #[cfg(target_os = "linux")]
                 software: None,
-                #[cfg(target_os = "linux")]
                 disc: None,
-                #[cfg(target_os = "linux")]
                 runtime: runtime.to_owned(),
             };
             mpv.ctx = create();
@@ -248,41 +244,40 @@ impl Mpv {
         }
     }
     pub(super) fn load_media(&mut self, url: &str, remote_disc: bool) -> Result<(), AppError> {
+        use super::disc::DiscImage;
+
         self.iso_fallback = None;
-        #[cfg(not(target_os = "linux"))]
-        let _ = remote_disc;
-        #[cfg(target_os = "linux")]
-        {
-            if remote_disc {
-                if self.disc.is_none() {
-                    self.disc = Some(super::disc_linux::DiscProtocol::register(
-                        &self._library,
-                        self.ctx,
-                        &self.runtime,
-                    )?);
-                }
-                let uri = self.disc.as_ref().unwrap().replace(url);
-                return self.command(&["loadfile", &uri, "replace"]);
-            }
-            if let Some(disc) = &self.disc {
-                disc.cancel();
-            }
+        if let Some(disc) = &self.disc {
+            disc.cancel();
+        }
+        if remote_disc {
+            let uri = self.disc_uri(DiscImage::Remote(url.to_owned()))?;
+            return self.command(&["loadfile", &uri, "replace"]);
         }
         let path = Path::new(url);
-        if path.is_absolute()
-            && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("iso"))
-            && self.string("options/bluray-device").is_some()
-        {
-            // Carry the local device in mpv's disc URL so it cannot leak to the next item.
-            let disc = format!("bd://longest/{url}");
-            self.command(&["loadfile", &disc, "replace"])?;
-            self.iso_fallback = self
-                .json("playlist/0/id")
-                .and_then(|value| value.as_i64())
-                .map(|entry| (entry, url.to_owned()));
-            return Ok(());
+        if path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("iso")) {
+            let disc = if self.string("options/bluray-device").is_some() {
+                // Pass the device per entry so it cannot leak to the next item.
+                Some(format!("bd://longest/{url}"))
+            } else {
+                self.disc_uri(DiscImage::Local(path.to_owned())).ok()
+            };
+            if let Some(disc) = disc {
+                self.command(&["loadfile", &disc, "replace"])?;
+                self.iso_fallback = self.json("playlist/0/id")
+                    .and_then(|value| value.as_i64())
+                    .map(|entry| (entry, url.to_owned()));
+                return Ok(());
+            }
         }
         self.command(&["loadfile", url, "replace"])
+    }
+
+    fn disc_uri(&mut self, image: super::disc::DiscImage) -> Result<String, AppError> {
+        if self.disc.is_none() {
+            self.disc = Some(super::disc::DiscProtocol::register(&self._library, self.ctx, &self.runtime)?);
+        }
+        Ok(self.disc.as_ref().unwrap().replace(image))
     }
 
     pub(super) fn retry_non_bluray_iso(&mut self, entry: i64) -> Result<bool, AppError> {
@@ -335,9 +330,7 @@ impl Mpv {
                 renderer: None,
                 #[cfg(target_os = "linux")]
                 software: None,
-                #[cfg(target_os = "linux")]
                 disc: None,
-                #[cfg(target_os = "linux")]
                 runtime: runtime.to_owned(),
             };
             mpv.ctx = create();
@@ -748,7 +741,6 @@ mod raw_screenshot_tests {
 }
 impl Drop for Mpv {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
         if let Some(disc) = &self.disc {
             disc.cancel();
         }
