@@ -21,7 +21,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
           @click="emit('select',item)" @contextmenu.prevent="emit('context',$event,item)"
         >
           <div class="poster-image media-image-frame" :class="{ 'has-image': !!item.imagePath }">
-            <ServerArtwork :account="account" :path="landscape?item.backdropPath||item.imagePath:item.imagePath" :alt="item.name"/>
+            <ServerArtwork defer-until-visible :account="account" :path="landscape?item.backdropPath||item.imagePath:item.imagePath" :alt="item.name"/>
             <WatchedIndicator v-if="['movie', 'series', 'season', 'episode'].includes(item.kind)" corner :watched="item.watched" />
             <PosterRatingBadge :rating="item.rating" :is-movie="item.kind === 'movie'" />
             <div class="media-card-placeholder media-image-placeholder"><MediaPosterPlaceholder /></div>

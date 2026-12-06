@@ -13,7 +13,7 @@ function t(key:string,params?:{percent:number}){return key==='mediaServer.watche
           @click="emit('play',item)" @contextmenu.prevent="emit('context',$event,item)"
         >
           <div class="resume-card-poster media-image-frame" :class="{ 'has-image': !!item.backdropPath||item.imagePath }">
-            <ServerArtwork :account="account" :path="item.backdropPath||item.imagePath" :alt="item.name"/>
+            <ServerArtwork defer-until-visible :account="account" :path="item.backdropPath||item.imagePath" :alt="item.name"/>
             <div class="media-card-placeholder media-image-placeholder"><MediaPosterPlaceholder kind="resume" /></div>
             <PosterRatingBadge :rating="item.rating" :is-movie="item.kind === 'movie'" />
             <div class="resume-overlay">

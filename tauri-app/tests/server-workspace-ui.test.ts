@@ -294,6 +294,61 @@ it('revokes replaced, stale and unmounted artwork blobs while preserving owning-
  expect(revoke).toHaveBeenCalledWith('blob:old'); expect(wrapper.find('img').attributes('src')).toBe('blob:new'); expect(vi.mocked(serverArtwork).mock.calls[1]?.[0].id).toBe(account.id); wrapper.unmount(); expect(revoke).toHaveBeenCalledWith('blob:new')
 })
 
+it('reads shelf artwork on entry, cancels it on exit and keeps completed posters during scrolling', async () => {
+ const load = vi.mocked(serverArtwork)
+ let notify!: IntersectionObserverCallback
+ let target!: Element
+ const unobserve = vi.fn()
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback) { notify = callback }
+  observe(element: Element) { target = element }
+  unobserve = unobserve
+  disconnect() {}
+ })
+ let resolveObsolete!: (value: string) => void
+ load.mockImplementationOnce(() => new Promise(resolve => { resolveObsolete = resolve }))
+  .mockResolvedValueOnce('blob:visible')
+  .mockResolvedValueOnce('blob:replacement')
+ const wrapper = mount(ServerArtwork, { props: { account, path: 'Items/initial/Images/Primary', deferUntilVisible: true }, attachTo: document.body })
+ const visibility = async (isIntersecting: boolean) => {
+  notify([{ target, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+  await flushPromises()
+ }
+ try {
+  await flushPromises()
+  expect(load).not.toHaveBeenCalled()
+  await visibility(false)
+  expect(load).not.toHaveBeenCalled()
+  await visibility(true)
+  expect(load).toHaveBeenCalledTimes(1)
+  await visibility(false)
+  expect(load.mock.calls[0]?.[2]?.aborted).toBe(true)
+  await visibility(true)
+  expect(wrapper.get('img').attributes('src')).toBe('blob:visible')
+  resolveObsolete('blob:obsolete')
+  await flushPromises()
+  expect(wrapper.get('img').attributes('src')).toBe('blob:visible')
+
+  await visibility(false)
+  expect(wrapper.get('img').attributes('src')).toBe('blob:visible')
+  await visibility(true)
+  expect(load).toHaveBeenCalledTimes(2)
+
+  await visibility(false)
+  await wrapper.setProps({ path: 'Items/replacement/Images/Primary' })
+  expect(wrapper.find('img').exists()).toBe(false)
+  expect(load).toHaveBeenCalledTimes(2)
+  await visibility(true)
+  expect(load.mock.calls[2]?.[1]).toBe('Items/replacement/Images/Primary')
+  expect(wrapper.get('img').attributes('src')).toBe('blob:replacement')
+ } finally {
+  wrapper.unmount()
+  vi.unstubAllGlobals()
+  load.mockReset()
+ }
+ expect(unobserve).toHaveBeenCalledWith(target)
+})
+
 it('series and seasons open detail synopses and episode panels, then expose exact cast pages', async () => {
  const show = normalizeItem({ Id:'show',Name:'Show',Type:'Series',Overview:'Show synopsis',People:[{Id:'actor',Name:'Actor',Role:'Lead'}] },false)
  const season = normalizeItem({ Id:'season',Name:'Season 1',Type:'Season',Overview:'Season synopsis' },false)
