@@ -86,7 +86,7 @@ def software_output(mpv, context, check):
         free(renderer)
 
 
-def verify(directory, expected_architecture, staged=None):
+def verify(directory, expected_architecture, staged=None, macos_headless=False):
     architecture = ARCHITECTURES.get(platform.machine().lower())
     if architecture != expected_architecture:
         raise RuntimeError(f"Expected native {expected_architecture} verification, running {platform.machine()}")
@@ -154,7 +154,7 @@ def verify(directory, expected_architecture, staged=None):
             while time.monotonic() < deadline:
                 if picture_ready() and get_property(context, b"time-pos", 5, ctypes.byref(position)) == 0 and position.value >= 0.2:
                     print(f"{directory}: native {expected_architecture} playback advanced to {position.value:.3f}s")
-                    if macos:
+                    if macos and not macos_headless:
                         driver = directory / "MoltenVK_icd.json"
                         if not driver.is_file():
                             raise RuntimeError(f"Missing packaged Vulkan driver description: {driver}")
@@ -179,8 +179,12 @@ if __name__ == "__main__":
     parser.add_argument("runtime_directory", type=Path)
     parser.add_argument("architecture", choices=("x64", "arm64"))
     parser.add_argument("--staged-runtime", type=Path)
+    parser.add_argument(
+        "--macos-headless", action="store_true",
+        help="Check decode and runtime loading on virtualized macOS without probing the embedded Metal surface.",
+    )
     args = parser.parse_args()
     try:
-        verify(args.runtime_directory.resolve(), args.architecture, args.staged_runtime)
+        verify(args.runtime_directory.resolve(), args.architecture, args.staged_runtime, args.macos_headless)
     except (OSError, RuntimeError, AttributeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

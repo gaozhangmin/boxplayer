@@ -251,7 +251,7 @@ jobs:
               test -x "$app/Contents/MacOS/boxplayer-host"
               test -f "$app/Contents/Resources/runtime/libmpv.dylib"
               runtime="$app/Contents/Resources/runtime"
-              python3 scripts/verify-packaged-playback.py "$runtime" "$(uname -m | sed -e s/x86_64/x64/)" --staged-runtime .local/runtime/macos
+              python3 scripts/verify-packaged-playback.py "$runtime" "$(uname -m | sed -e s/x86_64/x64/)" --staged-runtime .local/runtime/macos --macos-headless
               echo "BOXPLAYER_MPV_RUNTIME=$PWD/$runtime" >> "$GITHUB_ENV"
               ditto -c -k --sequesterRsrc --keepParent "$app" "$output/BoxPlayer-macos-debug.zip"
               ;;
