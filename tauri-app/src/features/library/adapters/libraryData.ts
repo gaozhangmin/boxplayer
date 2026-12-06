@@ -44,27 +44,33 @@ export async function setCatalogWatched(ids: readonly string[], watched: boolean
  })
 }
 export function useMediaLibraryStore(){const catalog=useVideoCatalog();
- const watchedById = computed(() => new Map(catalog.items.map(item => [item.id, !!item.watched])))
+ const itemsById = computed(() => new Map(catalog.items.map(item => [item.id, item])))
+ const continuing = computed(() => videoGroups(catalog.items)
+  .filter(group => group.files.some(item => !item.continueHidden && (item.continueAdded || Number(item.progress) > 0)))
+  .map(group => originalItem(group.item, group.files)))
+ function areWatched(ids: readonly string[]) {
+  const state = itemsById.value
+  let found = false
+  for (const id of ids) {
+   const item = state.get(id)
+   if (!item) continue
+   if (!item.watched) return false
+   found = true
+  }
+  return found
+ }
  const store=reactive({
  get catalogRevision(){return catalog.data.revision},get mediaItems(){return originalLibrary()},
  get watchedItems(){return catalog.items.filter(item=>item.watched).map(item=>item.id)},
- isItemWatched(item: MediaLibraryItem) {
-   const state = watchedById.value
-   let found = false
-   for (const id of nativeReferences(item)) {
-     const watched = state.get(id)
-     if (watched === false) return false
-     if (watched === true) found = true
-   }
-   return found
- },
+ isItemWatched(item: MediaLibraryItem) { return areWatched(nativeReferences(item)) },
+ areFilesWatched(files: readonly DriveFileItem[]) { return areWatched(files.map(file => file.id)) },
  get playlists(){return catalog.data.playlists},
  set playlists(value:Record<string,string[]>){persist(()=>catalog.update(draft=>{
    const result:Record<string,string[]>={};for(const [name,ids] of Object.entries(value))result[name]=[...new Set(ids.flatMap(mediaIds))];draft.playlists=result
  }))},
- get continueWatching(){return originalLibrary().filter(item=>nativeItems([item]).some(row=>!row.continueHidden&&(row.continueAdded||Number(row.progress)>0)))},
- isFavorite(id:string){return catalog.items.some(item=>mediaIds(id).includes(item.id)&&item.favorite)},
- isWatched(id:string){const ids=mediaIds(id);return !!ids.length&&catalog.items.filter(item=>ids.includes(item.id)).every(item=>item.watched)},
+ get continueWatching(){return continuing.value},
+ isFavorite(id:string){return mediaIds(id).some(key=>itemsById.value.get(key)?.favorite)},
+ isWatched(id:string){return areWatched(mediaIds(id))},
  toggleFavorite(id:string){const ids=mediaIds(id),value=!store.isFavorite(id);persist(()=>catalog.update(draft=>{for(const item of draft.items)if(ids.includes(item.id))item.favorite=value}))},
  markWatched(id: string | readonly string[], value: boolean) {
   persist(() => setCatalogWatched(typeof id === 'string' ? mediaIds(id) : id, value))
@@ -74,7 +80,6 @@ export function useMediaLibraryStore(){const catalog=useVideoCatalog();
  addPlaylist(name:string){persist(()=>catalog.update(draft=>{draft.playlists[name]||=[]}))},
  removePlaylist(name:string){persist(()=>catalog.update(draft=>{delete draft.playlists[name]}))}
  });return store}
-export const isMediaWatched=(item:MediaLibraryItem,watched:string[])=>{const ids=nativeItems([item]).map(row=>row.id);return ids.length>0&&ids.every(id=>watched.includes(id))}
 export function setMediaWatched(item:MediaLibraryItem,value:boolean,store:ReturnType<typeof useMediaLibraryStore>){store.markWatched(nativeItems([item]).map(row => row.id), value)}
 export function loadCustomSeries(){return Object.entries(useVideoCatalog().data.series).map(([title,ids])=>({id:encodeURIComponent(title),title,members:ids.map(id=>({id,serverId:undefined as string|undefined}))}))}
 export const originalLibraryRevision=computed(()=>useVideoCatalog().data.revision)

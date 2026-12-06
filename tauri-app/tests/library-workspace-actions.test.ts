@@ -662,3 +662,29 @@ it('submits all selected movie versions to one catalog removal', async () => {
  await flushPromises()
  expect(fixture.catalog.remove).toHaveBeenCalledExactlyOnceWith([first.id, second.id])
 })
+
+it('looks up episode watched state by file identity while retaining the artwork node', async () => {
+ const {originalItem} = await import('@/features/library/adapters/libraryData')
+ const first = item('share_file_title', {
+  type: 'tv', tmdbId: 271, seasonNumber: 1, episodeNumber: 1, watched: true,
+  poster: 'https://example.invalid/art.jpg',
+ })
+ const alternate = {...first, id: 'alternate_file', watched: false}
+ const second = {...first, id: 'second_file', episodeNumber: 2}
+ fixture.catalog.data.items = [first, alternate, second]
+ const wrapper = mount(LibraryMediaDetail, {
+  props: {mediaItem: originalItem(first, [first, alternate, second])},
+  attachTo: document.body,
+ })
+ wrappers.push(wrapper)
+ await flushPromises()
+ const cards = wrapper.findAll('.episodes-grid .episode-card')
+ expect(cards).toHaveLength(2)
+ expect(cards[0]!.find('.watched-corner').exists()).toBe(true)
+ expect(cards[1]!.find('.watched-corner').exists()).toBe(false)
+ const artwork = cards[0]!.get('.episode-image').element
+ await fixture.catalog.patch(alternate.id, {watched: true})
+ await flushPromises()
+ expect(cards[0]!.find('.watched-corner').exists()).toBe(false)
+ expect(cards[0]!.get('.episode-image').element).toBe(artwork)
+})

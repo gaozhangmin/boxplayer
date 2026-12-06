@@ -40,3 +40,16 @@ it('marks a whole series and its alternate versions in one catalog transaction',
  expect(fixture.catalog.items.map((item: VideoItem) => [item.watched, item.progress]))
   .toEqual([[true, 100], [true, 100], [true, 100], [undefined, undefined]])
 })
+
+it('includes a series in continue watching when an eligible alternate has progress', () => {
+ const rows: VideoItem[] = fixture.catalog.items
+ rows[0]!.continueHidden = true
+ rows[0]!.progress = 50
+ const media = useMediaLibraryStore()
+ expect(media.continueWatching).toEqual([])
+ rows[1]!.continueAdded = true
+ expect(media.continueWatching.map(item => item.id)).toEqual(['ep1'])
+ rows[1]!.continueAdded = false
+ rows[2]!.progress = 25
+ expect(media.continueWatching.map(item => item.id)).toEqual(['ep1'])
+})

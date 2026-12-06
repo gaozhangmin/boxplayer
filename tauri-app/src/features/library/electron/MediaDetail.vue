@@ -11,7 +11,7 @@ import { detailBackdropUrl } from './mediaArtwork'
 import MediaCollectionPicker from '@/features/files/electron/MediaCollectionPicker.vue'
 import WatchedIndicator from './WatchedIndicator.vue'
 import PosterRatingBadge from './PosterRatingBadge.vue'
-import { isMediaWatched, setMediaWatched } from '../adapters/libraryData'
+import { setMediaWatched } from '../adapters/libraryData'
 import { ref, computed, watch, watchEffect, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import {downloadFile} from '../adapters/detailNative'
 import { getMediaCoverage, visibleSeriesSeasons } from './mediaCoverage'
@@ -125,7 +125,7 @@ const inPlaylist = computed(() => {
 const watchedId = computed(() => currentPlaylistItemId.value || activeMediaItem.value.id)
 const isWatched = computed(() => {
   if (typeof mediaStore.isWatched !== 'function') return false
-  return currentPlaylistItemId.value ? mediaStore.isWatched(watchedId.value) : isMediaWatched(activeMediaItem.value, mediaStore.watchedItems)
+  return currentPlaylistItemId.value ? mediaStore.isWatched(watchedId.value) : mediaStore.isItemWatched(activeMediaItem.value)
 })
 const showPlaylistModal = ref(false)
 const playlistTarget = ref<{ id: string; title: string } | null>(null)
@@ -1044,7 +1044,7 @@ function castAvatarFailed(path: string) {
           :class="{ active: currentEpisode?.episodeNumber === episode.episodeNumber }"
         >
           <div class="episode-thumbnail">
-            <WatchedIndicator corner :watched="mediaStore.isWatched(`${String(activeMediaItem.id).split('_').slice(0, -2).join('_') || activeMediaItem.id}_${episode.seasonNumber}_${episode.episodeNumber}`)" />
+            <WatchedIndicator corner :watched="mediaStore.areFilesWatched(episode.driveFiles)" />
             <PosterRatingBadge :rating="episode.rating" :is-movie="false" />
             <img
               v-if="episode.stillPath || activeMediaItem.posterUrl"
@@ -1122,7 +1122,7 @@ function castAvatarFailed(path: string) {
           @click="handleCollectionMovieSelect(movie)"
         >
           <div class="episode-thumbnail">
-            <WatchedIndicator corner :watched="isMediaWatched(movie, mediaStore.watchedItems)" />
+            <WatchedIndicator corner :watched="mediaStore.isItemWatched(movie)" />
             <PosterRatingBadge :rating="movie.rating" :is-movie="true" />
             <img v-if="movie.posterUrl" :src="movie.posterUrl" :alt="movie.name" class="episode-image" @error="handleImageError" />
             <div v-else class="thumbnail-placeholder"><MediaPosterPlaceholder /></div>
