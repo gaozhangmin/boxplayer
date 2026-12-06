@@ -38,8 +38,11 @@ export function usePlayer() {
     const revision = ++controlRevision
     const isCurrent = () => !disposed && revision === controlRevision
       && snapshot.value?.sessionId === current.sessionId && snapshot.value.itemId === current.itemId
+      && snapshot.value.sourceId === current.sourceId && snapshot.value.queueIndex === current.queueIndex
     try {
-      await playerControl(current.sessionId, action, value, trackId)
+      const seek = action === 'seek' || action === 'seekForward' || action === 'seekBackward'
+      if (seek) await playerControl(current.sessionId, action, value, trackId, current)
+      else await playerControl(current.sessionId, action, value, trackId)
       if (!isCurrent()) return
       error.value = ''
       await refresh()

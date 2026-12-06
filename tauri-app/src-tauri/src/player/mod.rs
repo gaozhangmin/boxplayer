@@ -179,7 +179,30 @@ pub struct Control {
     pub action: String,
     pub value: Option<f64>,
     pub track_id: Option<i64>,
+    pub expected: Option<ControlTarget>,
 }
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlTarget {
+    item_id: String,
+    source_id: String,
+    queue_index: usize,
+    server_media_source_id: Option<String>,
+    cloud_quality: Option<String>,
+}
+
+impl Control {
+    fn matches(&self, state: &Snapshot) -> bool {
+        self.session_id == state.session_id && self.expected.as_ref().is_none_or(|expected| {
+            expected.item_id == state.item_id && expected.source_id == state.source_id
+                && expected.queue_index == state.queue_index
+                && expected.server_media_source_id == state.server_media_source_id
+                && expected.cloud_quality == state.cloud_quality
+        })
+    }
+}
+
 enum Message {
     Control(Control),
     Panel { session: String, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
@@ -254,7 +277,7 @@ impl Player {
     }
     pub fn control(&self, control: Control) -> Result<(), AppError> {
         let current = self.snapshot();
-        if current.session_id != control.session_id {
+        if !control.matches(&current) {
             return Err(AppError::new(
                 "SESSION_STALE",
                 "Player session changed",
@@ -793,7 +816,7 @@ fn run_worker(
                     }
                 }
                 Message::Control(control) => {
-                    if control.session_id != state.session_id {
+                    if !control.matches(&state) {
                         continue;
                     }
                     let value = control.value.unwrap_or(0.0);
@@ -1405,5 +1428,39 @@ mod playback_appearance_defaults_tests {
         assert!(valid_subtitle_appearance("sub-font","Example Font"));
         assert!(!valid_subtitle_appearance("sub-font","line\nbreak"));
         assert!(!valid_subtitle_appearance("sub-font",&"x".repeat(129)));
+    }
+}
+
+#[cfg(test)]
+mod seek_target_tests {
+    use super::{Control, Snapshot};
+    use serde_json::json;
+
+    #[test]
+    fn rejects_a_seek_after_advancing_to_the_same_item_again() {
+        let control: Control = serde_json::from_value(json!({
+            "sessionId": "session", "action": "seek", "value": 20.0,
+            "expected": {
+                "itemId": "movie", "sourceId": "nas", "queueIndex": 0,
+                "serverMediaSourceId": "original", "cloudQuality": null
+            }
+        })).unwrap();
+        let mut state = Snapshot {
+            session_id: "session".into(), item_id: "movie".into(), source_id: "nas".into(),
+            server_media_source_id: Some("original".into()), ..Snapshot::default()
+        };
+        assert!(control.matches(&state));
+        state.queue_index = 1;
+        assert!(!control.matches(&state));
+        state.queue_index = 0;
+        state.server_media_source_id = Some("alternate".into());
+        assert!(!control.matches(&state));
+
+        let old: Control = serde_json::from_value(json!({
+            "sessionId": "session", "action": "pause", "value": 1.0
+        })).unwrap();
+        assert!(old.matches(&state));
+        state.session_id = "new-session".into();
+        assert!(!old.matches(&state));
     }
 }

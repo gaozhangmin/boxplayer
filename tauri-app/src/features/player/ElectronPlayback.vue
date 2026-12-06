@@ -65,6 +65,7 @@ const outroSeconds = ref(0)
 let introApplied = false
 let outroApplied = false
 const previewSeek = ref<number | null>(null)
+let scrubTarget: PlayerSnapshot | undefined
 const trickplayPreview = useTrickplayPreview(computed(() => props.snapshot), previewSeek)
 const position = computed(() => previewSeek.value ?? props.snapshot.position)
 const playing = computed(() => props.snapshot.state === 'playing')
@@ -106,7 +107,8 @@ watch([menu, panel, skipOpen, previewSeek], ([activeMenu, activePanel, skipping,
 async function act(action: string, value?: number, id?: number) {
   const { sessionId, itemId } = props.snapshot
   try {
-    await playerControl(sessionId, action, value, id)
+    if (action === 'seek') await playerControl(sessionId, action, value, id, props.snapshot)
+    else await playerControl(sessionId, action, value, id)
     return sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId
   } catch (cause) {
     if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message)
@@ -128,6 +130,28 @@ function seek(value: number) {
   return act('seek', Math.max(0, Math.min(props.snapshot.duration, value)))
 }
 const numeric = (event: Event) => Number((event.target as HTMLInputElement).value)
+
+function sameSeekTarget(previous: PlayerSnapshot, current: PlayerSnapshot) {
+  return previous.sessionId === current.sessionId && previous.itemId === current.itemId
+    && previous.sourceId === current.sourceId && previous.queueIndex === current.queueIndex
+    && previous.cloudQuality === current.cloudQuality && previous.serverMediaSourceId === current.serverMediaSourceId
+}
+function beginScrub() {
+  scrubTarget = props.snapshot
+}
+function cancelScrub() {
+  scrubTarget = undefined
+  previewSeek.value = null
+}
+function scrub(event: Event) {
+  scrubTarget ??= props.snapshot
+  if (sameSeekTarget(scrubTarget, props.snapshot)) previewSeek.value = numeric(event)
+}
+function commitScrub(event: Event) {
+  const target = scrubTarget
+  cancelScrub()
+  if (target && sameSeekTarget(target, props.snapshot)) void seek(numeric(event))
+}
 
 function trackId(kind: string) {
   if (kind === 'subtitleSecondary') return props.snapshot.captions?.secondaryId ?? -1
@@ -168,8 +192,8 @@ function captionStyle(index: 0 | 1): CSSProperties {
 watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, loaded, () => overlays.value.join(',')], ([,, ready]) => {
   if (ready) void setNative({ kind: 'subtitleVisibility', value: [!overlays.value[0], !overlays.value[1]] })
 })
-watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, () => props.snapshot.serverPlayback?.mediaSourceId], () => {
-  previewSeek.value = null
+watch(() => props.snapshot, current => {
+  if (scrubTarget && !sameSeekTarget(scrubTarget, current)) previewSeek.value = null
 })
 watch(() => props.snapshot.sessionId, () => {
   introApplied = false
@@ -401,7 +425,7 @@ function closeLayer(event: KeyboardEvent) {
           <span>{{ formatTime(position) }}</span>
           <input aria-label="播放进度" type="range" min="0" :max="Math.max(snapshot.duration, 1)" step=".1" :disabled="snapshot.duration <= 0"
             :value="position" :style="{ '--played': progress + '%', '--buffered': buffered + '%' }"
-            @input="previewSeek = numeric($event)" @change="seek(numeric($event))" @pointercancel="previewSeek = null" />
+            @pointerdown="beginScrub" @keydown="beginScrub" @input="scrub" @change="commitScrub" @pointercancel="cancelScrub" />
           <span>−{{ formatTime(Math.max(0, snapshot.duration - position)) }}</span>
         </div>
       </div>

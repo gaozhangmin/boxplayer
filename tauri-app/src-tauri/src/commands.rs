@@ -841,7 +841,7 @@ pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<Catal
     }
     drop(backend);
     start(app.clone(),queue,index).await?;
-    if loop_playback { let backend=app.state::<Backend>();let snapshot=backend.player.snapshot();backend.player.control(player::Control { session_id:snapshot.session_id,action:"queueLoop".into(),value:Some(1.0),track_id:None })?; }
+    if loop_playback { let backend=app.state::<Backend>();let snapshot=backend.player.snapshot();backend.player.control(player::Control { session_id:snapshot.session_id,action:"queueLoop".into(),value:Some(1.0),track_id:None,expected:None })?; }
     Ok(())
 }
 #[tauri::command]

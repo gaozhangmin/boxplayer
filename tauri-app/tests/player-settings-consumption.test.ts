@@ -396,7 +396,7 @@ it('uses the live shortcut resolver, respects exact modifiers/input exclusions, 
   keyboard('ArrowRight'); keyboard('KeyL'); keyboard('KeyP', { shiftKey: true }); await flushPromises()
   expect(native.playerControl).not.toHaveBeenCalled()
   keyboard('KeyL', { ctrlKey: true }); await flushPromises()
-  expect(native.playerControl).toHaveBeenCalledWith('session-a', 'seekForward', undefined, undefined)
+  expect(native.playerControl).toHaveBeenCalledWith('session-a', 'seekForward', undefined, undefined, expect.objectContaining({ sessionId: 'session-a' }))
   vi.mocked(native.playerControl).mockClear()
   await view.get('input.top-bar__input').trigger('keydown', { code: 'KeyP' })
   expect(native.playerControl).not.toHaveBeenCalled()
@@ -478,10 +478,10 @@ it('executes all 22 macOS-aligned shortcuts against real player controls and win
   expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'pause', 1, undefined)
 
   keyboard('ArrowRight'); await flushPromises()
-  expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'seekForward', undefined, undefined)
+  expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'seekForward', undefined, undefined, expect.objectContaining({ sessionId: 'session-a' }))
 
   keyboard('ArrowLeft'); await flushPromises()
-  expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'seekBackward', undefined, undefined)
+  expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'seekBackward', undefined, undefined, expect.objectContaining({ sessionId: 'session-a' }))
 
   keyboard('ArrowRight', { shiftKey: true }); await flushPromises()
   expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'next', undefined, undefined)
@@ -549,5 +549,24 @@ it('executes all 22 macOS-aligned shortcuts against real player controls and win
   vi.mocked(native.playerControl).mockClear()
   keyboard('KeyX'); await flushPromises()
   expect(native.playerControl).toHaveBeenNthCalledWith(1, 'session-a', 'pause', 1, undefined)
-  expect(native.playerControl).toHaveBeenNthCalledWith(2, 'session-a', 'seek', 0, undefined)
+  expect(native.playerControl).toHaveBeenNthCalledWith(2, 'session-a', 'seek', 0, undefined, expect.objectContaining({ sessionId: 'session-a' }))
+})
+
+it('discards a drag started on a previous queue entry and still accepts a new seek', async () => {
+  const view = await render()
+  const slider = view.get<HTMLInputElement>('input[aria-label="播放进度"]')
+  await slider.trigger('pointerdown')
+  slider.element.value = '50'
+  await slider.trigger('input')
+  const changed = { ...initial, itemId: 'video-b', queueIndex: 1, sequence: 2 }
+  host.listeners.get('player:state')!({ payload: changed })
+  await flushPromises()
+  const seekCalls = () => vi.mocked(native.playerControl).mock.calls.filter(([, action]) => action === 'seek')
+  await slider.trigger('change')
+  expect(seekCalls()).toHaveLength(0)
+  await slider.trigger('pointerdown')
+  slider.element.value = '70'
+  await slider.trigger('input')
+  await slider.trigger('change')
+  expect(seekCalls()).toEqual([['session-a', 'seek', 70, undefined, changed]])
 })

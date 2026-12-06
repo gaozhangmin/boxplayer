@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import type { AppError, RuntimeInfo, Settings, SettingsPatch } from './contracts'
+import type { AppError, PlayerSnapshot, RuntimeInfo, Settings, SettingsPatch } from './contracts'
 
 export const isNative = () => isTauri()
 export function asAppError(error: unknown): AppError {
@@ -42,7 +42,15 @@ export const catalogCacheArtworkBytes = (bytes: number[]) => nativeCall<string>(
 export const playLocal = (sourceId: string, relativePath: string) => nativeCall<void>('player_open_local', { sourceId, relativePath })
 export const playFile = (path: string) => nativeCall<void>('player_open_file', { path })
 export const playerState = () => nativeCall<import('./contracts').PlayerSnapshot>('player_state')
-export const playerControl = (sessionId: string, action: string, value?: number, trackId?: number) => nativeCall<void>('player_control', { control: { sessionId, action, value: value ?? null, trackId: trackId ?? null } })
+export const playerControl = (
+  sessionId: string, action: string, value?: number, trackId?: number, target?: PlayerSnapshot,
+) => nativeCall<void>('player_control', { control: {
+  sessionId, action, value: value ?? null, trackId: trackId ?? null,
+  ...(target && { expected: {
+    itemId: target.itemId, sourceId: target.sourceId, queueIndex: target.queueIndex,
+    serverMediaSourceId: target.serverMediaSourceId ?? null, cloudQuality: target.cloudQuality ?? null,
+  } }),
+} })
 export const closePlayer = () => nativeCall<void>('player_close')
 const migrationPreferenceKey=(key:string)=>['unified-library-category-placement-v2','unified-media-home-preferences','unified-library-category-bookmarks-v1','unified-library-favorite-card-order-v1','tauri.filePreferences'].includes(key)||key.startsWith('series.')||key.startsWith('general.')
 export function migrationPreferences(){const result:Record<string,string>={};for(let index=0;index<localStorage.length;index++){const key=localStorage.key(index);if(key&&migrationPreferenceKey(key)){const value=localStorage.getItem(key);if(value!==null)result[key]=value}}return result}
