@@ -21,6 +21,11 @@ const account = { id: 'synthetic-a', providerId: 'jellyfin' as const, userId: 'u
 const film = normalizeItem({ Id: 'film', Name: 'Film', Type: 'Movie' }, false), library = normalizeItem({ Id: 'lib', Name: 'Films', Type: 'CollectionFolder' }, false, true)
 const button = (wrapper: ReturnType<typeof mount>, label: string) => { const value = wrapper.findAll('button').find(b => b.text() === label); if (!value) throw new Error('Missing button: '+label); return value }
 const stubs = { AnchoredMenu: defineComponent({props:['label'],template:'<div role="menu" :aria-label="label"><slot/></div>'}), ServerArtwork: defineComponent({ template: '<span class="art" />' }), Teleport: true }
+const visibleHomeShelf = defineComponent({
+ emits: ['visible'],
+ template: '<div><slot/></div>',
+ mounted() { this.$emit('visible', true) },
+})
 beforeEach(() => {
  vi.clearAllMocks(); const entries = new Map<string,string>(); vi.stubGlobal('localStorage', { getItem: (key:string) => entries.get(key) ?? null, setItem: (key:string,value:string) => entries.set(key,value) })
  vi.mocked(serverDetail).mockRejectedValue(new Error('Virtual folder')); vi.mocked(similarServerItems).mockResolvedValue([]); vi.mocked(serverFacets).mockResolvedValue([]); vi.mocked(browseServer).mockResolvedValue({ items: [library] }); vi.mocked(collectPlayable).mockResolvedValue([film]); vi.mocked(nativeCall).mockResolvedValue(true)
@@ -73,7 +78,7 @@ it('renders a ready Home shelf while another is pending and aborts the old reads
   if(route.kind==='root')return {items:[library]}
   return route.category==='latest' ? {items:[film]} : slow
  })
- const wrapper = mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{stubs,plugins:[createPinia()]}})
+ const wrapper = mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{stubs:{...stubs,HomeShelfViewport:visibleHomeShelf},plugins:[createPinia()]}})
  try{
   await flushPromises()
   expect(wrapper.find('.server-home .poster-tile').text()).toContain(film.name)
@@ -89,6 +94,40 @@ it('renders a ready Home shelf while another is pending and aborts the old reads
   expect(browse.mock.calls.map(([,route])=>route.category)).toEqual([undefined,'nextup','latest','movies',undefined])
  }finally{wrapper.unmount()}
 })
+it('loads only server Home shelves that approach the viewport', async () => {
+ const libraries = Array.from({ length: 12 }, (_, index) => normalizeItem({
+  Id: `qa-${index}`, Name: `Library ${index}`, Type: 'CollectionFolder', CollectionType: 'movies',
+ }, false, true))
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({
+  version: 1, home: libraries.map(item => `library:${item.id}`), favorites: [],
+ }))
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => ({
+  items: route.kind === 'root' ? libraries : [film],
+ }))
+ const viewport = defineComponent({
+  emits: ['visible'],
+  template: `<div class="test-viewport"><button @click="$emit('visible',true)">Enter viewport</button><slot/></div>`,
+ })
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'home', title: 'Home' } },
+  global: { stubs: { ...stubs, HomeShelfViewport: viewport }, plugins: [createPinia()] },
+ })
+ try {
+  await flushPromises()
+  expect(browse.mock.calls.map(([, route]) => route.kind)).toEqual(['root'])
+  const rows = wrapper.findAll('.test-viewport')
+  expect(rows).toHaveLength(12)
+  for (const index of [0, 11, 0]) {
+   await rows[index]!.get('button').trigger('click')
+   await flushPromises()
+  }
+  expect(browse.mock.calls.slice(1).map(([, route]) => route.libraryId)).toEqual(['qa-0', 'qa-11'])
+  expect(wrapper.findAll('.poster-tile')).toHaveLength(2)
+ } finally {
+  wrapper.unmount()
+ }
+})
 it('retries only the failed Home shelf and keeps ready cards', async () => {
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['nextup','latest'],favorites:[]}))
  const browse=vi.mocked(browseServer)
@@ -96,7 +135,7 @@ it('retries only the failed Home shelf and keeps ready cards', async () => {
   .mockRejectedValueOnce(new Error('Shelf unavailable'))
   .mockResolvedValueOnce({items:[film]})
   .mockResolvedValueOnce({items:[{...film,id:'recovered',name:'Recovered film'}]})
- const wrapper=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{stubs,plugins:[createPinia()]}})
+ const wrapper=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{stubs:{...stubs,HomeShelfViewport:visibleHomeShelf},plugins:[createPinia()]}})
  try{
   await flushPromises()
   expect(wrapper.get('.server-home [role="alert"]').text()).toContain('Shelf unavailable')
