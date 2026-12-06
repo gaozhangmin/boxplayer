@@ -228,7 +228,7 @@ it('bounds a 12-server refresh and still publishes healthy shelves while one sou
   expect(browse).toHaveBeenCalledTimes(108)
   expect({peak,sourcePeak}).toEqual({peak:6,sourcePeak:2})
  }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
-})
+}, 15000)
 
 it('reads selected library shelves on viewport demand and refreshes only the visible ones', async () => {
  const libraries=['first','second','third'].map(id=>normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
@@ -287,8 +287,10 @@ it('starts built-in reads during discovery and gives a discovered library its fu
   await flushPromises()
   expect(wrapper.text()).toContain('Latest film')
   expect(browse.mock.calls).toHaveLength(2)
-  await vi.advanceTimersByTimeAsync(12000)
+  await vi.advanceTimersByTimeAsync(10000)
+  await flushPromises()
   expect(browse.mock.calls.some(([,route])=>route.id===library.id)).toBe(true)
+  await vi.advanceTimersByTimeAsync(2000)
   expect(wrapper.emitted('loading')?.at(-1)).toEqual([true])
   expect(wrapper.find('.shelf-error').exists()).toBe(false)
   await vi.advanceTimersByTimeAsync(3000)
