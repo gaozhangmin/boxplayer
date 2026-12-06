@@ -2,6 +2,7 @@ import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { asAppError, isNative, playerControl, playerState } from '@/platform/native'
 import type { PlayerSnapshot } from '@/platform/contracts'
+import { sameTimeline, targetsTimeline } from './timelineTarget'
 
 export function usePlayer() {
   const snapshot = shallowRef<PlayerSnapshot | null>(null)
@@ -46,12 +47,16 @@ export function usePlayer() {
     const current = snapshot.value
     if (disposed || !current?.sessionId) return
     const revision = ++controlRevision
-    const isCurrent = () => !disposed && revision === controlRevision
-      && snapshot.value?.sessionId === current.sessionId && snapshot.value.itemId === current.itemId
-      && snapshot.value.sourceId === current.sourceId && snapshot.value.queueIndex === current.queueIndex
+    const timeline = targetsTimeline(action)
+    const isCurrent = () => {
+      const latest = snapshot.value
+      return !disposed && revision === controlRevision && latest !== null && (timeline
+        ? sameTimeline(current, latest)
+        : latest.sessionId === current.sessionId && latest.itemId === current.itemId
+          && latest.sourceId === current.sourceId && latest.queueIndex === current.queueIndex)
+    }
     try {
-      const seek = action === 'seek' || action === 'seekForward' || action === 'seekBackward'
-      if (seek) await playerControl(current.sessionId, action, value, trackId, current)
+      if (timeline) await playerControl(current.sessionId, action, value, trackId, current)
       else await playerControl(current.sessionId, action, value, trackId)
       if (!isCurrent()) return
       error.value = ''

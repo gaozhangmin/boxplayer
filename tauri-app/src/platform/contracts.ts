@@ -101,6 +101,7 @@ export interface PlayerSnapshot {
   position: number; duration: number; bufferedPosition?: number; buffering?: boolean; volume: number; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   queueRevision?: string
+  timelineRevision?: number
   cloudQuality?: string | null
   serverMediaSourceId?: string | null
   serverPlayback?: {

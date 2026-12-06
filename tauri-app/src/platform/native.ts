@@ -49,6 +49,7 @@ export const playerControl = (
   sessionId, action, value: value ?? null, trackId: trackId ?? null,
   ...(target && { expected: {
     itemId: target.itemId, sourceId: target.sourceId, queueIndex: target.queueIndex,
+    timelineRevision: target.timelineRevision,
     serverMediaSourceId: target.serverMediaSourceId ?? null, cloudQuality: target.cloudQuality ?? null,
   } }),
 } })

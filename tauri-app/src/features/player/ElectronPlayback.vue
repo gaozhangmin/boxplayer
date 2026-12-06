@@ -8,6 +8,7 @@ import { toSimplified, toTraditional } from 'chinese-simple2traditional'
 import { asAppError, nativeCall, playerControl } from '@/platform/native'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
 import { formatTime } from './formatTime'
+import { sameTimeline, targetsTimeline } from './timelineTarget'
 import PlaybackSettings from './ElectronPlaybackSettings.vue'
 import PlaybackQueue from './PlaybackQueue.vue'
 import SkipDialog from './PlaybackSkipDialog.vue'
@@ -108,14 +109,18 @@ watch(() => props.settingsRequest, () => {
 })
 watch([menu, panel, skipOpen, previewSeek], ([activeMenu, activePanel, skipping, seeking]) => emit('pinned', Boolean(activeMenu || activePanel || skipping || seeking !== null)))
 
-async function act(action: string, value?: number, id?: number) {
-  const { sessionId, itemId } = props.snapshot
+async function act(action: string, value?: number, id?: number, target = props.snapshot) {
+  const timeline = targetsTimeline(action)
+  const isCurrent = () => timeline
+    ? sameTimeline(target, props.snapshot)
+    : target.sessionId === props.snapshot.sessionId && target.itemId === props.snapshot.itemId
+  if (!isCurrent()) return false
   try {
-    if (action === 'seek') await playerControl(sessionId, action, value, id, props.snapshot)
-    else await playerControl(sessionId, action, value, id)
-    return sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId
+    if (timeline) await playerControl(target.sessionId, action, value, id, target)
+    else await playerControl(target.sessionId, action, value, id)
+    return isCurrent()
   } catch (cause) {
-    if (sessionId === props.snapshot.sessionId && itemId === props.snapshot.itemId) emit('error', asAppError(cause).message)
+    if (isCurrent()) emit('error', asAppError(cause).message)
     return false
   }
 }
@@ -135,11 +140,6 @@ function seek(value: number) {
 }
 const numeric = (event: Event) => Number((event.target as HTMLInputElement).value)
 
-function sameSeekTarget(previous: PlayerSnapshot, current: PlayerSnapshot) {
-  return previous.sessionId === current.sessionId && previous.itemId === current.itemId
-    && previous.sourceId === current.sourceId && previous.queueIndex === current.queueIndex
-    && previous.cloudQuality === current.cloudQuality && previous.serverMediaSourceId === current.serverMediaSourceId
-}
 function beginPointerScrub(event: PointerEvent) {
   if (event.button !== 0 || scrubPointerId !== null) return
   scrubPointerId = event.pointerId
@@ -178,12 +178,12 @@ function cancelScrub() {
 }
 function scrub(event: Event) {
   scrubTarget ??= props.snapshot
-  if (sameSeekTarget(scrubTarget, props.snapshot)) previewSeek.value = numeric(event)
+  if (sameTimeline(scrubTarget, props.snapshot)) previewSeek.value = numeric(event)
 }
 function commitScrub(event: Event) {
   const target = scrubTarget
   cancelScrub()
-  if (target && sameSeekTarget(target, props.snapshot)) void seek(numeric(event))
+  if (target && sameTimeline(target, props.snapshot)) void seek(numeric(event))
 }
 
 function trackId(kind: string) {
@@ -226,7 +226,7 @@ watch([() => props.snapshot.sessionId, () => props.snapshot.itemId, loaded, () =
   if (ready) void setNative({ kind: 'subtitleVisibility', value: [!overlays.value[0], !overlays.value[1]] })
 })
 watch(() => props.snapshot, current => {
-  if (scrubTarget && !sameSeekTarget(scrubTarget, current)) previewSeek.value = null
+  if (scrubTarget && !sameTimeline(scrubTarget, current)) previewSeek.value = null
 })
 watch(() => props.snapshot.sessionId, () => {
   introApplied = false
@@ -288,13 +288,14 @@ async function setServerTrack(kind: 'audio' | 'subtitle', index: number) {
   }
 }
 async function setTrack(kind: 'audio' | 'subtitle' | 'subtitleSecondary', id: number) {
+  const target = props.snapshot
   if (kind === 'subtitleSecondary' && id >= 0 && id === trackId('subtitle')) {
-    if (!(await act('subtitle', undefined, -1))) return
+    if (!(await act('subtitle', undefined, -1, target))) return
   }
   if (kind === 'subtitle' && id >= 0 && id === trackId('subtitleSecondary')) {
-    if (!(await act('subtitleSecondary', undefined, -1))) return
+    if (!(await act('subtitleSecondary', undefined, -1, target))) return
   }
-  await act(kind, undefined, id)
+  await act(kind, undefined, id, target)
 }
 async function tune(key: keyof PlaybackTuning, value: string | number | boolean) {
   let applied = true

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sameTimeline } from '@/features/player/timelineTarget'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {danmakuPreferences,danmakuPreferencesError,initializeDanmakuPreferences,setDanmakuPreference} from '@/features/player/danmakuPreferences'
 import SubtitleTools from '@/features/player/SubtitleTools.vue'
@@ -339,7 +340,15 @@ function key(event: KeyboardEvent) {
   }
   switch (action) {
     case 'pause': void control('pause', paused.value ? 0 : 1); break
-    case 'stop': void control('pause', 1).then(() => control('seek', 0)); showOsd('已停止'); break
+    case 'stop': {
+      const target = snapshot.value
+      void control('pause', 1).then(() => {
+        const current = snapshot.value
+        if (target && current && sameTimeline(target, current)) return control('seek', 0)
+      })
+      showOsd('已停止')
+      break
+    }
     case 'nextVideo': void control('next'); break
     case 'previousVideo': void control('previous'); break
     case 'seekForward':

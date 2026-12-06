@@ -306,8 +306,8 @@ it('switches primary and secondary subtitles directly from the playback controls
     expect(secondary.element.value).toBe('-1')
     await primary.setValue('11')
     await secondary.setValue('12')
-    expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitle', undefined, 11)
-    expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitleSecondary', undefined, 12)
+    expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitle', undefined, 11, expect.objectContaining({ itemId: 'video-a' }))
+    expect(native.playerControl).toHaveBeenCalledWith('session-a', 'subtitleSecondary', undefined, 12, expect.objectContaining({ itemId: 'video-a' }))
     listener({ payload: {
       ...initial, sequence: 2,
       tracks: tracks.map(track => ({ ...track, selected: track.id !== 10 })),
@@ -318,6 +318,38 @@ it('switches primary and secondary subtitles directly from the playback controls
     expect(secondary.element.value).toBe('12')
     await button.trigger('click')
     expect(wrapper.find('.electron-subtitle-popover').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each([
+  { name: 'changes the visible quality', next: { cloudQuality: 'LD', timelineRevision: 2 } },
+  { name: 'keeps the same visible quality', next: { timelineRevision: 2 } },
+  { name: 'updates progress on the original stream', next: { position: 4 } },
+])('keeps the two subtitle commands on the original stream when playback $name', async ({ next }) => {
+  const playing: PlayerSnapshot = {
+    ...initial, cloudQuality: 'original', timelineRevision: 1,
+    tracks: [{ id: 10, kind: 'sub', title: '中文', language: 'zh', selected: true }],
+  }
+  vi.mocked(native.playerState).mockResolvedValue(playing)
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    let finishDisable!: () => void
+    vi.mocked(native.playerControl).mockImplementationOnce(() => new Promise<void>(resolve => { finishDisable = resolve }))
+    await wrapper.get('.electron-window-actions button[aria-label="字幕轨道"]').trigger('click')
+    const [, secondary] = wrapper.get('.electron-subtitle-popover').findAll('select')
+    await secondary.setValue('10')
+    expect(native.playerControl).toHaveBeenCalledTimes(1)
+    listener({ payload: { ...playing, ...next, sequence: 2 } })
+    await flushPromises()
+    finishDisable()
+    await flushPromises()
+    expect(native.playerControl).toHaveBeenCalledTimes(next.timelineRevision === undefined ? 2 : 1)
+    if (next.timelineRevision === undefined) {
+      expect(native.playerControl).toHaveBeenLastCalledWith('session-a', 'subtitleSecondary', undefined, 10, playing)
+    }
   } finally {
     wrapper.unmount()
   }

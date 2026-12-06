@@ -143,6 +143,7 @@ pub struct Snapshot {
     pub video_width: u32,
     pub video_height: u32,
     pub queue_index: usize,
+    pub timeline_revision: u64,
     pub queue_length: usize,
     queue_revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,6 +181,7 @@ impl Default for Snapshot {
             video_width: 0,
             video_height: 0,
             queue_index: 0,
+            timeline_revision: 0,
             queue_length: 0,
             queue_revision: String::new(),
             queue: Some(Arc::default()),
@@ -228,15 +230,36 @@ pub struct ControlTarget {
     queue_index: usize,
     server_media_source_id: Option<String>,
     cloud_quality: Option<String>,
+    timeline_revision: Option<u64>,
+}
+
+impl From<&Snapshot> for ControlTarget {
+    fn from(state: &Snapshot) -> Self {
+        Self {
+            item_id: state.item_id.clone(),
+            source_id: state.source_id.clone(),
+            queue_index: state.queue_index,
+            server_media_source_id: state.server_media_source_id.clone(),
+            cloud_quality: state.cloud_quality.clone(),
+            timeline_revision: Some(state.timeline_revision),
+        }
+    }
 }
 
 impl Control {
+    fn targets_timeline(&self) -> bool {
+        matches!(self.action.as_str(),
+            "seek" | "seekForward" | "seekBackward" | "nextChapter" | "previousChapter"
+            | "audio" | "subtitle" | "subtitleSecondary")
+    }
+
     fn matches(&self, state: &Snapshot) -> bool {
         self.session_id == state.session_id && self.expected.as_ref().is_none_or(|expected| {
             expected.item_id == state.item_id && expected.source_id == state.source_id
                 && expected.queue_index == state.queue_index
                 && expected.server_media_source_id == state.server_media_source_id
                 && expected.cloud_quality == state.cloud_quality
+                && expected.timeline_revision.is_none_or(|revision| revision == state.timeline_revision)
         })
     }
 }
@@ -332,7 +355,7 @@ impl Player {
         worker.sender.send(Message::Reconcile(send)).map_err(|_|AppError::new("PLAYER_IDENTITY","播放器身份同步通道已关闭",true))?;
         receive.recv_timeout(Duration::from_secs(5)).map_err(|_|AppError::new("PLAYER_IDENTITY","播放器身份同步尚未确认，请重试同步",true))?
     }
-    pub fn control(&self, control: Control) -> Result<(), AppError> {
+    pub fn control(&self, mut control: Control) -> Result<(), AppError> {
         let current = self.snapshot();
         if !control.matches(&current) {
             return Err(AppError::new(
@@ -378,6 +401,13 @@ impl Player {
                     false,
                 ))
             }
+        }
+        if control.targets_timeline() {
+            if !matches!(current.state.as_str(), "playing" | "paused" | "ended") {
+                return Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true));
+            }
+            // Legacy callers still need an identity between IPC validation and worker dispatch.
+            control.expected = Some(ControlTarget::from(&current));
         }
         let guard = self.worker.lock().unwrap();
         let worker = guard
@@ -895,6 +925,7 @@ fn run_worker(
                     if expected.session_id != state.session_id || expected.item_id != state.item_id
                         || expected.source_id != state.source_id || expected.queue_index != state.queue_index
                         || expected.cloud_quality != state.cloud_quality || expected.server_playback != state.server_playback
+                        || expected.timeline_revision != state.timeline_revision
                     {
                         let _ = reply.send(Err(quality::stale()));
                     } else if !loaded || pending_quality.is_some() || proxies.urls.is_empty() {
@@ -918,6 +949,7 @@ fn run_worker(
                                 state.error = None;
                                 state.buffered_position = position;
                                 loaded = false;
+                                state.timeline_revision += 1;
                                 owner.publish(app, state.clone());
                             }
                             Err(error) => {
@@ -928,7 +960,7 @@ fn run_worker(
                     }
                 }
                 Message::Control(control) => {
-                    if !control.matches(&state) {
+                    if !control.matches(&state) || (!loaded && control.targets_timeline()) {
                         continue;
                     }
                     let value = control.value.unwrap_or(0.0);
@@ -1237,6 +1269,7 @@ fn run_worker(
                                     sidecars.cancel_pending(&mut mpv);
                                     loaded = false;
                                     reload_hls_session(&mut mpv, &url)?;
+                                    state.timeline_revision += 1;
                                     state.video_ready = false;
                                     state.state = "loading".into();
                                     state.error = None;
@@ -1614,9 +1647,36 @@ mod playback_appearance_defaults_tests {
 }
 
 #[cfg(test)]
-mod seek_target_tests {
-    use super::{Control, Snapshot};
+mod timeline_target_tests {
+    use super::{Control, ControlTarget, Snapshot};
     use serde_json::json;
+
+    #[test]
+    fn queued_controls_cannot_reach_a_replacement_with_the_same_visible_identity() {
+        let mut state = Snapshot {
+            session_id: "session".into(), item_id: "movie".into(), source_id: "nas".into(),
+            timeline_revision: 1, ..Snapshot::default()
+        };
+        let mut controls = Vec::new();
+        for action in ["seek", "seekForward", "seekBackward", "nextChapter", "previousChapter",
+            "audio", "subtitle", "subtitleSecondary"]
+        {
+            let mut control: Control = serde_json::from_value(json!({
+                "sessionId": "session", "action": action, "value": 20.0, "trackId": 1,
+            })).unwrap();
+            assert!(control.targets_timeline());
+            control.expected = Some(ControlTarget::from(&state));
+            assert!(control.matches(&state));
+            controls.push(control);
+        }
+        let pause: Control = serde_json::from_value(json!({
+            "sessionId": "session", "action": "pause", "value": 1.0,
+        })).unwrap();
+        state.timeline_revision += 1;
+        assert!(controls.iter().all(|control| !control.matches(&state)));
+        assert!(!pause.targets_timeline());
+        assert!(pause.matches(&state));
+    }
 
     #[test]
     fn rejects_a_seek_after_advancing_to_the_same_item_again() {
