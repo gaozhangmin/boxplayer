@@ -22,12 +22,14 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    future::Future,
     path::PathBuf,
     sync::{mpsc, Arc, Mutex},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -258,7 +260,27 @@ enum Message {
 }
 struct Worker {
     sender: mpsc::Sender<Message>,
+    cancel: CancellationToken,
     thread: JoinHandle<()>,
+}
+impl Worker {
+    fn stop(self) {
+        self.cancel.cancel();
+        let _ = self.sender.send(Message::Stop);
+        if self.thread.join().is_err() {
+            log::error!("Player thread terminated unexpectedly");
+        }
+    }
+}
+async fn source_or_stop<T>(
+    cancel: &CancellationToken,
+    source: impl Future<Output = Result<T, AppError>>,
+) -> Result<T, AppError> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(AppError::new("PLAYER_STOPPED", "Playback was stopped", false)),
+        result = source => result,
+    }
 }
 pub struct Player {
     snapshot: Mutex<Snapshot>,
@@ -295,10 +317,7 @@ impl Player {
     }
     pub fn stop(&self) {
         if let Some(worker) = self.worker.lock().unwrap().take() {
-            let _ = worker.sender.send(Message::Stop);
-            if worker.thread.join().is_err() {
-                log::error!("Player thread terminated unexpectedly");
-            }
+            worker.stop();
         }
     }
     /// Called under the backend playback transition lock after a durable identity commit.
@@ -431,8 +450,7 @@ impl Player {
         }
         let mut worker = self.worker.lock().unwrap();
         if let Some(old) = worker.take() {
-            let _ = old.sender.send(Message::Stop);
-            let _ = old.thread.join();
+            old.stop();
         }
         let mut initial = Snapshot::default();
         initial.state = "loading".into();
@@ -446,6 +464,8 @@ impl Player {
         initial.embedded = true;
         self.publish(&app, initial.clone());
         let (sender, receiver) = mpsc::channel();
+        let cancel = CancellationToken::new();
+        let worker_cancel = cancel.clone();
         let owner = self.clone();
         let thread = std::thread::Builder::new()
             .name("boxplayer-mpv".into())
@@ -461,16 +481,23 @@ impl Player {
                     index,
                     initial.clone(),
                     receiver,
+                    &worker_cancel,
                 );
                 if let Err(error) = result {
                     let mut current = owner.snapshot();
-                    current.state = "error".into();
-                    current.error = Some(error.message);
+                    if worker_cancel.is_cancelled() {
+                        current.state = "idle".into();
+                        current.video_ready = false;
+                        current.error = None;
+                    } else {
+                        current.state = "error".into();
+                        current.error = Some(error.message);
+                    }
                     owner.publish(&app, current);
                 }
             })
             .map_err(AppError::io)?;
-        *worker = Some(Worker { sender, thread });
+        *worker = Some(Worker { sender, cancel, thread });
         Ok(())
     }
 }
@@ -524,6 +551,7 @@ fn load(
     proxies: &mut Vec<String>,
     snapshot: &mut Snapshot,
     app: &tauri::AppHandle,
+    cancel: &CancellationToken,
 ) -> Result<crate::settings::PlaybackPreferences, AppError> {
     let preferences=preferences::current(app)?;
     let mut current=item.clone();
@@ -544,16 +572,20 @@ fn load(
             .into_owned()
     } else {
         let media = if item.media.url == "boxplayer-queue:" {
-            tauri::async_runtime::block_on(gateway.resolve_queue_item(item.media.clone()))?
+            tauri::async_runtime::block_on(source_or_stop(
+                cancel, gateway.resolve_queue_item(item.media.clone()),
+            ))?
         } else {
             item.media.clone()
         };
         snapshot.server_selection = gateway.server_selection(&media);
-        let url = if media.account_id == "public" && media.source_id == "public" {
-            tauri::async_runtime::block_on(gateway.register_public(media))?
-        } else {
-            tauri::async_runtime::block_on(gateway.register(media))?
-        };
+        let url = tauri::async_runtime::block_on(source_or_stop(cancel, async {
+            if media.account_id == "public" && media.source_id == "public" {
+                gateway.register_public(media).await
+            } else {
+                gateway.register(media).await
+            }
+        }))?;
         proxies.push(url.clone());
         url
     };
@@ -562,12 +594,7 @@ fn load(
     } else {
         item.title.clone()
     };
-    let saved_position = if item.direct_file {
-        library.direct_video_position(&original_media.source_id, &original_media.file_id)?
-    } else {
-        library.position(&item.media.key())?.map(|position| (position.position, position.duration))
-    };
-    let resume = preferences::start_position(&preferences, saved_position, item.server_resume);
+    let resume = resume_position(&preferences, library, item, original_media)?;
     snapshot.item_id = item.media.file_id.clone();
     snapshot.source_id = item.media.source_id.clone();
     snapshot.title = item.title.clone();
@@ -601,6 +628,20 @@ fn load(
     mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
 }
+fn resume_position(
+    settings: &crate::settings::PlaybackPreferences,
+    library: &Library,
+    item: &PlayItem,
+    original_media: &ResolvedMedia,
+) -> Result<f64, AppError> {
+    let saved = if item.direct_file {
+        library.direct_video_position(&original_media.source_id, &original_media.file_id)?
+    } else {
+        library.position(&item.media.key())?.map(|row| (row.position, row.duration))
+    };
+    Ok(preferences::start_position(settings, saved, item.server_resume))
+}
+
 fn tracks(mpv: &ffi::Mpv) -> Vec<Track> {
     mpv.json("track-list")
         .and_then(|v| v.as_array().cloned())
@@ -734,6 +775,7 @@ fn run_worker(
     mut index: usize,
     mut state: Snapshot,
     receiver: mpsc::Receiver<Message>,
+    cancel: &CancellationToken,
 ) -> Result<(), AppError> {
     let mut proxies = ProxyLease {
         gateway: gateway.clone(),
@@ -768,6 +810,7 @@ fn run_worker(
         &mut proxies.urls,
         &mut state,
         app,
+        cancel,
     )?;
     let mut published = Instant::now();
     let mut persisted = Instant::now();
@@ -784,7 +827,7 @@ fn run_worker(
     let mut last_tracks: Option<RecoveryTracks> = None;
     let mut pending_quality: Option<PendingQuality> = None;
     let quality_unavailable = || AppError::new("PLAYER_QUALITY", "无法播放所选画质，已尝试恢复原播放", true);
-    while !stopping {
+    'playback: while !stopping && !cancel.is_cancelled() {
         while let Ok(message) = receiver.try_recv() {
             match message {
                 Message::SubtitleFile{session,title,path,reply}=>{
@@ -947,6 +990,7 @@ fn run_worker(
                                     &mut proxies.urls,
                                     &mut state,
                                     app,
+                                    cancel,
                                 )?;
                             }
                             Ok(())
@@ -1054,11 +1098,14 @@ fn run_worker(
                                         AppError::new("SUBTITLE_URL", "Invalid subtitle URL", false)
                                     })
                             } else {
-                                tauri::async_runtime::block_on(
-                                    gateway.register(subtitle.media.clone()),
-                                )
+                                tauri::async_runtime::block_on(source_or_stop(
+                                    cancel, gateway.register(subtitle.media.clone()),
+                                ))
                             };
                             let Ok(url) = prepared else {
+                                if cancel.is_cancelled() {
+                                    break 'playback;
+                                }
                                 log::warn!("Optional subtitle source could not be resolved");
                                 continue;
                             };
@@ -1168,14 +1215,18 @@ fn run_worker(
                                         && state.cloud_quality.is_none()
                                     {
                                         if let Some(url) = proxies.urls.first() {
-                                            match tauri::async_runtime::block_on(retry_initial_load(
-                                                &mut mpv, gateway, url, state.position, is_remote_disc(&queue[index]),
+                                            match tauri::async_runtime::block_on(source_or_stop(
+                                                cancel, retry_initial_load(
+                                                    &mut mpv, gateway, url, state.position,
+                                                    is_remote_disc(&queue[index]),
+                                                ),
                                             )) {
                                                 Ok(true) => {
                                                     log::info!("Retrying initial media load with a refreshed link");
                                                     continue;
                                                 }
                                                 Ok(false) => {}
+                                                Err(_) if cancel.is_cancelled() => break 'playback,
                                                 Err(error) => log::warn!("Initial media refresh failed: {}", error.code),
                                             }
                                         }
@@ -1293,6 +1344,7 @@ fn run_worker(
                     &mut proxies.urls,
                     &mut state,
                     app,
+                    cancel,
                 )?;
                 // Publish loading under the new identity before any new progress.
                 owner.publish(app, state.clone());
@@ -1477,7 +1529,11 @@ mod identity_tests {
     fn coordinator_waits_for_worker_ack_and_idle_player_is_noop(){
         let player=Player::new();player.reconcile_identities().unwrap();let(send,receive)=mpsc::channel();
         let thread=std::thread::spawn(move||match receive.recv().unwrap(){Message::Reconcile(reply)=>reply.send(Ok(())).unwrap(),_=>panic!("wrong message")});
-        *player.worker.lock().unwrap()=Some(Worker{sender:send,thread});player.reconcile_identities().unwrap();player.stop();
+        *player.worker.lock().unwrap() = Some(Worker {
+            sender: send, cancel: CancellationToken::new(), thread,
+        });
+        player.reconcile_identities().unwrap();
+        player.stop();
     }
 
     #[test]

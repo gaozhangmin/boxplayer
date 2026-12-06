@@ -1,11 +1,127 @@
 use super::*;
 use crate::gateway::tests::{fixture, gateway, media};
 
+/// Unlike the libmpv tests below, cancellation only needs the real gateway and worker.
+#[test]
+fn stopping_a_waiting_worker_drops_its_gateway_resolution() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ObserveDrop(Arc<AtomicBool>);
+    impl Drop for ObserveDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (old_started, started) = mpsc::channel();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let refresh_dropped = dropped.clone();
+    let gateway = Gateway::new(Arc::new(move |mut item| {
+        let dropped = refresh_dropped.clone();
+        let old_started = old_started.clone();
+        Box::pin(async move {
+            if item.file_id == "old" {
+                let _guard = ObserveDrop(dropped);
+                old_started.send(()).unwrap();
+                // If the worker waits for its resolver, stop can only join after this delay.
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            item.url = format!("http://127.0.0.1:8080/{}", item.file_id);
+            Ok(item)
+        })
+    })).unwrap();
+    let mut old = media("http://127.0.0.1:8080", "/old");
+    old.file_id = "old".into();
+    old.url = "boxplayer-queue:".into();
+    let cancel = CancellationToken::new();
+    let thread_cancel = cancel.clone();
+    let thread_gateway = gateway.clone();
+    let handle = runtime.handle().clone();
+    let (sender, _receiver) = mpsc::channel();
+    let (result, resolved) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        let resolution = handle.block_on(source_or_stop(
+            &thread_cancel, thread_gateway.resolve_queue_item(old),
+        ));
+        result.send(resolution).unwrap();
+    });
+
+    started.recv_timeout(Duration::from_secs(2)).unwrap();
+    let stop_at = Instant::now();
+    Worker { sender, thread, cancel }.stop();
+    let elapsed = stop_at.elapsed();
+    println!("Joining the worker with a pending 2 s source took {elapsed:?}");
+    assert_eq!(resolved.recv().unwrap().unwrap_err().code, "PLAYER_STOPPED");
+    assert!(dropped.load(Ordering::SeqCst));
+    assert!(elapsed < Duration::from_secs(1), "stop waited {:?} for the old source", elapsed);
+
+    let mut new = media("http://127.0.0.1:8080", "/new");
+    new.file_id = "new".into();
+    new.url = "boxplayer-queue:".into();
+    let replacement = runtime.block_on(source_or_stop(
+        &CancellationToken::new(), gateway.resolve_queue_item(new),
+    )).unwrap();
+    assert_eq!(replacement.file_id, "new");
+    assert_eq!(replacement.url, "http://127.0.0.1:8080/new");
+    assert_eq!(runtime.block_on(gateway.test_resource_count()), 0);
+}
+
 fn test_mpv_runtime() -> PathBuf {
     if let Some(dir) = std::env::var_os("BOXPLAYER_MPV_RUNTIME") {
         return PathBuf::from(dir);
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires prepared libmpv runtime and the authenticated fixture"]
+async fn libmpv_uses_server_resume_then_preserves_local_history() {
+    let fixture = fixture().await;
+    let gateway = gateway(&fixture);
+    let media = media(&fixture.base, "/media");
+    let url = gateway.register(media.clone()).await.unwrap();
+    let item = PlayItem {
+        direct_file: false,
+        title: "Resume fixture".into(),
+        media,
+        subtitles: vec![],
+        tracks: None,
+        server_resume: Some(ServerResume { position: 15.321, duration: 30.0 }),
+    };
+    let profile = tempfile::tempdir().unwrap();
+    let library = Library::open(profile.path()).unwrap();
+    let settings = crate::settings::PlaybackPreferences {
+        resume_offset_seconds: 2,
+        ..Default::default()
+    };
+    for (local, expected) in [(None, 13.321_f64), (Some(7.0), 5.0)] {
+        if let Some(position) = local {
+            library.save_position(&Position {
+                key: item.media.key(),
+                position,
+                duration: 30.0,
+            }).unwrap();
+        }
+        let start = resume_position(&settings, &library, &item, &item.media).unwrap();
+        assert!((start - expected).abs() < 0.001);
+        let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+        mpv.set("start", &start.to_string()).unwrap();
+        mpv.load_media(&url, false).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            mpv.wait(0.02);
+            if mpv.number("width").is_some_and(|width| width > 0.0)
+                && mpv.number("time-pos").is_some_and(|p| (p - expected).abs() < 0.15)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "libmpv position is {:?}, expected {expected}", mpv.number("time-pos"));
+        }
+        assert_eq!(mpv.flag("pause"), Some(true));
+        println!("Decoded authenticated video at {:.3}s (local history: {local:?})", mpv.number("time-pos").unwrap());
+    }
+    gateway.revoke(&url).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
