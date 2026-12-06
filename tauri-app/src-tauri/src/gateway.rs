@@ -143,6 +143,41 @@ struct RequestCancellation {
     account_id: String,
     cancel: CancellationToken,
 }
+
+pub(crate) struct ActiveRequest<'a> {
+    owner: &'a Gateway,
+    id: String,
+    cancel: CancellationToken,
+}
+
+impl ActiveRequest<'_> {
+    pub(crate) async fn cancelled(&self) -> AppError {
+        self.cancel.cancelled().await;
+        failure("CANCELLED", "Request cancelled")
+    }
+
+    pub(crate) fn check_cancelled(&self) -> Result<(), AppError> {
+        if self.cancel.is_cancelled() {
+            return Err(failure("CANCELLED", "Request cancelled"));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn send(
+        &self,
+        request: HttpRequest,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+    ) -> Result<HttpResponse, AppError> {
+        self.owner.send_request_attempt(request, flow, self).await
+    }
+}
+
+impl Drop for ActiveRequest<'_> {
+    fn drop(&mut self) {
+        self.owner.requests.lock().unwrap().remove(&self.id);
+    }
+}
+
 pub struct Gateway {
     subtitles: Mutex<HashMap<String, (std::time::Instant, ResolvedMedia, Vec<crate::player::Subtitle>)>>,
     pub cookies: crate::cookie_sessions::CookieSessions,
@@ -467,6 +502,11 @@ impl Gateway {
     }
     pub async fn request(self: &Arc<Self>,request:HttpRequest)->Result<HttpResponse,AppError>{self.request_controlled(request,None).await}
     pub(crate) async fn request_controlled(self: &Arc<Self>, request: HttpRequest,flow:Option<crate::transfer::upload::UploadFlow>) -> Result<HttpResponse, AppError> {
+        let active = self.start_request(&request)?;
+        active.send(request, flow).await
+    }
+
+    pub(crate) fn start_request(&self, request: &HttpRequest) -> Result<ActiveRequest<'_>, AppError> {
         if request.request_id.is_empty() {
             return Err(failure("REQUEST_INVALID", "Request ID is required"));
         }
@@ -484,19 +524,19 @@ impl Gateway {
                 },
             );
         }
-        struct Guard {
-            owner: Arc<Gateway>,
-            id: String,
-        }
-        impl Drop for Guard {
-            fn drop(&mut self) {
-                self.owner.requests.lock().unwrap().remove(&self.id);
-            }
-        }
-        let _guard = Guard {
-            owner: self.clone(),
+        Ok(ActiveRequest {
+            owner: self,
             id: request.request_id.clone(),
-        };
+            cancel,
+        })
+    }
+
+    async fn send_request_attempt(
+        &self,
+        request: HttpRequest,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+        active: &ActiveRequest<'_>,
+    ) -> Result<HttpResponse, AppError> {
         let timeout = if flow.is_some(){Duration::from_secs(86400)}else{Duration::from_millis(request.timeout_ms.unwrap_or(30000).clamp(1,120000))};
         let future = async {
             let method = Method::from_bytes(request.method.as_bytes())
@@ -556,7 +596,13 @@ impl Gateway {
                 final_url,
             })
         };
-        tokio::select! {_=cancel.cancelled()=>Err(failure("CANCELLED","Request cancelled")), result=tokio::time::timeout(timeout,future)=>result.map_err(|_|failure("TIMEOUT","Request timed out"))?}
+        tokio::select! {
+            biased;
+            error = active.cancelled() => Err(error),
+            result = tokio::time::timeout(timeout, future) => {
+                result.map_err(|_| failure("TIMEOUT", "Request timed out"))?
+            }
+        }
     }
     pub(crate) async fn send(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool)->Result<reqwest::Response,AppError>{self.send_controlled(client,method,url,headers,body,None,emby_compat).await}
     async fn send_controlled(

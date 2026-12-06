@@ -642,11 +642,11 @@ impl Accounts {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
     #[derive(Default)]
-    struct MemoryVault(Mutex<HashMap<String, String>>);
+    pub(crate) struct MemoryVault(Mutex<HashMap<String, String>>);
     impl Vault for MemoryVault {
         fn put(&self, id: &str, value: &str) -> Result<(), AppError> {
             self.0.lock().unwrap().insert(id.into(), value.into());

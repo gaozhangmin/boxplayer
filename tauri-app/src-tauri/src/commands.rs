@@ -1588,83 +1588,118 @@ pub async fn server_login(
 
 impl Backend {
     pub async fn request(&self,request:HttpRequest)->Result<HttpResponse,AppError>{self.request_controlled(request,None).await}
-    pub(crate) async fn request_controlled(&self,mut request:HttpRequest,flow:Option<crate::transfer::upload::UploadFlow>)->Result<HttpResponse,AppError>{
+    pub(crate) async fn request_controlled(
+        &self,
+        request: HttpRequest,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+    ) -> Result<HttpResponse, AppError> {
+        Self::provider_request(&self.accounts, &self.gateway, &self.token_refresh, request, flow).await
+    }
+
+    async fn provider_request(
+        accounts: &crate::accounts::Accounts,
+        gateway: &Arc<Gateway>,
+        token_refresh: &tokio::sync::Mutex<()>,
+        request: HttpRequest,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+    ) -> Result<HttpResponse, AppError> {
+        let active = gateway.start_request(&request)?;
+        let result =
+            Self::send_provider_request(accounts, gateway, token_refresh, request, flow, &active)
+                .await;
+        active.check_cancelled()?;
+        result
+    }
+
+    async fn send_provider_request(
+        accounts: &crate::accounts::Accounts,
+        gateway: &Arc<Gateway>,
+        token_refresh: &tokio::sync::Mutex<()>,
+        mut request: HttpRequest,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+        active: &crate::gateway::ActiveRequest<'_>,
+    ) -> Result<HttpResponse, AppError> {
         if request.provider_id == "aliyun" && !request.account_id.is_empty() && !crate::alipan::paired_open_request(&request) {
-            let _lock = self.token_refresh.lock().await;
+            let _lock = wait_for_provider_credentials(token_refresh, active).await?;
             crate::aliyun_web::ensure_session(
-                &self.accounts,
-                &self.gateway,
+                accounts,
+                gateway,
                 &request.account_id,
                 false,
             )
             .await?;
+            active.check_cancelled()?;
         }
-        if let Err(error) = self.accounts.authorize(&mut request) {
+        if let Err(error) = accounts.authorize(&mut request) {
             if error.code != "AUTH_EXPIRED" {
                 return Err(error);
             }
-            let _lock = self.token_refresh.lock().await;
+            let _lock = wait_for_provider_credentials(token_refresh, active).await?;
             // Another concurrent request may already have refreshed this account.
-            if self.accounts.authorize(&mut request).is_err() {
-                if crate::alipan::paired_open_request(&request){crate::alipan::refresh_paired(&self.accounts,&self.gateway,&request.account_id).await?;}else{crate::oauth::refresh(&self.accounts, &self.gateway, &request.account_id).await?;}
-                self.accounts.authorize(&mut request)?;
+            if accounts.authorize(&mut request).is_err() {
+                refresh_provider_credentials(accounts, gateway, &request).await?;
+                active.check_cancelled()?;
+                accounts.authorize(&mut request)?;
             }
         }
         if request.provider_id == "quark" && !request.account_id.is_empty() {
-            let credentials = self.accounts.credentials(&request.account_id)?;
-            self.gateway
+            let credentials = accounts.credentials(&request.account_id)?;
+            gateway
                 .cookies
                 .ensure(&request.account_id, credentials.cookie_store.as_deref())?;
         }
         crate::cloud139::sign_request(&mut request)?;
-        if let Err(error) = crate::cloud189::sign_request(&self.accounts, &mut request) {
+        if let Err(error) = crate::cloud189::sign_request(accounts, &mut request) {
             if error.code != "AUTH_EXPIRED" {
                 return Err(error);
             }
-            let _lock = self.token_refresh.lock().await;
-            if crate::cloud189::sign_request(&self.accounts, &mut request).is_err() {
-                if crate::alipan::paired_open_request(&request){crate::alipan::refresh_paired(&self.accounts,&self.gateway,&request.account_id).await?;}else{crate::oauth::refresh(&self.accounts, &self.gateway, &request.account_id).await?;}
-                self.accounts.authorize(&mut request)?;
-                crate::cloud189::sign_request(&self.accounts, &mut request)?;
+            let _lock = wait_for_provider_credentials(token_refresh, active).await?;
+            if crate::cloud189::sign_request(accounts, &mut request).is_err() {
+                refresh_provider_credentials(accounts, gateway, &request).await?;
+                active.check_cancelled()?;
+                accounts.authorize(&mut request)?;
+                crate::cloud189::sign_request(accounts, &mut request)?;
             }
         }
-        let mut response = self.gateway.request_controlled(request.clone(),flow.clone()).await?;
+        let mut response = active.send(request.clone(), flow.clone()).await?;
         if request.provider_id == "aliyun"
             && !request.account_id.is_empty()
             && !crate::alipan::paired_open_request(&request)
             && crate::aliyun_web::needs_session(&response)
         {
-            let _lock = self.token_refresh.lock().await;
+            let _lock = wait_for_provider_credentials(token_refresh, active).await?;
             crate::aliyun_web::ensure_session(
-                &self.accounts,
-                &self.gateway,
+                accounts,
+                gateway,
                 &request.account_id,
                 true,
             )
             .await?;
-            self.accounts.authorize(&mut request)?;
-            response = self.gateway.request_controlled(request.clone(),flow.clone()).await?;
+            active.check_cancelled()?;
+            accounts.authorize(&mut request)?;
+            response = active.send(request.clone(), flow.clone()).await?;
         }
         if request.provider_id == "quark" && !request.account_id.is_empty() {
-            let _lock = self.token_refresh.lock().await;
-            if let Some(account) = self
-                .accounts
+            // Persist any Set-Cookie already accepted by the HTTP client.
+            let _lock = token_refresh.lock().await;
+            if let Some(account) = accounts
                 .list()?
                 .into_iter()
                 .find(|a| a.id == request.account_id)
             {
-                let mut credentials = self.accounts.credentials(&account.id)?;
-                let snapshot = self.gateway.cookies.snapshot(&account.id)?;
+                let mut credentials = accounts.credentials(&account.id)?;
+                let snapshot = gateway.cookies.snapshot(&account.id)?;
                 if credentials.cookie_store.as_deref() != Some(snapshot.as_str()) {
                     credentials.cookie_store = Some(snapshot);
-                    self.accounts.save(account, credentials)?;
+                    accounts.save(account, credentials)?;
                 }
             }
         }
+        active.check_cancelled()?;
         if !crate::oauth::needs_refresh(&request.provider_id, &response)
             || request.account_id.is_empty()
             || {
-                let credentials = self.accounts.credentials(&request.account_id)?;
+                let credentials = accounts.credentials(&request.account_id)?;
                 credentials.oauth.is_none()
                     && !(credentials.refresh_token.is_some()
                         && (matches!(request.provider_id.as_str(), "guangya" | "pikpak" | "189")
@@ -1673,12 +1708,12 @@ impl Backend {
         {
             return Ok(response);
         }
-        let _lock = self.token_refresh.lock().await;
+        let _lock = wait_for_provider_credentials(token_refresh, active).await?;
         let mut latest = request.clone();
-        let must_refresh = match self.accounts.authorize(&mut latest) {
+        let must_refresh = match accounts.authorize(&mut latest) {
             Ok(()) => {
                 if request.provider_id == "189" {
-                    crate::cloud189::same_session(&self.accounts, &request)?
+                    crate::cloud189::same_session(accounts, &request)?
                 } else {
                     latest.headers == request.headers && latest.url == request.url
                 }
@@ -1687,22 +1722,204 @@ impl Backend {
             Err(error) => return Err(error),
         };
         if must_refresh {
-            if crate::alipan::paired_open_request(&request){crate::alipan::refresh_paired(&self.accounts,&self.gateway,&request.account_id).await?;}else{crate::oauth::refresh(&self.accounts, &self.gateway, &request.account_id).await?;}
+            refresh_provider_credentials(accounts, gateway, &request).await?;
+            active.check_cancelled()?;
             if request.provider_id == "aliyun" && !crate::alipan::paired_open_request(&request) {
                 crate::aliyun_web::ensure_session(
-                    &self.accounts,
-                    &self.gateway,
+                    accounts,
+                    gateway,
                     &request.account_id,
                     false,
                 )
                 .await?;
             }
 
-            self.accounts.authorize(&mut latest)?;
+            accounts.authorize(&mut latest)?;
         }
         // Retry once only; all calls retain the original provider/account/request identity.
-        crate::cloud189::sign_request(&self.accounts, &mut latest)?;
-        self.gateway.request_controlled(latest,flow).await
+        crate::cloud189::sign_request(accounts, &mut latest)?;
+        active.send(latest, flow).await
+    }
+}
+
+async fn wait_for_provider_credentials<'a>(
+    refresh: &'a tokio::sync::Mutex<()>,
+    active: &crate::gateway::ActiveRequest<'_>,
+) -> Result<tokio::sync::MutexGuard<'a, ()>, AppError> {
+    tokio::select! {
+        biased;
+        error = active.cancelled() => Err(error),
+        lock = refresh.lock() => Ok(lock),
+    }
+}
+
+async fn refresh_provider_credentials(
+    accounts: &crate::accounts::Accounts,
+    gateway: &Arc<Gateway>,
+    request: &HttpRequest,
+) -> Result<(), AppError> {
+    // An exchange can rotate a remote token before its replacement is saved locally.
+    if crate::alipan::paired_open_request(request) {
+        crate::alipan::refresh_paired(accounts, gateway, &request.account_id).await
+    } else {
+        crate::oauth::refresh(accounts, gateway, &request.account_id).await
+    }
+}
+
+#[cfg(test)]
+mod provider_request_tests {
+    use super::*;
+    use crate::accounts::{tests::MemoryVault, Account, Accounts, Credentials};
+
+    #[tokio::test]
+    async fn provider_request_cancels_while_waiting_to_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let origin = "http://127.0.0.1:1";
+        let account = accounts.save(
+            Account {
+                id: String::new(),
+                provider_id: "alist".into(),
+                name: "fixture".into(),
+                base_url: origin.into(),
+                user_id: "fixture".into(),
+                device_id: String::new(),
+                auth_origins: vec![origin.into()],
+            },
+            Credentials { expires_at: Some(0), ..Default::default() },
+        ).unwrap();
+        let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+        let refresh = tokio::sync::Mutex::new(());
+        let held_refresh = refresh.lock().await;
+        let request = HttpRequest {
+            request_id: "old-search".into(),
+            provider_id: account.provider_id,
+            account_id: account.id,
+            method: "GET".into(),
+            url: format!("{origin}/search"),
+            headers: Default::default(),
+            body: None,
+            timeout_ms: Some(1000),
+            proxy: None,
+        };
+
+        let old = Backend::provider_request(&accounts, &gateway, &refresh, request.clone(), None);
+        tokio::pin!(old);
+        assert!(futures_util::poll!(&mut old).is_pending());
+        assert!(gateway.cancel(&request.request_id), "the waiting request must be registered");
+        let duplicate =
+            Backend::provider_request(&accounts, &gateway, &refresh, request.clone(), None).await;
+        assert_eq!(duplicate.err().unwrap().code, "REQUEST_DUPLICATE");
+        let result = tokio::time::timeout(std::time::Duration::from_secs(1), old).await.unwrap();
+        assert_eq!(result.err().unwrap().code, "CANCELLED");
+        assert!(!gateway.cancel(&request.request_id));
+
+        let revoked = Backend::provider_request(&accounts, &gateway, &refresh, request.clone(), None);
+        tokio::pin!(revoked);
+        assert!(futures_util::poll!(&mut revoked).is_pending());
+        gateway.revoke_account(&request.account_id).await;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(1), revoked).await.unwrap();
+        assert_eq!(result.err().unwrap().code, "CANCELLED");
+        assert!(!gateway.cancel(&request.request_id));
+        drop(held_refresh);
+    }
+
+    #[derive(Default)]
+    struct ObservedVault {
+        inner: MemoryVault,
+        reads: std::sync::atomic::AtomicUsize,
+        response_checked: tokio::sync::Notify,
+    }
+
+    impl crate::accounts::Vault for Arc<ObservedVault> {
+        fn get(&self, id: &str) -> Result<String, AppError> {
+            if self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                self.response_checked.notify_one();
+            }
+            self.inner.get(id)
+        }
+
+        fn put(&self, id: &str, value: &str) -> Result<(), AppError> {
+            self.inner.put(id, value)
+        }
+
+        fn remove(&self, id: &str) -> Result<(), AppError> {
+            self.inner.remove(id)
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_request_cancels_before_retry_and_next_query_succeeds() {
+        use axum::{http::StatusCode, routing::get, Router};
+        use std::{sync::atomic::{AtomicUsize, Ordering}, time::Duration};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let old_hits = Arc::new(AtomicUsize::new(0));
+        let hits = old_hits.clone();
+        let server = tokio::spawn(async move {
+            let app = Router::new()
+                .route("/old", get(move || async move {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                    StatusCode::UNAUTHORIZED
+                }))
+                .route("/latest", get(|| async { "latest" }));
+            axum::serve(listener, app).await.unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Arc::new(ObservedVault::default());
+        let accounts = Accounts::with_vault(dir.path(), Box::new(vault.clone())).unwrap();
+        let account = accounts.save(
+            Account {
+                id: String::new(),
+                provider_id: "alist".into(),
+                name: "fixture".into(),
+                base_url: origin.clone(),
+                user_id: "fixture".into(),
+                device_id: String::new(),
+                auth_origins: vec![origin.clone()],
+            },
+            Credentials {
+                oauth: Some(Default::default()),
+                ..Default::default()
+            },
+        ).unwrap();
+        let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+        let refresh = tokio::sync::Mutex::new(());
+        let held_refresh = refresh.lock().await;
+        let mut request = HttpRequest {
+            request_id: "old-query".into(),
+            provider_id: account.provider_id,
+            account_id: account.id,
+            method: "GET".into(),
+            url: format!("{origin}/old"),
+            headers: Default::default(),
+            body: None,
+            timeout_ms: Some(3000),
+            proxy: None,
+        };
+        let old = Backend::provider_request(&accounts, &gateway, &refresh, request.clone(), None);
+        tokio::pin!(old);
+        tokio::select! {
+            _ = &mut old => panic!("the old request should be waiting to retry"),
+            signal = tokio::time::timeout(Duration::from_secs(5), vault.response_checked.notified()) => {
+                signal.expect("the 401 response should reach the credential check");
+            }
+        }
+        assert!(gateway.cancel(&request.request_id));
+        let result = tokio::time::timeout(Duration::from_secs(1), old).await.unwrap();
+        assert_eq!(result.err().unwrap().code, "CANCELLED");
+        assert!(!gateway.cancel(&request.request_id));
+
+        request.request_id = "latest-query".into();
+        request.url = format!("{origin}/latest");
+        let latest = Backend::provider_request(&accounts, &gateway, &refresh, request, None)
+            .await
+            .unwrap();
+        assert_eq!(latest.body, b"latest");
+        assert_eq!(old_hits.load(Ordering::Relaxed), 1);
+        drop(held_refresh);
+        server.abort();
     }
 }
 
