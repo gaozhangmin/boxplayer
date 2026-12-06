@@ -27,8 +27,15 @@ if (existsSync(join(cargo, 'bin', process.platform === 'win32' ? 'cargo.exe' : '
 const require = createRequire(import.meta.url)
 const cli = join(dirname(require.resolve('@tauri-apps/cli/package.json')), 'tauri.js')
 const args=process.argv.slice(2)
-const signingConfig=developmentSigningConfig({platform:process.platform,command:args[0],debug:args.includes('--debug'),identity:env.APPLE_SIGNING_IDENTITY})
-if(signingConfig)args.push('--config',JSON.stringify(signingConfig))
+const cargoSeparator = args.indexOf('--')
+const tauriEnd = cargoSeparator === -1 ? args.length : cargoSeparator
+const signingConfig = developmentSigningConfig({
+  platform: process.platform,
+  command: args[0],
+  debug: args.slice(0, tauriEnd).includes('--debug'),
+  identity: env.APPLE_SIGNING_IDENTITY,
+})
+if (signingConfig) args.splice(tauriEnd, 0, '--config', JSON.stringify(signingConfig))
 try{
  if(needsDevelopmentRunner({args,platform:process.platform})){
   const temporary=mkdtempSync('/tmp/boxplayer-signed-dev-')
