@@ -19,10 +19,14 @@ export async function listSubtitleFolder<T extends SubtitleSibling>(
  return rows
 }
 
+export function isSubtitleSibling(row: SubtitleSibling): boolean {
+ return !row.isDirectory && /\.(srt|ass|ssa|vtt|sub)$/i.test(row.name)
+}
+
 export function matchingSubtitles(name: string, siblings: SubtitleSibling[]): SubtitleCandidate[] {
  const stem = name.replace(/\.[^.]+$/, '').toLowerCase()
  const matches = siblings.filter(row => {
-  if (!stem || row.isDirectory || !/\.(srt|ass|ssa|vtt|sub)$/i.test(row.name)) return false
+  if (!stem || !isSubtitleSibling(row)) return false
   const candidate = row.name.replace(/\.[^.]+$/, '').toLowerCase()
   return candidate === stem || candidate.startsWith(stem + '.')
  })

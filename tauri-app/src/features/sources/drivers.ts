@@ -1,4 +1,4 @@
-import {listSubtitleFolder, matchingSubtitles, networkSidecarParent} from '@/features/player/subtitleCandidates'
+import {isSubtitleSibling, matchingSubtitles, networkSidecarParent} from '@/features/player/subtitleCandidates'
 import type { SourceDriver, Account, SourceEntry } from './contracts'
 import { networkShare } from './networkShare'
 import { webdav } from './webdav'
@@ -22,17 +22,14 @@ export async function playSource(account:Account,entry:SourceEntry,siblings?:Sou
  const index=entries.findIndex(item=>item.id===entry.id)
  if(index<0)throw new Error('播放文件不在当前列表中')
  if(entries.length>1000)throw new Error('当前播放列表超过1000项，请缩小范围')
- let directory = siblings ?? []
- const parent = networkSidecarParent(account.providerId, entry.id)
- if (parent !== undefined && !matchingSubtitles(entry.name,
-  directory.filter(row => networkSidecarParent(account.providerId, row.id) === parent)).length) {
-  directory = await listSubtitleFolder(cursor => driver(account).list(account, parent, cursor)).catch(() => directory)
- }
+ const directory = (siblings ?? []).filter(isSubtitleSibling)
+ if(!isCurrent())return
  await nativeCall('player_open_source_queue', {accountId: account.id, entries: entries.map(item => {
   const itemParent = networkSidecarParent(account.providerId, item.id)
   const candidates = itemParent === undefined ? directory
    : directory.filter(row => networkSidecarParent(account.providerId, row.id) === itemParent)
   const subtitles = matchingSubtitles(item.name, candidates)
-  return {fileId: item.id, title: item.name, ...(subtitles.length ? {subtitles} : {})}
+  return {fileId: item.id, title: item.name, ...(subtitles.length ? {subtitles}
+   : itemParent === undefined ? {} : {subtitleDiscovery: {parent: itemParent, fileName: item.name}})}
  }), index})
 }

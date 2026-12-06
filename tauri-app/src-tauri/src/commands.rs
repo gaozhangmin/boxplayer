@@ -15,6 +15,7 @@ use std::{
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 type RefreshSender = tokio::sync::oneshot::Sender<Option<ResolvedMedia>>;
+type SubtitleRequests = Mutex<HashMap<String, tokio::sync::oneshot::Sender<Vec<RemoteSubtitleEntry>>>>;
 pub struct Backend {
     pub library: Library,
     pub catalog_scans: crate::catalog::ScanRegistry,
@@ -25,6 +26,7 @@ pub struct Backend {
     pub transfers: Arc<crate::transfer::runtime::Service>,
     pub player: Arc<Player>,
     refresh: Arc<Mutex<HashMap<String, RefreshSender>>>,
+    subtitle_requests: SubtitleRequests,
     pub exiting: AtomicBool,
     pub playback_transition: tokio::sync::Mutex<()>,
     pub token_refresh: tokio::sync::Mutex<()>,
@@ -131,6 +133,7 @@ impl Backend {
             gateway,
             player: Player::new(),
             refresh,
+            subtitle_requests: SubtitleRequests::default(),
             exiting: AtomicBool::new(false),
             playback_transition: tokio::sync::Mutex::new(()),
             token_refresh: tokio::sync::Mutex::new(()),
@@ -314,7 +317,9 @@ fn local_playlist_snapshot(
             let title = entry.title.unwrap_or_else(|| {
                 parts.last().copied().unwrap_or_default().to_owned()
             });
-            Ok(RemoteQueueEntry { file_id: parts.join("/"), title, subtitles: Vec::new() })
+            Ok(RemoteQueueEntry {
+                file_id: parts.join("/"), title, subtitles: Vec::new(), subtitle_discovery: None,
+            })
         })
         .collect()
 }
@@ -342,7 +347,7 @@ pub(crate) async fn remote_video_playlist_snapshot(
         ))?
         .into_iter()
         .map(|entry| RemoteQueueEntry {
-            file_id: entry.url.to_string(), title: entry.title, subtitles: Vec::new(),
+            file_id: entry.url.to_string(), title: entry.title, subtitles: Vec::new(), subtitle_discovery: None,
         })
         .collect();
     Ok(RemoteVideoPlaylistSnapshot {
@@ -563,6 +568,7 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
         subtitles,
         tracks: None,
         server_resume: None,
+        subtitle_discovery: None,
     })
 }
 async fn start(app: tauri::AppHandle, queue: Vec<PlayItem>, index: usize) -> Result<(), AppError> {
@@ -675,6 +681,7 @@ fn public_video_queue(entries: Vec<crate::video_playlist::RemoteEntry>) -> Vec<P
             subtitles: Vec::new(),
             tracks: None,
             server_resume: None,
+            subtitle_discovery: None,
         }
     }).collect()
 }
@@ -744,6 +751,7 @@ pub async fn player_open_remote(
             subtitles,
             tracks: None,
             server_resume: None,
+            subtitle_discovery: None,
         }],
         0,
     )
@@ -773,10 +781,80 @@ pub struct RemoteQueueEntry {
     title: String,
     #[serde(default)]
     subtitles: Vec<RemoteSubtitleEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitle_discovery: Option<player::SubtitleDiscovery>,
 }
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct RemoteSubtitleEntry{file_id:String,title:String}
+impl RemoteSubtitleEntry {
+    fn valid(&self) -> bool {
+        !self.file_id.is_empty() && self.file_id.len() <= 4096 && !self.title.contains('\0')
+            && self.title.len() <= 2048 && !self.file_id.contains('\0')
+    }
+}
+
+pub(crate) async fn discover_media_subtitles(
+    app: &tauri::AppHandle,
+    queue_id: String,
+    media: ResolvedMedia,
+    hint: player::SubtitleDiscovery,
+) -> Vec<Subtitle> {
+    let state = app.state::<Backend>();
+    let request_id = uuid::Uuid::new_v4().to_string();
+    struct Registration<'a> {
+        pending: &'a SubtitleRequests,
+        id: &'a str,
+    }
+    impl Drop for Registration<'_> {
+        fn drop(&mut self) {
+            self.pending.lock().unwrap().remove(self.id);
+        }
+    }
+
+    let (sender, receive) = tokio::sync::oneshot::channel();
+    state.subtitle_requests.lock().unwrap().insert(request_id.clone(), sender);
+    let _registration = Registration { pending: &state.subtitle_requests, id: &request_id };
+    if app.emit_to("main", "media:subtitle-request", serde_json::json!({
+        "requestId": request_id, "queueId": queue_id,
+        "accountId": media.account_id, "fileId": media.file_id,
+        "hint": hint
+    })).is_err() {
+        return Vec::new();
+    }
+    let Ok(Ok(entries)) = tokio::time::timeout(std::time::Duration::from_secs(35), receive).await else {
+        return Vec::new();
+    };
+    entries.into_iter().take(32).filter(RemoteSubtitleEntry::valid).map(|entry| Subtitle {
+        title: entry.title,
+        media: ResolvedMedia {
+            schema_version: 1,
+            source_id: media.source_id.clone(),
+            account_id: media.account_id.clone(),
+            file_id: entry.file_id,
+            url: "boxplayer-queue:".into(),
+            headers: Default::default(),
+            expires_at: None,
+        },
+    }).collect()
+}
+
+#[tauri::command]
+pub fn media_subtitles_complete(
+    window: tauri::WebviewWindow,
+    state: State<'_, Backend>,
+    request_id: String,
+    subtitles: Vec<RemoteSubtitleEntry>,
+) {
+    if window.label() != "main" {
+        return;
+    }
+    let sender = state.subtitle_requests.lock().unwrap().remove(&request_id);
+    if let Some(sender) = sender {
+        let _ = sender.send(subtitles);
+    }
+}
+
 #[tauri::command]
 pub async fn player_open_source_queue(
     app: tauri::AppHandle,
@@ -815,6 +893,7 @@ pub async fn player_open_source_queue(
             title: entry.title,
             tracks: None,
             server_resume: None,
+            subtitle_discovery: entry.subtitle_discovery.filter(|hint| direct_file && hint.valid()),
             subtitles: {
                 if entry.subtitles.len()>32||entry.subtitles.iter().any(|s|s.file_id.is_empty()||s.file_id.len()>4096||s.title.len()>2048){return Err(AppError::new("SUBTITLE_INVALID","同目录字幕列表无效",false))}
                 entry.subtitles.into_iter().map(|subtitle|Subtitle{title:subtitle.title,media:ResolvedMedia{schema_version:1,source_id:account_id.clone(),account_id:account_id.clone(),file_id:subtitle.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}}).collect()
@@ -833,6 +912,7 @@ pub struct CatalogQueueEntry {
     local: bool,
     tracks: Option<player::StreamSelection>,
     #[serde(default)] subtitles: Vec<RemoteSubtitleEntry>,
+    subtitle_discovery: Option<player::SubtitleDiscovery>,
     server_resume: Option<player::ServerResume>,
 }
 #[tauri::command]
@@ -874,6 +954,9 @@ pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<Catal
                 subtitles,
                 tracks: None,
                 server_resume,
+                subtitle_discovery: entry.subtitle_discovery.filter(|hint| {
+                    !matches!(account.provider_id.as_str(), "plex" | "emby" | "jellyfin") && hint.valid()
+                }),
             }
         };
         item.title=entry.title;item.tracks=entry.tracks;queue.push(item);

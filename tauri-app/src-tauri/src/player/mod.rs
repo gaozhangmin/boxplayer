@@ -12,6 +12,7 @@ mod hdr;
 pub(crate) mod panel;
 pub(crate) mod quality;
 mod preferences;
+mod sidecars;
 pub(crate) mod thumbnail;
 #[cfg(target_os = "macos")]
 mod native_output_macos;
@@ -21,6 +22,8 @@ use crate::{
     storage::{Library, Position},
 };
 use serde::{Deserialize, Serialize};
+use sidecars::{Selection as SidecarSelection, Sidecars};
+pub(crate) use sidecars::Discovery as SubtitleDiscovery;
 use std::{
     future::Future,
     path::PathBuf,
@@ -43,6 +46,7 @@ pub struct PlayItem {
     pub media: ResolvedMedia,
     pub title: String,
     pub subtitles: Vec<Subtitle>,
+    pub(crate) subtitle_discovery: Option<SubtitleDiscovery>,
     pub tracks: Option<StreamSelection>,
     pub server_resume: Option<ServerResume>,
 }
@@ -709,13 +713,17 @@ struct RecoveryTracks {
     audio: Option<String>,
     subtitle: Option<String>,
     secondary_subtitle: Option<String>,
+    external_subtitle: Option<SidecarSelection>,
+    external_secondary: Option<SidecarSelection>,
 }
 impl RecoveryTracks {
-    fn capture(mpv: &ffi::Mpv) -> Self {
+    fn capture(mpv: &ffi::Mpv, sidecars: &Sidecars) -> Self {
         Self {
             audio: mpv.string("aid"),
             subtitle: mpv.string("sid"),
             secondary_subtitle: mpv.string("secondary-sid"),
+            external_subtitle: sidecars.selection(mpv, "sid"),
+            external_secondary: sidecars.selection(mpv, "secondary-sid"),
         }
     }
     fn restore(self, mpv: &mut ffi::Mpv) -> Result<(), AppError> {
@@ -823,6 +831,8 @@ fn run_worker(
     let mut hls_recoveries = 0usize;
     let mut recovery_position: Option<f64> = None;
     let mut remote_subtitles: Vec<Subtitle> = Vec::new();
+    let mut sidecars = Sidecars::default();
+    let subtitle_queue = state.session_id.clone();
     let mut recovery_tracks: Option<RecoveryTracks> = None;
     let mut last_tracks: Option<RecoveryTracks> = None;
     let mut pending_quality: Option<PendingQuality> = None;
@@ -830,8 +840,26 @@ fn run_worker(
     'playback: while !stopping && !cancel.is_cancelled() {
         while let Ok(message) = receiver.try_recv() {
             match message {
-                Message::SubtitleFile{session,title,path,reply}=>{
-                    let result=if state.session_id!=session{Err(AppError::new("SESSION_STALE","播放会话已变化",true))}else if !loaded{Err(AppError::new("PLAYER_LOADING","视频加载中，请稍后添加字幕",true))}else{let path_text=path.to_string_lossy();mpv.command(&["sub-add",&path_text,"select",&title]).and_then(|_|{let mut media=queue[index].media.clone();media.file_id=crate::storage::identity(&path_text);media.url=url::Url::from_file_path(&path).map_err(|_|AppError::new("SUBTITLE_PATH","字幕路径无效",false))?.to_string();media.headers.clear();remote_subtitles.push(Subtitle{title,media});Ok(())})};let _=reply.send(result);
+                Message::SubtitleFile { session, title, path, reply } => {
+                    let result = if state.session_id != session {
+                        Err(AppError::new("SESSION_STALE", "播放会话已变化", true))
+                    } else if !loaded {
+                        Err(AppError::new("PLAYER_LOADING", "视频加载中，请稍后添加字幕", true))
+                    } else {
+                        let path_text = path.to_string_lossy();
+                        mpv.command(&["sub-add", &path_text, "select", &title]).and_then(|_| {
+                            let mut media = queue[index].media.clone();
+                            media.file_id = crate::storage::identity(&path_text);
+                            media.url = url::Url::from_file_path(&path)
+                                .map_err(|_| AppError::new("SUBTITLE_PATH", "字幕路径无效", false))?.to_string();
+                            media.headers.clear();
+                            sidecars.primary = None;
+                            sidecars.remember_local(&mpv, path_text.into_owned(), media.file_id.clone());
+                            remote_subtitles.push(Subtitle { title, media });
+                            Ok(())
+                        })
+                    };
+                    let _ = reply.send(result);
                 }
                 Message::Appearance{session,key,value,reply}=>{let result=if state.session_id!=session{Err(AppError::new("SESSION_STALE","播放会话已变化",true))}else{mpv.set(&key,&value)};let _=reply.send(result);}
                 Message::Reconcile(reply)=>{
@@ -871,7 +899,8 @@ fn run_worker(
                         let _ = reply.send(Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true)));
                     } else {
                         let position = mpv.number("time-pos").unwrap_or(state.position).max(0.0);
-                        let tracks = RecoveryTracks::capture(&mpv);
+                        let tracks = RecoveryTracks::capture(&mpv, &sidecars);
+                        sidecars.cancel_pending(&mut mpv);
                         match reload_hls_session(&mut mpv, &replacement.proxy) {
                             Ok(()) => {
                                 pending_quality = Some(PendingQuality {
@@ -943,7 +972,16 @@ fn run_worker(
                             } else {
                                 control.track_id.unwrap_or(-1).to_string()
                             };
-                            mpv.set(if control.action=="subtitleSecondary"{"secondary-sid"}else{"sid"}, &id)
+                            let (property, planned) = if control.action == "subtitleSecondary" {
+                                ("secondary-sid", &mut sidecars.secondary)
+                            } else {
+                                ("sid", &mut sidecars.primary)
+                            };
+                            let result = mpv.set(property, &id);
+                            if result.is_ok() {
+                                *planned = None;
+                            }
+                            result
                         }
                         "nextChapter" | "previousChapter" => {
                             let count = mpv.number("chapters").map(|n| n as i64).unwrap_or(0);
@@ -974,6 +1012,7 @@ fn run_worker(
                                 }
                                 hls_recoveries = 0;
                                 recovery_position = None;
+                                sidecars.reset(&mut mpv);
                                 remote_subtitles.clear();
                                 recovery_tracks = None;
                                 last_tracks = None;
@@ -1006,6 +1045,9 @@ fn run_worker(
         if stopping {
             break;
         }
+        if loaded {
+            sidecars.poll(&mut mpv);
+        }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
@@ -1026,7 +1068,11 @@ fn run_worker(
                         tracks_changed = true;
                         chapters_changed = true;
                     }
+                    ffi::EVENT_COMMAND_REPLY => {
+                        sidecars.complete(&mut mpv, (*event).userdata, (*event).error >= 0);
+                    }
                     6 => { // MPV_EVENT_START_FILE
+                        sidecars.reset(&mut mpv);
                         state.video_ready = false;
                     }
                     21 if loaded => { // MPV_EVENT_PLAYBACK_RESTART, after initial buffering or a seek.
@@ -1086,73 +1132,57 @@ fn run_worker(
                             selected_subtitle.and_then(|track| track.external_id.as_ref())
                                 .map(|id| format!("{}:subtitle:{id}", queue[index].media.file_id))
                         };
-                        let mut sidecar_added = false;
-                        for subtitle in queue[index].subtitles.iter().chain(remote_subtitles.iter()) {
-                            let is_local = subtitle.media.url.starts_with("file://");
-                            let prepared = if is_local {
-                                url::Url::parse(&subtitle.media.url)
-                                    .ok()
-                                    .and_then(|u| u.to_file_path().ok())
-                                    .map(|p| p.to_string_lossy().into_owned())
-                                    .ok_or_else(|| {
-                                        AppError::new("SUBTITLE_URL", "Invalid subtitle URL", false)
-                                    })
-                            } else {
-                                tauri::async_runtime::block_on(source_or_stop(
-                                    cancel, gateway.register(subtitle.media.clone()),
-                                ))
-                            };
-                            let Ok(url) = prepared else {
-                                if cancel.is_cancelled() {
-                                    break 'playback;
-                                }
-                                log::warn!("Optional subtitle source could not be resolved");
-                                continue;
-                            };
-                            let result = mpv.command(&[
-                                "sub-add",
-                                &url,
-                                if external_id.as_ref().map_or(selected_subtitle.is_none() && !sidecar_added, |id| *id == subtitle.media.file_id) {
-                                    "select"
-                                } else {
-                                    "auto"
-                                },
-                                &subtitle.title,
-                            ]);
-                            if result.is_err() {
-                                if !is_local { tauri::async_runtime::block_on(gateway.revoke(&url)); }
-                                log::warn!("Optional subtitle could not be added");
-                                continue;
-                            }
-                            if !is_local { proxies.urls.push(url); }
-                            sidecar_added = true;
-                        }
+                        sidecars.primary = external_id.clone().map(SidecarSelection::File)
+                            .or_else(|| selected_subtitle.is_none().then_some(SidecarSelection::First));
                         if let Some(mut selection) = recovery_tracks.take() {
+                            sidecars.primary = selection.external_subtitle.take();
+                            sidecars.secondary = selection.external_secondary.take();
+                            if sidecars.primary.is_some() {
+                                selection.subtitle = None;
+                            }
+                            if sidecars.secondary.is_some() {
+                                selection.secondary_subtitle = None;
+                            }
                             if let Some(track) = completed_quality.as_ref().and_then(|change| change.replacement.track) {
                                 match track.kind {
                                     crate::server_playback::TrackKind::Audio => selection.audio = Some("auto".into()),
                                     crate::server_playback::TrackKind::Subtitle => {
+                                        sidecars.primary = external_id.filter(|id| track.index >= 0 &&
+                                            queue[index].subtitles.iter().chain(remote_subtitles.iter())
+                                                .any(|subtitle| subtitle.media.file_id == *id))
+                                            .map(SidecarSelection::File);
                                         selection.subtitle = if track.index == -1 {
                                             Some("no".into())
-                                        } else if external_id.as_ref().is_some_and(|id| {
-                                            queue[index].subtitles.iter().chain(remote_subtitles.iter())
-                                                .any(|subtitle| subtitle.media.file_id == *id)
-                                        }) {
-                                            None // sub-add selected the requested sidecar.
-                                        } else {
+                                        } else if sidecars.primary.is_none() {
                                             Some("auto".into())
+                                        } else {
+                                            None
                                         };
                                     }
                                 }
                             }
                             if completed_quality.as_ref().and_then(|change| change.replacement.context.as_ref())
                                 .is_some_and(|context| context.plex_segmented_subtitle) {
+                                sidecars.primary = None;
                                 selection.subtitle = Some("auto".into());
                             }
                             selection.restore(&mut mpv)?
                         } else if let Some(selection) = selection {
                             selection.apply_embedded(&mut mpv)?;
                         }
+                        let discovery = queue[index].subtitle_discovery.clone().map(|hint| {
+                            let app = app.clone();
+                            let queue_id = subtitle_queue.clone();
+                            let media = queue[index].media.clone();
+                            Box::pin(async move {
+                                crate::commands::discover_media_subtitles(&app, queue_id, media, hint).await
+                            }) as sidecars::DiscoveryTask
+                        });
+                        sidecars.start(
+                            gateway.clone(), cancel,
+                            queue[index].subtitles.iter().chain(remote_subtitles.iter()).cloned().collect(),
+                            discovery,
+                        );
                         mpv.set("pause", if want_paused { "yes" } else { "no" })?;
                         state.state = if want_paused { "paused" } else { "playing" }.into();
                         if let Some(change) = completed_quality {
@@ -1200,8 +1230,9 @@ fn run_worker(
                                     recovery_tracks = Some(
                                         last_tracks
                                             .clone()
-                                            .unwrap_or_else(|| RecoveryTracks::capture(&mpv)),
+                                            .unwrap_or_else(|| RecoveryTracks::capture(&mpv, &sidecars)),
                                     );
+                                    sidecars.cancel_pending(&mut mpv);
                                     loaded = false;
                                     reload_hls_session(&mut mpv, &url)?;
                                     state.video_ready = false;
@@ -1284,7 +1315,7 @@ fn run_worker(
             }
             state.captions = panel::captions(&mpv, capture_captions);
             if state.state != "error" {
-                last_tracks = Some(RecoveryTracks::capture(&mpv));
+                last_tracks = Some(RecoveryTracks::capture(&mpv, &sidecars));
             }
             if state.state != "error" {
                 state.state = if mpv.flag("eof-reached") == Some(true) {
@@ -1333,6 +1364,7 @@ fn run_worker(
                 want_paused = false;
                 hls_recoveries = 0;
                 recovery_position = None;
+                sidecars.reset(&mut mpv);
                 remote_subtitles.clear();
                 recovery_tracks = None;
                 last_tracks = None;
@@ -1363,6 +1395,7 @@ fn run_worker(
     }
     save(library, &queue[index], &state);
     // Destroy mpv before its host window; native render callbacks can synchronously touch AppKit.
+    sidecars.reset(&mut mpv);
     drop(mpv);
     drop(proxies);
     state.state = "idle".into();
@@ -1503,7 +1536,7 @@ mod integration_tests;
 mod identity_tests {
     use super::*;
     fn media(source:&str,id:&str)->ResolvedMedia {ResolvedMedia{schema_version:1,source_id:source.into(),account_id:source.into(),file_id:id.into(),url:"https://example.invalid/old".into(),headers:Default::default(),expires_at:Some(1)}}
-    fn item(source:&str,id:&str)->PlayItem {PlayItem{direct_file:false,media:media(source,id),title:format!("Title {id}"),tracks:None,server_resume:None,subtitles:vec![Subtitle{title:"Custom subtitle".into(),media:media(source,"sub")}]}}
+    fn item(source:&str,id:&str)->PlayItem {PlayItem{direct_file:false,media:media(source,id),title:format!("Title {id}"),tracks:None,server_resume:None,subtitle_discovery:None,subtitles:vec![Subtitle{title:"Custom subtitle".into(),media:media(source,"sub")}]}}
     fn resolve(value:&ResolvedMedia)->Result<ResolvedMedia,AppError>{let mut next=value.clone();if next.source_id=="ali" {next.file_id=format!("mapped-{}",next.file_id);next.url="boxplayer-queue:".into();next.headers.clear();next.expires_at=None;}Ok(next)}
     #[test]
     fn remaps_active_queue_and_subtitles_without_restarting_or_losing_controls(){

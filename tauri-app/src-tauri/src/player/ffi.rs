@@ -14,6 +14,7 @@ pub struct Event {
     pub data: *mut c_void,
 }
 pub const ERROR_LOADING_FAILED: i32 = -13;
+pub(super) const EVENT_COMMAND_REPLY: i32 = 5;
 pub(super) const EVENT_PROPERTY_CHANGE: i32 = 22;
 pub(super) const EVENT_QUEUE_OVERFLOW: i32 = 24;
 
@@ -56,6 +57,8 @@ type Create = unsafe extern "C" fn() -> *mut c_void;
 type Init = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Set = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
 type Command = unsafe extern "C" fn(*mut c_void, *const *const c_char) -> c_int;
+type CommandAsync = unsafe extern "C" fn(*mut c_void, u64, *const *const c_char) -> c_int;
+type AbortAsync = unsafe extern "C" fn(*mut c_void, u64);
 type Get = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_void) -> c_int;
 type GetString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
 type Wait = unsafe extern "C" fn(*mut c_void, f64) -> *mut Event;
@@ -66,6 +69,8 @@ pub struct Mpv {
     ctx: *mut c_void,
     set: Set,
     command: Command,
+    command_async: CommandAsync,
+    abort_async: AbortAsync,
     get: Get,
     get_string: GetString,
     wait: Wait,
@@ -179,6 +184,8 @@ impl Mpv {
                     .get(b"mpv_set_property_string\0")
                     .map_err(|_| error())?,
                 command: *library.get(b"mpv_command\0").map_err(|_| error())?,
+                command_async: *library.get(b"mpv_command_async\0").map_err(|_| error())?,
+                abort_async: *library.get(b"mpv_abort_async_command\0").map_err(|_| error())?,
                 get: *library.get(b"mpv_get_property\0").map_err(|_| error())?,
                 get_string: *library
                     .get(b"mpv_get_property_string\0")
@@ -314,6 +321,8 @@ impl Mpv {
                     .get(b"mpv_set_property_string\0")
                     .map_err(|_| error())?,
                 command: *library.get(b"mpv_command\0").map_err(|_| error())?,
+                command_async: *library.get(b"mpv_command_async\0").map_err(|_| error())?,
+                abort_async: *library.get(b"mpv_abort_async_command\0").map_err(|_| error())?,
                 get: *library.get(b"mpv_get_property\0").map_err(|_| error())?,
                 get_string: *library
                     .get(b"mpv_get_property_string\0")
@@ -406,6 +415,21 @@ impl Mpv {
             Ok(())
         }
     }
+    pub(super) fn command_async(&mut self, id: u64, args: &[&str]) -> Result<(), AppError> {
+        let args = args.iter().map(|value| c(value)).collect::<Result<Vec<_>, _>>()?;
+        let mut pointers: Vec<_> = args.iter().map(|value| value.as_ptr()).collect();
+        pointers.push(std::ptr::null());
+        if unsafe { (self.command_async)(self.ctx, id, pointers.as_ptr()) } < 0 {
+            Err(error())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn abort_async(&mut self, id: u64) {
+        unsafe { (self.abort_async)(self.ctx, id) }
+    }
+
     pub fn number(&self, key: &str) -> Option<f64> {
         let mut value: f64 = 0.0;
         let key = c(key).ok()?;

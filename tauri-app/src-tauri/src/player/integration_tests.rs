@@ -75,6 +75,119 @@ fn test_mpv_runtime() -> PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires prepared libmpv runtime; verifies delayed and cancelled subtitles"]
+async fn libmpv_sidecars_allow_playback_and_respect_selection_and_replacement() {
+    use axum::{http::{HeaderMap, StatusCode}, response::IntoResponse, routing::get, Router};
+
+    let fixture = fixture().await;
+    let gateway = gateway(&fixture);
+    let video = gateway.register(media(&fixture.base, "/media")).await.unwrap();
+    let mut next_media = media(&fixture.base, "/media");
+    next_media.file_id = "next".into();
+    let replacement = gateway.register(next_media).await.unwrap();
+    let received = Arc::new(tokio::sync::Semaphore::new(0));
+    let requests = received.clone();
+    let router = Router::new().route("/sidecar.srt", get(move |headers: HeaderMap| {
+        let requests = requests.clone();
+        async move {
+            if headers.get("authorization").and_then(|value| value.to_str().ok()) != Some("Bearer test-account") {
+                return StatusCode::FORBIDDEN.into_response();
+            }
+            requests.add_permits(1);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            ([("content-type", "application/x-subrip")],
+                "1\n00:00:00,000 --> 00:00:10,000\nDelayed fixture\n").into_response()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut subtitle = media(&base, "/sidecar.srt");
+    subtitle.file_id = "sidecar".into();
+    let candidate = Subtitle { title: "Delayed fixture".into(), media: subtitle };
+
+    for mode in ["automatic", "manual off", "replacement"] {
+        let mut player = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+        let mut sidecars = Sidecars::default();
+        let cancel = CancellationToken::new();
+        player.load_media(&video, false).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            if unsafe { player.wait(0.02).as_ref() }.is_some_and(|event| event.id == 8) { break; }
+            assert!(Instant::now() < deadline, "FILE_LOADED was not delivered");
+        }
+
+        let loaded_at = Instant::now();
+        sidecars.primary = Some(SidecarSelection::First);
+        if mode == "automatic" {
+            let found = candidate.clone();
+            sidecars.start(gateway.clone(), &cancel, vec![], Some(Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                vec![found]
+            })));
+        } else {
+            sidecars.start(gateway.clone(), &cancel, vec![candidate.clone()], None);
+        }
+        player.set("pause", "no").unwrap();
+        let mut acted = false;
+        let mut advanced = false;
+        loop {
+            sidecars.poll(&mut player);
+            if let Some(event) = unsafe { player.wait(0.02).as_ref() } {
+                if event.id == ffi::EVENT_COMMAND_REPLY {
+                    sidecars.complete(&mut player, event.userdata, event.error >= 0);
+                }
+            }
+            if !advanced && player.number("time-pos").is_some_and(|pos| pos > 0.08) {
+                advanced = true;
+                println!("{mode}: video advanced in {:.2}ms", loaded_at.elapsed().as_secs_f64() * 1000.0);
+                assert!(loaded_at.elapsed() < Duration::from_millis(1600));
+                assert!(!tracks(&player).iter().any(|track| track.kind == "sub"));
+            }
+            if advanced && !acted {
+                if let Ok(request) = received.try_acquire() {
+                    request.forget();
+                    acted = true;
+                    if mode == "manual off" {
+                        player.set("sid", "no").unwrap();
+                        sidecars.primary = None;
+                    } else if mode == "replacement" {
+                        sidecars.reset(&mut player);
+                        player.load_media(&replacement, false).unwrap();
+                        player.set("pause", "no").unwrap();
+                    }
+                }
+            }
+            if acted && mode == "replacement" {
+                assert!(!tracks(&player).iter().any(|track| track.kind == "sub"));
+                if player.string("path").as_deref() == Some(replacement.as_str())
+                    && player.number("time-pos").is_some_and(|pos| pos > 2.1)
+                {
+                    break;
+                }
+            } else if acted && tracks(&player).iter().any(|track| {
+                track.kind == "sub" && track.title == candidate.title &&
+                track.selected == (mode == "automatic")
+            }) {
+                println!("{mode}: subtitle delivered in {:.2}ms", loaded_at.elapsed().as_secs_f64() * 1000.0);
+                break;
+            }
+            assert!(Instant::now() < deadline, "{mode}: subtitle selection or queue transition did not finish");
+        }
+        sidecars.reset(&mut player);
+        drop(player);
+        let cleanup_deadline = Instant::now() + Duration::from_secs(2);
+        while gateway.test_resource_count().await != 2 {
+            assert!(Instant::now() < cleanup_deadline, "subtitle gateway lease was not released");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    gateway.revoke(&replacement).await;
+    gateway.revoke(&video).await;
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "Requires prepared libmpv runtime and the authenticated fixture"]
 async fn libmpv_uses_server_resume_then_preserves_local_history() {
     let fixture = fixture().await;
@@ -86,6 +199,7 @@ async fn libmpv_uses_server_resume_then_preserves_local_history() {
         title: "Resume fixture".into(),
         media,
         subtitles: vec![],
+        subtitle_discovery: None,
         tracks: None,
         server_resume: Some(ServerResume { position: 15.321, duration: 30.0 }),
     };
@@ -647,7 +761,7 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
     assert!(mpv.number("time-pos").unwrap_or(0.0) > 0.0);
     let resume = mpv.number("time-pos").unwrap();
     mpv.set("sid", "no").unwrap();
-    let selection = RecoveryTracks::capture(&mpv);
+    let selection = RecoveryTracks::capture(&mpv, &Sidecars::default());
     reload_hls_session(&mut mpv, &url).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut reloaded = false;

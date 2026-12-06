@@ -21,19 +21,14 @@ it.each([
  expect(networkSidecarParent(provider, fileId)).toBe(parent)
 })
 
-it('rediscovers sidecars when continuing a network file with no current directory list', async () => {
+it('opens a network file before rediscovering sidecars when there is no current directory list', async () => {
  const entry = {id: 'network:/S1/Show.mp4', name: 'Show.mp4', isDirectory: false, playable: true, size: 10}
  const account = {id: 'source', providerId: 'smb'} as Account
- vi.mocked(nativeCall).mockResolvedValueOnce({entries: [
-  {id: 'network:/S1/Show.en.srt', name: 'Show.en.srt', isDirectory: false},
-  {id: 'network:/S2/Show.en.srt', name: 'Show.en.srt', isDirectory: false},
-  {id: 'network:/S1/Show2.srt', name: 'Show2.srt', isDirectory: false},
- ]})
  await playSource(account, entry)
- expect(nativeCall).toHaveBeenNthCalledWith(1, 'network_share_list', {accountId: 'source', parent: 'network:/S1'})
- expect(nativeCall).toHaveBeenNthCalledWith(2, 'player_open_source_queue', {
+ expect(nativeCall).toHaveBeenCalledTimes(1)
+ expect(nativeCall).toHaveBeenCalledWith('player_open_source_queue', {
   accountId: 'source', index: 0, entries: [{fileId: entry.id, title: entry.name,
-   subtitles: [{fileId: 'network:/S1/Show.en.srt', title: 'Show.en.srt'}]}],
+   subtitleDiscovery: {parent:'network:/S1',fileName:entry.name}}],
  })
 })
 

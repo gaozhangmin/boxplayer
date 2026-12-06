@@ -537,11 +537,11 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
   const removed=new Set<string>();draft.items=draft.items.filter(item=>{if(item.sourceId!==sourceId)return true;const roots=item.catalogRoots||[''];item.catalogRoots=roots.filter(root=>root!==path);const belongs=item.folderPath===path||item.folderAncestors?.includes(path)||path==='';if(belongs&&!item.catalogRoots.length){removed.add(item.id);return false}return true})
   for(const groups of [draft.playlists,draft.series])for(const name of Object.keys(groups))groups[name]=groups[name]!.filter(id=>!removed.has(id))
  });await removeSourceMedia(sourceId,path)}
- async function play(item:VideoItem,siblings:VideoItem[]=[item]){const rows=siblings.some(value=>value.id===item.id)?siblings:[item];await nativeCall('player_open_catalog_queue',{entries:await catalogQueueEntries(rows),index:rows.findIndex(value=>value.id===item.id),loopPlayback:false})}
+ async function play(item:VideoItem,siblings:VideoItem[]=[item]){const rows=siblings.some(value=>value.id===item.id)?siblings:[item];await nativeCall('player_open_catalog_queue',{entries:catalogQueueEntries(rows),index:rows.findIndex(value=>value.id===item.id),loopPlayback:false})}
  async function playMany(items:VideoItem[],mode:'play'|'loop'|'shuffle'='play'){
   const rows=[...items];if(!rows.length)throw new Error('没有可播放的视频');if(rows.length>1000)throw new Error('播放列表超过1000项，请缩小范围')
   if(mode==='shuffle')for(let index=rows.length-1;index>0;index--){const target=Math.floor(Math.random()*(index+1));[rows[index],rows[target]]=[rows[target]!,rows[index]!]}
-  await nativeCall('player_open_catalog_queue',{entries:await catalogQueueEntries(rows),index:0,loopPlayback:mode==='loop'})
+  await nativeCall('player_open_catalog_queue',{entries:catalogQueueEntries(rows),index:0,loopPlayback:mode==='loop'})
  }
  let lastProgressKey='',lastProgressTime=0
  async function recordProgress(snapshot:PlayerSnapshot){

@@ -442,6 +442,7 @@ jobs:
         run: |
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::mpv_notifies_when_chapters_and_subtitle_tracks_change -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_uses_server_resume_then_preserves_local_history -- --ignored --nocapture
+          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_sidecars_allow_playback_and_respect_selection_and_replacement -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_decodes_header_authenticated_http_after_403_and_loads_separate_subtitle -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_continues_playing_after_an_upstream_connection_drops -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_decodes_authenticated_nested_hls_without_exposing_segment_credentials -- --ignored --nocapture

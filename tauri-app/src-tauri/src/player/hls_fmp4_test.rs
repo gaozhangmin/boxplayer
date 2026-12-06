@@ -131,7 +131,7 @@ async fn authenticated_fmp4_initialization_segments_reload_and_resume() {
     let resume = mpv.number("time-pos").unwrap();
     assert!(resume > 0.0);
     mpv.set("sid", "no").unwrap();
-    let tracks = RecoveryTracks::capture(&mpv);
+    let tracks = RecoveryTracks::capture(&mpv, &Sidecars::default());
     reload_hls_session(&mut mpv, &local).unwrap();
     wait_loaded(&mut mpv).await;
     tracks.restore(&mut mpv).unwrap();
