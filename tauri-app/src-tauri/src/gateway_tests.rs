@@ -228,6 +228,111 @@ pub(crate) fn gateway(f: &Fixture) -> Arc<Gateway> {
     }))
     .unwrap()
 }
+
+#[tokio::test]
+async fn media_range_continues_after_upstream_connection_drops() {
+    check_media_range_recovery(RangeRecovery::Continue).await;
+}
+
+#[tokio::test]
+async fn media_range_does_not_join_unvalidated_or_cancelled_bytes() {
+    check_media_range_recovery(RangeRecovery::ChangedTag).await;
+    check_media_range_recovery(RangeRecovery::WrongRange).await;
+    check_media_range_recovery(RangeRecovery::IgnoredRange).await;
+    check_media_range_recovery(RangeRecovery::Unavailable).await;
+    check_media_range_recovery(RangeRecovery::Cancelled).await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RangeRecovery {
+    Continue,
+    ChangedTag,
+    WrongRange,
+    IgnoredRange,
+    Unavailable,
+    Cancelled,
+}
+
+async fn check_media_range_recovery(scenario: RangeRecovery) {
+    let client_received_prefix = Arc::new(tokio::sync::Notify::new());
+    let reopen_count = Arc::new(AtomicUsize::new(0));
+    let upstream = Router::new().route(
+        "/video",
+        get({
+            let client_received_prefix = client_received_prefix.clone();
+            let reopen_count = reopen_count.clone();
+            move |headers: HeaderMap| {
+                let client_received_prefix = client_received_prefix.clone();
+                let reopen_count = reopen_count.clone();
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer test-account");
+                    let (start, body, etag) = match headers["range"].to_str().unwrap() {
+                        "bytes=10-39" => {
+                            let broken_body = async_stream::stream! {
+                                yield Ok::<_, std::io::Error>(axum::body::Bytes::from_static(&SAMPLE[10..20]));
+                                client_received_prefix.notified().await;
+                                yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+                            };
+                            (10, Body::from_stream(broken_body), "\"original-video\"")
+                        }
+                        "bytes=20-39" => {
+                            assert_eq!(headers["if-range"], "\"original-video\"");
+                            reopen_count.fetch_add(1, Ordering::SeqCst);
+                            match scenario {
+                                RangeRecovery::Unavailable => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                                RangeRecovery::IgnoredRange => return Body::from(SAMPLE).into_response(),
+                                RangeRecovery::WrongRange => (19, Body::from(&SAMPLE[19..40]), "\"original-video\""),
+                                RangeRecovery::ChangedTag => (20, Body::from(&SAMPLE[20..40]), "\"changed-video\""),
+                                _ => (20, Body::from(&SAMPLE[20..40]), "\"original-video\""),
+                            }
+                        }
+                        range => panic!("Unexpected upstream range: {range}"),
+                    };
+                    Response::builder()
+                        .status(StatusCode::PARTIAL_CONTENT)
+                        .header("content-type", "video/mp4")
+                        .header("content-length", 40 - start)
+                        .header("content-range", format!("bytes {start}-39/{}", SAMPLE.len()))
+                        .header("etag", etag)
+                        .body(body)
+                        .unwrap()
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    let proxy = gateway.register(media(&format!("http://{address}"), "/video")).await.unwrap();
+    let mut response = Client::builder().timeout(Duration::from_secs(8)).build().unwrap()
+        .get(&proxy).header("range", "bytes=10-39").send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers()["content-length"], "30");
+    assert_eq!(response.headers()["content-range"], format!("bytes 10-39/{}", SAMPLE.len()));
+    let mut body = response.chunk().await.unwrap().unwrap().to_vec();
+    assert_eq!(body, &SAMPLE[10..20]);
+    if scenario == RangeRecovery::Cancelled {
+        gateway.revoke(&proxy).await;
+    }
+    client_received_prefix.notify_one();
+    if scenario == RangeRecovery::Continue {
+        while let Some(chunk) = response.chunk().await.expect("The gateway should resume the media range") {
+            body.extend_from_slice(&chunk);
+        }
+        assert_eq!(body, &SAMPLE[10..40]);
+    } else {
+        assert!(response.chunk().await.is_err(), "Unexpected bytes in {scenario:?}");
+    }
+    let expected_reopens = match scenario {
+        RangeRecovery::Cancelled => 0,
+        RangeRecovery::Unavailable => MEDIA_RANGE_RETRIES,
+        _ => 1,
+    };
+    assert_eq!(reopen_count.load(Ordering::SeqCst), expected_reopens, "{scenario:?}");
+    server.abort();
+}
+
 fn request(base: &str, path: &str) -> HttpRequest {
     HttpRequest {
         request_id: uuid::Uuid::new_v4().to_string(),

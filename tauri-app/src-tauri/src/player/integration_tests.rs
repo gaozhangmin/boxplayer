@@ -8,6 +8,85 @@ fn test_mpv_runtime() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos")
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires prepared libmpv runtime; interrupts an authenticated video after playback starts"]
+async fn libmpv_continues_playing_after_an_upstream_connection_drops() {
+    use axum::{
+        body::{Body, Bytes}, http::{HeaderMap, StatusCode}, response::Response, routing::get,
+        Router,
+    };
+    use crate::gateway::{tests::SAMPLE, Gateway};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const CUT: usize = 120_000;
+    let stop_upstream = Arc::new(tokio::sync::Notify::new());
+    let resumed = Arc::new(AtomicBool::new(false));
+    let upstream = Router::new().route("/video", get({
+        let stop_upstream = stop_upstream.clone();
+        let resumed = resumed.clone();
+        move |headers: HeaderMap| {
+            let stop_upstream = stop_upstream.clone();
+            let resumed = resumed.clone();
+            async move {
+                assert_eq!(headers["authorization"], "Bearer test-account");
+                let end = SAMPLE.len() - 1;
+                let mut response = Response::builder()
+                    .header("accept-ranges", "bytes")
+                    .header("content-type", "video/mp4")
+                    .header("etag", "\"sample-video\"");
+                if let Some(if_range) = headers.get("if-range") {
+                    assert_eq!(if_range, "\"sample-video\"");
+                    assert_eq!(headers["range"], format!("bytes={CUT}-{end}"));
+                    resumed.store(true, Ordering::SeqCst);
+                    return response.status(StatusCode::PARTIAL_CONTENT)
+                        .header("content-length", SAMPLE.len() - CUT)
+                        .header("content-range", format!("bytes {CUT}-{end}/{}", SAMPLE.len()))
+                        .body(Body::from(&SAMPLE[CUT..])).unwrap();
+                }
+                if let Some(range) = headers.get("range") {
+                    assert_eq!(range, "bytes=0-");
+                    response = response.status(StatusCode::PARTIAL_CONTENT)
+                        .header("content-range", format!("bytes 0-{end}/{}", SAMPLE.len()));
+                }
+                let stream = async_stream::stream! {
+                    yield Ok::<_, std::io::Error>(Bytes::from_static(&SAMPLE[..CUT]));
+                    stop_upstream.notified().await;
+                    yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+                };
+                response.header("content-length", SAMPLE.len()).body(Body::from_stream(stream)).unwrap()
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    let url = gateway.register(media(&format!("http://{address}"), "/video")).await.unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.set("cache-pause-initial", "no").unwrap();
+    mpv.load_media(&url, false).unwrap();
+    mpv.set("pause", "no").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !mpv.number("time-pos").is_some_and(|position| position >= 0.4) {
+        assert!(Instant::now() < deadline, "Video did not start from the upstream prefix");
+        mpv.wait(0.02);
+    }
+    assert!(mpv.number("width").is_some_and(|width| width > 0.0));
+    let interrupted_at = mpv.number("time-pos").unwrap();
+    let interruption = Instant::now();
+    stop_upstream.notify_one();
+    while !mpv.number("time-pos").is_some_and(|position| position >= 6.0) {
+        assert!(Instant::now() < deadline, "Playback did not reach video beyond the prefix");
+        mpv.wait(0.02);
+    }
+    assert!(resumed.load(Ordering::SeqCst));
+    println!("Playback crossed cut at {CUT} bytes: {interrupted_at:.3}s to {:.3}s in {}ms",
+        mpv.number("time-pos").unwrap(), interruption.elapsed().as_millis());
+    drop(mpv);
+    gateway.revoke(&url).await;
+    server.abort();
+}
+
 #[test]
 #[ignore = "Requires the staged playback runtime"]
 fn mpv_notifies_when_chapters_and_subtitle_tracks_change() {

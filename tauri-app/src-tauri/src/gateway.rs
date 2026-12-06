@@ -26,6 +26,50 @@ use url::Url;
 
 pub type Headers = BTreeMap<String, String>;
 const EMBY_COMPAT_USER_AGENT: &str = "senplayer";
+const MEDIA_RANGE_RETRIES: usize = 2;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MediaByteRange {
+    start: u64,
+    end: u64,
+    total: u64,
+}
+
+impl MediaByteRange {
+    fn from_response(response: &reqwest::Response) -> Option<Self> {
+        let headers = response.headers();
+        if headers.get_all("content-encoding").iter().any(|value| value != "identity") {
+            return None;
+        }
+        let length = headers.get("content-length")?.to_str().ok()?.parse::<u64>().ok()?;
+        match response.status() {
+            StatusCode::OK if headers.get("accept-ranges")? == "bytes" && length > 0 => {
+                Some(Self { start: 0, end: length - 1, total: length })
+            }
+            StatusCode::PARTIAL_CONTENT => {
+                let value = headers.get("content-range")?.to_str().ok()?.strip_prefix("bytes ")?;
+                let (bounds, total) = value.split_once('/')?;
+                let (start, end) = bounds.split_once('-')?;
+                let start = start.parse::<u64>().ok()?;
+                let end = end.parse::<u64>().ok()?;
+                let total = total.parse::<u64>().ok()?;
+                if start <= end && end < total && end - start + 1 == length {
+                    Some(Self { start, end, total })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+fn strong_etag(headers: &HeaderMap) -> Option<&str> {
+    let mut values = headers.get_all("etag").iter();
+    let value = values.next()?.to_str().ok()?;
+    let tag = value.strip_prefix('"')?.strip_suffix('"')?;
+    (values.next().is_none() && !tag.contains('"')).then_some(value)
+}
 
 fn uses_emby_compat_user_agent(url: &Url) -> bool {
     url.host_str().is_some_and(|host| {
@@ -613,7 +657,7 @@ impl Gateway {
         unreachable!()
     }
     async fn stream(
-        &self,
+        self: &Arc<Self>,
         resource: Arc<Resource>,
         method: Method,
         incoming: HeaderMap,
@@ -646,11 +690,13 @@ impl Gateway {
                 headers.insert(name.into(), value.into());
             }
         }
+        let mut request_url = original.url.clone();
+        let client = crate::network_proxy::client()?;
         let mut response = self
             .send(
-                &crate::network_proxy::client()?,
+                &client,
                 method.clone(),
-                original.url.clone(),
+                request_url.clone(),
                 headers.clone(),
                 None,
                 true,
@@ -683,7 +729,7 @@ impl Gateway {
                     "HLS session changed; reopen media",
                 ));
             }
-            let retry_url = if child {
+            request_url = if child {
                 original.url.clone()
             } else {
                 refreshed.url.clone()
@@ -696,7 +742,7 @@ impl Gateway {
                 }
             }
             response = self
-                .send(&crate::network_proxy::client()?, method.clone(), retry_url, headers, None, true)
+                .send(&client, method.clone(), request_url.clone(), headers.clone(), None, true)
                 .await?;
         }
         let manifest = response.status().is_success()
@@ -750,9 +796,72 @@ impl Gateway {
             }
         }
         let cancel = resource.cancel.clone();
-        let stream = response.bytes_stream().take_until(cancel.cancelled_owned());
+        let can_resume = !child && method == Method::GET
+            && response.headers().get("content-type").and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with("video/") || value.starts_with("audio/")
+                    || value.split(';').next() == Some("application/octet-stream"));
+        let body = if let (true, Some(range), Some(etag)) = (
+            can_resume,
+            MediaByteRange::from_response(&response),
+            strong_etag(response.headers()),
+        ) {
+            let gateway = self.clone();
+            let response_url = response.url().clone();
+            let etag = etag.to_owned();
+            headers.retain(|name, _| !name.eq_ignore_ascii_case("range") && !name.eq_ignore_ascii_case("if-range"));
+            headers.insert("if-range".into(), etag.clone());
+            let stream = async_stream::stream! {
+                let mut upstream = response.bytes_stream();
+                let mut offset = range.start;
+                let mut remaining_attempts = MEDIA_RANGE_RETRIES;
+                while offset <= range.end {
+                    match upstream.next().await {
+                        Some(Ok(chunk)) if chunk.len() as u64 <= range.end - offset + 1 => {
+                            offset += chunk.len() as u64;
+                            yield Ok(chunk);
+                            continue;
+                        }
+                        Some(Ok(_)) => {
+                            yield Err(std::io::Error::other("Upstream exceeded the media range"));
+                            return;
+                        }
+                        _ => (),
+                    }
+                    let resumed_range = MediaByteRange { start: offset, ..range };
+                    headers.insert("range".into(), format!("bytes={offset}-{}", range.end));
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        if remaining_attempts == 0 || resource.hls.generation() != generation {
+                            yield Err(std::io::Error::other("Unable to resume the media range"));
+                            return;
+                        }
+                        remaining_attempts -= 1;
+                        let reopened = tokio::time::timeout(Duration::from_secs(3), gateway.send(
+                            &client, Method::GET, request_url.clone(), headers.clone(), None, true,
+                        )).await;
+                        let Ok(Ok(next)) = reopened else { continue };
+                        if matches!(next.status(), StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT) {
+                            continue;
+                        }
+                        if next.status() != StatusCode::PARTIAL_CONTENT || next.url() != &response_url
+                            || MediaByteRange::from_response(&next) != Some(resumed_range)
+                            || strong_etag(next.headers()) != Some(etag.as_str())
+                            || resource.hls.generation() != generation
+                        {
+                            yield Err(std::io::Error::other("Upstream changed the media range"));
+                            return;
+                        }
+                        upstream = next.bytes_stream();
+                        break;
+                    }
+                }
+            };
+            Body::from_stream(stream.take_until(cancel.cancelled_owned()))
+        } else {
+            Body::from_stream(response.bytes_stream().take_until(cancel.cancelled_owned()))
+        };
         builder
-            .body(Body::from_stream(stream))
+            .body(body)
             .map_err(|_| failure("PROXY_RESPONSE", "Unable to build media response"))
     }
 }
