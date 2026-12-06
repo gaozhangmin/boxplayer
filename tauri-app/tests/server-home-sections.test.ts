@@ -164,6 +164,48 @@ it('shows ready shelves while another server and a sibling shelf are still loadi
  }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
 })
 
+it('bounds a 12-server refresh and still publishes healthy shelves while one source is slow', async () => {
+ const accounts=Array.from({length:12},(_,index)=>({...account,id:`server-${index}`,name:`Room ${index}`}))
+ const libraries=Array.from({length:8},(_,index)=>normalizeItem({Id:`lib-${index}`,Name:`Library ${index}`,Type:'CollectionFolder',IsFolder:true},false,true))
+ for(const source of accounts){
+  localStorage.setItem(preferenceKey(source.id),JSON.stringify({version:1,home:libraries.map(library=>`library:${library.id}`),favorites:[]}))
+ }
+ const browse=vi.mocked(browseServer)
+ const activeBySource=new Map<string,number>()
+ let active=0, peak=0, sourcePeak=0
+ vi.useFakeTimers()
+ browse.mockImplementation(async (source,route)=>{
+  const sourceActive=(activeBySource.get(source.id)??0)+1
+  activeBySource.set(source.id,sourceActive)
+  peak=Math.max(peak,++active)
+  sourcePeak=Math.max(sourcePeak,sourceActive)
+  try{
+   await new Promise(resolve=>setTimeout(resolve,source.id==='server-0'?1000:40))
+   if(route.kind==='root')return {items:libraries}
+   if(source.id==='server-1'&&route.id==='lib-1')throw new Error('Fixture HTTP 503')
+   return {items:[media(`${source.id}:${route.id}`,`Film from ${source.name}`)]}
+  }finally{
+   active--
+   activeBySource.set(source.id,(activeBySource.get(source.id)??0)-1)
+  }
+ })
+ const wrapper=mount(ServerHomeSections,{props:{accounts,hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:viewportStub}
+ }})
+ try{
+  await vi.advanceTimersByTimeAsync(400)
+  expect(wrapper.text()).toContain('Film from Room 1')
+  expect(wrapper.text()).not.toContain('Film from Room 0')
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([true])
+  await vi.advanceTimersByTimeAsync(6000)
+  expect(wrapper.text()).toContain('Fixture HTTP 503')
+  expect(wrapper.text()).toContain('Film from Room 0')
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([false])
+  expect(browse).toHaveBeenCalledTimes(108)
+  expect({peak,sourcePeak}).toEqual({peak:6,sourcePeak:2})
+ }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
+})
+
 it('starts built-in reads during discovery and gives a discovered library its full deadline', async () => {
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['latest','library:lib'],favorites:[]}))
  const browse=vi.mocked(browseServer)

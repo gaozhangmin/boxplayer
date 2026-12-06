@@ -38,6 +38,7 @@ import { useServerBrowseMode } from './layout'
 import { generalPreferences } from '../library/displayPreferences'
 import { preferenceKey } from './preferences'
 import { serverContainerRoute, serverItemRoute } from './itemRoute'
+import { createServerHomeRequestQueue } from './homeRequests'
 const props = defineProps<{ account: Account; searchQuery?: string; searchRevision?: number; toolbarTarget?: string; initialRoute?: BrowseRoute; navigationRevision?: number }>()
 const toolbarReady=ref(!props.toolbarTarget)
 onMounted(()=>{toolbarReady.value=true})
@@ -50,7 +51,9 @@ function chooseSort(value:string){if(options.value.sort===value)options.value.de
 const libraryRoot: BrowseRoute = { kind: 'root', title: '媒体库' }
 const route = ref<BrowseRoute>({ ...libraryRoot }), history = ref<BrowseRoute[]>([])
 const preferences = ref(readPreferences(props.account.id)), items = ref<ServerItem[]>([]), libraries = ref<ServerItem[]>([])
-const homeRows = ref<{ key: string; title: string; route: BrowseRoute; items: ServerItem[]; error?: string }[]>([])
+interface HomeRow { key: string; title: string; route: BrowseRoute; items: ServerItem[]; loading: boolean; error?: string }
+const homeRows = ref<HomeRow[]>([])
+let homeLoad: { controller: AbortController; request: ReturnType<typeof createServerHomeRequestQueue> } | undefined
 const homeStatistics=ref<Awaited<ReturnType<typeof serverHomeStatistics>>>()
 const seasonEpisodes=ref<ServerItem[]>(),selectedSeasonId=ref('')
 const facets = ref<FacetEntry[]>([]), detailChildren = ref<ServerItem[]>([]), similar = ref<ServerItem[]>([]), childrenOffset = ref<number>(), detailError = ref('')
@@ -103,9 +106,26 @@ function applyPage(result: { items: ServerItem[]; nextOffset?: number; total?: n
   nextOffset.value = result.nextOffset
   total.value = result.total
 }
+async function loadHomeRow(row: HomeRow) {
+  if (!homeLoad || row.loading) return
+  const current = generation, account = { ...props.account }
+  row.loading = true
+  try {
+    const page = await homeLoad.request(account, row.route, 20)
+    if (current !== generation) return
+    row.items = page.items
+    row.error = undefined
+  } catch (e) {
+    if (current === generation) row.error = message(e)
+  } finally {
+    if (current === generation) row.loading = false
+  }
+}
 async function load(append = false) {
   if (append && (loading.value || nextOffset.value === undefined)) return
   const current = ++generation, account = { ...props.account }, target = { ...route.value }, offset = append ? nextOffset.value! : 0
+  homeLoad?.controller.abort()
+  homeLoad = undefined
   const cacheKey = JSON.stringify([account.id, account.providerId, account.baseUrl, account.userId])
   loading.value = true; error.value = ''; appendError.value = ''; pageLoadFailed.value = false
   if (!append) {homeStatistics.value=undefined; items.value = []; detail.value = undefined; nextOffset.value = undefined; total.value = undefined; homeRows.value = []; facets.value = []; detailChildren.value = []; similar.value = [];seasonEpisodes.value=undefined;selectedSeasonId.value=''; childrenOffset.value = undefined; detailError.value = '' }
@@ -122,12 +142,19 @@ async function load(append = false) {
       } catch { /* Some server virtual folders have no detail endpoint; retain directory browsing. */ }
     }
     if (target.kind === 'home') {
-      const root = await browseServer(account, { kind: 'root', title: '媒体库' }); if (current !== generation) return
+      const controller = new AbortController()
+      const request = createServerHomeRequestQueue(controller.signal)
+      homeLoad = { controller, request }
+      const root = await request(account, { kind: 'root', title: '媒体库' }, 60)
+      if (current !== generation) return
       libraries.value = root.items
-      void serverHomeStatistics(account,root.items).then(value=>{if(current===generation)homeStatistics.value=value}).catch(()=>{if(current===generation)homeStatistics.value=undefined})
-      const rows = preferences.value.home.map(key => choices.value.find(c => c.key === key)).filter((v): v is typeof choices.value[number] => !!v)
-      const results = await Promise.all(rows.map(async row => { try { return { ...row, items: (await browseServer(account, row.route, { limit: 20 })).items } } catch (e) { return { ...row, items: [], error: message(e) } } }))
-      if (current === generation) homeRows.value = results
+      void serverHomeStatistics(account,root.items,controller.signal).then(value=>{if(current===generation)homeStatistics.value=value}).catch(()=>{if(current===generation)homeStatistics.value=undefined})
+      const available = new Map(choices.value.map(choice => [choice.key, choice]))
+      homeRows.value = preferences.value.home.flatMap(key => {
+        const choice = available.get(key)
+        return choice ? [{ ...choice, items: [], loading: false }] : []
+      })
+      await Promise.all(homeRows.value.map(loadHomeRow))
     } else if(target.kind==='search'&&!target.query?.trim()){const page=await browseServer(account,{kind:'category',category:'nextup',title:'推荐剧集'},{limit:20});if(current===generation){items.value=page.items;total.value=page.total}} else if (target.kind === 'detail') {
       const value = await serverDetail(account, target.id!); if (current !== generation) return; detail.value = value
       if (value.isDirectory) {
@@ -307,7 +334,7 @@ watch([() => props.account.id, () => props.account.baseUrl, () => props.account.
 }, { immediate: true })
 function syncPreferences(event: Event) { if (event instanceof CustomEvent && event.detail !== props.account.id || event instanceof StorageEvent && event.key !== preferenceKey(props.account.id)) return; const value = readPreferences(props.account.id); if (JSON.stringify(value) === JSON.stringify(preferences.value)) return; preferences.value = value; if (route.value.kind === 'home') void load() }
 window.addEventListener('boxplayer:server-home-changed', syncPreferences); window.addEventListener('storage', syncPreferences)
-onBeforeUnmount(() => { alive = false; generation++; operation++; window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
+onBeforeUnmount(() => { alive = false; generation++; operation++; homeLoad?.controller.abort(); window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
 defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate({ kind: 'root', title: '媒体库' }), openCategory: (category: Category, title?: string) => navigate(categoryRoute(category, title || categories.find(c => c.id === category)?.title || category)), playServerCategory, favoriteSelectedLibraries, openFavorite: (favorite: Favorite) => navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route), getPreferences: () => JSON.parse(JSON.stringify(preferences.value)) as ServerPreferences })
 </script>
 
@@ -334,7 +361,10 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   <div v-if="route.kind === 'home'" class="server-home">
     <nav class="workspace-tabs"><button :class="{active:route.kind==='home'}" @click="navigate({kind:'home',title:account.name})">主屏幕</button><button @click="navigate({kind:'search',title:'搜索',query:''})">搜索</button><button @click="navigate({kind:'root',title:'媒体库'})">媒体库</button></nav>
     <section v-if="preferences.favorites.some(f => !f.hiddenOnHome)"><h2>收藏夹</h2><div class="category-grid"><article v-for="favorite in preferences.favorites.filter(f => !f.hiddenOnHome)" :key="favorite.key"><button @click="navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route)" @contextmenu.prevent="openMenu(favorite.route, undefined, favorite)"><span v-if="favorite.cover" class="favorite-art"><ServerArtwork :account="account" :path="favorite.cover" :alt="favorite.title" /></span>{{ favorite.title }}</button><button :aria-label="favorite.title + '菜单'" @click="openMenu(favorite.route, undefined, favorite)">⋯</button></article></div></section>
-    <template v-for="row in homeRows" :key="row.key"><ServerResumeRow v-if="row.key==='resume'" :title="row.title" :account="account" :items="row.items" @play="item=>play(itemRoute(item),'play',item)" @context="(event,item)=>{captureMenu(event);openMenu(itemRoute(item),item)}"/><ServerPosterRow v-else :title="row.title" :items="row.items" :account="account" :landscape="!preferences.portrait||row.key==='resume'" :error="row.error" more @select="select" @more="navigate(row.route)" @retry="load()" @context="(event,item)=>{captureMenu(event);openMenu(itemRoute(item),item)}"/></template>
+    <template v-for="row in homeRows" :key="row.key">
+      <ServerResumeRow v-if="row.key==='resume' && !row.loading && !row.error" :title="row.title" :account="account" :items="row.items" @play="item=>play(itemRoute(item),'play',item)" @context="(event,item)=>{captureMenu(event);openMenu(itemRoute(item),item)}"/>
+      <ServerPosterRow v-else-if="!row.loading || row.error" :title="row.title" :items="row.items" :account="account" :landscape="!preferences.portrait||row.key==='resume'" :error="row.error" :loading="row.loading" more @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row)" @context="(event,item)=>{captureMenu(event);openMenu(itemRoute(item),item)}"/>
+    </template>
     <ServerStatsRow v-if="homeStatistics" :statistics="homeStatistics"/>
   </div>
   <ServerDetail v-else-if="route.kind === 'detail' && detail"

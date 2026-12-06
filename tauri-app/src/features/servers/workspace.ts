@@ -410,4 +410,17 @@ export async function serverExtras(account: Account, id: string, signal?: AbortS
   return [...extras.values()]
 }
 
-export async function serverHomeStatistics(account:Account,libraries:ServerItem[]){if(account.providerId==='plex')return {libraryCount:libraries.length,movieCount:libraries.filter(i=>i.libraryType==='movie').reduce((n,i)=>n+(i.childCount||0),0),seriesCount:libraries.filter(i=>i.libraryType==='show').reduce((n,i)=>n+(i.childCount||0),0),episodeCount:0};const counts=await json<{MovieCount?:number;SeriesCount?:number;EpisodeCount?:number}>(account,'GET',endpoint(account,'Items/Counts'));return {libraryCount:libraries.length,movieCount:counts.MovieCount||0,seriesCount:counts.SeriesCount||0,episodeCount:counts.EpisodeCount||0}}
+export async function serverHomeStatistics(account: Account, libraries: ServerItem[], signal?: AbortSignal) {
+  if (account.providerId === 'plex') {
+    return {
+      libraryCount: libraries.length,
+      movieCount: libraries.filter(item => item.libraryType === 'movie').reduce((total, item) => total + (item.childCount || 0), 0),
+      seriesCount: libraries.filter(item => item.libraryType === 'show').reduce((total, item) => total + (item.childCount || 0), 0),
+      episodeCount: 0,
+    }
+  }
+  const counts = await json<{ MovieCount?: number; SeriesCount?: number; EpisodeCount?: number }>(
+    account, 'GET', endpoint(account, 'Items/Counts'), undefined, JSON.parse, {}, signal,
+  )
+  return { libraryCount: libraries.length, movieCount: counts.MovieCount || 0, seriesCount: counts.SeriesCount || 0, episodeCount: counts.EpisodeCount || 0 }
+}

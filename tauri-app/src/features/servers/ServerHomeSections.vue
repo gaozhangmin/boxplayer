@@ -4,7 +4,8 @@ import {useErrorNotice} from '@/lib/useErrorNotice'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
-import {browseServer,categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
+import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
+import {createServerHomeRequestQueue} from './homeRequests'
 import {useVideoCatalog,type VideoItem} from '../library/catalog'
 import {serverFavorite} from '../sources/mediaServer'
 import {serverArtwork} from '../sources/serverMetadata'
@@ -149,8 +150,11 @@ const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
 function originalServerRow(server:ServerHome,row:ServerHome['rows'][number]):UnifiedLibraryRow{return {key:row.key==='resume'?'resume':server.account.id+':'+row.key,title:row.title+' - '+server.account.name,landscape:row.key==='resume'||!server.preferences.portrait,error:row.error,loading:row.loading&&!row.error,retry:()=>retryRow(server,row),more:()=>emit('navigate',server.account.id,row.route),cards:row.items.map(item=>({key:server.account.id+':'+item.id,title:item.name,sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},duration:item.duration,image:artwork.value[artworkKey(server.account,artworkPath(row,item))],rating:item.rating,overview:item.overview,progress:item.progress,action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),posterMenu:{server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,disabled:[...(!isServerPlaylistCandidate(item)?['playlist' as const]:[]),...(!item.playable?['download' as const]:[])],action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)}}}))}}
 let generation=0
-let homeLoad:AbortController|undefined
-const homeRequestTimeoutMs=12000
+interface HomeLoad {
+ controller: AbortController
+ request: ReturnType<typeof createServerHomeRequestQueue>
+}
+let homeLoad: HomeLoad | undefined
 const standardChoices: HomeChoice[] = categories.map(category=>({
  key:category.id,title:category.title,route:{kind:'category',category:category.id,title:category.title}
 }))
@@ -172,28 +176,12 @@ function selectedRows(server: ServerHome): HomeRow[] {
  })
 }
 
-async function homeRequest(account: Account, route: BrowseRoute, limit: number, session: AbortSignal) {
- const request=new AbortController()
- const cancel=()=>request.abort(session.reason)
- if(session.aborted)throw session.reason
- session.addEventListener('abort',cancel,{once:true})
- const timeout=setTimeout(()=>request.abort(new Error('服务器请求超时，可以重试')),homeRequestTimeoutMs)
- try{
-  const aborted=new Promise<never>((_,reject)=>{
-   request.signal.addEventListener('abort',()=>reject(request.signal.reason),{once:true})
-  })
-  return await Promise.race([browseServer(account,route,{limit,signal:request.signal}),aborted])
- }finally{
-  clearTimeout(timeout)
-  session.removeEventListener('abort',cancel)
- }
-}
-
-async function loadRow(server: ServerHome, row: HomeRow, session: AbortSignal) {
+async function loadRow(server: ServerHome, row: HomeRow, { controller, request }: HomeLoad) {
+ const session=controller.signal
  if(row.loading||session.aborted||!servers.value.includes(server)||!server.rows.includes(row))return
  row.loading=true
  try{
-  const result=await homeRequest(server.account,row.route,24,session)
+  const result=await request(server.account,row.route,24)
   if(session.aborted||!server.rows.includes(row))return
   row.items=result.items
   row.error=undefined
@@ -204,11 +192,12 @@ async function loadRow(server: ServerHome, row: HomeRow, session: AbortSignal) {
  }finally{row.loading=false}
 }
 
-async function discover(server: ServerHome, session: AbortSignal) {
+async function discover(server: ServerHome, sessionLoad: HomeLoad) {
+ const session=sessionLoad.controller.signal
  if(server.discovering||session.aborted||!servers.value.includes(server))return
  server.discovering=true
  try{
-  const result=await homeRequest(server.account,{kind:'root',title:'媒体库'},100,session)
+  const result=await sessionLoad.request(server.account,{kind:'root',title:'媒体库'},100)
   if(session.aborted)return
   server.libraries=result.items
   server.error=undefined
@@ -218,22 +207,22 @@ async function discover(server: ServerHome, session: AbortSignal) {
  if(session.aborted)return
  server.rows=selectedRows(server)
  pruneArtwork()
- await Promise.all(server.rows.filter(row=>row.key.startsWith('library:')).map(row=>loadRow(server,row,session)))
+ await Promise.all(server.rows.filter(row=>row.key.startsWith('library:')).map(row=>loadRow(server,row,sessionLoad)))
 }
 
 function retryRow(server: ServerHome,row: HomeRow) {
- if(homeLoad)void loadRow(server,row,homeLoad.signal)
+ if(homeLoad)void loadRow(server,row,homeLoad)
 }
 function retryDiscovery(server: ServerHome) {
- if(homeLoad)void discover(server,homeLoad.signal)
+ if(homeLoad)void discover(server,homeLoad)
 }
 
 async function load() {
  generation++
- homeLoad?.abort()
+ homeLoad?.controller.abort()
  pendingArtwork.clear()
- homeLoad=new AbortController()
- const session=homeLoad.signal
+ const controller=new AbortController()
+ const sessionLoad=homeLoad={controller,request:createServerHomeRequestQueue(controller.signal)}
  const previous=servers.value
  servers.value=props.accounts.filter(account=>['jellyfin','emby','plex'].includes(account.providerId)).map(account=>{
   const cached=previous.find(server=>server.account.id===account.id &&
@@ -252,8 +241,8 @@ async function load() {
  // Built-in categories already have their routes. Discovered library rows
  // get their own timeout when their routes are available.
  await Promise.all(servers.value.flatMap(server=>[
-  discover(server,session),
-  ...server.rows.filter(row=>!row.key.startsWith('library:')).map(row=>loadRow(server,row,session))
+  discover(server,sessionLoad),
+  ...server.rows.filter(row=>!row.key.startsWith('library:')).map(row=>loadRow(server,row,sessionLoad))
  ]))
 }
 function save(server:ServerHome,value:ServerPreferences){try{writePreferences(server.account.id,value);server.preferences=value;window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed',{detail:server.account.id}))}catch(cause){server.error=(cause as Error).message}}
@@ -288,7 +277,7 @@ function shownRows(server: ServerHome) {
 watch([()=>JSON.stringify(props.accounts.map(account=>[account.id,account.providerId,account.baseUrl,account.userId])),()=>props.manager,()=>props.favoritesOnly,()=>props.unifiedLead],()=>void load(),{immediate:true})
 function refresh(event?:Event){if(event instanceof StorageEvent&&!event.key?.startsWith('boxplayer:server-workspace:'))return;void load()}
 onMounted(()=>{window.addEventListener('storage',refresh);window.addEventListener('boxplayer:server-home-changed',refresh)})
-onUnmounted(()=>{generation++;homeLoad?.abort();window.removeEventListener('storage',refresh);window.removeEventListener('boxplayer:server-home-changed',refresh)})
+onUnmounted(()=>{generation++;homeLoad?.controller.abort();window.removeEventListener('storage',refresh);window.removeEventListener('boxplayer:server-home-changed',refresh)})
 useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
 </script>
 <template>

@@ -2,6 +2,7 @@ import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
+import { createPinia } from 'pinia'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
 import { browseServer, normalizeItem, collectPlayable, collectEpisodeQueue, serverDetail, serverExtras, similarServerItems, serverFacets, setWatched } from '@/features/servers/workspace'
@@ -44,6 +45,48 @@ it('defaults to library-root, emits title/back state, disables favoriteSelected 
  await button(wrapper,'选择').trigger('click'); await wrapper.get('.library-card').trigger('click'); await wrapper.get('[aria-label="更多媒体操作"]').trigger('click'); expect(button(wrapper,'添加到收藏夹').attributes('disabled')).toBeUndefined()
  await button(wrapper,'添加到收藏夹').trigger('click'); await wrapper.find('[role=dialog] input').setValue('My library'); await wrapper.find('[role=dialog]').trigger('submit'); await flushPromises()
  expect(readPreferences(account.id).favorites[0]?.title).toBe('My library'); expect(readPreferences(account.id).home).toEqual(['resume','nextup','latest']); wrapper.unmount()
+})
+it('renders a ready Home shelf while another is pending and aborts the old reads on navigation', async () => {
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['nextup','latest','movies','shows'],favorites:[]}))
+ let finishSlow!: (value: {items: typeof film[]}) => void
+ const slow = new Promise<{items: typeof film[]}>(resolve => {finishSlow=resolve})
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => {
+  if(route.kind==='root')return {items:[library]}
+  return route.category==='latest' ? {items:[film]} : slow
+ })
+ const wrapper = mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{stubs,plugins:[createPinia()]}})
+ try{
+  await flushPromises()
+  expect(wrapper.find('.server-home .poster-tile').text()).toContain(film.name)
+  const slowSignal=browse.mock.calls.find(([,route])=>route.category==='nextup')?.[2]?.signal
+  expect(browse.mock.calls.map(([,route])=>route.category)).toEqual([undefined,'nextup','latest','movies'])
+  await button(wrapper,'媒体库').trigger('click')
+  await flushPromises()
+  expect(slowSignal?.aborted).toBe(true)
+  finishSlow({items:[{...film,name:'Stale film'}]})
+  await flushPromises()
+  expect(wrapper.find('.library-card').text()).toContain(library.name)
+  expect(wrapper.text()).not.toContain('Stale film')
+  expect(browse.mock.calls.map(([,route])=>route.category)).toEqual([undefined,'nextup','latest','movies',undefined])
+ }finally{wrapper.unmount()}
+})
+it('retries only the failed Home shelf and keeps ready cards', async () => {
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['nextup','latest'],favorites:[]}))
+ const browse=vi.mocked(browseServer)
+ browse.mockResolvedValueOnce({items:[library]})
+  .mockRejectedValueOnce(new Error('Shelf unavailable'))
+  .mockResolvedValueOnce({items:[film]})
+  .mockResolvedValueOnce({items:[{...film,id:'recovered',name:'Recovered film'}]})
+ const wrapper=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{stubs,plugins:[createPinia()]}})
+ try{
+  await flushPromises()
+  expect(wrapper.get('.server-home [role="alert"]').text()).toContain('Shelf unavailable')
+  await wrapper.get('.server-home [role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(browse.mock.calls.map(([,route])=>route.category)).toEqual([undefined,'nextup','latest','nextup'])
+  expect(wrapper.findAll('.server-home .poster-meta h5').map(card=>card.text())).toEqual(['Recovered film',film.name])
+ }finally{wrapper.unmount()}
 })
 it('shows a server-specific empty state after a successful empty response', async () => {
  vi.mocked(browseServer).mockResolvedValueOnce({ items: [] })
