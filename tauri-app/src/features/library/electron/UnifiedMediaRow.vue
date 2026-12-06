@@ -5,6 +5,7 @@ import MediaPosterPlaceholder from './MediaPosterPlaceholder.vue'
 import PosterRatingBadge from './PosterRatingBadge.vue'
 import { Star, Ban, ChevronRight } from 'lucide-vue-next'
 import HomeRefreshIndicator from '../HomeRefreshIndicator.vue'
+import ServerArtwork from '../../servers/ServerArtwork.vue'
 import { computed, nextTick, ref, onMounted, onUnmounted, watch } from 'vue'
 import { virtualCardRange } from './virtualCardRange'
 import WatchedIndicator from './WatchedIndicator.vue'
@@ -129,7 +130,8 @@ onUnmounted(() => { clearTimeout(clickTimer); document.removeEventListener('clic
         <div class="artwork">
           <input v-if="selection" type="checkbox" :checked="selection.includes(card.key)" :aria-label="card.title" tabindex="-1" style="position:absolute;top:8px;left:8px;z-index:4" @click.stop="card.action()" />
           <MediaPosterPlaceholder v-if="!row.grouped" :kind="row.key === 'resume' ? 'resume' : row.key === 'music' ? 'music' : row.key === 'books' ? 'book' : 'film'" />
-          <img v-if="image" :key="image" :src="image" :alt="card.title" loading="lazy" @error="failedImages.add(image)" />
+          <ServerArtwork v-if="card.homeArtwork" :home-source="card.homeArtwork" :alt="card.title" defer-until-visible />
+          <img v-else-if="image" :key="image" :src="image" :alt="card.title" loading="lazy" @error="failedImages.add(image)" />
           <WatchedIndicator v-if="generalPreferences.watchIndicators && row.key !== 'resume' && card.posterMenu" corner :watched="card.posterMenu.watched" />
           <PosterRatingBadge :rating="card.rating" :is-movie="card.posterMenu ? !card.posterMenu.tv : undefined" />
           <span v-if="row.key === 'resume'" class="resume-play" aria-hidden="true">▶</span>

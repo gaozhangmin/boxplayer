@@ -1,10 +1,12 @@
 import type {PosterAction} from './mediaPosterMenu'
+import type {HomeArtworkSource} from '../../servers/homeArtwork'
 export interface UnifiedLibraryCard {
   key: string
   title: string
   sortValues?: { title: string; fileName?: string; addedAt?: string | number | Date; premiereDate?: string }
   file?: {sourceId:string;fileId:string;local:boolean}
   image?: string
+  homeArtwork?: HomeArtworkSource
   fallbackImage?: string
   rating?: number
   overview?: string

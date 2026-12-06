@@ -9,7 +9,7 @@ import {createServerHomeRequestQueue} from './homeRequests'
 import {useVideoCatalog} from '../library/catalog'
 import {serverPlaybackItem} from './playbackItem'
 import {serverFavorite} from '../sources/mediaServer'
-import {serverArtwork} from '../sources/serverMetadata'
+import {createHomeArtwork,homeArtworkKey} from './homeArtwork'
 import {deleteServerMedia} from '../sources/playlists'
 import {generalPreferences} from '../library/displayPreferences'
 import {asAppError,nativeCall} from '@/platform/native'
@@ -24,8 +24,6 @@ import SourceCardMenu from '../files/SourceCardMenu.vue'
 import ServerRating from './ServerRating.vue'
 import ServerPlaylistPicker from './ServerPlaylistPicker.vue'
 import ServerShare from './ServerShare.vue'
-import ServerResumeRow from './electron/ServerResumeRow.vue'
-import ServerPosterRow from './electron/ServerPosterRow.vue'
 import UnifiedMediaRow from '../library/electron/UnifiedMediaRow.vue'
 import HomeShelfViewport from '../library/electron/HomeShelfViewport.vue'
 import type {UnifiedLibraryRow} from '../library/electron/types'
@@ -100,53 +98,61 @@ function savePrompt(){const value=prompt.value;if(!value||busy.value)return;if(v
 function sourceCover(id: string) { return sources.cards.find(card => card.id === id)?.cover }
 const orderedServers=computed(()=>[...servers.value].sort((a,b)=>{const order=sources.preferences.order,ai=order.indexOf(a.account.id),bi=order.indexOf(b.account.id);return (ai<0?99999:ai)-(bi<0?99999:bi)}))
 function moveSource(id:string,offset:number){const order=sources.cards.map(card=>card.id),index=order.indexOf(id),target=index+offset;if(index<0||target<0||target>=order.length)return;[order[index],order[target]]=[order[target]!,order[index]!];sources.reorder(order)}
-const artwork=ref<Record<string,string>>({})
-const pendingArtwork=new Map<string,number>(),visibleShelves=new Set<string>()
-function clearArtwork(){for(const value of Object.values(artwork.value))URL.revokeObjectURL(value);artwork.value={};pendingArtwork.clear()}
+const homeArtwork=createHomeArtwork()
+const visibleShelves=new Set<string>()
 function artworkPath(row: HomeRow,item: ServerItem) {
  return row.key==='resume' ? item.backdropPath||item.imagePath : item.imagePath
 }
-function artworkKey(account: Account,path: string|undefined) {
- return JSON.stringify([account.id,account.providerId,account.baseUrl,account.userId,path])
-}
 function pruneArtwork() {
- const entries=Object.entries(artwork.value)
- if(!entries.length)return
- const retained=new Set(servers.value.flatMap(server=>server.rows.flatMap(row=>
-  row.items.map(item=>artworkKey(server.account,artworkPath(row,item))))))
- const next=Object.fromEntries(entries.filter(([key,url])=>{
-  if(retained.has(key))return true
-  URL.revokeObjectURL(url)
-  return false
- }))
- if(Object.keys(next).length!==entries.length)artwork.value=next
+ homeArtwork.retain(() => {
+  const keys=new Set<string>()
+  for(const server of servers.value) {
+   for(const row of server.rows) {
+    for(const item of row.items) {
+     const path=artworkPath(row,item)
+     if(path)keys.add(homeArtworkKey(server.account,path))
+    }
+   }
+  }
+  return keys
+ })
 }
-async function visibleArtwork(server: ServerHome, row: HomeRow, visible: boolean) {
- const shelfKey=server.account.id+':'+row.key
- if(!visible){visibleShelves.delete(shelfKey);return}
- if(!servers.value.includes(server))return
- visibleShelves.add(shelfKey)
- const attempt=generation
- const signal=homeLoad?.controller.signal
- const items=row.items
- for(const item of items){
-  if(attempt!==generation||signal?.aborted||!visibleShelves.has(shelfKey)||items!==row.items||!server.rows.includes(row))return
-  const path=artworkPath(row,item)
-  const key=artworkKey(server.account,path)
-  if(!path||artwork.value[key]||pendingArtwork.has(key))continue
-  pendingArtwork.set(key,attempt)
-  try{
-   const url=await serverArtwork(server.account,path,signal)
-   const stillUsed=server.rows.some(shelf=>shelf.items.some(entry=>artworkPath(shelf,entry)===path))
-   if(attempt!==generation||signal?.aborted||!stillUsed)URL.revokeObjectURL(url)
-   else artwork.value={...artwork.value,[key]:url}
-  }catch{}finally{if(pendingArtwork.get(key)===attempt)pendingArtwork.delete(key)}
- }
-}
-onUnmounted(clearArtwork)
+onUnmounted(() => {
+ homeArtwork.cancelPending()
+ homeArtwork.retain(() => new Set())
+})
 const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
-function originalServerRow(server:ServerHome,row:ServerHome['rows'][number]):UnifiedLibraryRow{return {key:row.key==='resume'?'resume':server.account.id+':'+row.key,title:row.title+' - '+server.account.name,landscape:row.key==='resume'||!server.preferences.portrait,error:row.error,loading:row.loading&&!row.error,retry:()=>retryRow(server,row),more:()=>emit('navigate',server.account.id,row.route),cards:row.items.map(item=>({key:server.account.id+':'+item.id,title:item.name,sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},duration:item.duration,image:artwork.value[artworkKey(server.account,artworkPath(row,item))],rating:item.rating,overview:item.overview,progress:item.progress,action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),posterMenu:{server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,disabled:[...(!isServerPlaylistCandidate(item)?['playlist' as const]:[]),...(!item.playable?['download' as const]:[])],action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)}}}))}}
+function originalServerRow(server:ServerHome,row:HomeRow):UnifiedLibraryRow {
+ return {
+  key:row.key==='resume'?'resume':server.account.id+':'+row.key,
+  title:row.title+' - '+server.account.name,
+  landscape:row.key==='resume'||!server.preferences.portrait,
+  error:row.error,
+  loading:row.loading&&!row.error,
+  retry:()=>retryRow(server,row),
+  more:()=>emit('navigate',server.account.id,row.route),
+  cards:row.items.map(item=>{
+   const path=artworkPath(row,item)
+   return {
+    key:server.account.id+':'+item.id,
+    title:item.name,
+    sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},
+    duration:item.duration,
+    homeArtwork:path ? {account:server.account,path,revision:generation,read:homeArtwork.read} : undefined,
+    rating:item.rating,
+    overview:item.overview,
+    progress:item.progress,
+    action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),
+    posterMenu:{
+     server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,
+     disabled:[...(!isServerPlaylistCandidate(item)?['playlist' as const]:[]),...(!item.playable?['download' as const]:[])],
+     action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)},
+    },
+   }
+  }),
+ }
+}
 let generation=0
 interface HomeLoad {
  controller: AbortController
@@ -184,7 +190,6 @@ async function loadRow(server: ServerHome, row: HomeRow, { controller, request }
   row.items=result.items
   row.error=undefined
   pruneArtwork()
-  if(visibleShelves.has(server.account.id+':'+row.key))void visibleArtwork(server,row,true)
  }catch(cause){
   if(!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
  }finally{
@@ -213,7 +218,10 @@ async function discover(server: ServerHome, sessionLoad: HomeLoad) {
 }
 
 function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean) {
- void visibleArtwork(server,row,visible)
+ if(visible && !servers.value.includes(server))return
+ const key=server.account.id+':'+row.key
+ if(visible)visibleShelves.add(key)
+ else visibleShelves.delete(key)
  if(visible && row.needsPreview && !server.discovering && homeLoad)void loadRow(server,row,homeLoad)
 }
 
@@ -227,7 +235,7 @@ function retryDiscovery(server: ServerHome) {
 async function load() {
  generation++
  homeLoad?.controller.abort()
- pendingArtwork.clear()
+ homeArtwork.cancelPending()
  const controller=new AbortController()
  const sessionLoad=homeLoad={controller,request:createServerHomeRequestQueue(controller.signal)}
  const previous=servers.value
@@ -271,9 +279,6 @@ const leadCards = computed(() => leadSources.value.flatMap(({server,row}) =>
  originalServerRow(server, leadKind.value==='resume'
    ? {...row,items:row.items.filter(item=>canResume(item))}
    : row).cards))
-watch(leadSources, sources => {
- for (const {server,row} of sources) void visibleArtwork(server,row,true)
-}, { flush:'post' })
 function shownRows(server: ServerHome) {
  return server.rows.filter(row=> {
   const shown = row.items.length || row.error || row.loading || row.needsPreview

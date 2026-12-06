@@ -26,7 +26,8 @@ import { computed, ref, useTemplateRef, watch, onBeforeUnmount } from 'vue'
 import type { Account } from '../sources/contracts'
 import { isLocalCoverData } from './cover'
 import { serverArtwork } from '../sources/serverMetadata'
-const props = defineProps<{ account?: Account; path?: string; alt?: string; folderFallback?: boolean; deferUntilVisible?: boolean }>()
+import type { HomeArtworkSource } from './homeArtwork'
+const props = defineProps<{ account?: Account; path?: string; alt?: string; folderFallback?: boolean; deferUntilVisible?: boolean; homeSource?: HomeArtworkSource }>()
 const artwork = useTemplateRef<HTMLElement>('artwork')
 const slots = defineSlots<{ fallback?: () => unknown }>()
 const visible = ref(false)
@@ -50,14 +51,17 @@ function clear() {
 }
 
 const identity = computed((previous?: (string | undefined)[]) => {
-  const source = [props.account?.id, props.account?.baseUrl, props.account?.userId, props.account?.providerId, props.path]
+  const { account = props.account, path = props.path } = props.homeSource ?? {}
+  const source = [account?.id, account?.baseUrl, account?.userId, account?.providerId, path]
   return previous && source.every((part, index) => part === previous[index]) ? previous : source
 })
 const canRead = computed(() => !observesVisibility.value || visible.value)
-watch([identity, canRead], async ([source, inView], [previous], onCleanup) => {
+watch([identity, canRead, () => props.homeSource?.revision], async ([source, inView], [previous], onCleanup) => {
   if (source !== previous) clear()
   if (url.value) return
-  const { account, path } = props
+  const account = props.homeSource?.account ?? props.account
+  const path = props.homeSource?.path ?? props.path
+  const read = props.homeSource?.read
   if (!account || (path && isLocalCoverData(path))) {
     url.value = path || ''
     return
@@ -67,11 +71,12 @@ watch([identity, canRead], async ([source, inView], [previous], onCleanup) => {
   let pending = true
   onCleanup(() => { if (pending) controller.abort() })
   try {
-    const value = await serverArtwork(account, path, controller.signal)
-    if (controller.signal.aborted) URL.revokeObjectURL(value)
-    else {
+    const value = await (read ?? serverArtwork)(account, path, controller.signal)
+    if (controller.signal.aborted) {
+      if (!read) URL.revokeObjectURL(value)
+    } else {
       url.value = value
-      ownsBlob = true
+      ownsBlob = !read
     }
   } catch {
     // Keep the accessible fallback when the artwork is unavailable.
@@ -83,6 +88,7 @@ onBeforeUnmount(clear)
 </script>
 <template>
   <img v-if="url" ref="artwork" :src="url" :alt="alt || ''" loading="lazy" @error="clear" />
+  <span v-else-if="homeSource" ref="artwork" hidden />
   <span v-else-if="!$slots.fallback" ref="artwork" class="server-art-fallback" role="img" :aria-label="alt || '暂无封面'"><Folder v-if="folderFallback" :size="56" aria-hidden="true"/><MediaPosterPlaceholder v-else/></span>
   <slot v-else name="fallback" />
 </template>
