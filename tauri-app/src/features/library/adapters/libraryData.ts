@@ -23,14 +23,30 @@ export function originalItem(item:VideoItem,files:VideoItem[]=[item]):MediaLibra
  return result
 }
 export function originalLibrary(){return videoGroups(useVideoCatalog().items).map(group=>originalItem(group.item,group.files))}
-export function nativeItems(items:MediaLibraryItem[]){const ids=new Set(items.flatMap(item=>[item.id,...item.driveFiles.map(file=>file.id),...(item.seasons||[]).flatMap(season=>(season.episodes||[]).flatMap(episode=>episode.driveFiles.map(file=>file.id)))]));return useVideoCatalog().items.filter(item=>ids.has(item.id))}
+function nativeReferences(item: MediaLibraryItem) {
+ return [item.id, ...item.driveFiles.map(file => file.id),
+  ...(item.seasons || []).flatMap(season => (season.episodes || []).flatMap(episode => episode.driveFiles.map(file => file.id)))]
+}
+export function nativeItems(items:MediaLibraryItem[]){const ids=new Set(items.flatMap(nativeReferences));return useVideoCatalog().items.filter(item=>ids.has(item.id))}
 export function nativeItem(item:MediaLibraryItem){return useVideoCatalog().items.find(row=>item.driveFiles.some(file=>file.id===row.id))||useVideoCatalog().items.find(row=>row.id===item.id)}
 export function mediaIds(id:string):string[]{const catalog=useVideoCatalog();if(catalog.items.some(item=>item.id===id))return [id];for(const group of videoGroups(catalog.items)){if(id===group.item.id)return group.files.map(item=>item.id);const suffix=id.slice(group.item.id.length).match(/^_(\d+)(?:_(\d+))?$/);if(id.startsWith(group.item.id)&&suffix)return group.files.filter(item=>item.seasonNumber===Number(suffix[1])&&(!suffix[2]||item.episodeNumber===Number(suffix[2]))).map(item=>item.id)}return []}
 function persist(action:()=>Promise<unknown>){void action().catch(error=>message.error(String(error)))}
 export function updateOriginal(item:MediaLibraryItem){const catalog=useVideoCatalog(),ids=nativeItems([item]).map(row=>row.id);return catalog.update(draft=>{for(const row of draft.items)if(ids.includes(row.id))Object.assign(row,{name:item.name,type:item.type,year:item.year,rating:item.rating,overview:item.overview,certification:item.certification,poster:originalArtwork(item.posterUrl),backdrop:originalArtwork(item.backdropUrl),genres:item.genres,tmdbId:item.tmdbId,metadataSource:'manual',originalMetadata:JSON.parse(JSON.stringify(toRaw(item)))})})}
-export function useMediaLibraryStore(){const catalog=useVideoCatalog();const store=reactive({
+export function useMediaLibraryStore(){const catalog=useVideoCatalog();
+ const watchedById = computed(() => new Map(catalog.items.map(item => [item.id, !!item.watched])))
+ const store=reactive({
  get catalogRevision(){return catalog.data.revision},get mediaItems(){return originalLibrary()},
  get watchedItems(){return catalog.items.filter(item=>item.watched).map(item=>item.id)},
+ isItemWatched(item: MediaLibraryItem) {
+   const state = watchedById.value
+   let found = false
+   for (const id of nativeReferences(item)) {
+     const watched = state.get(id)
+     if (watched === false) return false
+     if (watched === true) found = true
+   }
+   return found
+ },
  get playlists(){return catalog.data.playlists},
  set playlists(value:Record<string,string[]>){persist(()=>catalog.update(draft=>{
    const result:Record<string,string[]>={};for(const [name,ids] of Object.entries(value))result[name]=[...new Set(ids.flatMap(mediaIds))];draft.playlists=result

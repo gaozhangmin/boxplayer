@@ -73,7 +73,7 @@
       ],
       "snapshot": "src/vendor/electron-library/upstream/src__components__UnifiedLibraryBrowser.vue.source",
       "sha256": "fab5894d796f8f4f7df255aacd7545bfc874648f3ebff45d8376feefe4bea337",
-      "targetSha256": "b8cf679afd3e79343913720cea46d709d4802685a90c571bb478a653bcee94d5",
+      "targetSha256": "1f03c834d594a16845536dd95909f41f209597a7b6e2a9c94514fcaf041e1ec7",
       "templatePolicy": "exact"
     },
     {

@@ -7,7 +7,6 @@ import DB from '../adapters/libraryData'
 import type { MediaLibraryItem } from '@/features/files/electron/mediaTypes'
 import type { UnifiedLibraryCard, UnifiedLibraryRow } from './types'
 import { LIBRARY_CATEGORY_IDS, MOVIE_CATEGORY_IDS, TV_CATEGORY_IDS, libraryHomeId, libraryGroupRoute, libraryGroupLabel, filterLibraryCategory, libraryCategoryGroups, libraryMovieSeries, libraryPlaylistMembers } from './unifiedLibraryCategories'
-import { isMediaWatched } from '../adapters/libraryData'
 import { hasLocalMedia } from './unifiedMediaScope'
 import { seriesPreferences, movieVersionItems, expandedMovieCollections } from './seriesVersionPreferences'
 import { loadCustomSeries } from '../adapters/libraryData'
@@ -64,7 +63,7 @@ function label(route: string): string {
 }
 const title = computed(() => label(props.route))
 watch(title, value => emit('title', value), { immediate: true })
-const filtered = computed(() => filterLibraryCategory(items.value, props.route, item => isMediaWatched(item, media.watchedItems)))
+const filtered = computed(() => filterLibraryCategory(items.value, props.route, media.isItemWatched))
 const playlists = computed(() => Object.entries(media.playlists).map(([name, ids]) => ({ name, members: libraryPlaylistMembers(items.value, ids) })))
 const series = computed(() => libraryMovieSeries(items.value))
 const inlineSeries = computed(() => {
@@ -159,7 +158,7 @@ onUnmounted(() => { generation++; document.removeEventListener('keydown', closeM
 function openMenu(event: MouseEvent, route: string) { event.preventDefault(); menu.value = { route, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 280)) } }
 function play(mode: 'play' | 'loop' | 'shuffle') {
   const route = menu.value?.route || props.route
-  const members = route === 'daily' ? props.dailyItems.filter(item => !props.localOnly || hasLocalMedia(item)) : route.startsWith('playlist/') ? playlists.value.find(group => group.name === decodeURIComponent(route.slice(9)))?.members || [] : route.startsWith('series/') ? series.value.find(group => group.id === route.slice(7))?.members || [] : route.startsWith('custom-series/') ? libraryPlaylistMembers(items.value, loadCustomSeries().find(group => group.id === route.slice('custom-series/'.length))?.members.filter(member => !member.serverId).map(member => member.id) || []) : filterLibraryCategory(items.value, route, item => isMediaWatched(item, media.watchedItems))
+  const members = route === 'daily' ? props.dailyItems.filter(item => !props.localOnly || hasLocalMedia(item)) : route.startsWith('playlist/') ? playlists.value.find(group => group.name === decodeURIComponent(route.slice(9)))?.members || [] : route.startsWith('series/') ? series.value.find(group => group.id === route.slice(7))?.members || [] : route.startsWith('custom-series/') ? libraryPlaylistMembers(items.value, loadCustomSeries().find(group => group.id === route.slice('custom-series/'.length))?.members.filter(member => !member.serverId).map(member => member.id) || []) : filterLibraryCategory(items.value, route, media.isItemWatched)
   emit('play', members, mode, label(route))
   menu.value = undefined
 }

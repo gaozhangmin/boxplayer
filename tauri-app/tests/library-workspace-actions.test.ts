@@ -615,3 +615,16 @@ it('fills the Home music shelf with up to 50 tracks, giving covers priority acro
  await row.get('.row-heading button').trigger('click')
  expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['music', 'home'])
 })
+
+it('keeps a mixed-version movie in the unwatched browse page until all its files are watched', async () => {
+ const episode = fixture.catalog.items[0]
+ const version = fixture.catalog.items[1]
+ Object.assign(episode, { tmdbId: 100, watched: true })
+ Object.assign(version, { tmdbId: 100, watched: false, name: 'One' })
+ const wrapper = page('movies/unwatched')
+ await flushPromises()
+ expect(wrapper.findAll('.media-card')).toHaveLength(1)
+ await fixture.catalog.patch(version.id, { watched: true })
+ await flushPromises()
+ expect(wrapper.findAll('.media-card')).toHaveLength(0)
+})
