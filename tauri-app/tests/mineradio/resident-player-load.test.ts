@@ -22,6 +22,69 @@ vi.mock('@/features/media/electron/module/audioplayer/index',async()=>{const {re
 vi.mock('@/features/media/electron/utils/musicMetadata',()=>({fetchMusicMetadata:vi.fn(async()=>null),findActiveLineIndex:()=>-1,parseLrc:()=>[]}))
 vi.mock('@/features/media/electron/utils/radio/MineradioStorage',()=>({getMineradioValue:vi.fn(async()=>null),setMineradioValue:vi.fn(async()=>{}),setMineradioValues:vi.fn(async()=>{}),deleteMineradioValue:vi.fn(async()=>{})}))
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
+function musicProgressMouseDown(x: number) {
+ const bar = document.createElement('div')
+ vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 4))
+ const event = new MouseEvent('mousedown', {clientX: x})
+ Object.defineProperty(event, 'currentTarget', {value: bar})
+ return event
+}
+it('commits a music scrub only to the playback session that began it', async () => {
+ vi.useFakeTimers()
+ vi.stubGlobal('localStorage', {getItem: () => null, setItem: () => {}, removeItem: () => {}})
+ vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+ window.WebMusicAudioCapability = async () => ({available: true})
+ let session = ''
+ window.WebMusicAudioLoad = vi.fn(async ({sessionId}) => { session = sessionId; return {ok: true} })
+ window.WebMusicAudioStatus = async () => ({ok: true, sessionId: session, status: {paused: true, position: 7, duration: 100}})
+ const control = vi.fn(async (_input: {action: string; sessionId: string; value?: number}) => ({ok: true}))
+ window.WebMusicAudioControl = control
+ const pinia = createPinia()
+ setActivePinia(pinia)
+ const store = usePlayer()
+ const track = (id: string) => ({user_id:'local', drive_id:'local', file_id:id, file_name:`${id}.wav`,
+  parent_file_id:'', parent_file_name:'', encType:'', password:'', local_url:`mediafile://localhost/${id}.wav`})
+ const wrapper = shallowMount(Player, {props: {embedded: true, fullPage: true, active: false}, global: {plugins: [pinia]}})
+ const console = wrapper.getComponent({name: 'MusicBottomConsole'})
+ const mouseDown = (x: number) => console.vm.$emit('progress-down', musicProgressMouseDown(x))
+ const mouseUp = (x: number) => window.dispatchEvent(new MouseEvent('mouseup', {clientX: x}))
+ const seeks = () => control.mock.calls.map(([input]) => input).filter(input => input.action === 'seek')
+ try {
+  await flushPromises()
+  const firstTrack = track('first')
+  store.loadMusic({...firstTrack, playlist: [firstTrack]})
+  await flushPromises()
+  const first = session
+  mouseDown(20)
+  mouseUp(35)
+  expect(seeks()).toEqual([{action: 'seek', sessionId: first, value: 35}])
+
+  mouseDown(80)
+  const secondTrack = track('second')
+  store.loadMusic({...secondTrack, playlist: [secondTrack]})
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(350)
+  const second = session
+  expect(second).not.toBe(first)
+  mouseUp(85)
+  expect(seeks()).toHaveLength(1)
+
+  mouseDown(65)
+  window.dispatchEvent(new Event('blur'))
+  mouseUp(70)
+  expect(seeks()).toHaveLength(1)
+
+  mouseDown(20)
+  mouseUp(25)
+  expect(seeks().at(-1)).toEqual({action: 'seek', sessionId: second, value: 25})
+  mouseDown(70)
+ } finally {
+  wrapper.unmount()
+  vi.useRealTimers()
+ }
+ mouseUp(80)
+ expect(seeks()).toHaveLength(2)
+})
 it('preserves the current song when a legacy request selects a filtered track', async () => {
  vi.stubGlobal('localStorage', {getItem: () => null, setItem: () => {}, removeItem: () => {}})
  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
@@ -583,7 +646,7 @@ it('synchronizes a committed handoff even when crossfade is canceled while nativ
  let active='',prepared='';let finish!:(value:any)=>void
  window.WebMusicAudioCapability=async()=>({available:true})
  window.WebMusicAudioLoad=vi.fn(async(input:any)=>{if(input.prepare)prepared=input.sessionId;else active=input.sessionId;return {ok:true}})
- window.WebMusicAudioControl=vi.fn(async(input:any)=>input.action==='activatePrepared'?new Promise(resolve=>{finish=resolve}):{ok:true})
+ const control=vi.fn(async(input:any)=>input.action==='activatePrepared'?new Promise(resolve=>{finish=resolve}):{ok:true});window.WebMusicAudioControl=control
  window.WebMusicAudioStatus=async()=>({ok:true,sessionId:active,status:{paused:false,playing:true,position:38,duration:40},preparedSessionId:prepared,preparedReady:!!prepared,transitioning:false})
  const pinia=createPinia();setActivePinia(pinia);const store=usePlayer()
  const w=shallowMount(Player,{props:{embedded:true,fullPage:true,active:false},global:{plugins:[pinia]}})
@@ -592,10 +655,13 @@ it('synchronizes a committed handoff even when crossfade is canceled while nativ
  try{
   vi.useFakeTimers();store.loadMusic({...a,playlist:[a,b]});await flushPromises()
   await vi.advanceTimersByTimeAsync(300);await flushPromises();expect(finish).toBeTypeOf('function')
+  w.getComponent({name:'MusicBottomConsole'}).vm.$emit('progress-down', musicProgressMouseDown(80))
   w.getComponent({name:'MusicQueuePanel'}).vm.$emit('crossfade');await flushPromises()
   active=prepared;finish({ok:true,sessionId:active});await flushPromises()
+  window.dispatchEvent(new MouseEvent('mouseup', {clientX: 85}))
   expect((w.vm as any).snapshotPlayback().track.file_id).toBe(b.file_id)
   expect(w.getComponent({name:'MusicImmersiveStage'}).props('audioSessionId')).toBe(active)
+  expect(control.mock.calls.some(([input])=>input.action==='seek')).toBe(false)
  }finally{w.unmount();vi.useRealTimers()}
 })
 it('does not activate a prepared track whose effects could not be applied',async()=>{

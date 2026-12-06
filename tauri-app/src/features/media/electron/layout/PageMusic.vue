@@ -163,7 +163,7 @@ async function activatePreparedMusic(status: any): Promise<boolean> {
   // A committed handoff must stay in sync even if cancel/seek was pressed while it completed.
   const committedIndex=playlist.value.findIndex(track=>musicTrackKey(track)===pending.key)
   if(committedIndex<0){await window.WebMusicAudioControl({sessionId:pending.id,action:'stop'});void loadIdx(Math.min(curIdx.value,playlist.value.length-1),true);return false}
-  musicLoadGeneration++;cancelBeatAnalysis(false);metaTok++;meta.value=null;metaLoad.value=false
+  advanceMusicLoadGeneration();cancelBeatAnalysis(false);metaTok++;meta.value=null;metaLoad.value=false
   beatMap.value=null;beatInfo.value=null;customLyricAppliedKey=''
   musicSessionId = pending.id; curIdx.value = committedIndex; musicEnded = false
   musicSpectrumSession.value = musicSessionId
@@ -185,11 +185,17 @@ let musicSourceReady = false
 let musicLoadPending: number | undefined
 let musicEndAdvanceEnabled = false
 
+function advanceMusicLoadGeneration() {
+  cancelProgressDrag?.()
+  return ++musicLoadGeneration
+}
+
 const restoreAuditEnabled = import.meta.env.VITE_MUSIC_RESTORE_AUDIT === '1'
 type RestorePhase = 'source' | 'capability' | 'load' | 'volume' | 'effects' | 'timeline' | 'seek' | 'transport' | 'ready'
 const restoreAudit = ref('')
 
 function failMusicPlayback() {
+  cancelProgressDrag?.()
   transportRevision++; transportIntent = null
   musicSourceReady = false
   musicEndAdvanceEnabled = false
@@ -202,6 +208,7 @@ function failMusicPlayback() {
 }
 
 async function mpvMusicControl(action: string, value?: number, extra?: Record<string, unknown>) {
+  if (action === 'stop') cancelProgressDrag?.()
   if (!musicSessionId || musicDisposed) return
   if (action === 'seek') cancelMusicTransition()
   const owner = musicSessionId
@@ -224,7 +231,9 @@ async function pollMusicStatus() {
     const result = await (usingAudioDecks ? window.WebMusicAudioStatus?.() : window.WebMpvEmbeddedStatus?.())
     if (musicDisposed || owner !== musicSessionId || generation !== musicLoadGeneration) return
     if (!musicSourceReady) return
-    if (result?.sessionId && result.sessionId !== owner) { playing.value = false; musicSourceReady = false; return }
+      if (result?.sessionId && result.sessionId !== owner) {
+        cancelProgressDrag?.(); playing.value = false; musicSourceReady = false; return
+      }
     if (result?.ok && result.status) {
       const status = result.status
       loading.value = !!status.loading || !!status.buffering
@@ -388,6 +397,7 @@ let queueBoundsObserver: ResizeObserver | undefined
 const panelTab = ref<PanelTab>('queue')
 const errMsg = ref('')
 const seekPreview = ref<number | null>(null)
+let cancelProgressDrag: (() => void) | undefined
 const shuffleHist = ref<number[]>([])
 const favs = ref<IPageMusicTrack[]>([])
 const recents = ref<IPageMusicTrack[]>([])
@@ -1289,7 +1299,7 @@ async function loadIdx(idx: number, auto = true, resume?: MusicResume, enrichHea
   if (!playlist.value.length) return
   void mpvMusicControl('pause')
   playing.value = false
-  const generation = ++musicLoadGeneration
+  const generation = advanceMusicLoadGeneration()
   musicEndAdvanceEnabled = false
   const auditKind = resume ? 'restore' : enrichHead ? 'start' : 'advance'
   let phase: RestorePhase = 'source'
@@ -1605,25 +1615,42 @@ function toggleLyrics() {
   })
 }
 function onProgDown(e: MouseEvent) {
+  if (e.button !== 0) return
+  cancelProgressDrag?.()
   const bar = e.currentTarget as HTMLElement
-  if (!bar || !effectiveDur.value) return
+  const generation = musicLoadGeneration
+  const session = musicSessionId
+  const current = () => !musicDisposed && musicSourceReady && session === musicSessionId
+    && generation === musicLoadGeneration && musicLoadPending !== generation && effectiveDur.value > 0
+  if (!bar || !session || !current()) return
   const rect = bar.getBoundingClientRect()
-  const upd = (cx: number) => seekPreview.value = (Math.max(0, Math.min(rect.width, cx - rect.left)) / rect.width) * effectiveDur.value
-  upd(e.clientX)
-  const mv = (ev: MouseEvent) => upd(ev.clientX)
-  const up = (ev: MouseEvent) => {
-    upd(ev.clientX)
-    window.removeEventListener('mousemove', mv)
-    window.removeEventListener('mouseup', up)
-    if (audioRef.value && seekPreview.value != null) {
-      void mpvMusicControl('seek', seekPreview.value)
-      curTime.value = seekPreview.value
-      syncAudioClock()
-    }
+  if (rect.width <= 0) return
+  const positionAt = (x: number) => Math.max(0, Math.min(1, (x - rect.left) / rect.width)) * effectiveDur.value
+  const cancel = () => {
+    window.removeEventListener('mousemove', move)
+    window.removeEventListener('mouseup', release)
+    window.removeEventListener('blur', cancel)
     seekPreview.value = null
+    cancelProgressDrag = undefined
   }
-  window.addEventListener('mousemove', mv)
-  window.addEventListener('mouseup', up)
+  const move = (event: MouseEvent) => {
+    if (current()) seekPreview.value = positionAt(event.clientX)
+    else cancel()
+  }
+  const release = (event: MouseEvent) => {
+    if (event.button !== 0) return
+    const target = current() ? positionAt(event.clientX) : null
+    cancel()
+    if (target == null) return
+    void mpvMusicControl('seek', target)
+    curTime.value = target
+    syncAudioClock()
+  }
+  cancelProgressDrag = cancel
+  seekPreview.value = positionAt(e.clientX)
+  window.addEventListener('mousemove', move)
+  window.addEventListener('mouseup', release)
+  window.addEventListener('blur', cancel)
 }
 function onVolDown(e: MouseEvent) {
   const bar = e.currentTarget as HTMLElement
@@ -1876,7 +1903,7 @@ onBeforeUnmount(() => {
   queueBoundsObserver?.disconnect()
   void mpvMusicControl('stop')
   musicDisposed = true
-  musicLoadGeneration++
+  advanceMusicLoadGeneration()
   if (musicStatusTimer) clearTimeout(musicStatusTimer)
   window.removeEventListener('keydown', onKeyDown, true)
   stopClockLoop()
@@ -1911,7 +1938,7 @@ function snapshotPlayback() {
   return { track: {...curTrack.value}, playlist: playlist.value.map(track=>({...track})), resume: {position:curTime.value,playing:playing.value,volume:vol.value,mode:mode.value,speed:effectSettings.pitchShifter.playbackRate} }
 }
 async function suspendPlayback() {
-  cancelMusicTransition(); musicLoadGeneration++
+  cancelMusicTransition(); advanceMusicLoadGeneration()
   const result = await mpvMusicControl('stop')
   if (result && !result.ok) throw new Error(result.error || t('music.playbackError'))
   listeningRecorder.finish()
