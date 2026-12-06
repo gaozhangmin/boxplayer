@@ -78,3 +78,43 @@ it('shows playback errors without a selection prompt and keeps the toolbar file 
   await window.get('button[title="Open File"]').trigger('click')
   expect(native.openFile).toHaveBeenCalledOnce()
 })
+
+it('uses late queue data without rolling back playback or borrowing another queue', async () => {
+  const firstQueue = [{ itemId: 'video', title: 'First' }, { itemId: 'second', title: 'Second' }]
+  const original: PlayerSnapshot = {
+    ...loading, state: 'playing', duration: 100, queueLength: 2, queueRevision: 'one',
+    videoReady: true, videoWidth: 1280, videoHeight: 720,
+  }
+  let finishSnapshot!: (snapshot: PlayerSnapshot) => void
+  vi.mocked(native.playerState).mockReturnValue(new Promise(resolve => { finishSnapshot = resolve }))
+  const window = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    publish({ payload: { ...original, position: 20, sequence: 20, queueIndex: 1 } })
+    finishSnapshot({ ...original, queue: firstQueue })
+    await flushPromises()
+
+    await window.get('button[aria-label="播放列表"]').trigger('click')
+    const queue = () => window.get('[aria-label="播放队列"]')
+    expect(queue().get('[aria-current="true"]').text()).toBe('Second')
+    const firstButton = queue().get('button').element
+
+    publish({ payload: { ...original, position: 25, sequence: 21 } })
+    await flushPromises()
+    expect(queue().get('[aria-current="true"]').text()).toBe('First')
+    expect(queue().get('button').element).toBe(firstButton)
+
+    publish({ payload: { ...original, queueRevision: 'two', sequence: 23 } })
+    publish({ payload: { ...original, queue: firstQueue, sequence: 22 } })
+    await flushPromises()
+    expect(queue().find('button').exists()).toBe(false)
+
+    publish({ payload: { ...original, queueRevision: 'two', queue: [
+      { itemId: 'replacement', title: 'Replacement' }, { itemId: 'last', title: 'Last' },
+    ], sequence: 24 } })
+    await flushPromises()
+    expect(queue().get('[aria-current="true"]').text()).toBe('Replacement')
+  } finally {
+    window.unmount()
+  }
+})

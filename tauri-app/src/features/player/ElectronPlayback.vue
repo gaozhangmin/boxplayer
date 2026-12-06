@@ -370,7 +370,7 @@ function closeLayer(event: KeyboardEvent) {
             <button class="electron-icon" title="画中画" aria-label="画中画" type="button" :aria-pressed="Boolean(mini)" @click="emit('mini')"><PictureInPicture2 :size="23" /></button>
             <button class="electron-icon" :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" type="button" @click="emit('fullscreen')"><Minimize2 v-if="fullscreen" :size="23" /><Maximize2 v-else :size="23" /></button>
           </div>
-          <section v-if="menu === 'queue'" class="electron-queue-popover" aria-label="播放队列">
+          <section v-if="menu === 'queue'" v-memo="[snapshot.queue, snapshot.queueIndex]" class="electron-queue-popover" aria-label="播放队列">
             <h2>播放队列</h2>
             <button v-for="(item, index) in snapshot.queue" :key="index" type="button" class="electron-queue-option" :aria-current="index === snapshot.queueIndex" :title="item.title" @click="act('queue', index)">{{ item.title }}</button>
             <p v-if="!snapshot.queue?.length" class="electron-playback-empty">暂无播放列表</p>

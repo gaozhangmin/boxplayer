@@ -129,7 +129,9 @@ pub struct Snapshot {
     pub video_height: u32,
     pub queue_index: usize,
     pub queue_length: usize,
-    pub queue: Vec<QueueEntry>,
+    queue_revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    queue: Option<Arc<Vec<QueueEntry>>>,
     pub error: Option<String>,
     pub runtime: String,
     pub engine_version: String,
@@ -164,13 +166,33 @@ impl Default for Snapshot {
             video_height: 0,
             queue_index: 0,
             queue_length: 0,
-            queue: vec![],
+            queue_revision: String::new(),
+            queue: Some(Arc::default()),
             error: None,
             runtime: String::new(),
             engine_version: String::new(),
             embedded: false,
             sequence: 0,
         }
+    }
+}
+
+impl Snapshot {
+    fn replace_queue(&mut self, items: &[PlayItem]) {
+        let entries = items.iter().map(|item| QueueEntry {
+            item_id: item.media.file_id.clone(),
+            title: item.title.clone(),
+        }).collect();
+        self.queue = Some(Arc::new(entries));
+        self.queue_length = items.len();
+        self.queue_revision = uuid::Uuid::new_v4().to_string();
+    }
+
+    pub(crate) fn without_known_queue(mut self, known_revision: Option<&str>) -> Self {
+        if known_revision == Some(self.queue_revision.as_str()) {
+            self.queue = None;
+        }
+        self
     }
 }
 #[derive(Clone, Deserialize)]
@@ -249,9 +271,10 @@ impl Player {
         snapshot.buffering &= snapshot.state == "playing";
         let mut current = self.snapshot.lock().unwrap();
         snapshot.sequence = current.sequence + 1;
-        *current = snapshot.clone();
+        let event = snapshot.clone().without_known_queue(Some(&current.queue_revision));
+        *current = snapshot;
         drop(current);
-        let _ = app.emit("player:state", snapshot);
+        let _ = app.emit("player:state", event);
     }
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     pub(crate) fn resize(&self, width: u32, height: u32) {
@@ -408,14 +431,7 @@ impl Player {
         initial.item_id = queue[index].media.file_id.clone();
         initial.source_id = queue[index].media.source_id.clone();
         initial.title = queue[index].title.clone();
-        initial.queue_length = queue.len();
-        initial.queue = queue
-            .iter()
-            .map(|item| QueueEntry {
-                item_id: item.media.file_id.clone(),
-                title: item.title.clone(),
-            })
-            .collect();
+        initial.replace_queue(&queue);
         initial.queue_index = index;
         initial.runtime = runtime.to_string_lossy().into_owned();
         initial.embedded = true;
@@ -692,8 +708,8 @@ fn reconcile_queue(queue:&mut Vec<PlayItem>,remote_subtitles:&mut Vec<Subtitle>,
     for subtitle in &mut subtitles {subtitle.media=resolve(&subtitle.media)?;}
     let current=next.get(state.queue_index).ok_or_else(||AppError::new("PLAYER_IDENTITY","播放队列位置无效",false))?;
     state.item_id=current.media.file_id.clone();state.source_id=current.media.source_id.clone();
-    state.queue=next.iter().map(|item|QueueEntry{item_id:item.media.file_id.clone(),title:item.title.clone()}).collect();
-    state.queue_length=next.len();*queue=next;*remote_subtitles=subtitles;Ok(())
+    state.replace_queue(&next);
+    *queue=next;*remote_subtitles=subtitles;Ok(())
 }
 const TRACK_LIST_OBSERVER: u64 = 1;
 const CHAPTER_LIST_OBSERVER: u64 = 2;
@@ -1433,14 +1449,15 @@ mod identity_tests {
         let mut queue=vec![item("ali","first"),item("other","foreign"),item("ali","last")];let mut subtitles=vec![Subtitle{title:"Loaded subtitle".into(),media:media("ali","external")}];
         let mut state=Snapshot::default();state.queue_index=2;state.session_id="session".into();state.state="paused".into();state.position=42.;state.volume=31.;state.speed=1.5;state.item_id="last".into();
         reconcile_queue(&mut queue,&mut subtitles,&mut state,resolve).unwrap();
-        assert_eq!(state.item_id,"mapped-last");assert_eq!(state.source_id,"ali");assert_eq!(state.queue[0].item_id,"mapped-first");assert_eq!(state.queue[1].item_id,"foreign");assert_eq!(state.queue[2].title,"Title last");assert_eq!(state.session_id,"session");assert_eq!(state.state,"paused");assert_eq!(state.position,42.);assert_eq!(state.volume,31.);assert_eq!(state.speed,1.5);
+        let entries = state.queue.as_ref().unwrap();
+        assert_eq!(state.item_id,"mapped-last");assert_eq!(state.source_id,"ali");assert_eq!(entries[0].item_id,"mapped-first");assert_eq!(entries[1].item_id,"foreign");assert_eq!(entries[2].title,"Title last");assert_eq!(state.session_id,"session");assert_eq!(state.state,"paused");assert_eq!(state.position,42.);assert_eq!(state.volume,31.);assert_eq!(state.speed,1.5);
         assert_eq!(queue[0].subtitles[0].media.file_id,"mapped-sub");assert_eq!(subtitles[0].media.file_id,"mapped-external");assert_eq!(queue[1].media.url,"https://example.invalid/old");
     }
     #[test]
     fn failed_projection_keeps_every_live_reference_unchanged(){
         let mut queue=vec![item("ali","first"),item("ali","last")];let mut subtitles=vec![];let mut state=Snapshot::default();state.item_id="first".into();
         let result=reconcile_queue(&mut queue,&mut subtitles,&mut state,|media|{if media.file_id=="last"{Err(AppError::new("TEST","Fail",false))}else{resolve(media)}});
-        assert!(result.is_err());assert_eq!(queue[0].media.file_id,"first");assert_eq!(queue[0].subtitles[0].media.file_id,"sub");assert_eq!(state.item_id,"first");assert!(state.queue.is_empty());
+        assert!(result.is_err());assert_eq!(queue[0].media.file_id,"first");assert_eq!(queue[0].subtitles[0].media.file_id,"sub");assert_eq!(state.item_id,"first");assert!(state.queue.as_ref().unwrap().is_empty());
     }
     #[test]
     fn invalid_queue_position_does_not_publish_partial_identity(){
@@ -1452,6 +1469,33 @@ mod identity_tests {
         let player=Player::new();player.reconcile_identities().unwrap();let(send,receive)=mpsc::channel();
         let thread=std::thread::spawn(move||match receive.recv().unwrap(){Message::Reconcile(reply)=>reply.send(Ok(())).unwrap(),_=>panic!("wrong message")});
         *player.worker.lock().unwrap()=Some(Worker{sender:send,thread});player.reconcile_identities().unwrap();player.stop();
+    }
+
+    #[test]
+    fn sends_the_large_queue_only_to_consumers_that_need_its_revision() {
+        let items: Vec<_> = (0..5_000).map(|index| item("nas", &format!("episode-{index:05}"))).collect();
+        let mut state = Snapshot::default();
+        state.replace_queue(&items);
+        let first_revision = state.queue_revision.clone();
+        let full = serde_json::to_vec(&state.clone().without_known_queue(None)).unwrap();
+
+        state.session_id = "next-episode".into();
+        state.queue_index = 1;
+        state.position = 42.0;
+        let progress = state.clone().without_known_queue(Some(&first_revision));
+        let compact = serde_json::to_vec(&progress).unwrap();
+        assert!(full.len() > 100 * compact.len());
+        let event: serde_json::Value = serde_json::from_slice(&compact).unwrap();
+        assert!(event.get("queue").is_none());
+        assert_eq!(event["queueLength"], 5_000);
+        assert_eq!(event["queueIndex"], 1);
+        assert_eq!(event["position"], 42.0);
+
+        state.replace_queue(&items[..2]);
+        let changed = serde_json::to_value(state.without_known_queue(Some(&first_revision))).unwrap();
+        assert_eq!(changed["queue"].as_array().unwrap().len(), 2);
+        assert_ne!(changed["queueRevision"], first_revision);
+        println!("5,000 items: {} bytes full, {} bytes for an unchanged queue", full.len(), compact.len());
     }
 }
 

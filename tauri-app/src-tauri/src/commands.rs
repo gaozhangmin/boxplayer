@@ -853,8 +853,8 @@ pub fn player_direct_video_history(state: State<'_, Backend>) -> Result<Vec<crat
 }
 
 #[tauri::command]
-pub fn player_state(state: State<'_, Backend>) -> Snapshot {
-    state.player.snapshot()
+pub fn player_state(state: State<'_, Backend>, known_queue_revision: Option<String>) -> Snapshot {
+    state.player.snapshot().without_known_queue(known_queue_revision.as_deref())
 }
 #[tauri::command]
 pub fn player_control(state: State<'_, Backend>, control: player::Control) -> Result<(), AppError> {

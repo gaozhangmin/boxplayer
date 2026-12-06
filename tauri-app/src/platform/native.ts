@@ -41,7 +41,8 @@ export const networkShareCacheArtwork = (accountId: string, fileId: string) => n
 export const catalogCacheArtworkBytes = (bytes: number[]) => nativeCall<string>('catalog_cache_artwork_bytes', { bytes })
 export const playLocal = (sourceId: string, relativePath: string) => nativeCall<void>('player_open_local', { sourceId, relativePath })
 export const playFile = (path: string) => nativeCall<void>('player_open_file', { path })
-export const playerState = () => nativeCall<import('./contracts').PlayerSnapshot>('player_state')
+export const playerState = (knownQueueRevision?: string) =>
+  nativeCall<PlayerSnapshot>('player_state', knownQueueRevision === undefined ? undefined : { knownQueueRevision })
 export const playerControl = (
   sessionId: string, action: string, value?: number, trackId?: number, target?: PlayerSnapshot,
 ) => nativeCall<void>('player_control', { control: {

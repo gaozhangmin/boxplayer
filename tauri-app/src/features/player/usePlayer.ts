@@ -13,7 +13,17 @@ export function usePlayer() {
   let controlRevision = 0
 
   function accept(next: PlayerSnapshot) {
-    if (!disposed && (!snapshot.value || next.sequence > snapshot.value.sequence)) snapshot.value = next
+    if (disposed) return
+    const current = snapshot.value
+    const sameQueue = current && next.queueRevision !== undefined && next.queueRevision === current.queueRevision
+    if (current && next.sequence <= current.sequence) {
+      // A full read may finish after a newer event for the same queue.
+      if (sameQueue && current.queue === undefined && next.queue !== undefined) {
+        snapshot.value = { ...current, queue: next.queue }
+      }
+      return
+    }
+    snapshot.value = sameQueue && next.queue === undefined ? { ...next, queue: current.queue } : next
   }
 
   async function refresh() {
@@ -22,7 +32,7 @@ export function usePlayer() {
     const previous = snapshot.value
     const revision = controlRevision
     try {
-      accept(await playerState())
+      accept(await playerState(previous?.queue === undefined ? undefined : previous.queueRevision))
     } catch (cause) {
       if (!disposed && snapshot.value === previous && revision === controlRevision) {
         error.value = asAppError(cause).message

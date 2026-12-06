@@ -100,6 +100,7 @@ export interface PlayerSnapshot {
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
   position: number; duration: number; bufferedPosition?: number; buffering?: boolean; volume: number; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
+  queueRevision?: string
   cloudQuality?: string | null
   serverMediaSourceId?: string | null
   serverPlayback?: {
