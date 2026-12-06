@@ -3,8 +3,11 @@
 import argparse
 from contextlib import contextmanager, nullcontext
 import ctypes
+import gzip
+import os
 from pathlib import Path
 import platform
+import subprocess
 import sys
 import tempfile
 import time
@@ -83,7 +86,7 @@ def software_output(mpv, context, check):
         free(renderer)
 
 
-def verify(directory, expected_architecture, staged=None, native_bluray=False):
+def verify(directory, expected_architecture, staged=None):
     architecture = ARCHITECTURES.get(platform.machine().lower())
     if architecture != expected_architecture:
         raise RuntimeError(f"Expected native {expected_architecture} verification, running {platform.machine()}")
@@ -132,10 +135,11 @@ def verify(directory, expected_architecture, staged=None, native_bluray=False):
         raise RuntimeError("Packaged libmpv could not create a player")
     try:
         linux = sys.platform == "linux"
+        macos = sys.platform == "darwin"
         video_output = "libmpv" if linux else "null"
         for key, value in {"config": "no", "load-scripts": "no", "audio": "no", "vo": video_output, "hwdec": "no"}.items():
             check(set_option(context, key.encode(), value.encode()), f"Set {key}")
-        if native_bluray:
+        if macos:
             check(set_option(context, b"bluray-device", b""), "Check native Blu-ray reader")
         check(initialize(context), "Initialize packaged libmpv")
         renderer = software_output(mpv, context, check) if linux else nullcontext(lambda: True)
@@ -150,6 +154,19 @@ def verify(directory, expected_architecture, staged=None, native_bluray=False):
             while time.monotonic() < deadline:
                 if picture_ready() and get_property(context, b"time-pos", 5, ctypes.byref(position)) == 0 and position.value >= 0.2:
                     print(f"{directory}: native {expected_architecture} playback advanced to {position.value:.3f}s")
+                    if macos:
+                        driver = directory / "MoltenVK_icd.json"
+                        if not driver.is_file():
+                            raise RuntimeError(f"Missing packaged Vulkan driver description: {driver}")
+                        probe = Path(__file__).with_name("verify-macos-video-surface.swift")
+                        iso = Path(temporary) / "color-bars.iso"
+                        sample = probe.parent.parent / "tests/fixtures/bluray-color-bars.iso.gz"
+                        iso.write_bytes(gzip.decompress(sample.read_bytes()))
+                        env = dict(os.environ, VK_DRIVER_FILES=str(driver), VK_ICD_FILENAMES=str(driver))
+                        subprocess.run(
+                            ["xcrun", "swift", "-swift-version", "5", str(probe), str(directory / mpv_name), str(iso)],
+                            env=env, check=True, timeout=45,
+                        )
                     return
                 time.sleep(0.025)
             raise RuntimeError("Packaged libmpv did not render and advance playback")
@@ -162,9 +179,8 @@ if __name__ == "__main__":
     parser.add_argument("runtime_directory", type=Path)
     parser.add_argument("architecture", choices=("x64", "arm64"))
     parser.add_argument("--staged-runtime", type=Path)
-    parser.add_argument("--native-bluray", action="store_true")
     args = parser.parse_args()
     try:
-        verify(args.runtime_directory.resolve(), args.architecture, args.staged_runtime, args.native_bluray)
-    except (OSError, RuntimeError, AttributeError) as error:
+        verify(args.runtime_directory.resolve(), args.architecture, args.staged_runtime)
+    except (OSError, RuntimeError, AttributeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

@@ -235,23 +235,8 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install mpv ffmpeg dylibbundler
-          runtime="$PWD/.local/runtime/macos"
-          mkdir -p "$runtime"
-          cp -L "$(brew --prefix mpv)/lib/libmpv.dylib" "$runtime/"
-          chmod u+w "$runtime/libmpv.dylib"
-          dylibbundler -of -b -x "$runtime/libmpv.dylib" -d "$runtime/" -p '@loader_path/'
-          for library in "$runtime/"*.dylib; do
-            count="$(otool -l "$library" | awk '$1=="path" && $2=="@loader_path/" {count++} END {print count+0}')"
-            if (( count > 1 )); then
-              chmod u+w "$library"
-              while (( count > 1 )); do
-                install_name_tool -delete_rpath '@loader_path/' "$library"
-                count=$((count - 1))
-              done
-            fi
-          done
-          python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$runtime/libmpv.dylib"
+          brew install mpv ffmpeg dylibbundler meson ninja pkgconf molten-vk
+          bash scripts/prepare-macos-release-runtime.sh .local/runtime/macos
 
       - name: Setup MSYS2 libmpv and ffmpeg on Windows
         if: matrix.os_id == 'windows'
@@ -591,12 +576,12 @@ jobs:
           hdiutil attach ".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.dmg" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"; rm -rf "$work"' EXIT
           test -x "$mount/BoxPlayer.app/Contents/MacOS/boxplayer"
-          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos --native-bluray
+          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
           archive=".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.app.tar.gz"
           if [[ -f "$archive" ]]; then
             tar -xzf "$archive" -C "$work/updater"
             test -x "$work/updater/BoxPlayer.app/Contents/MacOS/boxplayer"
-            python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos --native-bluray
+            python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
           fi
 
       - name: Upload unsigned macOS app for Universal merge
@@ -761,7 +746,7 @@ jobs:
           test -x "$bundle/MacOS/boxplayer"
           lipo "$bundle/MacOS/boxplayer" -verify_arch arm64 x86_64
           lipo "$bundle/Resources/runtime/libmpv.dylib" -verify_arch arm64 x86_64
-          python3 tauri-app/scripts/verify-packaged-playback.py "$bundle/Resources/runtime" arm64 --native-bluray
+          python3 tauri-app/scripts/verify-packaged-playback.py "$bundle/Resources/runtime" arm64
 
       - name: Upload Universal macOS release artifact
         uses: actions/upload-artifact@v4
