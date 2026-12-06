@@ -447,6 +447,34 @@ mod tests {
         assert!(save(&reopened, 0, Catalog::default()).is_err());
         assert_eq!(load(&reopened).unwrap().revision, saved.revision);
     }
+
+    #[test]
+    fn concurrent_catalog_saves_allow_only_one_writer_for_a_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = Library::open(directory.path()).unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let results = std::thread::scope(|scope| {
+            let writers = ["first", "second"].map(|id| {
+                let library = &library;
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    let mut snapshot = load(library).unwrap();
+                    snapshot.items.push(serde_json::json!({"id": id}));
+                    barrier.wait();
+                    save(library, snapshot.revision, snapshot)
+                })
+            });
+            writers.map(|writer| writer.join().unwrap())
+        });
+        let winner = results.iter().find_map(|result| result.as_ref().ok()).unwrap();
+        let rejected = results.iter().find_map(|result| result.as_ref().err()).unwrap();
+        assert_eq!(rejected.code, "CATALOG_CONFLICT");
+
+        let persisted = load(&library).unwrap();
+        assert_eq!(persisted.revision, 1);
+        assert_eq!(persisted.items, winner.items);
+    }
+
     #[test]
     fn invalid_and_corrupt_catalogs_cannot_overwrite_saved_data() {
         let directory = tempfile::tempdir().unwrap();

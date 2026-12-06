@@ -2267,8 +2267,11 @@ pub async fn auto_sign_date(
 }
 
 #[tauri::command]
-pub fn catalog_load(state: State<'_, Backend>) -> Result<crate::catalog::Catalog, AppError> {
-    crate::catalog::load(&state.library)
+pub async fn catalog_load(state: State<'_, Backend>) -> Result<crate::catalog::Catalog, AppError> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::catalog::load(&library))
+        .await
+        .map_err(|_| AppError::new("CATALOG_STORAGE", "媒体库读取线程失败", true))?
 }
 fn ensure_catalog_scan_window(window:&tauri::WebviewWindow)->Result<(),AppError>{
     if window.label()!="main" { return Err(AppError::new("CATALOG_SCAN_WINDOW", "仅主窗口允许管理扫描提交",false)); }
@@ -2406,16 +2409,20 @@ pub async fn catalog_scan_commit_batch(
     }
 }
 #[tauri::command]
-pub fn catalog_save(
+pub async fn catalog_save(
     app: tauri::AppHandle,
-    state: State<'_, Backend>,
     expected_revision: u64,
     catalog: crate::catalog::Catalog,
 ) -> Result<crate::catalog::Catalog, AppError> {
-    validate_catalog_sources(&state,&catalog)?;
-    let saved = crate::catalog::save(&state.library, expected_revision, catalog)?;
-    let _ = app.emit("catalog:changed", saved.revision);
-    Ok(saved)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Backend>();
+        validate_catalog_sources(&state, &catalog)?;
+        let saved = crate::catalog::save(&state.library, expected_revision, catalog)?;
+        let _ = app.emit("catalog:changed", saved.revision);
+        Ok(saved)
+    })
+    .await
+    .map_err(|_| AppError::new("CATALOG_STORAGE", "媒体库保存线程失败", true))?
 }
 
 #[tauri::command]
