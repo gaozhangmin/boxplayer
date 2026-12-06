@@ -118,7 +118,11 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
    run={token:nativeCall<string>('catalog_scan_begin',{sourceId,expectedAccount:account?JSON.parse(JSON.stringify(account)):null})};activeScan=run
    const token=await run.token;if(current!==scanGeneration)return
    await load();if(current!==scanGeneration)return;if(error.value)throw new Error(error.value)
-   const previousFiles=new Map<string,VideoItem>(JSON.parse(JSON.stringify(data.value.items)).map((item:VideoItem)=>[item.id,item]));
+   // Only this source participates in scan reuse and reconciliation. Keep a
+   // detached baseline for conflict checks while edits to the catalog continue.
+   const sourceItems = data.value.items.filter(item => item.sourceId === sourceId)
+   const scanBaseline: VideoItem[] = JSON.parse(JSON.stringify(sourceItems))
+   const previousFiles = new Map(scanBaseline.map(item => [item.id, item]))
    const metadataCache=new Map<string,Record<string,any>>();
    const metadataInFlight=new Map<string,Promise<Record<string,any>>>();
    const cachedMetadata=async(args:{kind:string;query:string;year:string|null;tmdbId:string|null;page:null;season?:number|null;fingerprintNamespace?:string;fingerprint?:string;fileSize?:number;fileName?:string}):Promise<Record<string,any>>=>{
@@ -349,7 +353,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
       const fileId='relativePath'in row?row.relativePath:row.id;const id=JSON.stringify([sourceId,row.id])
       const item:VideoItem={id,sourceId,fileId,fileName:row.name,name:row.name,type:'unmatched',local,addedAt,genres:[],size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]}
       const previous=previousFiles.get(id)
-      if(previous&&previous.size===row.size&&((previous.fileName===row.name&&previous.type!=='unmatched')||previous.metadataSource==='manual')&&!previous.scrapeRetrying){stats.reused++;dirReused++;Object.assign(item,structuredClone(JSON.parse(JSON.stringify(previous))),{fileName:row.name,fileId,size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]})}
+      if(previous&&previous.size===row.size&&((previous.fileName===row.name&&previous.type!=='unmatched')||previous.metadataSource==='manual')&&!previous.scrapeRetrying){stats.reused++;dirReused++;Object.assign(item,structuredClone(previous),{fileName:row.name,fileId,size:row.size,folderPath:parent,folderAncestors:[...(parents.get(parent)||[]),parent],catalogRoots:[rootPath]})}
       else if(account&&['jellyfin','emby','plex'].includes(account.providerId)){
        const info=await serverMetadata(account,row.id);Object.assign(item,info);item.metadataSource='server'
       }else{

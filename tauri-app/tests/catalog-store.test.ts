@@ -278,6 +278,35 @@ it('completion only prunes unchanged initial members of this root, retaining con
  expect(catalog.data.playlists.mix).toEqual([shared.id,edited.id]);expect(catalog.data.series.new).toEqual([edited.id,added.id])
 })
 
+it('captures only the scanned source when a catalog includes other sources', async () => {
+ const owned = video('old', {catalogRoots: ['']})
+ const foreign = video('other', {
+  id: JSON.stringify(['other-source', 'other']), sourceId: 'other-source', catalogRoots: [''],
+ })
+ state.snapshot.items = [owned, foreign]
+ state.snapshot.playlists = {keep: [foreign.id]}
+ vi.mocked(localSources).mockResolvedValue([{id: 's', name: 'Synthetic', path: '/synthetic'}])
+ vi.mocked(localList).mockResolvedValue({sourceId: 's', relativePath: '', parentPath: null, entries: []})
+ const serializeForeign = vi.fn(() => foreign)
+ const original = vi.mocked(nativeCall).getMockImplementation()!
+ let captured = false
+ vi.mocked(nativeCall).mockImplementation(async (command, args) => {
+  if (command === 'catalog_load' && !captured) {
+   captured = true
+   const inactiveItem = {...foreign}
+   Object.defineProperty(inactiveItem, 'toJSON', {value: serializeForeign})
+   return {...state.snapshot, items: [owned, inactiveItem]}
+  }
+  return original(command, args)
+ })
+
+ await useVideoCatalog().scan('s')
+ expect(captured).toBe(true)
+ expect(serializeForeign).not.toHaveBeenCalled()
+ expect(state.snapshot.items).toEqual([foreign])
+ expect(state.snapshot.playlists).toEqual({keep: [foreign.id]})
+})
+
 it('does not resurrect a removed item or overwrite a concurrently moved file from an old scan snapshot',async()=>{
  vi.mocked(accountsList).mockResolvedValue([cloud]);const page=deferred();let waiting=false
  state.remoteList.mockImplementation(()=>{waiting=true;return page.promise})
