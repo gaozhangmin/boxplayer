@@ -662,3 +662,31 @@ it('runs metadata requests concurrently after the first committed item',async()=
   await work
  }
 })
+
+it('retries a batch removal against the latest revision and preserves other collection members', async () => {
+ const [first, second, kept] = [video('first'), video('second'), video('kept')]
+ state.snapshot.items = [first, second, kept]
+ state.snapshot.playlists = {mix: [first.id, second.id, kept.id]}
+ state.snapshot.series = {series: [second.id, kept.id]}
+ const catalog = useVideoCatalog()
+ await catalog.load()
+
+ const calls = vi.mocked(nativeCall)
+ const backend = calls.getMockImplementation()!
+ let competingWrite = true
+ calls.mockImplementation(async (command, args) => {
+  if (command === 'catalog_save' && competingWrite) {
+   competingWrite = false
+   state.snapshot.revision++
+   state.snapshot.items[2].favorite = true
+   throw {code: 'CATALOG_CONFLICT'}
+  }
+  return backend(command, args)
+ })
+ await catalog.remove([first.id, second.id, first.id])
+ expect(calls.mock.calls.filter(([command]) => command === 'catalog_save')).toHaveLength(2)
+ expect(state.snapshot.revision).toBe(2)
+ expect(catalog.items).toEqual([{...kept, favorite: true}])
+ expect(catalog.data.playlists).toEqual({mix: [kept.id]})
+ expect(catalog.data.series).toEqual({series: [kept.id]})
+})

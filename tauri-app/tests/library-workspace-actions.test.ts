@@ -628,3 +628,37 @@ it('keeps a mixed-version movie in the unwatched browse page until all its files
  await flushPromises()
  expect(wrapper.findAll('.media-card')).toHaveLength(0)
 })
+
+it('marks all movie versions from the catalog menu in one transaction', async () => {
+ const [first, second] = fixture.catalog.items
+ Object.assign(first, {tmdbId: 888})
+ Object.assign(second, {name: first.name, tmdbId: 888})
+ const wrapper = page('movies/all')
+ await flushPromises()
+ expect(wrapper.findAll('.media-card')).toHaveLength(1)
+ await wrapper.get('.media-card').trigger('contextmenu')
+ await flushPromises()
+ menuButton('标记为已观看')
+ await flushPromises()
+ expect(fixture.catalog.update).toHaveBeenCalledOnce()
+ expect(fixture.catalog.patch).not.toHaveBeenCalled()
+ expect(fixture.catalog.items.map((item: VideoItem) => [item.watched, item.progress]))
+  .toEqual([[true, 100], [true, 100]])
+})
+
+it('submits all selected movie versions to one catalog removal', async () => {
+ const [first, second] = fixture.catalog.items
+ Object.assign(first, {tmdbId: 888})
+ Object.assign(second, {name: first.name, tmdbId: 888})
+ const wrapper = page('movies/all')
+ await flushPromises()
+ await wrapper.get('.media-card').trigger('contextmenu')
+ await flushPromises()
+ menuButton('删除')
+ await flushPromises()
+ const dialog = new DOMWrapper(document.body).findAll('.arco-modal')
+  .find(row => row.find('.arco-modal-title').exists() && row.find('.arco-modal-title').text() === '从媒体库移除')!
+ await dialog.get('.arco-modal-footer .arco-btn-primary').trigger('click')
+ await flushPromises()
+ expect(fixture.catalog.remove).toHaveBeenCalledExactlyOnceWith([first.id, second.id])
+})

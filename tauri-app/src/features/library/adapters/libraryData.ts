@@ -32,6 +32,17 @@ export function nativeItem(item:MediaLibraryItem){return useVideoCatalog().items
 export function mediaIds(id:string):string[]{const catalog=useVideoCatalog();if(catalog.items.some(item=>item.id===id))return [id];for(const group of videoGroups(catalog.items)){if(id===group.item.id)return group.files.map(item=>item.id);const suffix=id.slice(group.item.id.length).match(/^_(\d+)(?:_(\d+))?$/);if(id.startsWith(group.item.id)&&suffix)return group.files.filter(item=>item.seasonNumber===Number(suffix[1])&&(!suffix[2]||item.episodeNumber===Number(suffix[2]))).map(item=>item.id)}return []}
 function persist(action:()=>Promise<unknown>){void action().catch(error=>message.error(String(error)))}
 export function updateOriginal(item:MediaLibraryItem){const catalog=useVideoCatalog(),ids=nativeItems([item]).map(row=>row.id);return catalog.update(draft=>{for(const row of draft.items)if(ids.includes(row.id))Object.assign(row,{name:item.name,type:item.type,year:item.year,rating:item.rating,overview:item.overview,certification:item.certification,poster:originalArtwork(item.posterUrl),backdrop:originalArtwork(item.backdropUrl),genres:item.genres,tmdbId:item.tmdbId,metadataSource:'manual',originalMetadata:JSON.parse(JSON.stringify(toRaw(item)))})})}
+export async function setCatalogWatched(ids: readonly string[], watched: boolean) {
+ const selected = new Set(ids)
+ if (!selected.size) return
+ await useVideoCatalog().update(draft => {
+  for (const item of draft.items) {
+   if (!selected.has(item.id)) continue
+   item.watched = watched
+   item.progress = watched ? 100 : 0
+  }
+ })
+}
 export function useMediaLibraryStore(){const catalog=useVideoCatalog();
  const watchedById = computed(() => new Map(catalog.items.map(item => [item.id, !!item.watched])))
  const store=reactive({
@@ -55,14 +66,16 @@ export function useMediaLibraryStore(){const catalog=useVideoCatalog();
  isFavorite(id:string){return catalog.items.some(item=>mediaIds(id).includes(item.id)&&item.favorite)},
  isWatched(id:string){const ids=mediaIds(id);return !!ids.length&&catalog.items.filter(item=>ids.includes(item.id)).every(item=>item.watched)},
  toggleFavorite(id:string){const ids=mediaIds(id),value=!store.isFavorite(id);persist(()=>catalog.update(draft=>{for(const item of draft.items)if(ids.includes(item.id))item.favorite=value}))},
- markWatched(id:string,value:boolean){const ids=mediaIds(id);persist(()=>catalog.update(draft=>{for(const item of draft.items)if(ids.includes(item.id)){item.watched=value;item.progress=value?100:0}}))},
+ markWatched(id: string | readonly string[], value: boolean) {
+  persist(() => setCatalogWatched(typeof id === 'string' ? mediaIds(id) : id, value))
+ },
  updateMediaItem(_id:string,item:MediaLibraryItem){persist(()=>updateOriginal(item))},
  renamePlaylist(oldName:string,name:string){persist(()=>catalog.update(draft=>{draft.playlists[name]=draft.playlists[oldName]||[];delete draft.playlists[oldName]}))},
  addPlaylist(name:string){persist(()=>catalog.update(draft=>{draft.playlists[name]||=[]}))},
  removePlaylist(name:string){persist(()=>catalog.update(draft=>{delete draft.playlists[name]}))}
  });return store}
 export const isMediaWatched=(item:MediaLibraryItem,watched:string[])=>{const ids=nativeItems([item]).map(row=>row.id);return ids.length>0&&ids.every(id=>watched.includes(id))}
-export function setMediaWatched(item:MediaLibraryItem,value:boolean,store:ReturnType<typeof useMediaLibraryStore>){for(const native of nativeItems([item]))store.markWatched(native.id,value)}
+export function setMediaWatched(item:MediaLibraryItem,value:boolean,store:ReturnType<typeof useMediaLibraryStore>){store.markWatched(nativeItems([item]).map(row => row.id), value)}
 export function loadCustomSeries(){return Object.entries(useVideoCatalog().data.series).map(([title,ids])=>({id:encodeURIComponent(title),title,members:ids.map(id=>({id,serverId:undefined as string|undefined}))}))}
 export const originalLibraryRevision=computed(()=>useVideoCatalog().data.revision)
 export default {async getHomeMediaLibrary(){return originalLibrary()},async getMediaLibraryCollectionItems(item:MediaLibraryItem){return originalLibrary().filter(row=>row.collectionId===item.collectionId)}}

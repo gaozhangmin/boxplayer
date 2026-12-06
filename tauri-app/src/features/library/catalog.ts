@@ -92,7 +92,18 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
  }
 
  function patch(id:string,patch:Partial<VideoItem>){return update(draft=>{const item=draft.items.find(item=>item.id===id);if(!item)throw new Error('媒体条目已移除');Object.assign(item,patch)})}
- function remove(id:string){return update(draft=>{draft.items=draft.items.filter(item=>item.id!==id);for(const group of [draft.playlists,draft.series])for(const name of Object.keys(group))group[name]=group[name]!.filter(member=>member!==id)})}
+ async function remove(ids: string | readonly string[]) {
+  const removed = new Set(typeof ids === 'string' ? [ids] : ids)
+  if (!removed.size) return
+  await update(draft => {
+   draft.items = draft.items.filter(item => !removed.has(item.id))
+   for (const groups of [draft.playlists, draft.series]) {
+    for (const [name, members] of Object.entries(groups)) {
+     groups[name] = members.filter(id => !removed.has(id))
+    }
+   }
+  })
+ }
  function collection(kind:'playlists'|'series',name:string,ids:string[]){name=name.trim();if(!name)return Promise.reject(new Error('请输入名称'));return update(draft=>{const known=new Set(draft.items.map(item=>item.id));draft[kind][name]=[...new Set([...(draft[kind][name]||[]),...ids.filter(id=>known.has(id))])]})}
  function cancelScan(){
   const run=activeScan,current=++scanGeneration;scanning.value=false
