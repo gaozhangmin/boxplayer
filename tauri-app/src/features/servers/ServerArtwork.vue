@@ -9,13 +9,15 @@ const props = defineProps<{ account?: Account; path?: string; alt?: string; fold
 const url = ref(''); let revision = 0
 let ownsBlob = false
 function clear() { if (ownsBlob && url.value.startsWith('blob:')) URL.revokeObjectURL(url.value); url.value = ''; ownsBlob = false }
-watch(() => [props.account?.id, props.account?.baseUrl, props.path], async () => {
+watch(() => [props.account?.id, props.account?.baseUrl, props.account?.userId, props.account?.providerId, props.path], async (_, __, onCleanup) => {
   const current = ++revision; clear()
   if (!props.account) { url.value = props.path || ''; return }
   if (props.path && isLocalCoverData(props.path)) { url.value = props.path; return }
   if (props.path?.startsWith('data:')) return
   if (!props.path || /(?:[?&])(?:api_key|token|x-plex-token|authorization)=/i.test(props.path)) return
-  try { const value = await serverArtwork(props.account, props.path); if (current !== revision) URL.revokeObjectURL(value); else { url.value = value; ownsBlob = true } } catch { /* Keep the accessible fallback; one missing poster must not fail a page. */ }
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try { const value = await serverArtwork(props.account, props.path, controller.signal); if (current !== revision || controller.signal.aborted) URL.revokeObjectURL(value); else { url.value = value; ownsBlob = true } } catch { /* Keep the accessible fallback; one missing poster must not fail a page. */ }
 }, { immediate: true })
 onBeforeUnmount(() => { revision++; clear() })
 </script>

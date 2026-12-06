@@ -270,6 +270,23 @@ it('keeps endpoint editing in the source menu rather than adding it to media det
  wrapper.unmount()
 })
 
+it('cancels a mounted poster before replacing it or leaving its page', async () => {
+ const load = vi.mocked(serverArtwork)
+ load.mockImplementation(() => new Promise(() => {}))
+ const wrapper = mount(ServerArtwork, { props: { account, path: 'Items/first/Images/Primary' } })
+ try {
+  await wrapper.setProps({ path: 'Items/second/Images/Primary' })
+  const first = load.mock.calls[0]?.[2]
+  const second = load.mock.calls[1]?.[2]
+  expect(first?.aborted).toBe(true)
+  expect(second?.aborted).toBe(false)
+  wrapper.unmount()
+  expect(second?.aborted).toBe(true)
+ } finally {
+  if (wrapper.exists()) wrapper.unmount()
+  load.mockReset()
+ }
+})
 it('revokes replaced, stale and unmounted artwork blobs while preserving owning-account requests', async () => {
  let resolve!: (value: string) => void; vi.mocked(serverArtwork).mockImplementationOnce(() => new Promise(r=>{resolve=r})).mockResolvedValueOnce('blob:new')
  const revoke = vi.fn(); vi.stubGlobal('URL', Object.assign(URL, { revokeObjectURL: revoke }))

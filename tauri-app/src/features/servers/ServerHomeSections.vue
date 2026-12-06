@@ -127,17 +127,18 @@ async function visibleArtwork(server: ServerHome, row: HomeRow, visible: boolean
  if(!servers.value.includes(server))return
  visibleShelves.add(shelfKey)
  const attempt=generation
+ const signal=homeLoad?.controller.signal
  const items=row.items
  for(const item of items){
-  if(attempt!==generation||items!==row.items||!server.rows.includes(row))return
+  if(attempt!==generation||signal?.aborted||!visibleShelves.has(shelfKey)||items!==row.items||!server.rows.includes(row))return
   const path=artworkPath(row,item)
   const key=artworkKey(server.account,path)
   if(!path||artwork.value[key]||pendingArtwork.has(key))continue
   pendingArtwork.set(key,attempt)
   try{
-   const url=await serverArtwork(server.account,path)
+   const url=await serverArtwork(server.account,path,signal)
    const stillUsed=server.rows.some(shelf=>shelf.items.some(entry=>artworkPath(shelf,entry)===path))
-   if(attempt!==generation||!stillUsed)URL.revokeObjectURL(url)
+   if(attempt!==generation||signal?.aborted||!stillUsed)URL.revokeObjectURL(url)
    else artwork.value={...artwork.value,[key]:url}
   }catch{}finally{if(pendingArtwork.get(key)===attempt)pendingArtwork.delete(key)}
  }

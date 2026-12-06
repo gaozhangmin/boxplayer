@@ -299,6 +299,34 @@ it('starts built-in reads during discovery and gives a discovered library its fu
  }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
 })
 
+it('cancels stale aggregate Home poster reads when the server endpoint changes', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['latest'], favorites: [] }))
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => ({
+  items: route.kind === 'root' ? [] : [{ ...media('film', 'Fixture'), imagePath: 'Items/film/Images/Primary' }],
+ }))
+ const load = vi.mocked(serverArtwork)
+ load.mockImplementation(() => new Promise(() => {}))
+ const wrapper = mount(ServerHomeSections, {
+  props: { accounts: [account], hideFavorites: true },
+  global: { plugins: [createPinia()], stubs: { HomeShelfViewport: viewportStub } },
+ })
+ try {
+  await flushPromises()
+  const old = load.mock.calls[0]?.[2]
+  await wrapper.setProps({ accounts: [{ ...account, baseUrl: 'https://replacement.test' }] })
+  await flushPromises()
+  expect(old?.aborted).toBe(true)
+  const next = load.mock.calls.at(-1)?.[2]
+  expect(next?.aborted).toBe(false)
+  wrapper.unmount()
+  expect(next?.aborted).toBe(true)
+ } finally {
+  if (wrapper.exists()) wrapper.unmount()
+  load.mockReset()
+  browse.mockReset()
+ }
+})
 it('keeps existing cards after a failed refresh and drops late results from the old endpoint', async () => {
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['latest'],favorites:[]}))
  const browse=vi.mocked(browseServer)

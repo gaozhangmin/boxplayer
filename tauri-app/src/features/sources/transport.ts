@@ -4,11 +4,29 @@ export const accountsList = () => nativeCall<Account[]>('accounts_list')
 export const accountSave = (account: Account, credentials: Credentials, backupAddresses?: string) =>
   nativeCall<Account>('account_save', { account, credentials, backupAddresses })
 export interface ResponseData { status: number; headers: Record<string,string>; body: number[]; finalUrl: string }
+export async function cancellableNativeRequest<T>(
+  invoke: (requestId: string) => Promise<T>, signal?: AbortSignal,
+): Promise<T> {
+  signal?.throwIfAborted()
+  const requestId = crypto.randomUUID()
+  const cancel = () => void nativeCall('http_cancel', { requestId }).catch(() => {})
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    const result = await invoke(requestId)
+    signal?.throwIfAborted()
+    return result
+  } finally {
+    signal?.removeEventListener('abort', cancel)
+  }
+}
 export async function rawRequest(account: Account, method: string, url: string, body?: string, headers: Record<string,string> = {}, timeoutMs = 30000, signal?:AbortSignal): Promise<ResponseData> {
-  if(signal?.aborted)throw new DOMException('Cancelled','AbortError')
-  const requestId=crypto.randomUUID(),cancel=()=>void nativeCall('http_cancel',{requestId}).catch(()=>{})
-  signal?.addEventListener('abort',cancel,{once:true})
-  try{const result=await nativeCall<ResponseData>('http_request', { request: { requestId, providerId: account.providerId, accountId: account.id, method, url, headers, body: body === undefined ? null : Array.from(new TextEncoder().encode(body)), timeoutMs, proxy: null } });if(signal?.aborted)throw new DOMException('Cancelled','AbortError');return result}finally{signal?.removeEventListener('abort',cancel)}
+  return cancellableNativeRequest(requestId => nativeCall<ResponseData>('http_request', {
+    request: {
+      requestId, providerId: account.providerId, accountId: account.id, method, url, headers,
+      body: body === undefined ? null : Array.from(new TextEncoder().encode(body)),
+      timeoutMs, proxy: null,
+    },
+  }), signal)
 }
 export class SourceHttpError extends Error { constructor(readonly status:number,message:string){super(message)} }
 export async function request(account: Account, method: string, url: string, body?: string, headers: Record<string,string> = {}, signal?:AbortSignal): Promise<ResponseData> {

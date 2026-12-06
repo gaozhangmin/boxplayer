@@ -2658,14 +2658,19 @@ pub async fn account_update_metadata(app:tauri::AppHandle,state:State<'_,Backend
 }
 
 #[tauri::command]
-pub async fn server_artwork(app:tauri::AppHandle,account_id:String,path:String)->Result<String,AppError>{
+pub async fn server_artwork(
+    app: tauri::AppHandle,
+    account_id: String,
+    path: String,
+    request_id: Option<String>,
+) -> Result<String, AppError> {
  if path.len()>4096||path.contains('\\')||path.contains('\r')||path.contains('\n')||path.starts_with("//")||url::Url::parse(&path).is_ok(){return Err(AppError::new("ARTWORK_PATH","服务器封面路径无效",false))}
  let backend=app.state::<Backend>();let account=backend.accounts.list()?.into_iter().find(|a|a.id==account_id&&matches!(a.provider_id.as_str(),"plex"|"emby"|"jellyfin")).ok_or_else(||AppError::new("ACCOUNT_MISSING","服务器账号不存在",false))?;
  let url=format!("{}/{}",account.base_url.trim_end_matches('/'),path.trim_start_matches('/'));let parsed=url::Url::parse(&url).map_err(|_|AppError::new("ARTWORK_PATH","服务器封面路径无效",false))?;
  if parsed.query_pairs().any(|(key,_)|matches!(key.to_lowercase().as_str(),"token"|"api_key"|"access_token"|"x-plex-token"|"authorization")){return Err(AppError::new("ARTWORK_PATH","封面路径不能携带账号凭据",false))}
  let identity=format!("{}|{}|{}",account.base_url,account.user_id,url);let cache=app.state::<crate::artwork_cache::ArtworkCache>().account_cache(&account_id);
  let bytes=if let Some(bytes)=cache.read_private(&identity)?{bytes}else{
-  let response=backend.request(HttpRequest{request_id:uuid::Uuid::new_v4().to_string(),provider_id:account.provider_id,account_id:account_id.clone(),method:"GET".into(),url,headers:Default::default(),body:None,timeout_ms:Some(30000),proxy:None}).await?;
+  let response=backend.request(HttpRequest{request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),provider_id:account.provider_id,account_id:account_id.clone(),method:"GET".into(),url,headers:Default::default(),body:None,timeout_ms:Some(30000),proxy:None}).await?;
   if response.status!=200||response.body.len()>8*1024*1024||crate::artwork_cache::mime(&response.body).is_none(){return Err(AppError::new("ARTWORK_FORMAT","服务器封面格式无效或过大",false))}
   // A logout while HTTP is pending must not repopulate that account's cache.
   if !backend.accounts.list()?.iter().any(|a|a.id==account_id){return Err(AppError::new("ACCOUNT_MISSING","服务器账号已退出",false))}
