@@ -444,6 +444,7 @@ impl Player {
         gateway: Arc<Gateway>,
         queue: Vec<PlayItem>,
         index: usize,
+        loop_playback: bool,
     ) -> Result<(), AppError> {
         if queue.is_empty() || index >= queue.len() {
             return Err(AppError::new(
@@ -483,6 +484,7 @@ impl Player {
                     &gateway,
                     queue,
                     index,
+                    loop_playback,
                     initial.clone(),
                     receiver,
                     &worker_cancel,
@@ -781,6 +783,7 @@ fn run_worker(
     gateway: &Arc<Gateway>,
     mut queue: Vec<PlayItem>,
     mut index: usize,
+    mut queue_loop: bool,
     mut state: Snapshot,
     receiver: mpsc::Receiver<Message>,
     cancel: &CancellationToken,
@@ -827,7 +830,6 @@ fn run_worker(
     let mut intro_pending = false;
     let mut want_paused = false;
     let mut stopping = false;
-    let mut queue_loop = false;
     let mut hls_recoveries = 0usize;
     let mut recovery_position: Option<f64> = None;
     let mut remote_subtitles: Vec<Subtitle> = Vec::new();

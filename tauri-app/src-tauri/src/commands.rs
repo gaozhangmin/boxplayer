@@ -571,7 +571,12 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
         subtitle_discovery: None,
     })
 }
-async fn start(app: tauri::AppHandle, queue: Vec<PlayItem>, index: usize) -> Result<(), AppError> {
+async fn start(
+    app: tauri::AppHandle,
+    queue: Vec<PlayItem>,
+    index: usize,
+    loop_playback: bool,
+) -> Result<(), AppError> {
     let backend = app.state::<Backend>();
     let _transition = backend.playback_transition.lock().await;
     if backend.exiting.load(std::sync::atomic::Ordering::SeqCst) {
@@ -594,7 +599,7 @@ async fn start(app: tauri::AppHandle, queue: Vec<PlayItem>, index: usize) -> Res
     drop(state);
     let playback_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        player.start(playback_app, host, runtime, library, gateway, queue, index)
+        player.start(playback_app, host, runtime, library, gateway, queue, index, loop_playback)
     })
     .await
     .map_err(|_| AppError::new("PLAYER_START", "Unable to start player", true))?
@@ -632,6 +637,7 @@ pub async fn player_open_local(
         index.ok_or_else(|| {
             AppError::new("VIDEO_MISSING", "Video is no longer in this folder", true)
         })?,
+        false,
     )
     .await
 }
@@ -659,13 +665,13 @@ pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(),
     })
     .await
     .map_err(|_| AppError::new("LOCAL_OPEN", "无法读取本地媒体", true))??;
-    start(app, queue, 0).await
+    start(app, queue, 0, false).await
 }
 
 #[tauri::command]
 pub async fn player_open_video_url(app: tauri::AppHandle, address: String) -> Result<(), AppError> {
     let entries = crate::video_playlist::load_remote(address.trim()).await?;
-    start(app, public_video_queue(entries), 0).await
+    start(app, public_video_queue(entries), 0, false).await
 }
 
 fn public_video_queue(entries: Vec<crate::video_playlist::RemoteEntry>) -> Vec<PlayItem> {
@@ -700,7 +706,7 @@ pub async fn player_open_saved_web_playlist(app: tauri::AppHandle, entries: Vec<
             Ok(crate::video_playlist::RemoteEntry { url, title: entry.title })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
-    start(app, public_video_queue(entries), 0).await
+    start(app, public_video_queue(entries), 0, false).await
 }
 #[tauri::command]
 pub async fn player_open_remote(
@@ -754,6 +760,7 @@ pub async fn player_open_remote(
             subtitle_discovery: None,
         }],
         0,
+        false,
     )
     .await
 }
@@ -901,7 +908,7 @@ pub async fn player_open_source_queue(
         });
     }
     drop(backend);
-    start(app, queue, index).await
+    start(app, queue, index, false).await
 }
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -962,9 +969,7 @@ pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<Catal
         item.title=entry.title;item.tracks=entry.tracks;queue.push(item);
     }
     drop(backend);
-    start(app.clone(),queue,index).await?;
-    if loop_playback { let backend=app.state::<Backend>();let snapshot=backend.player.snapshot();backend.player.control(player::Control { session_id:snapshot.session_id,action:"queueLoop".into(),value:Some(1.0),track_id:None,expected:None })?; }
-    Ok(())
+    start(app, queue, index, loop_playback).await
 }
 #[tauri::command]
 pub fn player_direct_video_history(state: State<'_, Backend>) -> Result<Vec<crate::storage::DirectVideoResume>, AppError> {
