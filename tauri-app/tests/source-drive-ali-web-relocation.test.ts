@@ -1,5 +1,6 @@
 import {toast} from 'vue-sonner'
-import {beforeEach,it,expect,vi} from 'vitest'
+import {afterEach,beforeEach,it,expect,vi} from 'vitest'
+import {Message} from '@arco-design/web-vue'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {defineComponent,h} from 'vue'
@@ -27,6 +28,11 @@ beforeEach(()=>{
   if(body.file_id==='target')return response({drive_id:'drive',file_id:'target',parent_file_id:'root',name:'Target',type:'folder'})
   return response({drive_id:'drive',file_id:body.file_id,parent_file_id:body.file_id==='copied'?'target':parent,name:body.file_id==='copied'?'Copied':parent==='root'?(folder?'Folder':'Old.mkv'):'Moved',type:folder?'folder':'file'})
  })
+})
+afterEach(async () => {
+  Message.clear()
+  await flushPromises()
+  await vi.waitFor(() => expect(document.querySelector('.arco-message')).toBeNull())
 })
 async function browser(){const pinia=createPinia();useFileSourcesStore(pinia).accounts=[account];const wrapper=mount(SourceDriveManager,{props:{sourceId:account.id,name:account.name},global:{plugins:[pinia],stubs:{AList:list}},attachTo:document.body});await flushPromises();await getDrivePane().load(account.id,id('root'),true);await flushPromises();return {wrapper,pinia}}
 async function chooseTarget(wrapper:ReturnType<typeof mount>,copy:boolean){getDrivePane().store.mMouseSelect(id('movie'),false,false);await wrapper.trigger('keydown',{key:copy?'c':'x',metaKey:true});await flushPromises();const picker=()=>new DOMWrapper(document.body).get('.showpandirmodal');expect(picker().text()).toContain(copy?'复制文件到':'移动文件到');const root=picker().findAll('.sharetitleleft').find(row=>row.text()==='资源盘');if(root){await root.trigger('click');await flushPromises()}await picker().findAll('.sharetitleleft').find(row=>row.text()==='Target')!.trigger('click');await flushPromises();await picker().findAll('button').find(row=>row.text()==='选择')!.trigger('click');await flushPromises()}
