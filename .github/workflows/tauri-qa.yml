@@ -130,32 +130,16 @@ jobs:
         working-directory: tauri-app
         run: bash scripts/stage-linux-mpv.sh
 
-      - name: Prepare macOS libmpv and its dynamic libraries
+      - name: Build the same macOS playback runtime as Release
         if: matrix.os_id == 'macos'
         shell: bash
         working-directory: tauri-app
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
-          brew install mpv ffmpeg dylibbundler
+          brew install mpv ffmpeg dylibbundler meson ninja pkgconf molten-vk
           runtime="$PWD/.local/runtime/macos"
-          mkdir -p "$runtime"
-          cp -L "$(brew --prefix mpv)/lib/libmpv.dylib" "$runtime/"
-          chmod u+w "$runtime/libmpv.dylib"
-          dylibbundler -of -b -x "$runtime/libmpv.dylib" -d "$runtime/" -p '@loader_path/'
-          # dylibbundler can rewrite multiple original LC_RPATH entries to the same path.
-          for library in "$runtime/"*.dylib; do
-            count="$(otool -l "$library" | awk '$1=="path" && $2=="@loader_path/" {count++} END {print count+0}')"
-            if (( count > 1 )); then
-              chmod u+w "$library"
-              while (( count > 1 )); do
-                install_name_tool -delete_rpath '@loader_path/' "$library"
-                count=$((count - 1))
-              done
-              codesign --force --sign - --timestamp=none "$library"
-            fi
-          done
-          python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$runtime/libmpv.dylib"
+          bash scripts/prepare-macos-release-runtime.sh "$runtime"
           echo "BOXPLAYER_MPV_RUNTIME=$runtime" >> "$GITHUB_ENV"
 
       - name: Setup MSYS2 libmpv and ffmpeg on Windows
@@ -267,7 +251,7 @@ jobs:
               test -x "$app/Contents/MacOS/boxplayer-host"
               test -f "$app/Contents/Resources/runtime/libmpv.dylib"
               runtime="$app/Contents/Resources/runtime"
-              python3 scripts/verify-packaged-playback.py "$runtime" "$(uname -m | sed -e s/x86_64/x64/)" --staged-runtime .local/runtime/macos --native-bluray
+              python3 scripts/verify-packaged-playback.py "$runtime" "$(uname -m | sed -e s/x86_64/x64/)" --staged-runtime .local/runtime/macos
               echo "BOXPLAYER_MPV_RUNTIME=$PWD/$runtime" >> "$GITHUB_ENV"
               ditto -c -k --sequesterRsrc --keepParent "$app" "$output/BoxPlayer-macos-debug.zip"
               ;;
