@@ -1,0 +1,86 @@
+import { mount } from '@vue/test-utils'
+import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { h, KeepAlive, nextTick, ref } from 'vue'
+import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
+import type { UnifiedLibraryRow } from '@/features/library/electron/types'
+
+const row = (count: number): UnifiedLibraryRow => ({
+  key: 'movies', title: 'Movies', cards: [], count,
+  cardAt: index => ({ key: String(index), title: `Movie ${index}`, action: () => {} }),
+  more: () => {},
+})
+
+const requestFrame = vi.fn(() => 47)
+const cancelFrame = vi.fn()
+const observe = vi.fn()
+const disconnect = vi.fn()
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.stubGlobal('requestAnimationFrame', requestFrame)
+  vi.stubGlobal('cancelAnimationFrame', cancelFrame)
+  vi.stubGlobal('ResizeObserver', class { observe = observe; disconnect = disconnect })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+it('only schedules layout work while the row uses a virtualized list or grid', async () => {
+  const wrapper = mount(UnifiedMediaRow, { props: { row: row(100) }, attachTo: document.body })
+  try {
+    const scroll = () => wrapper.get('.horizontal-row').element.dispatchEvent(new Event('scroll'))
+    const resize = () => window.dispatchEvent(new Event('resize'))
+    scroll()
+    resize()
+    expect(requestFrame).not.toHaveBeenCalled()
+    expect(observe).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ mode: 'grid' })
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+    expect(observe).toHaveBeenCalledTimes(1)
+    scroll()
+    resize()
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+
+    await wrapper.setProps({ row: row(40) })
+    expect(cancelFrame).toHaveBeenCalledWith(47)
+    expect(disconnect).toHaveBeenCalledTimes(1)
+    scroll()
+    resize()
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+
+    await wrapper.setProps({ row: row(100) })
+    expect(requestFrame).toHaveBeenCalledTimes(2)
+    expect(observe).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+  }
+  window.dispatchEvent(new Event('resize'))
+  expect(disconnect).toHaveBeenCalledTimes(2)
+  expect(requestFrame).toHaveBeenCalledTimes(2)
+})
+
+it('suspends a kept-alive grid and measures again when it returns', async () => {
+  const shown = ref(true)
+  const library = row(100)
+  const wrapper = mount({
+    setup: () => () => h(KeepAlive, null, {
+      default: () => shown.value ? h(UnifiedMediaRow, { mode: 'grid', row: library }) : undefined,
+    }),
+  })
+  try {
+    await nextTick()
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+    shown.value = false
+    await nextTick()
+    expect(cancelFrame).toHaveBeenCalledWith(47)
+    expect(disconnect).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('resize'))
+    expect(requestFrame).toHaveBeenCalledTimes(1)
+
+    shown.value = true
+    await nextTick()
+    expect(observe).toHaveBeenCalledTimes(2)
+    expect(requestFrame).toHaveBeenCalledTimes(2)
+  } finally {
+    wrapper.unmount()
+  }
+})
