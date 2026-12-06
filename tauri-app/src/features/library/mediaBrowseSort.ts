@@ -4,7 +4,7 @@ export function nextMediaBrowseSort(sort: MediaBrowseSort): MediaBrowseSort {
   return mediaBrowseSortOrder[(mediaBrowseSortOrder.indexOf(sort) + 1) % mediaBrowseSortOrder.length]
 }
 
-interface SortValues {
+export interface MediaBrowseSortValues {
   fileName?: string
   title: string
   addedAt?: string | number | Date
@@ -15,7 +15,7 @@ const compareText = new Intl.Collator(undefined, { numeric: true }).compare
 
 export function sortMediaBrowseItems<T>(
   items: readonly T[],
-  values: (item: T) => SortValues,
+  values: (item: T) => MediaBrowseSortValues,
   sort: MediaBrowseSort,
   descending = sort === 'addedAt' || sort === 'premiereDate',
 ): T[] {

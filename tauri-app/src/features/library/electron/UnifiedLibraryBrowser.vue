@@ -11,7 +11,8 @@ import { isMediaWatched } from '../adapters/libraryData'
 import { hasLocalMedia } from './unifiedMediaScope'
 import { seriesPreferences, movieVersionItems, expandedMovieCollections } from './seriesVersionPreferences'
 import { loadCustomSeries } from '../adapters/libraryData'
-import { compareMediaBrowseValues, type MediaBrowseSort } from './mediaBrowseSort'
+import type { MediaBrowseSort } from '../mediaBrowseSort'
+import { useMediaBrowseOrder } from '../useMediaBrowseOrder'
 import { useMediaLibraryStore } from '../adapters/libraryData'
 import useHomePreferences from '@/stores/unifiedHomePreferences'
 import UnifiedMediaRow from './UnifiedMediaRow.vue'
@@ -28,16 +29,16 @@ const coverRevision = ref(0)
 const updateCovers = () => { coverRevision.value++ }
 onMounted(() => window.addEventListener('boxplayer:library-cover-changed', updateCovers))
 onUnmounted(() => window.removeEventListener('boxplayer:library-cover-changed', updateCovers))
-const loading = ref(false)
+const reloading = ref(false)
 const error = ref('')
 let generation = 0
 async function reload() {
   const current = ++generation
-  loading.value = true
+  reloading.value = true
   error.value = ''
   try { const items = await DB.getHomeMediaLibrary(); if (current === generation) library.value = items }
   catch (reason) { if (current === generation) error.value = String(reason) }
-  finally { if (current === generation) loading.value = false }
+  finally { if (current === generation) reloading.value = false }
 }
 onMounted(reload)
 watch(() => media.catalogRevision, reload)
@@ -114,26 +115,32 @@ const groupCards = computed<UnifiedLibraryCard[]>(() => {
   ]
   return []
 })
-const sortedMembers = computed(() => {
-  return root.value === 'playlist' && props.sort === 'addedAt' ? selectedMembers.value
-    : [...selectedMembers.value].sort((a, b) => compareMediaBrowseValues(
-      { title: a.name, fileName: a.driveFiles[0]?.name, addedAt: a.addedAt, premiereDate: a.releaseDate },
-      { title: b.name, fileName: b.driveFiles[0]?.name, addedAt: b.addedAt, premiereDate: b.releaseDate },
-      props.sort, props.sortDescending))
+const memberPage = computed(() => !tilePage.value && !['playlist', 'series'].includes(props.route))
+const sortedMembers = useMediaBrowseOrder(() => ({
+  items: memberPage.value ? selectedMembers.value : [],
+  sort: props.sort,
+  descending: props.sortDescending,
+  preserve: root.value === 'playlist' && props.sort === 'addedAt',
+}), (item, sort) => {
+  const title = item.name
+  if (sort === 'fileName') return { title, fileName: item.driveFiles[0]?.name }
+  if (sort === 'addedAt') return { title, addedAt: item.addedAt }
+  if (sort === 'premiereDate') return { title, premiereDate: item.releaseDate }
+  return { title }
 })
+const loading = computed(() => reloading.value || (!error.value && sortedMembers.value === undefined))
 const row = computed<UnifiedLibraryRow>(() => {
   const grouped = facetPage.value || props.route === 'playlist'
   const inline = inlineSeries.value
   const cards = [...groupCards.value, ...inline.map(group => ({ key: 'inline-series:' + group.id, title: group.title,
     image: group.members[0]?.posterUrl, subtitle: t('customSeries.memberCount', { count: group.members.length }),
     action: () => openCollection(group.id, group.members) }))]
-  const memberPage = !tilePage.value && !['playlist', 'series'].includes(props.route)
   const groupedIDs = new Set(inline.flatMap(group => group.members.map(item => item.id)))
-  const members = memberPage ? movieVersionItems(sortedMembers.value.filter(item => !groupedIDs.has(item.id))) : []
+  const members = memberPage.value ? movieVersionItems((sortedMembers.value ?? []).filter(item => !groupedIDs.has(item.id))) : []
   void coverRevision.value
   return { key: props.route, title: title.value, cards, grouped, landscape: grouped,
     count: cards.length + members.length,
-    cardAt: !memberPage ? undefined : index => { if (index < cards.length) return cards[index]; const item = members[index - cards.length]; const card = props.card(item, false, root.value === 'playlist' ? decodeURIComponent(category.value) : undefined); return seriesPreferences.mergeVersions ? card : { ...card, key: card.key + ':file:' + item.driveFiles[0]?.id } },
+    cardAt: !memberPage.value ? undefined : index => { if (index < cards.length) return cards[index]; const item = members[index - cards.length]; const card = props.card(item, false, root.value === 'playlist' ? decodeURIComponent(category.value) : undefined); return seriesPreferences.mergeVersions ? card : { ...card, key: card.key + ':file:' + item.driveFiles[0]?.id } },
     more: () => {} }
 })
 const reordering = ref(false)
