@@ -263,10 +263,13 @@ pub async fn local_cache_artwork(
     relative_path: String,
 ) -> Result<String, AppError> {
     let library = state.library.clone();
-    let bytes = tauri::async_runtime::spawn_blocking(move || library.read_file_bounded(&source_id, &relative_path, MAX_LOCAL_ARTWORK_BYTES))
+    let cache = app.state::<crate::artwork_cache::ArtworkCache>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = library.read_file_bounded(&source_id, &relative_path, MAX_LOCAL_ARTWORK_BYTES)?;
+        cache.store_local_artwork(&bytes)
+    })
         .await
-        .map_err(|_| AppError::new("LOCAL_READ", "Unable to read local artwork", true))??;
-    app.state::<crate::artwork_cache::ArtworkCache>().store_local_artwork(&bytes)
+        .map_err(|_| AppError::new("ARTWORK_CACHE", "Unable to import local artwork", true))?
 }
 #[tauri::command]
 pub async fn network_share_read_text(
@@ -400,14 +403,21 @@ pub async fn network_share_cache_artwork(
     file_id: String,
 ) -> Result<String, AppError> {
     let bytes = crate::network_share::read_file_bounded(&state, &account_id, &file_id, MAX_LOCAL_ARTWORK_BYTES).await?;
-    app.state::<crate::artwork_cache::ArtworkCache>().store_local_artwork(&bytes)
+    store_imported_artwork(app, bytes).await
 }
 #[tauri::command]
-pub fn catalog_cache_artwork_bytes(
+pub async fn catalog_cache_artwork_bytes(
     app: tauri::AppHandle,
     bytes: Vec<u8>,
 ) -> Result<String, AppError> {
-    app.state::<crate::artwork_cache::ArtworkCache>().store_local_artwork(&bytes)
+    store_imported_artwork(app, bytes).await
+}
+
+async fn store_imported_artwork(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<String, AppError> {
+    let cache = app.state::<crate::artwork_cache::ArtworkCache>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || cache.store_local_artwork(&bytes))
+        .await
+        .map_err(|_| AppError::new("ARTWORK_CACHE", "Unable to import local artwork", true))?
 }
 #[cfg(test)]
 #[derive(serde::Deserialize)]
