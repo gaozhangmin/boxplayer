@@ -350,25 +350,62 @@ impl Gateway {
         Ok(base.clone())
     }
     pub async fn register(self: &Arc<Self>, media: ResolvedMedia) -> Result<String, AppError> {
-        self.register_mode(media, true, None).await
+        self.register_mode(media, true, None, CancellationToken::new()).await
     }
     pub(crate) async fn register_variant(self: &Arc<Self>, media: ResolvedMedia, refresh: RefreshHook) -> Result<String, AppError> {
-        self.register_mode(media, true, Some(refresh)).await
+        self.register_mode(media, true, Some(refresh), CancellationToken::new()).await
     }
     // Public streams have no account credentials or refresh hook.
-    pub(crate) async fn register_public(self:&Arc<Self>,media:ResolvedMedia)->Result<String,AppError>{if media.account_id!="public"||media.source_id!="public"||!media.headers.is_empty(){return Err(failure("PUBLIC_MEDIA","Invalid public media identity"))}self.register_mode(media,false,None).await}
+    pub(crate) async fn register_public(
+        self: &Arc<Self>,
+        media: ResolvedMedia,
+    ) -> Result<String, AppError> {
+        self.register_public_mode(media, CancellationToken::new()).await
+    }
+    async fn register_public_mode(
+        self: &Arc<Self>,
+        media: ResolvedMedia,
+        cancel: CancellationToken,
+    ) -> Result<String, AppError> {
+        if media.account_id != "public" || media.source_id != "public" || !media.headers.is_empty() {
+            return Err(failure("PUBLIC_MEDIA", "Invalid public media identity"));
+        }
+        self.register_mode(media, false, None, cancel).await
+    }
+    pub(crate) async fn register_for_playback(
+        self: &Arc<Self>,
+        media: ResolvedMedia,
+        owner: &CancellationToken,
+    ) -> Result<String, AppError> {
+        if media.account_id == "public" && media.source_id == "public" {
+            self.register_public_mode(media, owner.child_token()).await
+        } else {
+            self.register_scoped(media, owner).await
+        }
+    }
+    pub(crate) async fn register_scoped(
+        self: &Arc<Self>,
+        media: ResolvedMedia,
+        owner: &CancellationToken,
+    ) -> Result<String, AppError> {
+        self.register_mode(media, true, None, owner.child_token()).await
+    }
     pub(crate) async fn register_test(
         self: &Arc<Self>,
         media: ResolvedMedia,
     ) -> Result<String, AppError> {
-        self.register_mode(media, false, None).await
+        self.register_mode(media, false, None, CancellationToken::new()).await
     }
     async fn register_mode(
         self: &Arc<Self>,
         media: ResolvedMedia,
         refresh_allowed: bool,
         variant_refresh: Option<RefreshHook>,
+        cancel: CancellationToken,
     ) -> Result<String, AppError> {
+        if cancel.is_cancelled() {
+            return Err(failure("CANCELLED", "Media cancelled"));
+        }
         let canonical=self.canonical_media(&media)?;
         let media=if canonical.file_id!=media.file_id||canonical.url=="boxplayer-queue:" {
             self.resolve_media(canonical, variant_refresh.as_ref().unwrap_or(&self.refresh)).await?
@@ -387,6 +424,9 @@ impl Gateway {
         let base = self.start().await?;
         let token = uuid::Uuid::new_v4().simple().to_string();
         let mut resources = self.resources.write().await;
+        if cancel.is_cancelled() {
+            return Err(failure("CANCELLED", "Media cancelled"));
+        }
         if resources.len() >= 64 {
             return Err(failure("MEDIA_LIMIT", "Too many active media resources"));
         }
@@ -401,7 +441,7 @@ impl Gateway {
                 hls: crate::hls::HlsKey::new()?,
                 media: AsyncMutex::new(media),
                 refresh_lock: AsyncMutex::new(()),
-                cancel: CancellationToken::new(),
+                cancel,
             }),
         );
         Ok(format!("{base}/media/{token}"))
@@ -954,7 +994,12 @@ async fn proxy(
         return Response::builder().status(404).body(Body::empty()).unwrap();
     };
     let cancelled = resource.cancel.clone();
-    let result = tokio::select! {_=cancelled.cancelled()=>Err(failure("CANCELLED","Media cancelled")),result=tokio::time::timeout(Duration::from_secs(45),gateway.stream(resource.clone(),method,headers,&token,None))=>result.map_err(|_|failure("TIMEOUT","Media request timed out")).and_then(|r|r)};
+    let result = tokio::select! {
+        biased;
+        _ = cancelled.cancelled() => Err(failure("CANCELLED", "Media cancelled")),
+        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, None)) =>
+            result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|r| r),
+    };
     // A 2xx response can still fail during demuxer startup if its body
     // is truncated. Keep a terminal HTTP rejection distinct from that case.
     let retryable = match &result {
@@ -975,7 +1020,9 @@ async fn proxy(
             response
         },
         Err(error) => {
-            log::warn!("Media proxy failed: {}", error.code);
+            if error.code != "CANCELLED" {
+                log::warn!("Media proxy failed: {}", error.code);
+            }
             Response::builder()
             .status(if error.code == "CANCELLED" { 410 } else { 502 })
             .header("content-type", "text/plain")
@@ -1000,7 +1047,12 @@ async fn proxy_hls(
         Err(_) => return Response::builder().status(404).body(Body::empty()).unwrap(),
     };
     let cancelled = resource.cancel.clone();
-    let result = tokio::select! {_=cancelled.cancelled()=>Err(failure("CANCELLED","Media cancelled")),result=tokio::time::timeout(Duration::from_secs(45),gateway.stream(resource,method,headers,&token,Some((target,generation))))=>result.map_err(|_|failure("TIMEOUT","Media request timed out")).and_then(|value|value)};
+    let result = tokio::select! {
+        biased;
+        _ = cancelled.cancelled() => Err(failure("CANCELLED", "Media cancelled")),
+        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource, method, headers, &token, Some((target, generation)))) =>
+            result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|value| value),
+    };
     match result {
         Ok(response) => response,
         Err(error) => Response::builder()

@@ -235,6 +235,72 @@ async fn media_range_continues_after_upstream_connection_drops() {
 }
 
 #[tokio::test]
+async fn playback_owner_cancels_requests_before_resource_removal() {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        sync::oneshot,
+        time::timeout,
+    };
+
+    for with_body in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (sent, request_received) = oneshot::channel();
+        let upstream = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            loop {
+                request.push(socket.read_u8().await.unwrap());
+                if request.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            if with_body {
+                socket.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nContent-Length: 30\r\nContent-Range: bytes 10-39/40\r\nETag: \"fixture\"\r\nConnection: close\r\n\r\n",
+                ).await.unwrap();
+                socket.write_all(&SAMPLE[10..20]).await.unwrap();
+            }
+            sent.send(()).unwrap();
+            match socket.read(&mut [0]).await {
+                Ok(0) => {},
+                Err(error) if matches!(
+                    error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ) => {},
+                result => panic!("Expected the origin connection to close, got {result:?}"),
+            }
+        });
+        let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+        let playback = CancellationToken::new();
+        let proxy = gateway.register_for_playback(media(&base, "/video"), &playback).await.unwrap();
+        let client = Client::new();
+        let request = client.get(&proxy).header("range", "bytes=10-39");
+        let mut response = tokio::spawn(async move { request.send().await.unwrap() });
+        timeout(Duration::from_secs(2), request_received).await.unwrap().unwrap();
+        if with_body {
+            let mut body = timeout(Duration::from_secs(2), &mut response).await.unwrap().unwrap();
+            assert_eq!(body.chunk().await.unwrap().unwrap().as_ref(), &SAMPLE[10..20]);
+            playback.cancel();
+            assert!(timeout(Duration::from_secs(2), body.chunk()).await.unwrap().is_err());
+        } else {
+            playback.cancel();
+            let response = timeout(Duration::from_secs(2), response).await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::GONE);
+        }
+        timeout(Duration::from_secs(2), upstream).await.unwrap().unwrap();
+        // New requests cannot use the expired URL even before its owner removes it.
+        assert_eq!(client.get(&proxy).send().await.unwrap().status(), StatusCode::GONE);
+        assert_eq!(gateway.test_resource_count().await, 1);
+        assert_eq!(
+            gateway.register_for_playback(media(&base, "/video"), &playback).await.unwrap_err().code,
+            "CANCELLED",
+        );
+        gateway.revoke(&proxy).await;
+        assert_eq!(gateway.test_resource_count().await, 0);
+    }
+}
+
+#[tokio::test]
 async fn media_range_does_not_join_unvalidated_or_cancelled_bytes() {
     check_media_range_recovery(RangeRecovery::ChangedTag).await;
     check_media_range_recovery(RangeRecovery::WrongRange).await;

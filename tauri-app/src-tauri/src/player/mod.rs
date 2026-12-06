@@ -679,13 +679,9 @@ fn load(
             item.media.clone()
         };
         snapshot.server_selection = gateway.server_selection(&media);
-        let url = tauri::async_runtime::block_on(source_or_stop(cancel, async {
-            if media.account_id == "public" && media.source_id == "public" {
-                gateway.register_public(media).await
-            } else {
-                gateway.register(media).await
-            }
-        }))?;
+        let url = tauri::async_runtime::block_on(source_or_stop(
+            cancel, gateway.register_for_playback(media, cancel),
+        ))?;
         proxies.urls.push(url.clone());
         url
     };
@@ -877,10 +873,6 @@ fn run_worker(
     cancel: &CancellationToken,
     selection: &queue_load::QueueLoads,
 ) -> Result<(), AppError> {
-    let mut proxies = ProxyLease {
-        gateway: gateway.clone(),
-        urls: Vec::new(),
-    };
     let mut mpv = match host {
         #[cfg(target_os = "macos")]
         VideoOutput::Embedded(host) => ffi::Mpv::new(runtime, Some(host))?,
@@ -890,6 +882,10 @@ fn run_worker(
         VideoOutput::Software(target) => ffi::Mpv::software(runtime, target)?,
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
         _ => return Err(AppError::new("RENDER_PLATFORM", "Native video output is unavailable", false)),
+    };
+    let mut proxies = ProxyLease {
+        gateway: gateway.clone(),
+        urls: Vec::new(),
     };
     let observes_tracks = mpv.observe_changes("track-list", TRACK_LIST_OBSERVER);
     let observes_chapters = mpv.observe_changes("chapter-list", CHAPTER_LIST_OBSERVER);
@@ -1296,7 +1292,7 @@ fn run_worker(
                             }) as sidecars::DiscoveryTask
                         });
                         sidecars.start(
-                            gateway.clone(), cancel,
+                            gateway.clone(), &load_cancel,
                             queue[index].subtitles.iter().chain(remote_subtitles.iter()).cloned().collect(),
                             discovery,
                         );
@@ -1493,10 +1489,10 @@ fn run_worker(
         }
         save(library, &queue[index], &state);
     }
-    // Destroy mpv before its host window; native render callbacks can synchronously touch AppKit.
     sidecars.reset(&mut mpv);
-    drop(mpv);
     drop(proxies);
+    // Destroy mpv before its host window; native render callbacks can synchronously touch AppKit.
+    drop(mpv);
     state.state = "idle".into();
     owner.publish(app, state);
     Ok(())

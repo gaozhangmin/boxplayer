@@ -59,7 +59,8 @@ impl Prepared {
     async fn resolve(
         subtitle: Subtitle,
         gateway: &Arc<Gateway>,
-        cancel: &CancellationToken,
+        producer: &CancellationToken,
+        owner: &CancellationToken,
     ) -> Result<Self, AppError> {
         let source = if subtitle.media.url.starts_with("file://") {
             let location = url::Url::parse(&subtitle.media.url)
@@ -70,7 +71,9 @@ impl Prepared {
                 .into_owned();
             Source { location, gateway: None }
         } else {
-            let location = source_or_stop(cancel, gateway.register(subtitle.media.clone())).await?;
+            let location = source_or_stop(
+                producer, gateway.register_scoped(subtitle.media.clone(), owner),
+            ).await?;
             Source { location, gateway: Some(gateway.clone()) }
         };
         Ok(Self { source, title: subtitle.title, file_id: subtitle.media.file_id })
@@ -116,6 +119,7 @@ impl Sidecars {
         }
         let cancel = worker_cancel.child_token();
         let producer_cancel = cancel.clone();
+        let owner = worker_cancel.clone();
         let (send, receive) = mpsc::channel(1);
         self.cancel = Some(cancel);
         self.ready = Some(receive);
@@ -137,7 +141,7 @@ impl Sidecars {
                     if !seen.insert(subtitle.media.file_id.clone()) {
                         continue;
                     }
-                    match Prepared::resolve(subtitle, &gateway, &producer_cancel).await {
+                    match Prepared::resolve(subtitle, &gateway, &producer_cancel, &owner).await {
                         Ok(prepared) => {
                             if send.send(prepared).await.is_err() {
                                 return;
