@@ -1053,7 +1053,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod protocol_tests {
+pub(crate) mod protocol_tests {
     use super::*;
 
     #[test]
@@ -1076,6 +1076,37 @@ mod protocol_tests {
         primary.port = listener.local_addr().unwrap().port();
         primary.backup_addresses = vec![format!("127.0.0.1:{}", backup.port)];
         primary
+    }
+
+    pub(crate) async fn nfs_iso_range_fixture(
+        image: Vec<u8>,
+    ) -> (String, tokio::task::JoinHandle<std::io::Result<()>>, tokio::task::JoinHandle<()>) {
+        use nfs3_server::{
+            memfs::{MemFs, MemFsConfig},
+            tcp::{NFSTcp, NFSTcpListener},
+        };
+
+        let mut fs = MemFsConfig::default();
+        fs.add_file("/Disc.ISO", image);
+        let server = NFSTcpListener::bind_ro("127.0.0.1:0", MemFs::new(fs).unwrap())
+            .await
+            .unwrap();
+        let port = server.get_listen_port();
+        let nfs_job = tokio::spawn(async move { server.handle_forever().await });
+        let mut config = Config::parse("nfs", &format!("nfs://127.0.0.1:{port}"), "".into(), "".into(), "/")
+            .unwrap();
+        config.mount_port = Some(port);
+        let listed = list(&config, "").await.unwrap();
+        assert!(listed.iter().any(|entry| entry.id == "network:/Disc.ISO" && entry.playable));
+
+        let router = Router::new().route("/Disc.ISO", get(move |method: Method, headers: HeaderMap| {
+            let config = config.clone();
+            async move { serve_file(config, "Disc.ISO", method, headers).await }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let range_job = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (url, nfs_job, range_job)
     }
 
     #[tokio::test]

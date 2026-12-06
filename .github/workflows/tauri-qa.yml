@@ -457,6 +457,7 @@ jobs:
           JS
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::local_iso_uses_disc_timing -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::remote_iso_uses_authenticated_gateway -- --ignored --nocapture
+          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::nfs_iso_lists_and_plays -- --ignored --nocapture
 
       - name: Verify local video preview with the packaged Windows runtime
         if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}

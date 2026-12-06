@@ -115,6 +115,34 @@ async fn remote_iso_uses_authenticated_gateway_ranges_and_decodes() {
     mpv.set("hwdec", "no").unwrap();
     mpv.set("pause", "no").unwrap();
     mpv.load_media(&proxy, true).unwrap();
+    wait_for_remote_disc_playback(&mut mpv);
+    assert!(requests.load(Ordering::Relaxed) >= 1);
+    drop(mpv);
+    gateway.revoke(&proxy).await;
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires the staged playback runtime and BOXPLAYER_TEST_BLURAY_ISO"]
+async fn nfs_iso_lists_and_plays_through_the_range_bridge() {
+    let path = std::env::var("BOXPLAYER_TEST_BLURAY_ISO").unwrap();
+    let (base, nfs_job, range_job) =
+        crate::network_share::protocol_tests::nfs_iso_range_fixture(std::fs::read(path).unwrap()).await;
+    let mock = fixture().await;
+    let gateway = gateway(&mock);
+    let proxy = gateway.register(media(&base, "/Disc.ISO")).await.unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.set("hwdec", "no").unwrap();
+    mpv.set("pause", "no").unwrap();
+    mpv.load_media(&proxy, true).unwrap();
+    wait_for_remote_disc_playback(&mut mpv);
+    drop(mpv);
+    gateway.revoke(&proxy).await;
+    range_job.abort();
+    nfs_job.abort();
+}
+
+fn wait_for_remote_disc_playback(mpv: &mut ffi::Mpv) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let event = mpv.wait(0.05);
@@ -130,10 +158,6 @@ async fn remote_iso_uses_authenticated_gateway_ranges_and_decodes() {
         }
         assert!(Instant::now() < deadline, "remote Blu-ray failed to decode and advance");
     }
-    assert!(requests.load(Ordering::Relaxed) >= 1);
-    drop(mpv);
-    gateway.revoke(&proxy).await;
-    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread")]
