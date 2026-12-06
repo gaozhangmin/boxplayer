@@ -172,6 +172,56 @@ it('Tianyi creates QR locally from its own native session and cancels on close',
  expect(nativeCall).toHaveBeenCalledWith('cloud189_cancel',{sessionId:'tianyi-session'})
 })
 
+it('keeps the latest source selected when the previous login takes time to cancel', async () => {
+  let finishCancel!: (value: boolean) => void
+  const cancellation = new Promise<boolean>(resolve => { finishCancel = resolve })
+  vi.mocked(nativeCall).mockImplementation(async command => {
+    if (command === 'cloud189_begin') return { sessionId: 'old-qr', content: 'test' }
+    if (command === 'cloud189_cancel') return cancellation
+    return true
+  })
+  const pinia = createPinia()
+  useFileSourcesStore(pinia).accounts = ['First share', 'Second share'].map((name, index) => ({
+    id: String(index), name, providerId: 'google', baseUrl: 'https://fixture.invalid', authOrigins: [],
+  }))
+  wrapper = mount(SourceManager, { attachTo: document.body, global: { plugins: [pinia], stubs: { SavedSourceBrowser: true } } })
+  await flushPromises()
+  const view = new DOMWrapper(document.body)
+  await selectProvider(view, '天翼云盘')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  const first = view.findAll('.saved-source').find(button => button.text() === 'First share')!
+  const second = view.findAll('.saved-source').find(button => button.text() === 'Second share')!
+  await first.trigger('click')
+  await second.trigger('click')
+  await flushPromises()
+  expect(view.get('.source-title').text()).toBe('Second share')
+  finishCancel(true)
+  await flushPromises()
+  expect(view.get('.source-title').text()).toBe('Second share')
+  expect(nativeCall).toHaveBeenCalledWith('cloud189_cancel', { sessionId: 'old-qr' })
+})
+
+it('ignores a login completion after the user opens a saved source', async () => {
+  let finishLogin!: (value: unknown) => void
+  const login = new Promise(resolve => { finishLogin = resolve })
+  vi.mocked(nativeCall).mockImplementation(async command => command === 'oauth_login' ? login : true)
+  const pinia = createPinia()
+  const saved = { id: 'existing', name: 'Existing share', providerId: 'google' as const, baseUrl: 'https://fixture.invalid', authOrigins: [] }
+  useFileSourcesStore(pinia).accounts = [saved]
+  wrapper = mount(SourceManager, { attachTo: document.body, global: { plugins: [pinia], stubs: { SavedSourceBrowser: true } } })
+  await flushPromises()
+  const view = new DOMWrapper(document.body)
+  await selectProvider(view, 'Google Drive')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  await view.findAll('.saved-source').find(button => button.text() === saved.name)!.trigger('click')
+  await flushPromises()
+  finishLogin({ ...saved, id: 'late-completion' })
+  await flushPromises()
+  expect(view.get('.source-title').text()).toBe(saved.name)
+  expect(wrapper.emitted('saved')).toBeUndefined()
+})
 
 it('keeps cloud connection as a separate step and preserves the original provider ordering',async()=>{
  wrapper=mount(SourceManager,{attachTo:document.body,global:{plugins:[createPinia()]}});await flushPromises();const view=new DOMWrapper(document.body)

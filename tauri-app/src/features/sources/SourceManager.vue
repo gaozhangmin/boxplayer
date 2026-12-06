@@ -26,19 +26,51 @@ interface PlexDiscovery {sessionId:string;resources:{id:string;name:string;conne
 const plexDiscovery=ref<PlexDiscovery>(),plexSelected=ref<string[]>([])
 let plexGeneration=0
 async function clearPlex(){plexGeneration++;const pending=plexDiscovery.value;plexDiscovery.value=undefined;plexSelected.value=[];if(pending)await nativeCall('plex_cancel_resources',{sessionId:pending.sessionId}).catch(()=>{})}
-async function savePlex(){if(busy.value||!plexDiscovery.value||!plexSelected.value.length)return;busy.value=true;error.value='';try{const result=await nativeCall<{accounts:Account[];failed:number}>('plex_save_resources',{sessionId:plexDiscovery.value.sessionId,selected:plexSelected.value,name:name.value.trim()});plexDiscovery.value=undefined;toast.success(result.failed?'已添加 '+result.accounts.length+' 个 Plex 服务器，'+result.failed+' 个无法连接':'已添加 '+result.accounts.length+' 个 Plex 服务器');for(const account of result.accounts)emit('saved',account)}catch(cause){error.value=(cause as Error).message}finally{busy.value=false}}
-const editingAccountId=ref(''),connectionCancelled=ref(false);let httpTest:AbortController|undefined
+async function savePlex() {
+  if (busy.value || !plexDiscovery.value || !plexSelected.value.length) return
+  const operation = beginConnection()
+  try {
+    const result = await nativeCall<{ accounts: Account[]; failed: number }>('plex_save_resources', {
+      sessionId: plexDiscovery.value.sessionId, selected: plexSelected.value, name: name.value.trim(),
+    })
+    if (!isCurrent(operation)) {
+      refreshSavedSources()
+      return
+    }
+    plexDiscovery.value = undefined
+    toast.success(result.failed ? '已添加 '+result.accounts.length+' 个 Plex 服务器，'+result.failed+' 个无法连接' : '已添加 '+result.accounts.length+' 个 Plex 服务器')
+    for (const account of result.accounts) emit('saved', account)
+  } catch (cause) {
+    if (isCurrent(operation)) error.value = (cause as Error).message
+  } finally { finishConnection(operation) }
+}
+const editingAccountId=ref('')
 const editingAccount=computed(()=>sources.accounts.find(account=>account.id===editingAccountId.value))
-function cancelConnection(){connectionCancelled.value=true;httpTest?.abort();void nativeCall('auth_cancel',{requestId}).catch(()=>{})}
 const browsing=ref('')
-async function selectSaved(id:string){await back();browsing.value=id}
-async function editSaved(id:string){await back();editingAccountId.value=id}
+function selectSaved(id:string){back();browsing.value=id}
+function editSaved(id:string){back();editingAccountId.value=id}
 const emit = defineEmits<{ saved: [account: Account]; close: []; local: []; select: [id: string] }>()
 const provider = ref<string>('')
 const authorizing=ref(false),localChoice=ref<{id:string;path:string;name:string}>(),savedLocal=ref<{id:string;name:string}>()
 const deviceName=/Mac/i.test(navigator.platform)?'Mac':/Win/i.test(navigator.platform)?'PC':'Linux'
 const authenticationForm=computed(()=>authorizing.value||['smb','nfs','ftp','webdav','alist','jellyfin','emby','plex'].includes(provider.value))
-async function chooseLocal(){if(busy.value)return;busy.value=true;error.value='';try{const choice=await nativeCall<{id:string;path:string;name:string}|null>('local_choose_folder');if(choice){savedLocal.value=undefined;localChoice.value=choice;if(!name.value.trim())name.value=choice.name}}catch(cause){error.value=(cause as {message?:string}).message||'无法选择文件夹'}finally{busy.value=false}}
+async function chooseLocal() {
+  if (busy.value) return
+  const operation = beginConnection()
+  try {
+    const choice = await nativeCall<{ id: string; path: string; name: string } | null>('local_choose_folder')
+    if (!choice) return
+    if (!isCurrent(operation)) {
+      await nativeCall('local_cancel_folder', { selectionId: choice.id }).catch(() => {})
+      return
+    }
+    savedLocal.value = undefined
+    localChoice.value = choice
+    if (!name.value.trim()) name.value = choice.name
+  } catch (cause) {
+    if (isCurrent(operation)) error.value = (cause as { message?: string }).message || '无法选择文件夹'
+  } finally { finishConnection(operation) }
+}
 async function clearLocal(){const choice=localChoice.value;localChoice.value=undefined;savedLocal.value=undefined;if(choice)await nativeCall('local_cancel_folder',{selectionId:choice.id}).catch(()=>{})}
 const sources = useFileSourcesStore(),catalog=useVideoCatalog()
 const title = computed(() => options.find(option => option[0] === provider.value)?.[1] ?? '')
@@ -48,13 +80,19 @@ const groups = [
  { title: '云服务', ids: ['google','dropbox','onedrive','box','alipan-open','123','115','baidu','pikpak','quark','139','189','guangya'] },
  { title: '媒体服务器', ids: ['plex','emby','jellyfin'] }
 ]
-function chooseProvider(id: string) { browsing.value='';authorizing.value=false;void clearLocal();void clearPlex(); provider.value = id; name.value = ''; url.value = ''; username.value = ''; serverPort.value = ''; httpsMode.value = 'auto'; advanced.value = false;backupAddresses.value = '';libraryMode.value=false }
-async function back() {
- await clearQr()
- await clearLocal()
- await clearPlex()
- if (busy.value) await nativeCall('auth_cancel', { requestId }).catch(() => {})
- provider.value = '';browsing.value='';editingAccountId.value='';authorizing.value=false
+function chooseProvider(id: string) { back(); provider.value = id; name.value = ''; url.value = ''; username.value = ''; serverPort.value = ''; httpsMode.value = 'auto'; advanced.value = false;backupAddresses.value = '';libraryMode.value=false }
+function back() {
+  cancelConnection()
+  activeConnection = undefined
+  busy.value = false
+  void clearQr()
+  void clearLocal()
+  void clearPlex()
+  provider.value = ''
+  browsing.value = ''
+  editingAccountId.value = ''
+  authorizing.value = false
+  error.value = ''
 }
 
 const oauthProviders = ['onedrive', 'google', 'dropbox', 'box','baidu','123']
@@ -67,7 +105,40 @@ const supportsBackupAddresses = computed(() => ['smb', 'nfs', 'ftp', 'webdav'].i
 const hasHttpAdvancedOptions = computed(() => ['webdav', 'alist', 'jellyfin', 'emby'].includes(provider.value))
 const smsPhone = ref(''), smsCode = ref(''), smsSession = ref('')
 const busy = ref(false), error = ref('')
-const requestId = crypto.randomUUID()
+interface ConnectionOperation { requestId: string; abort: AbortController }
+let activeConnection: ConnectionOperation | undefined
+function beginConnection(): ConnectionOperation {
+  const operation = { requestId: crypto.randomUUID(), abort: new AbortController() }
+  activeConnection = operation
+  busy.value = true
+  error.value = ''
+  return operation
+}
+function isCurrent(operation: ConnectionOperation) {
+  return alive && activeConnection === operation && !operation.abort.signal.aborted
+}
+function finishConnection(operation: ConnectionOperation) {
+  if (activeConnection !== operation) return
+  activeConnection = undefined
+  busy.value = false
+}
+function cancelConnection() {
+  const operation = activeConnection
+  if (!operation || operation.abort.signal.aborted) return
+  operation.abort.abort()
+  void nativeCall('auth_cancel', { requestId: operation.requestId }).catch(() => {})
+}
+function refreshSavedSources() {
+  if (alive) void sources.refresh().catch(() => {})
+}
+function publishSaved(operation: ConnectionOperation, account: Account) {
+  if (!isCurrent(operation)) {
+    refreshSavedSources()
+    return
+  }
+  secret.value = ''
+  emit('saved', account)
+}
 type QrProvider = '115'|'quark'|'alipan-open'|'189'
 const qrCommands = { '189':'cloud189', '115':'drive115', quark:'quark', 'alipan-open':'alipan' } as const
 const qrNames = { '189':'天翼云盘', '115':'115', quark:'夸克', 'alipan-open':'阿里云盘' } as const
@@ -89,14 +160,11 @@ async function clearQr(preserveSession=false) {
   qrSession.value = ''; qrImage.value = ''
   if (sessionId && !preserveSession) await nativeCall(qrCommands[qrKind.value]+'_cancel', { sessionId }).catch(() => {})
 }
-async function cancel() {
-  await clearPlex()
-  await clearLocal()
-  await clearQr()
-  if (busy.value) await nativeCall('auth_cancel', { requestId }).catch(() => {})
+function cancel() {
+  back()
   emit('close')
 }
-onUnmounted(() => { alive = false; void clearQr();void clearLocal();void clearPlex(); if (busy.value) void nativeCall('auth_cancel', { requestId }).catch(() => {}) })
+onUnmounted(() => { alive = false; back() })
 watch(provider, () => { void clearQr(); qrMessage.value = ''; error.value = ''; secret.value = '' })
 async function pollQr() {
   const sessionId = qrSession.value
@@ -112,64 +180,82 @@ async function pollQr() {
 }
 async function webLogin() {
   if (busy.value) return
-  busy.value=true;error.value=''
-  await clearQr()
-  try { const account=await nativeCall<Account>('aliyun_login',{requestId,name:name.value.trim()});if(alive)emit('saved',account) }
-  catch(e){if(alive)error.value=(e as {message?:string})?.message||'网页登录失败，请重试'}
-  finally{busy.value=false}
+  const operation = beginConnection()
+  try {
+    await clearQr()
+    if (!isCurrent(operation)) return
+    publishSaved(operation, await nativeCall<Account>('aliyun_login', { requestId: operation.requestId, name: name.value.trim() }))
+  } catch (e) {
+    if (isCurrent(operation)) error.value = (e as { message?: string })?.message || '网页登录失败，请重试'
+  } finally { finishConnection(operation) }
 }
 async function save() {
   if (busy.value) return
   if(!['local','139'].includes(provider.value)&&!authenticationForm.value){authorizing.value=true;return}
-  busy.value = true; error.value = '';connectionCancelled.value=false;httpTest=new AbortController()
+  const operation = beginConnection()
+  const { requestId } = operation
   try {
-    if(provider.value==='local'){if(!localChoice.value)return;const source=savedLocal.value||await nativeCall<{id:string;name:string}>('local_save_chosen_source',{selectionId:localChoice.value.id,name:name.value.trim()});savedLocal.value=source;await sources.refresh();if(props.folderCatalog)await props.folderCatalog.scanFolder(source.id,'');else await catalog.scan(source.id);localChoice.value=undefined;savedLocal.value=undefined;emit('close');return}
+    if (provider.value === 'local') {
+      if (!localChoice.value) return
+      const source = savedLocal.value || await nativeCall<{id:string;name:string}>('local_save_chosen_source', { selectionId: localChoice.value.id, name: name.value.trim() })
+      if (isCurrent(operation)) savedLocal.value = source
+      await sources.refresh()
+      if (props.folderCatalog) await props.folderCatalog.scanFolder(source.id, '')
+      else await catalog.scan(source.id)
+      if (isCurrent(operation)) {
+        localChoice.value = undefined
+        savedLocal.value = undefined
+        emit('close')
+      }
+      return
+    }
     if (provider.value === '139') {
-      const generation=qrGeneration
-      const account=await nativeCall<Account>('cloud139_web_login',{requestId,name:name.value.trim()})
-      if(alive && generation===qrGeneration)emit('saved',account)
+      publishSaved(operation, await nativeCall<Account>('cloud139_web_login', { requestId, name: name.value.trim() }))
       return
     }
     if (provider.value === 'pikpak') {
-      const generation=qrGeneration
       const account=await nativeCall<Account>('pikpak_login',{requestId,name:name.value.trim(),username:username.value,password:secret.value})
-      secret.value='';if(alive && generation===qrGeneration)emit('saved',account)
+      publishSaved(operation, account)
       return
     }
     if (provider.value === 'guangya') {
-      const generation=qrGeneration
       if (!smsSession.value) {
         const result=await nativeCall<{sessionId:string}>('guangya_sms',{requestId,phoneNumber:smsPhone.value.trim(),name:name.value.trim()})
-        if(!alive || generation!==qrGeneration || provider.value!=='guangya'){await nativeCall('guangya_cancel',{sessionId:result.sessionId}).catch(()=>{});return}
+        if(!isCurrent(operation)){await nativeCall('guangya_cancel',{sessionId:result.sessionId}).catch(()=>{});return}
         smsSession.value=result.sessionId
       } else {
         const sessionId=smsSession.value;smsSession.value=''
         const account=await nativeCall<Account>('guangya_login',{requestId,sessionId,code:smsCode.value.trim()})
-        smsCode.value='';if(alive && generation===qrGeneration)emit('saved',account)
+        if (isCurrent(operation)) smsCode.value = ''
+        publishSaved(operation, account)
       }
       return
     }
     if (qrProviders.includes(provider.value)) {
       const previous=qrSession.value, paired=provider.value==='alipan-open'
       await clearQr(paired && !!previous)
+      if (!isCurrent(operation)) return
       const generation = qrGeneration
       const kind = provider.value as QrProvider
       qrKind.value=kind
       const result = await nativeCall<{ sessionId: string; content?: string; imageDataUrl?: string }>(paired?(previous?'alipan_renew':'aliyun_begin'):qrCommands[qrKind.value]+'_begin', paired?(previous?{sessionId:previous}:{requestId,name:name.value.trim()}):provider.value==='189'?{requestId,name:name.value.trim()}:provider.value==='115'?{ clientId: '', clientSecret: null, name: name.value.trim() || '115' }:{name:name.value.trim()})
-      if (!alive || generation !== qrGeneration || provider.value !== kind) { await nativeCall(qrCommands[kind]+'_cancel', {sessionId:result.sessionId}).catch(()=>{}); return }
+      if (!isCurrent(operation) || generation !== qrGeneration) { await nativeCall(qrCommands[kind]+'_cancel', {sessionId:result.sessionId}).catch(()=>{}); return }
       qrSession.value = result.sessionId
-      qrImage.value = result.imageDataUrl || await QRCode.toDataURL(result.content || '', { width: 240, margin: 2 })
+      const image = result.imageDataUrl || await QRCode.toDataURL(result.content || '', { width: 240, margin: 2 })
+      if (!isCurrent(operation) || qrSession.value !== result.sessionId) return
+      qrImage.value = image
       qrMessage.value = `请用 ${qrNames[qrKind.value]} App 扫码`
       qrTimer = setTimeout(() => void pollQr(), 2000)
       return
     }
     if (oauthProviders.includes(provider.value)) {
       const saved = await nativeCall<Account>('oauth_login', { requestId, providerId: provider.value, clientId: '', clientSecret: null, name: name.value.trim(), callbackPort: ['dropbox', 'box','baidu','123'].includes(provider.value) ? 53684 : 0 })
-      secret.value = ''; emit('saved', saved); return
+      publishSaved(operation, saved)
+      return
     }
     if(provider.value==='plex'){
       const generation=plexGeneration;const result=await nativeCall<PlexDiscovery>('plex_login',{requestId});
-      if(!alive||generation!==plexGeneration||provider.value!=='plex'){await nativeCall('plex_cancel_resources',{sessionId:result.sessionId}).catch(()=>{});return}
+      if(!isCurrent(operation)||generation!==plexGeneration){await nativeCall('plex_cancel_resources',{sessionId:result.sessionId}).catch(()=>{});return}
       plexDiscovery.value=result;plexSelected.value=result.resources.map(resource=>resource.id);return
     }
     if (['smb', 'nfs', 'ftp'].includes(provider.value)) {
@@ -178,8 +264,7 @@ async function save() {
         address: url.value, username: username.value, password: secret.value,
         rootPath: '/', backupAddresses: backupAddresses.value,
       })
-      secret.value = ''
-      emit('saved', saved)
+      publishSaved(operation, saved)
       return
     }
     const address = url.value.trim()
@@ -192,8 +277,12 @@ async function save() {
     }
     if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('请输入不含凭据和查询参数的 HTTP(S) 来源地址')
     if (provider.value === 'jellyfin' || provider.value === 'emby' || (provider.value === 'alist' && !alistToken.value)) {
+      const mediaServer = provider.value === 'jellyfin' || provider.value === 'emby'
+      const selectedLibraryMode = libraryMode.value
       const saved = await nativeCall<Account>('server_login', { requestId, providerId: provider.value, baseUrl: base.href.replace(/\/$/, ''), name: name.value.trim() || '我的 '+title.value, username: username.value, password: secret.value, ...(provider.value === 'alist' ? {otpCode: otpCode.value.trim() || null} : {}) })
-      secret.value = '';if(['jellyfin','emby'].includes(provider.value))writePreferences(saved.id,{...readPreferences(saved.id),libraryMode:libraryMode.value}); emit('saved', saved); return
+      if (mediaServer) writePreferences(saved.id, { ...readPreferences(saved.id), libraryMode: selectedLibraryMode })
+      publishSaved(operation, saved)
+      return
     }
     let headers: Record<string, string>
     if (provider.value === 'webdav') {
@@ -205,12 +294,15 @@ async function save() {
       name: name.value.trim() || '我的 ' + title.value, baseUrl: base.href, authOrigins: [base.origin],
     }
     const alternateHosts = draft.providerId === 'webdav' ? backupAddresses.value : undefined
-    await testHttpConnection(draft, headers, httpTest?.signal)
-    if (connectionCancelled.value || !alive) return
+    await testHttpConnection(draft, headers, operation.abort.signal)
+    if (!isCurrent(operation)) return
     const saved = await accountSave(draft, {headers}, alternateHosts)
-    secret.value = ''; emit('saved', saved)
-  } catch (e) { if (qrProviders.includes(provider.value)) await clearQr(); if(!connectionCancelled.value)error.value = e instanceof Error ? e.message : (e as { message?: string })?.message || '无法保存来源' }
-  finally { busy.value = false }
+    publishSaved(operation, saved)
+  } catch (e) {
+    if (!isCurrent(operation)) return
+    if (qrProviders.includes(provider.value)) await clearQr()
+    if (isCurrent(operation)) error.value = e instanceof Error ? e.message : (e as { message?: string })?.message || '无法保存来源'
+  } finally { finishConnection(operation) }
 }
 </script>
 <template>

@@ -145,7 +145,16 @@ async function load(_drive:string,path:string,push:boolean){
  folderPreview.value?.cancel()
  if(path==='refresh')sizeRefresh?.invalidate()
  const actualLocalPath=props.local?localDirectoryPath(path):undefined
- if(!props.local&&path==='search'){query='';store.mSaveDirFileLoading(props.sourceId,'search','搜索');store.ListLoading=false;return}
+ if(!props.local&&path==='search'){
+  generation++
+  cursor=undefined
+  seenCursors.clear()
+  error.value=''
+  query=''
+  store.mSaveDirFileLoading(props.sourceId,'search','搜索')
+  store.ListLoading=false
+  return
+ }
  if(path.startsWith('search')&&path.length>6&&account.value?.providerId!=='aliyun'){query=path.slice(6);path=currentPath}
  let target=actualLocalPath??(path==='refresh'?currentPath:['backup_root','root'].includes(path)?rootPath:path)
  let title=titleFor(target)

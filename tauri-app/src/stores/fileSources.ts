@@ -15,11 +15,15 @@ export interface FileSourceCard {id:string;name:string;subtitle?:string;local:bo
 
 export const useFileSourcesStore = defineStore('fileSources', () => {
   const preferences = ref(readFilePreferences())
+  let latestRefresh: Promise<void> | undefined
   let applyingRemotePreferences=false
   watch(preferences, value => {if(!applyingRemotePreferences)localStorage.setItem('tauri.filePreferences', JSON.stringify(value))}, { deep:true, flush:'sync' })
   function syncFilePreferences(event:StorageEvent){if(event.key!==null&&event.key!=='tauri.filePreferences')return;applyingRemotePreferences=true;try{preferences.value=readFilePreferences()}finally{applyingRemotePreferences=false}}
   window.addEventListener('storage',syncFilePreferences)
-  onScopeDispose(()=>window.removeEventListener('storage',syncFilePreferences))
+  onScopeDispose(() => {
+    latestRefresh = undefined
+    window.removeEventListener('storage', syncFilePreferences)
+  })
   function bookmark(sourceId:string,path:string,name:string,local:boolean){
     const id=JSON.stringify([sourceId,path]),exists=preferences.value.favorites.some(item=>item.id===id)
     preferences.value={...preferences.value,favorites:exists?preferences.value.favorites.filter(item=>item.id!==id):[...preferences.value.favorites,{id,sourceId,path,name,local}],times:exists?preferences.value.times:{...preferences.value.times,[id]:{added:Date.now()}}}
@@ -71,11 +75,33 @@ export const useFileSourcesStore = defineStore('fileSources', () => {
   }
   async function refresh() {
     if (!isNative()) return
-    const [sources, remote] = await Promise.all([localSources(), accountsList()])
-    if(loaded){const known=new Map([...baseSnapshot.value.localFolders,...accounts.value].map(row=>[row.id,row.name]));for(const row of [...sources,...remote]){if(!known.has(row.id))preferences.value.times[row.id]={...preferences.value.times[row.id],added:Date.now()};else if(known.get(row.id)!==row.name)preferences.value.times[row.id]={...preferences.value.times[row.id],modified:Date.now()}}}
-    loaded=true
-    accounts.value = remote
-    baseSnapshot.value = { ...baseSnapshot.value, localFolders: sources.map(source => ({ id: source.id, name: source.name })), drives: remote.filter(a=>!['boxplayer','jellyfin','emby','plex'].includes(a.providerId)).map(a=>({id:a.id,name:a.name,kind:'remote',favorites:[]})), mediaServers:remote.filter(a=>['jellyfin','emby','plex'].includes(a.providerId)).map(a=>({id:a.id,name:a.name})) }
+    // Callers validate ownership after awaiting refresh, so an obsolete
+    // read must defer to its replacement before those callers continue.
+    const current: Promise<void> = Promise.all([localSources(), accountsList()]).then(([sources, remote]) => {
+      if (latestRefresh !== current) return latestRefresh
+      if (loaded) {
+        const known = new Map([...baseSnapshot.value.localFolders, ...accounts.value].map(row => [row.id, row.name]))
+        for (const row of [...sources, ...remote]) {
+          if (!known.has(row.id)) preferences.value.times[row.id] = { ...preferences.value.times[row.id], added: Date.now() }
+          else if (known.get(row.id) !== row.name) preferences.value.times[row.id] = { ...preferences.value.times[row.id], modified: Date.now() }
+        }
+      }
+      loaded = true
+      accounts.value = remote
+      baseSnapshot.value = {
+        ...baseSnapshot.value,
+        localFolders: sources.map(source => ({ id: source.id, name: source.name })),
+        drives: remote.filter(account => !['boxplayer', 'jellyfin', 'emby', 'plex'].includes(account.providerId))
+          .map(account => ({ id: account.id, name: account.name, kind: 'remote', favorites: [] })),
+        mediaServers: remote.filter(account => ['jellyfin', 'emby', 'plex'].includes(account.providerId))
+          .map(account => ({ id: account.id, name: account.name })),
+      }
+    }, error => {
+      if (latestRefresh !== current) return latestRefresh
+      throw error
+    })
+    latestRefresh = current
+    return current
   }
   return { selectSourceSort, recordPlayback, accounts, snapshot, preferences, cards, favoriteCards, homeCards, refreshServerFavorites, bookmark, rename, reorder, removeBookmark, findBookmark, replaceSnapshot, refresh }
 })

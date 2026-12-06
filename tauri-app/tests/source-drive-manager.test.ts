@@ -28,6 +28,33 @@ beforeEach(()=>{
  ]})
 })
 describe('direct Electron PanRight in the Tauri source browser',()=>{
+ it('does not append a retiring directory page after opening the empty search view', async () => {
+  const source = { id: 'search-race', providerId: 'onedrive' as const, name: 'Fixture', baseUrl: '', authOrigins: [] }
+  const first = { id: 'one', name: 'First.mp4', isDirectory: false, size: 1, playable: true }
+  const next = { ...first, id: 'two', name: 'Late.mp4' }
+  const hit = { ...first, id: 'hit', name: 'Search result.mp4' }
+  let finishPage!: (result: {entries: typeof next[]; nextCursor?: string}) => void
+  const list = vi.fn().mockResolvedValueOnce({ entries: [first], nextCursor: 'next' })
+    .mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve }))
+  const search = vi.fn().mockResolvedValue({ entries: [hit] })
+  useFileSourcesStore(global.plugins[0]).accounts = [source]
+  vi.mocked(driver).mockReturnValue({ list, search, resolve: vi.fn() })
+  const wrapper = mount(SourceDriveManager, { props: { sourceId: source.id, name: source.name }, global })
+  try {
+    await flushPromises()
+    const pane = getDrivePane()
+    expect(pane.store.ListDataRaw.map(row => row.file_id)).toEqual([first.id])
+    const pending = pane.more()
+    await pane.load('', 'search', false)
+    finishPage({ entries: [next], nextCursor: 'wrong-view-cursor' })
+    await pending
+    expect(pane.store.ListDataRaw).toEqual([])
+    await pane.more()
+    expect(list).toHaveBeenCalledTimes(2)
+    await pane.action('search', ['query'])
+    expect(pane.store.ListDataRaw.map(row => row.file_id)).toEqual([hit.id])
+  } finally { wrapper.unmount() }
+ })
  it('publishes the actual root location to the agent instead of the UI sentinel',async()=>{
   const source={id:'agent-root-123',providerId:'123' as const,name:'Fixture',baseUrl:'',authOrigins:[]}
   useFileSourcesStore(global.plugins[0]).accounts=[source]
