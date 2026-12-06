@@ -157,6 +157,129 @@ async function verifyPlayerWindowDrag(sessionId, platform) {
   return { before, after }
 }
 
+async function waitForPlayback(sessionId, description, predicate) {
+  const deadline = performance.now() + 10000
+  let snapshot
+  do {
+    snapshot = await wdInvoke(sessionId, 'player_state')
+    if (snapshot.error) throw new Error(`Native player failed: ${snapshot.error}`)
+    if (predicate(snapshot)) return snapshot
+    await new Promise(resolve => setTimeout(resolve, 80))
+  } while (performance.now() < deadline)
+  throw new Error(`${description}: ${JSON.stringify(snapshot)}`)
+}
+
+function screenColors(platform) {
+  const input = platform === 'windows'
+    ? ['-f', 'gdigrab', '-draw_mouse', '0', '-i', 'desktop']
+    : ['-f', 'x11grab', '-draw_mouse', '0', '-i', process.env.DISPLAY]
+  const capture = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
+    '-v', 'error', ...input, '-frames:v', '1', '-vf', 'scale=160:100',
+    '-pix_fmt', 'rgb24', '-c:v', 'rawvideo', '-threads', '1', '-f', 'rawvideo', 'pipe:1',
+  ], { timeout: 6000 })
+  if (capture.status !== 0 || capture.stdout?.length !== 160 * 100 * 3) {
+    throw new Error(`Native screen capture failed: ${capture.stderr || capture.error}`)
+  }
+  let magenta = 0
+  let green = 0
+  for (let offset = 0; offset < capture.stdout.length; offset += 3) {
+    const r = capture.stdout[offset]
+    const g = capture.stdout[offset + 1]
+    const b = capture.stdout[offset + 2]
+    if (r > 150 && g < 90 && b > 150) magenta++
+    if (r < 95 && g > 150 && b < 110) green++
+  }
+  return { magenta, green }
+}
+
+async function waitForFrameColor(platform, color, other) {
+  const deadline = performance.now() + 6000
+  let sample
+  do {
+    sample = screenColors(platform)
+    if (sample[color] > 500 && sample[color] > 3 * sample[other]) return sample
+    await new Promise(resolve => setTimeout(resolve, 80))
+  } while (performance.now() < deadline)
+  throw new Error(`The native window did not display a ${color} frame: ${JSON.stringify(sample)}`)
+}
+
+async function verifyPlayerTimeline(sessionId, platform) {
+  const label = { label: 'player' }
+  await wdInvoke(sessionId, 'plugin:window|set_position', { ...label, value: { Physical: { x: 40, y: 40 } } })
+  const state = await wdInvoke(sessionId, 'player_state')
+  const control = (snapshot, action, value) => wdInvoke(sessionId, 'player_control', {
+    control: { sessionId: snapshot.sessionId, action, value },
+  })
+  await control(state, 'pause', 1)
+  await control(state, 'seek', 0.5)
+  const paused = await waitForPlayback(sessionId, 'The first video did not pause near the start',
+    s => s.state === 'paused' && s.videoReady && Math.abs(s.position - 0.5) < 0.3)
+  const beforeColor = await waitForFrameColor(platform, 'magenta', 'green')
+  const getSlider = () => wdReq('POST', `/session/${sessionId}/execute/sync`, {
+    script: `
+      const slider = document.querySelector('.electron-playback-progress input[type="range"]')
+      const rect = slider?.getBoundingClientRect()
+      if (!rect?.width || !rect.height || slider.disabled) return null
+      return { x: rect.left, y: rect.top + rect.height / 2, width: rect.width,
+        fraction: Number(slider.value) / Number(slider.max) }
+    `,
+    args: [],
+  })
+  const move = ({ x, y, width }, fraction, duration = 0) => ({
+    type: 'pointerMove', origin: 'viewport', duration,
+    x: Math.round(x + 8 + (width - 16) * fraction), y: Math.round(y),
+  })
+  const send = (...actions) => wdReq('POST', `/session/${sessionId}/actions`, {
+    actions: [{ type: 'pointer', id: 'timeline-mouse', parameters: { pointerType: 'mouse' }, actions }],
+  })
+  const down = { type: 'pointerDown', button: 0 }
+  const up = { type: 'pointerUp', button: 0 }
+  const slider = await getSlider()
+  if (!slider) throw new Error('The paused native timeline was not visible')
+
+  try {
+    await send(move(slider, slider.fraction), down, move(slider, 0.78, 280))
+    const beforeRelease = await wdInvoke(sessionId, 'player_state')
+    if (Math.abs(beforeRelease.position - paused.position) > 0.3) {
+      throw new Error('Moving the slider committed the seek before releasing the pointer')
+    }
+    const releasedAt = performance.now()
+    await send(up)
+    const seeked = await waitForPlayback(sessionId, 'The mouse seek did not reach its target',
+      s => s.state === 'paused' && s.position > 5.5 && s.position < 7.2)
+    const releaseToPositionMs = Math.round(performance.now() - releasedAt)
+    const afterColor = await waitForFrameColor(platform, 'green', 'magenta')
+    const releaseToColorMs = Math.round(performance.now() - releasedAt)
+
+    const afterSeek = await getSlider()
+    if (!afterSeek) throw new Error('The native timeline disappeared after seeking')
+    await send(move(afterSeek, afterSeek.fraction), down, move(afterSeek, 0.90, 220))
+    const preview = await getSlider()
+    if (!preview || preview.fraction < 0.85) throw new Error('The second drag did not change the visible preview')
+    await control(seeked, 'next')
+    const next = await waitForPlayback(sessionId, 'The next episode did not load during the drag',
+      s => s.queueIndex === 1 && s.videoReady && s.itemId !== seeked.itemId)
+    await control(next, 'pause', 1)
+    const nextPaused = await waitForPlayback(sessionId, 'The next episode did not pause',
+      s => s.queueIndex === 1 && s.state === 'paused')
+    await send(up)
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const afterRelease = await wdInvoke(sessionId, 'player_state')
+    if (nextPaused.position >= 3 || afterRelease.queueIndex !== 1 || afterRelease.state !== 'paused'
+      || Math.abs(afterRelease.position - nextPaused.position) > 0.3) {
+      throw new Error(`The previous drag changed the new episode: ${JSON.stringify({ nextPaused, afterRelease })}`)
+    }
+    const nextColor = await waitForFrameColor(platform, 'magenta', 'green')
+    return {
+      before: paused.position, target: seeked.position, releaseToPositionMs, releaseToColorMs,
+      beforeColor, afterColor, nextColor, newEpisodeBeforeRelease: nextPaused.position,
+      newEpisodeAfterRelease: afterRelease.position,
+    }
+  } finally {
+    await wdReq('DELETE', `/session/${sessionId}/actions`).catch(() => {})
+  }
+}
+
 async function verifyPlayerQueue(sessionId, mainHandle, video) {
   const directory = await mkdtemp(join(dirname(video), 'queue-'))
   const count = 500
@@ -307,11 +430,17 @@ async function runNativeWebdriver(bin, dataDir, platform) {
       const fixture = join(outDir, 'l2-video.mp4')
       if (checkPlayback) {
         const ffmpeg = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
-          '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24',
-          '-t', '8', '-c:v', 'mpeg4', '-an', fixture,
+          '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xD024D8:s=320x180:r=24:d=4',
+          '-f', 'lavfi', '-i', 'color=c=0x2FC43C:s=320x180:r=24:d=4',
+          '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'mpeg4', '-an', fixture,
         ], { encoding: 'utf8' })
         if (ffmpeg.status !== 0) throw new Error(`Could not generate playback fixture: ${ffmpeg.stderr || ffmpeg.error}`)
-        await wdInvoke(sid, 'player_open_file', { path: fixture })
+        const timelineQueue = await mkdtemp(join(outDir, 'timeline-'))
+        await link(fixture, join(timelineQueue, 'First.mp4'))
+        await link(fixture, join(timelineQueue, 'Second.mp4'))
+        const manifest = join(timelineQueue, 'timeline.m3u')
+        await writeFile(manifest, '#EXTM3U\nFirst.mp4\nSecond.mp4\n')
+        await wdInvoke(sid, 'player_open_file', { path: manifest })
       } else {
         await wdInvoke(sid, 'window_open', { kind: win.kind, view: win.view })
       }
@@ -346,6 +475,7 @@ async function runNativeWebdriver(bin, dataDir, platform) {
           } while (Date.now() < playbackDeadline)
           if (!summary.nativePlayback) throw new Error(`Native player did not decode and advance: ${JSON.stringify(snapshot)}`)
           summary.playerWindowDrag = await verifyPlayerWindowDrag(sid, platform)
+          summary.playerTimeline = await verifyPlayerTimeline(sid, platform)
         }
         await wdScreenshot(sid, win.file)
         summary.windows.push(win.kind)
