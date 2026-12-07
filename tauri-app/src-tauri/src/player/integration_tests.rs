@@ -247,17 +247,20 @@ async fn libmpv_continues_playing_after_an_upstream_connection_drops() {
         Router,
     };
     use crate::gateway::{tests::SAMPLE, Gateway};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{atomic::{AtomicBool, Ordering}, OnceLock};
 
     const CUT: usize = 120_000;
     let stop_upstream = Arc::new(tokio::sync::Notify::new());
     let resumed = Arc::new(AtomicBool::new(false));
+    let disconnected_at = Arc::new(OnceLock::new());
     let upstream = Router::new().route("/video", get({
         let stop_upstream = stop_upstream.clone();
         let resumed = resumed.clone();
+        let disconnected_at = disconnected_at.clone();
         move |headers: HeaderMap| {
             let stop_upstream = stop_upstream.clone();
             let resumed = resumed.clone();
+            let disconnected_at = disconnected_at.clone();
             async move {
                 assert_eq!(headers["authorization"], "Bearer test-account");
                 let end = SAMPLE.len() - 1;
@@ -268,6 +271,9 @@ async fn libmpv_continues_playing_after_an_upstream_connection_drops() {
                 if let Some(if_range) = headers.get("if-range") {
                     assert_eq!(if_range, "\"sample-video\"");
                     assert_eq!(headers["range"], format!("bytes={CUT}-{end}"));
+                    if disconnected_at.get().is_some_and(|time: &Instant| time.elapsed() < Duration::from_millis(900)) {
+                        return Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).body(Body::empty()).unwrap();
+                    }
                     resumed.store(true, Ordering::SeqCst);
                     return response.status(StatusCode::PARTIAL_CONTENT)
                         .header("content-length", SAMPLE.len() - CUT)
@@ -305,6 +311,7 @@ async fn libmpv_continues_playing_after_an_upstream_connection_drops() {
     assert!(mpv.number("width").is_some_and(|width| width > 0.0));
     let interrupted_at = mpv.number("time-pos").unwrap();
     let interruption = Instant::now();
+    disconnected_at.set(interruption).unwrap();
     stop_upstream.notify_one();
     while !mpv.number("time-pos").is_some_and(|position| position >= 6.0) {
         assert!(Instant::now() < deadline, "Playback did not reach video beyond the prefix");

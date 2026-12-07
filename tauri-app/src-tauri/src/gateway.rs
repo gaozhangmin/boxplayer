@@ -26,7 +26,12 @@ use url::Url;
 
 pub type Headers = BTreeMap<String, String>;
 const EMBY_COMPAT_USER_AGENT: &str = "senplayer";
-const MEDIA_RANGE_RETRIES: usize = 2;
+const MEDIA_RANGE_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_millis(150),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+];
+const MEDIA_RANGE_RECOVERY_WINDOW: Duration = Duration::from_secs(3);
 const EARLY_CANCEL_TTL: Duration = Duration::from_secs(30);
 const MAX_EARLY_CANCEL_IDS: usize = 1024;
 
@@ -943,8 +948,8 @@ impl Gateway {
             let stream = async_stream::stream! {
                 let mut upstream = response.bytes_stream();
                 let mut offset = range.start;
-                let mut remaining_attempts = MEDIA_RANGE_RETRIES;
-                while offset <= range.end {
+                let mut retry_delays = MEDIA_RANGE_RETRY_DELAYS.into_iter();
+                'transfer: while offset <= range.end {
                     match upstream.next().await {
                         Some(Ok(chunk)) if chunk.len() as u64 <= range.end - offset + 1 => {
                             offset += chunk.len() as u64;
@@ -959,17 +964,23 @@ impl Gateway {
                     }
                     let resumed_range = MediaByteRange { start: offset, ..range };
                     headers.insert("range".into(), format!("bytes={offset}-{}", range.end));
-                    loop {
-                        tokio::time::sleep(Duration::from_millis(150)).await;
-                        if remaining_attempts == 0 || resource.hls.generation() != generation {
-                            yield Err(std::io::Error::other("Unable to resume the media range"));
-                            return;
+                    let deadline = tokio::time::Instant::now() + MEDIA_RANGE_RECOVERY_WINDOW;
+                    for delay in retry_delays.by_ref() {
+                        let retry_at = tokio::time::Instant::now() + delay;
+                        if retry_at >= deadline || resource.hls.generation() != generation {
+                            break;
                         }
-                        remaining_attempts -= 1;
-                        let reopened = tokio::time::timeout(Duration::from_secs(3), gateway.send(
+                        tokio::time::sleep_until(retry_at).await;
+                        if tokio::time::Instant::now() >= deadline || resource.hls.generation() != generation {
+                            break;
+                        }
+                        let next = match tokio::time::timeout_at(deadline, gateway.send(
                             &client, Method::GET, request_url.clone(), headers.clone(), None, true,
-                        )).await;
-                        let Ok(Ok(next)) = reopened else { continue };
+                        )).await {
+                            Ok(Ok(next)) => next,
+                            Ok(Err(_)) => continue,
+                            Err(_) => break,
+                        };
                         if matches!(next.status(), StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT) {
                             continue;
                         }
@@ -982,8 +993,10 @@ impl Gateway {
                             return;
                         }
                         upstream = next.bytes_stream();
-                        break;
+                        continue 'transfer;
                     }
+                    yield Err(std::io::Error::other("Unable to resume the media range"));
+                    return;
                 }
             };
             Body::from_stream(stream.take_until(cancel.cancelled_owned()))
