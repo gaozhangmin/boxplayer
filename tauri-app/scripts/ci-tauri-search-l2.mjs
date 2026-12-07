@@ -88,7 +88,10 @@ export async function measureSearchPage({ term, count, newQuery = false }) {
         frameId = requestAnimationFrame(() => { clearTimeout(timeout); resolve(performance.now() - started) })
       })
       if (frameMs === null || document.visibilityState !== 'visible') throw new Error('No visible search frame')
-      return { count, domMs, frameMs, mountedCards: cards.length, visibility: document.visibilityState }
+      return {
+        count, domMs, frameMs, firstTitleTop: first.getBoundingClientRect().top,
+        mountedCards: cards.length, visibility: document.visibilityState,
+      }
     }
     await new Promise(resolve => setTimeout(resolve, 20))
   }

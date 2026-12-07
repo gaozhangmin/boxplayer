@@ -74,6 +74,40 @@ function searchFixture(index: number, source: 'cloud' | 'media_server' = 'cloud'
  }
 }
 
+it('keeps pagination progress in the search box after the first results appear', async () => {
+ const first = searchFixture(1, 'media_server')
+ const second = searchFixture(2, 'media_server')
+ let publish!: (items: ReturnType<typeof searchFixture>[]) => void
+ let finish!: (items: ReturnType<typeof searchFixture>[]) => void
+ state.search.mockImplementationOnce((_query, options) => {
+  publish = options.onUpdate
+  return new Promise(resolve => { finish = resolve })
+ })
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ try {
+  wrapper.vm.setQuery('paged')
+  await vi.advanceTimersByTimeAsync(310)
+  expect(wrapper.find('.gs-page-status').exists()).toBe(true)
+
+  publish([first])
+  await flushPromises()
+  const box = wrapper.getComponent({ name: 'PanHubSearchBox' })
+  expect(wrapper.get('.gs-ms-title').text()).toBe('Result 1')
+  expect(wrapper.find('.gs-page-status').exists()).toBe(false)
+  expect(box.props('loading')).toBe(true)
+  expect(wrapper.get('.sr-only[role="status"]').text()).toBe('search.searching')
+
+  finish([first, second])
+  await flushPromises()
+  expect(wrapper.findAll('.gs-ms-title').map(node => node.text())).toEqual(['Result 1', 'Result 2'])
+  expect(wrapper.find('.gs-page-status').exists()).toBe(false)
+  expect(box.props('loading')).toBe(false)
+  expect(wrapper.find('.sr-only[role="status"]').exists()).toBe(false)
+ } finally {
+  wrapper.unmount()
+ }
+})
+
 it('bounds both panes and makes keyboard wrap reveal an unmounted result', async () => {
  const cloud = Array.from({ length: 1000 }, (_, index) => searchFixture(index))
  const media = Array.from({ length: 1000 }, (_, index) => searchFixture(index + 1000, 'media_server'))

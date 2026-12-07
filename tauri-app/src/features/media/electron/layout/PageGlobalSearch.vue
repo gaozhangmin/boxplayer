@@ -508,7 +508,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
         </details>
         <button type="button" :disabled="searching" @click="doSearch(true)">{{ t('search.retry') }}</button>
       </div>
-      <ContentLoading v-if="searching && hasInput" class="gs-page-status" :label="t('search.searching')" />
+      <ContentLoading v-if="searching && hasInput && !results.length" class="gs-page-status" :label="t('search.searching')" />
       <div v-else-if="!hasInput && !showHistoryDrop" class="gs-page-empty">
         <Search :size="64" :stroke-width="1" class="gs-page-empty-icon" />
         <div class="gs-page-empty-text">{{ t('search.startHint') }}</div>
@@ -521,6 +521,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
         {{ t('search.noResults', { keyword }) }}
       </div>
 
+      <span v-if="searching && hasInput && results.length" class="sr-only" role="status">{{ t('search.searching') }}</span>
       <div v-if="sections.length" ref="resultsElement" class="gs-page-results" :class="{ 'gs-split-mode': hasBoth }">
         <div :class="{ 'gs-split': hasBoth }">
           <div v-for="section in sections" :key="section.key" :class="hasBoth ? (section.key === 'cloud' ? 'gs-split-left' : 'gs-split-right') : undefined">

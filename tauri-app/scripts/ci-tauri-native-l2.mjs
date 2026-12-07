@@ -387,6 +387,10 @@ async function verifyPaginatedSearch(sessionId, fixture) {
   await wdScreenshot(sessionId, 'l2-native-search-first-page.png')
   const requests = fixture.release('QaPaging')
   const finalPage = await measure('QaPaging', 101)
+  const titleShift = finalPage.firstTitleTop - firstPage.firstTitleTop
+  if (Math.abs(titleShift) > 1) {
+    throw new Error(`The first search result moved ${titleShift}px after pagination completed`)
+  }
 
   await measure('QaRetired', 100, true)
   await fixture.waitForPage('QaRetired', 100)
@@ -394,7 +398,7 @@ async function verifyPaginatedSearch(sessionId, fixture) {
   fixture.release('QaRetired')
   await new Promise(resolve => setTimeout(resolve, 250))
   await measure('QaCurrent', 1)
-  return { firstPage, finalPage, newQuery, ...requests }
+  return { firstPage, finalPage, newQuery, titleShift, ...requests }
 }
 
 async function runNativeWebdriver(bin, dataDir, platform, directoryFixture, searchFixture) {
