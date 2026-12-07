@@ -61,11 +61,15 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
   source.click()
   const container = await until(() => {
     const area = document.querySelector('.files-browser')
-    if (!area || area.querySelectorAll('.local-file-card').length !== count) return
+    const mounted = area?.querySelectorAll('.local-file-card').length ?? 0
+    if (!area || !mounted || Number(area.querySelector('.folder-browser')?.dataset.directoryCount ?? mounted) !== count) return
     if ((layout === 'list') !== Boolean(area.querySelector('.folder-browser-list'))) return
     return area
   }, `${count} ${layout} entries`)
   const domMs = performance.now() - start
+  const initialCards = container.querySelectorAll('.local-file-card').length
+  const windowed = !!container.querySelector('.folder-browser-windowed')
+  if (windowed && initialCards >= count) throw new Error('The directory mounted all file cards')
   const initialArtwork = container.querySelectorAll('.local-file-art :is(svg,img)').length
   const poster = await until(() => {
     const img = container.querySelector('.local-file-art img')
@@ -74,13 +78,14 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
   if (!poster.currentSrc.startsWith(`${origin}/${layout}/`)) throw new Error(`Unexpected directory poster: ${poster.currentSrc}`)
   if (poster.decode) await poster.decode()
   const firstPosterMs = performance.now() - start
-  const firstCard = poster.closest('.local-file-card')
+  const firstPosterCards = container.querySelectorAll('.local-file-card').length
+  const firstName = poster.closest('.local-file-card')?.getAttribute('aria-label')
   await wait(130)
   const completedPosters = performance.getEntriesByType('resource')
     .filter(entry => entry.name.startsWith(`${origin}/${layout}/`)).length
 
-  const end = container.scrollHeight - container.clientHeight
-  if (end <= 0) throw new Error('The directory fixture did not overflow')
+  const bottom = () => container.scrollHeight - container.clientHeight
+  if (bottom() <= 0) throw new Error('The directory fixture did not overflow')
   const frames = []
   const visibility = document.visibilityState
   if (visibility === 'visible') {
@@ -90,15 +95,33 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
     })
     for (let step = 1; step <= 24; step++) {
       const before = await frame()
-      container.scrollTop = end * (step / 24)
+      container.scrollTop = bottom() * (step / 24)
       const after = await frame()
       if (before === undefined || after === undefined) break
       frames.push(after - before)
       await wait(40)
     }
   }
-  container.scrollTop = end
-  await until(() => Math.abs(container.scrollTop - end) <= 1, 'the bottom of the directory')
+  const lastFileName = `Fixture ${String(count - 2).padStart(4, '0')}.txt`
+  const lastCard = () => container.querySelector(`.local-file-card[aria-label="${lastFileName}"]`)
+  async function reachBottom() {
+    try {
+      return await until(() => {
+        container.scrollTop = bottom()
+        const last = lastCard()
+        if (last && last.getBoundingClientRect().bottom <= container.getBoundingClientRect().bottom + 1) return last
+      }, 'the last file at the bottom of the directory')
+    } catch (error) {
+      const grid = container.querySelector('.folder-browser')
+      throw new Error(String(error) + JSON.stringify({
+        layout, scrollTop: container.scrollTop, maxScroll: bottom(), container: container.getBoundingClientRect(),
+        last: lastCard()?.getBoundingClientRect(), names: Array.from(grid?.querySelectorAll('.local-file-card') ?? []).slice(-8).map(card => card.getAttribute('aria-label')),
+        grid: grid?.getBoundingClientRect(), children: Array.from(grid?.children ?? []).filter(child=>child.classList.contains('folder-browser-spacer')).map(child=>child.getBoundingClientRect().height),
+      }))
+    }
+  }
+  await reachBottom()
+  const bottomCards = container.querySelectorAll('.local-file-card').length
   const bottomPoster = await until(() => {
     const area = container.getBoundingClientRect()
     return Array.from(container.querySelectorAll('.local-file-art img')).find(img => {
@@ -112,11 +135,50 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
   const retainedPixels = retainedImages.reduce((total, img) => total + img.naturalWidth * img.naturalHeight, 0)
   const returnStart = performance.now()
   container.scrollTop = 0
-  await until(() => firstCard?.querySelector('img')?.naturalWidth, 'the first poster after returning to the top')
+  await until(() => Array.from(container.querySelectorAll('.local-file-card'))
+    .find(card => card.getAttribute('aria-label') === firstName)?.querySelector('img')?.naturalWidth,
+  'the first poster after returning to the top')
   const returnPosterMs = performance.now() - returnStart
-  container.scrollTop = end
-  const childFolder = container.querySelector('.local-file-card[aria-label="zz-Child"]')
-  if (!childFolder) throw new Error('The nested folder disappeared after scrolling')
+  let tabCrossedWindow = false
+  if (windowed) {
+    const edge = Array.from(container.querySelectorAll('.local-file-card[data-directory-index]')).at(-1)
+    const edgeIndex = Number(edge?.dataset.directoryIndex)
+    const next = `.local-file-card[data-directory-index="${edgeIndex + 1}"]`
+    if (!edge || container.querySelector(next)) throw new Error('No unmounted file after the first window')
+    edge.focus({ preventScroll: true })
+    edge.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }))
+    await until(() => document.activeElement?.matches(next), 'Tab focus across the mounted directory boundary')
+    tabCrossedWindow = true
+
+    const more = document.querySelector('.electron-files-toolbar .more-button')
+    if (!more) throw new Error('The folder toolbar is missing')
+    more.click()
+    const select = await until(() => Array.from(document.querySelectorAll('[data-folder-option]'))
+      .find(option => option.getClientRects().length > 0), 'the folder selection action')
+    select.click()
+    container.scrollTop = 0
+    const first = await until(() => container.querySelector('.local-file-card[data-directory-index="0"] input'), 'the first selection control')
+    first.closest('.local-file-card').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    const last = await reachBottom()
+    last.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    await until(() => container.querySelector('.poster-selection-bar span')?.textContent.includes(String(count)), 'range selection across the directory')
+    if (!last.querySelector('input:checked')) throw new Error('Range selection missed the final file')
+    container.querySelector('.poster-selection-bar button')?.click()
+
+    if (layout === 'grid') {
+      const previousWidth = container.clientWidth
+      const previousStyle = container.style.width
+      container.style.width = String(Math.round(previousWidth * 0.64)) + 'px'
+      try {
+        await until(() => container.clientWidth < previousWidth, 'the narrower grid viewport')
+        await reachBottom()
+      } finally {
+        container.style.width = previousStyle
+      }
+    }
+  }
+  container.scrollTop = 0
+  const childFolder = await until(() => container.querySelector('.local-file-card[aria-label="zz-Child"]'), 'the nested folder at the top')
   childFolder.focus()
   if (document.activeElement !== childFolder) throw new Error('Cannot focus the nested folder')
   childFolder.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
@@ -124,7 +186,7 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
 
   const ranked = [...frames].sort((a, b) => a - b)
   return {
-    layout, count, domMs, initialArtwork, firstPosterMs, completedPosters, visibility,
+    layout, count, domMs, initialCards, firstPosterCards, bottomCards, tabCrossedWindow, initialArtwork, firstPosterMs, completedPosters, visibility,
     initialPosterDetached, retainedArtwork: retainedImages.length, retainedPixels, returnPosterMs,
     viewport: { width: container.clientWidth, height: container.clientHeight },
     userAgent: navigator.userAgent,

@@ -538,7 +538,8 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
       console.log('Native directory artwork:', JSON.stringify({
         ...result, requestsAfterScroll: directoryFixture.requests[fixtureCase.layout],
       }))
-      if (result?.error || result?.count !== fixtureCase.count ||
+      if (result?.error || result?.count !== fixtureCase.count || !result.tabCrossedWindow ||
+          result.firstPosterCards >= fixtureCase.count / 4 || result.bottomCards >= fixtureCase.count / 4 ||
           result.initialArtwork >= fixtureCase.count / 4 ||
           result.completedPosters < 1 || result.completedPosters >= fixtureCase.count / 4 ||
           !result.initialPosterDetached || result.retainedArtwork < 1 || result.retainedArtwork >= fixtureCase.count / 4) {

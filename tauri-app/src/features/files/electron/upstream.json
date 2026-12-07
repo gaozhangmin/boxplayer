@@ -423,10 +423,10 @@
       "sha256": "cf40512373f95128862048a3537270269e8f80e0ee427e6f5a98c13eae5ef768",
       "extraction": "unifiedFiles template, original fileMenuActions/runFileAction, select/open handlers, folder/menu CSS. Data store and metadata enter as typed native props.",
       "snapshot": "src/vendor/electron-files/upstream/components__MediaPanRight.vue.source",
-      "targetSha256": "73b28b392c8dab6c200057d6beda21ae94beb285185f163e2c7124ff02f3ffc2",
+      "targetSha256": "05d1853cba41858cae3577b6fa5bbd47abc7a0cef96673acaccad93e535f3437",
       "m5Adaptation": "Use unchanged Electron selection helpers via pane adapter; preserve parent ordering instead of re-sorting every view by name. Capture original pointer modifiers at the pane boundary because the unchanged local card emits an argumentless open event.",
       "nativeExtensions": [
-        "Enable deferred artwork for folders with more than 80 visible entries while retaining every file control.",
+        "Window whole rows for directories with more than 80 entries and retain focus, selection, and deferred artwork.",
         "Reuse the selection membership index across all cards and event handlers.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority.",
         "M7 favorites include supported music/book/document/preview files as well as videos; preserve original file open handlers.",
