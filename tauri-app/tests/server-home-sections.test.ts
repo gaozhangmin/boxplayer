@@ -1,20 +1,23 @@
 import {beforeEach,expect,it,vi} from 'vitest'
-import {mount,flushPromises} from '@vue/test-utils'
+import {mount,flushPromises,type DOMWrapper} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {h,KeepAlive,ref} from 'vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
 import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
-import {browseServer,normalizeItem,type ServerPage} from '@/features/servers/workspace'
+import {browseServer,collectEpisodeQueue,normalizeItem,type ServerItem,type ServerPage} from '@/features/servers/workspace'
 import {createServerHomeRequestQueue} from '@/features/servers/homeRequests'
 import {preferenceKey,readPreferences} from '@/features/servers/preferences'
 import {serverArtwork} from '@/features/sources/serverMetadata'
 vi.mock('@/features/sources/serverMetadata',async original=>({
  ...await original<typeof import('@/features/sources/serverMetadata')>(),serverArtwork:vi.fn()
 }))
-vi.mock('@/features/servers/workspace',async original=>({...await original<typeof import('@/features/servers/workspace')>(),browseServer:vi.fn(async(_account,route)=>({items:route.kind==='root'?[{id:'lib',name:'Library',isDirectory:true}]:[{id:'movie',name:'Film',kind:'movie',year:'2026',genres:[],isDirectory:false,playable:true}]}))}))
-const { playMany } = vi.hoisted(() => ({ playMany: vi.fn() }))
-vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({playMany})}))
+vi.mock('@/features/servers/workspace',async original=>{
+ const workspace=await original<typeof import('@/features/servers/workspace')>()
+ return {...workspace,collectEpisodeQueue:vi.fn(workspace.collectEpisodeQueue),browseServer:vi.fn(async(_account,route)=>({items:route.kind==='root'?[{id:'lib',name:'Library',isDirectory:true}]:[{id:'movie',name:'Film',kind:'movie',year:'2026',genres:[],isDirectory:false,playable:true}]}))}
+})
+const { play, playMany } = vi.hoisted(() => ({ play: vi.fn(), playMany: vi.fn() }))
+vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({play,playMany})}))
 vi.mock('@/features/sources/mediaServer',async original=>({...await original<typeof import('@/features/sources/mediaServer')>(),serverFavorite:vi.fn()}))
 const account={id:'server',providerId:'jellyfin' as const,name:'Living Room',baseUrl:'https://server.test',authOrigins:['https://server.test'],userId:'user'}
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks()})
@@ -738,5 +741,79 @@ it('opens the existing playlist picker for the server and item that own the Home
   expect(wrapper.findComponent({name:'ServerPlaylistPicker'}).exists()).toBe(false)
  } finally {
   wrapper.unmount()
+ }
+})
+
+it('closes an old playlist picker when its account points to an unavailable replacement', async () => {
+ const peer = {...account, id:'peer', name:'Peer server'}
+ const replacement = {...account, baseUrl:'https://replacement.test'}
+ const openPlaylist = async (shelf: DOMWrapper<Element>) => {
+  await shelf.get('.media-card').trigger('contextmenu')
+  const button = [...document.body.querySelectorAll<HTMLButtonElement>('.home-poster-popup button')]
+   .find(button => button.textContent?.includes('播放列表'))
+  expect(button?.disabled).toBe(false)
+  button!.click()
+  await flushPromises()
+ }
+ for (const source of [account, peer]) {
+  localStorage.setItem(preferenceKey(source.id), JSON.stringify({version:1, home:['latest'], favorites:[]}))
+ }
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (source,route)=>{
+  if (source.baseUrl === replacement.baseUrl) throw new Error('Replacement offline')
+  return {items:route.kind==='root'?[]:[media('same-id', `${source.name} film`)]}
+ })
+ const wrapper = mount(ServerHomeSections, {
+  attachTo: document.body, props:{accounts:[account, peer], hideFavorites:true},
+  global:{plugins:[createPinia()], stubs:{HomeShelfViewport:viewportStub,ServerPlaylistPicker:true}},
+ })
+ const picker = () => wrapper.findComponent({name:'ServerPlaylistPicker'})
+ try {
+  await flushPromises()
+  const shelf = (source: typeof account) => wrapper.findAll('.home-row').find(row=>row.text().includes(source.name))!
+  await openPlaylist(shelf(account))
+  expect(picker().props('account')).toEqual(account)
+  await wrapper.setProps({accounts:[replacement,peer]})
+  await flushPromises()
+  expect(wrapper.text()).toContain('Replacement offline')
+  expect(wrapper.text()).not.toContain(`${account.name} film`)
+  expect(picker().exists()).toBe(false)
+  await openPlaylist(shelf(peer))
+  await wrapper.setProps({accounts:[account,peer]})
+  await flushPromises()
+  expect(picker().props('account')).toEqual(peer)
+ } finally {
+  wrapper.unmount()
+  browse.mockReset()
+ }
+})
+
+it('discards a late resume queue from a replaced connection', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({version:1, home:['resume'], favorites:[]}))
+ const episode = normalizeItem({Id:'episode',Name:'Old episode',Type:'Episode',ParentId:'season'},false)
+ const browse = vi.mocked(browseServer)
+ const replacement = {...account, baseUrl:'https://replacement.test'}
+ browse.mockImplementation(async (source,route)=>({
+  items:source.baseUrl===account.baseUrl&&route.kind!=='root'?[episode]:[],
+ }))
+ let complete!: (items:ServerItem[])=>void
+ vi.mocked(collectEpisodeQueue).mockReturnValueOnce(new Promise(resolve=>{complete=resolve}))
+ const wrapper = mount(ServerHomeSections, {
+  props:{accounts:[account], hideFavorites:true},
+  global:{plugins:[createPinia()], stubs:{HomeShelfViewport:viewportStub}},
+ })
+ try {
+  await flushPromises()
+  await wrapper.get('.media-card').trigger('click')
+  await vi.waitFor(()=>expect(collectEpisodeQueue).toHaveBeenCalledWith(account,episode))
+  await wrapper.setProps({accounts:[replacement]})
+  complete([episode])
+  await flushPromises()
+  expect(play).not.toHaveBeenCalled()
+  expect(playMany).not.toHaveBeenCalled()
+  expect(wrapper.attributes('aria-busy')).toBe('false')
+ } finally {
+  wrapper.unmount()
+  browse.mockReset()
  }
 })
