@@ -20,6 +20,7 @@ mod native_output_macos;
 use crate::{
     gateway::{Gateway, ResolvedMedia},
     settings::AppError,
+    playback_diagnostics::Incident,
     storage::{Library, Position},
 };
 use serde::{Deserialize, Serialize};
@@ -593,6 +594,9 @@ impl Player {
                         current.video_ready = false;
                         current.error = None;
                     } else {
+                        if let Some(report) = Incident::start(&app, &current, "unknown", "open_input", None) {
+                            report.finish("failed", "open_input");
+                        }
                         current.state = "error".into();
                         current.error = Some(error.message);
                     }
@@ -910,6 +914,7 @@ fn run_worker(
     let mut want_paused = false;
     let mut stopping = false;
     let mut hls_recoveries = 0usize;
+    let mut diagnostic: Option<Incident> = None;
     let mut recovery_position: Option<f64> = None;
     let mut remote_subtitles: Vec<Subtitle> = Vec::new();
     let mut sidecars = Sidecars::default();
@@ -920,6 +925,7 @@ fn run_worker(
     let quality_unavailable = || AppError::new("PLAYER_QUALITY", "无法播放所选画质，已尝试恢复原播放", true);
     'playback: while !stopping && !cancel.is_cancelled() {
         if let Some(request) = selection.take() {
+            drop(diagnostic.take());
             if loaded {
                 save(library, &queue[index], &state);
             }
@@ -975,6 +981,9 @@ fn run_worker(
                     load_failed = true;
                     let _ = mpv.command(&["stop"]);
                     proxies.clear();
+                    if let Some(report) = Incident::start(app, &state, &queue[index].media.url, "resolve_source", None) {
+                        report.finish("failed", "resolve_source");
+                    }
                     state.state = "error".into();
                     state.queue_recoverable = state.queue_length > 1;
                     state.error = Some(error.message);
@@ -1162,6 +1171,8 @@ fn run_worker(
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
             let change = pending_quality.take().unwrap();
+            Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, "open_input", None);
+            if let Some(report) = &mut diagnostic { report.retry(); }
             let _ = change.reply.send(Err(quality_unavailable()));
             reload_hls_session(&mut mpv, &proxies.urls[0])?;
         }
@@ -1312,15 +1323,20 @@ fn run_worker(
                             if let Some(change) = &pending_quality {
                                 if end.error < 0 && change.playlist_entry.is_none_or(|id| id == end.playlist_entry_id) {
                                     let change = pending_quality.take().unwrap();
+                                    Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, "open_input", Some(end.error));
+                                    if let Some(report) = &mut diagnostic { report.retry(); }
                                     let _ = change.reply.send(Err(quality_unavailable()));
                                     reload_hls_session(&mut mpv, &proxies.urls[0])?;
                                 }
                                 continue;
                             }
                             if end.error < 0 {
+                                let stage = if loaded { "during_playback" } else { "open_input" };
+                                Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, stage, Some(end.error));
                                 if !loaded && end.error == ffi::ERROR_LOADING_FAILED
                                     && mpv.retry_non_bluray_iso(end.playlist_entry_id)?
                                 {
+                                    if let Some(report) = &mut diagnostic { report.retry(); }
                                     log::info!("Retrying local ISO through the regular media reader");
                                     continue;
                                 }
@@ -1335,6 +1351,7 @@ fn run_worker(
                                     })
                                     .cloned();
                                 if let Some(url) = recovery {
+                                    if let Some(report) = &mut diagnostic { report.retry(); }
                                     hls_recoveries += 1;
                                     // Reuse the native resource holding the renewed session;
                                     // registering the queue's original URL would revive the expired session.
@@ -1367,6 +1384,7 @@ fn run_worker(
                                                 ),
                                             )) {
                                                 Ok(true) => {
+                                                    if let Some(report) = &mut diagnostic { report.retry(); }
                                                     log::info!("Retrying initial media load with a refreshed link");
                                                     continue;
                                                 }
@@ -1381,11 +1399,15 @@ fn run_worker(
                                     state.video_ready = false;
                                     state.state = "error".into();
                                     state.queue_recoverable = state.queue_length > 1;
+                                    if let Some(report) = diagnostic.take() { report.finish("failed", stage); }
                                     state.error = Some(format!("mpv playback failed ({})", end.error));
                                     log::warn!("Media playback ended with mpv error {}", end.error);
                                     owner.publish(app, state.clone());
                                 }
                             } else if end.reason == 0 {
+                                if loaded && state.video_ready {
+                                    if let Some(report) = diagnostic.take() { report.finish("recovered", "during_playback"); }
+                                }
                                 state.state = "ended".into();
                             }
                         }
@@ -1451,6 +1473,9 @@ fn run_worker(
                 state.position=state.duration;state.state="ended".into();
             }
             state.buffering = state.state == "playing" && mpv.flag("paused-for-cache") == Some(true);
+            if diagnostic.as_mut().is_some_and(|report| report.observes_recovery(&state)) {
+                if let Some(report) = diagnostic.take() { report.finish("recovered", "during_playback"); }
+            }
             #[cfg(target_os = "macos")]
             let was_hdr = hdr.enabled();
             if loaded {

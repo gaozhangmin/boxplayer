@@ -14,6 +14,7 @@ import MacPlaybackPreferences from '@/features/settings/MacPlaybackPreferences.v
 import AppIconPreferences from '@/features/settings/AppIconPreferences.vue'
 import { appIcons } from '@/features/settings/appIcons'
 import LibraryPreferences from '@/features/settings/LibraryPreferences.vue'
+import PlaybackDiagnosticSettings from '@/features/settings/PlaybackDiagnosticSettings.vue'
 import LanguagePreferences from '@/features/settings/LanguagePreferences.vue'
 import DanmakuPreferences from '@/features/settings/DanmakuPreferences.vue'
 import ShortcutsPreferences from '@/features/settings/ShortcutsPreferences.vue'
@@ -295,6 +296,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
                 <label class="setting-row"><span>{{en?'Prefer NFO file metadata':'优先使用 NFO 数据'}}</span><SwitchRoot class="settings-switch" data-testid="nfo-scraping-switch" :model-value="!!settings.value.nfoScrapingEnabled" @update:model-value="save({nfoScrapingEnabled:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>
                 <div v-if="settings.value.nfoScrapingEnabled" class="settings-card-note nfo-rate-limit-warning" data-testid="nfo-scraping-warning" role="note">{{en?'Reading NFO files triggers heavy cloud rate limiting. Keeping this off is recommended.':'开启后会读取云盘/目录中的 NFO 文件，限流很厉害，建议不要开启。'}}</div>
               </div></section>
+              <PlaybackDiagnosticSettings :english="en" />
               <section class="settings-section"><h2>{{en?'Help & support':'帮助与支持'}}</h2><div class="settings-card">
                 <div class="setting-row"><span>{{en?'Help center':'帮助中心'}}</span><Button variant="outline" :disabled="settings.preview" @click="openSupport('help')"><ExternalLink :size="14"/>{{en?'Open':'打开'}}</Button></div>
                 <div class="setting-row"><span>{{en?'Support Tickets':'工单支持'}}</span><Button variant="outline" :disabled="settings.preview" @click="openSupport('feedback')"><ExternalLink :size="14"/>{{en?'Open support page':'打开支持页面'}}</Button></div>

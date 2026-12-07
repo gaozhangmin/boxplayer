@@ -68,6 +68,7 @@ mod community_segments;
 mod video_playlist;
 mod pikpak;
 mod player;
+mod playback_diagnostics;
 mod plex_auth;
 mod server_endpoints;
 mod prepared_media;
@@ -561,6 +562,8 @@ pub fn run() {
         .manage(app_update::PendingUpdate::default())
         .invoke_handler(tauri::generate_handler![
             web_preview::web_preview_open,
+            playback_diagnostics::playback_diagnostics_settings,
+            playback_diagnostics::playback_diagnostics_set_enabled,
             player_mini::player_mini,
             player_mini::player_always_on_top,
             subtitle_tools::player_choose_subtitle,
@@ -873,6 +876,10 @@ pub fn run() {
                     .map(PathBuf::from),
             )?;
             let store = SettingsStore::open(&directory)?;
+            let diagnostics = playback_diagnostics::Diagnostics::open(
+                directory.join("playback-diagnostics.json"), app.package_info().version.to_string());
+            app.manage(diagnostics.clone());
+            diagnostics.schedule();
             let saved = store.current.clone();
             network_proxy::configure(saved.proxy.clone());
             app.handle().plugin(
