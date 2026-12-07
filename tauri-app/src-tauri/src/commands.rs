@@ -2366,9 +2366,12 @@ pub async fn auto_sign_date(
 }
 
 #[tauri::command]
-pub async fn catalog_load(state: State<'_, Backend>) -> Result<crate::catalog::Catalog, AppError> {
+pub async fn catalog_load(
+    state: State<'_, Backend>,
+    known_revision: Option<u64>,
+) -> Result<Option<crate::catalog::Catalog>, AppError> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || crate::catalog::load(&library))
+    tauri::async_runtime::spawn_blocking(move || crate::catalog::load_snapshot(&library, known_revision))
         .await
         .map_err(|_| AppError::new("CATALOG_STORAGE", "媒体库读取线程失败", true))?
 }

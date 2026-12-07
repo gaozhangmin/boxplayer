@@ -83,7 +83,7 @@ export function useFilesPorts(emit:{(event:'selectSource',id:string):void;(event
  }
  const savedSources=computed<SavedSource[]>(()=>sources.accounts.filter(a=>a.providerId!=='boxplayer').map(account=>({id:account.id,name:account.name,icon:providerIcon(account.providerId),driveServerId:account.providerId,drives:account.providerId==='google'?[{label:'我的硬盘',folder:{file_id:'google_root',drive_id:account.id,user_id:account.id,name:'我的硬盘',path:'google_root',isDir:true,size:0}},{label:'共享硬盘',folder:{file_id:'google_shared',drive_id:account.id,user_id:account.id,name:'共享硬盘',path:'google_shared',isDir:true,size:0}}]:undefined,server:['jellyfin','emby','plex'].includes(account.providerId)?{id:account.id,name:account.name,type:account.providerId as 'jellyfin'|'emby'|'plex',baseUrl:account.baseUrl,createdAt:0,updatedAt:0}:undefined,folder:{file_id:'',drive_id:account.id,user_id:account.id,name:account.name,path:'',isDir:true,size:0}})))
  async function refresh(){await sources.refresh()}
- onMounted(()=>{if(options.loadCatalog!==false)void catalog.load()})
+ onMounted(()=>{if(options.loadCatalog!==false)void catalog.refreshIfChanged()})
  return {describeSource,originalModel,sourceOverrides,collectionMode,connectedFileRoots,rootIsFavorite,favoriteCover,section,app,descending,sort,compareSources,selectSort:sources.selectSourceSort,commitOrder,toggleDirection:()=>{sources.preferences.descending=!sources.preferences.descending},action,removeSelected,dialog,dialogAccount,awaitingShareDetails,error,busy,saveDialog,savedSources,refresh,deviceName:/Mac/i.test(navigator.platform)?'Mac':'PC'}
 }
 export type FilesPorts=ReturnType<typeof useFilesPorts>

@@ -9,7 +9,7 @@ import {useFileSourcesStore} from '@/stores/fileSources'
 import {useFilesPorts,type FilesPorts} from '@/features/files/adapters/filesPorts'
 import {readPreferences,writePreferences} from '@/features/servers/preferences'
 import {nativeCall} from '@/platform/native'
-const mocks=vi.hoisted(()=>({scanFolder:vi.fn(async()=>{}),removeFolder:vi.fn(async()=>{}),load:vi.fn(async()=>{}),playMany:vi.fn(async()=>{})}))
+const mocks=vi.hoisted(()=>({scanFolder:vi.fn(async()=>{}),removeFolder:vi.fn(async()=>{}),load:vi.fn(async()=>{}),refreshIfChanged:vi.fn(async()=>{}),playMany:vi.fn(async()=>{})}))
 vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({...mocks,items:[]})}))
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),nativeCall:vi.fn(),isNative:vi.fn(()=>false),localSources:vi.fn(async()=>[])}))
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks();setActivePinia(createPinia());vi.mocked(nativeCall).mockImplementation(async command=>command==='account_list'?[]:null as never)})

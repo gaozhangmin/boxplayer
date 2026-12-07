@@ -37,18 +37,30 @@ fn connect(library: &Library) -> Result<rusqlite::Connection, AppError> {
     Ok(db)
 }
 pub fn load(library: &Library) -> Result<Catalog, AppError> {
+    load_snapshot(library, None).map(Option::unwrap_or_default)
+}
+
+pub fn load_snapshot(
+    library: &Library,
+    known_revision: Option<u64>,
+) -> Result<Option<Catalog>, AppError> {
     let db = connect(library)?;
-    let body: Option<String> = db
-        .query_row("SELECT body FROM video_catalog WHERE id=1", [], |r| {
-            r.get(0)
-        })
+    // Check the revision and read the body from the same SQLite snapshot.
+    let row: Option<Option<String>> = db
+        .query_row(
+            "SELECT CASE WHEN revision = ?1 THEN NULL ELSE body END FROM video_catalog WHERE id=1",
+            [known_revision],
+            |row| row.get(0),
+        )
         .optional()
         .map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库"))?;
-    body.map(|body| {
-        serde_json::from_str(&body)
-            .map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据"))
-    })
-    .unwrap_or_else(|| Ok(Catalog::default()))
+    match row {
+        None => Ok(Some(Catalog::default())),
+        Some(None) => Ok(None),
+        Some(Some(body)) => serde_json::from_str(&body)
+            .map(Some)
+            .map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据")),
+    }
 }
 pub(crate) fn community_identity(
     library: &Library, source_id: &str, file_id: &str,
@@ -400,6 +412,28 @@ impl ScanRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditional_load_distinguishes_unchanged_updated_and_missing_catalogs() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = Library::open(directory.path()).unwrap();
+        assert_eq!(load_snapshot(&library, Some(7)).unwrap().unwrap().revision, 0);
+
+        let first = save(&library, 0, Catalog::default()).unwrap();
+        assert!(load_snapshot(&library, Some(first.revision)).unwrap().is_none());
+
+        let mut updated = first.clone();
+        updated.items.push(serde_json::json!({"id": "changed"}));
+        save(&library, first.revision, updated).unwrap();
+        let current = load_snapshot(&library, Some(first.revision)).unwrap().unwrap();
+        assert_eq!(current.revision, first.revision + 1);
+        assert_eq!(current.items[0]["id"], "changed");
+
+        connect(&library).unwrap().execute("UPDATE video_catalog SET body='broken'", []).unwrap();
+        assert_eq!(load_snapshot(&library, Some(first.revision)).unwrap_err().code, "CATALOG_CORRUPT");
+        assert_eq!(load(&library).unwrap_err().code, "CATALOG_CORRUPT");
+    }
+
     #[test]
     fn running_scan_keeps_background_work_alive_until_cancel_or_commit() {
         let directory = tempfile::tempdir().unwrap();

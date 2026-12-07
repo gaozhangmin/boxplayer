@@ -15,7 +15,7 @@ const video=(id:string,patch:Partial<VideoItem>={}):VideoItem=>({id:JSON.stringi
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});setActivePinia(createPinia());state.snapshot={schemaVersion:1,revision:0,items:[],playlists:{},series:{}};vi.clearAllMocks();vi.mocked(localSources).mockReset().mockResolvedValue([]);vi.mocked(localList).mockReset();vi.mocked(accountsList).mockReset().mockResolvedValue([]);state.remoteList.mockReset();state.leases.clear();state.nativeAccount=undefined;vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
  if(command==='catalog_scan_begin'){const token='scan-'+state.leases.size;state.leases.set(token,{phase:'active',account:args.expectedAccount});return token}
  if(command==='catalog_scan_cancel'){const lease=state.leases.get(args.token);if(lease.phase==='active')lease.phase='cancelled';return {phase:lease.phase}}
- if(command==='catalog_load')return structuredClone(state.snapshot)
+ if(command==='catalog_load')return args?.knownRevision===state.snapshot.revision?null:structuredClone(state.snapshot)
  if(command==='catalog_save'||command==='catalog_scan_commit'){
   if(command==='catalog_scan_commit'){const lease=state.leases.get(args.token);if(lease.phase!=='active')throw {code:'CATALOG_SCAN_CLOSED'};if(state.nativeAccount&&JSON.stringify(lease.account)!==JSON.stringify(state.nativeAccount))throw Error('native account identity changed')}
   if(args.expectedRevision!==state.snapshot.revision)throw {code:'CATALOG_CONFLICT'}
@@ -34,6 +34,58 @@ beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorag
  }
  if(command==='catalog_metadata')return {code:404}
 })})
+it('reuses the directory catalog until a native writer advances its revision', async () => {
+ const original = video('original')
+ state.snapshot = {...state.snapshot, revision: 17, items: [original]}
+ const catalog = useVideoCatalog()
+ await catalog.refreshIfChanged()
+ const first = catalog.data
+ expect(nativeCall).toHaveBeenLastCalledWith('catalog_load')
+
+ await catalog.refreshIfChanged()
+ expect(nativeCall).toHaveBeenLastCalledWith('catalog_load', {knownRevision: 17})
+ expect(catalog.data).toBe(first)
+
+ state.snapshot = {...state.snapshot, revision: 18, items: [video('changed')]}
+ await catalog.refreshIfChanged()
+ expect(catalog.data.revision).toBe(18)
+ expect(catalog.items[0]?.fileId).toBe('changed')
+
+ await catalog.load()
+ expect(nativeCall).toHaveBeenLastCalledWith('catalog_load')
+})
+
+it('keeps the current directory snapshot across a failed refresh and permits a retry', async () => {
+ state.snapshot = {...state.snapshot, revision: 17, items: [video('original')]}
+ const catalog = useVideoCatalog()
+ await catalog.load()
+ const first = catalog.data
+ vi.mocked(nativeCall).mockRejectedValueOnce(new Error('read failed'))
+ await catalog.refreshIfChanged()
+ expect(catalog.data).toBe(first)
+ expect(catalog.error).toBe('read failed')
+ expect(catalog.loading).toBe(false)
+ await catalog.refreshIfChanged()
+ expect(catalog.data).toBe(first)
+ expect(catalog.error).toBe('')
+})
+
+it('finishes a directory refresh superseded by a successful catalog write', async () => {
+ const original = video('original')
+ state.snapshot = {...state.snapshot, revision: 17, items: [original]}
+ const catalog = useVideoCatalog()
+ await catalog.load()
+ let complete!: (value: null) => void
+ vi.mocked(nativeCall).mockImplementationOnce(() => new Promise(resolve => {complete = resolve}))
+ const refresh = catalog.refreshIfChanged()
+ await catalog.patch(original.id, {watched: true})
+ complete(null)
+ await refresh
+ expect(catalog.loading).toBe(false)
+ expect(catalog.data.revision).toBe(18)
+ expect(catalog.items[0]?.watched).toBe(true)
+})
+
 it('preserves media covered by another root when removing a folder favorite',async()=>{
  const covered=video('covered',{folderPath:'shows/one',folderAncestors:['','shows'],catalogRoots:['','shows']})
  const exclusive=video('exclusive',{folderPath:'shows/two',folderAncestors:['shows'],catalogRoots:['shows']})

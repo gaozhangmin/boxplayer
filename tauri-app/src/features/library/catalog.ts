@@ -63,14 +63,35 @@ function sourceFingerprint(account:Account|undefined,row:any):{fingerprintNamesp
 export const useVideoCatalog=defineStore('video-catalog',()=>{
  const data=shallowRef<Snapshot>(blank()),loading=ref(false),error=ref(''),scanning=ref(false),scanCount=ref(0),scanMediaCounts=ref({music:0,book:0}),scanSource=ref('')
  const sources=useFileSourcesStore();let generation=0,scanGeneration=0;let writes=Promise.resolve();let loaded=false,initialLoad:Promise<void>|undefined;let pendingCommitTargetRevision:number|undefined
+ let latestRead=0
  type CancelReceipt={phase:'cancelled'|'committed'}
  type NativeScan={token:Promise<string>;closing?:Promise<CancelReceipt>}
  let activeScan:NativeScan|undefined;let scanStopNotice=''
  const closeScan=(run:NativeScan)=>run.closing??(run.closing=run.token.then(token=>nativeCall<CancelReceipt>('catalog_scan_cancel',{token})))
  const dailyRanking=ref<TmdbRankedEntry[]>([]);let rankingDay=''
  async function loadRanking(){const day=new Date().toISOString().slice(0,10);if(!isNative()||rankingDay===day)return;try{const values=await Promise.all(['daily-movies','daily-tv'].map(async(kind)=>{const rows:TmdbRankedEntry[]=[];for(let page=1;page<=5;page++){const result=await nativeCall<Record<string,any>>('catalog_metadata',{kind,query:'',year:null,tmdbId:null,page});const payload=result.data??result;if(!Array.isArray(payload.results))throw new Error('每日精选响应无效');for(const row of payload.results)if(Number.isSafeInteger(row.id)&&row.id>0)rows.push({id:row.id,type:kind==='daily-movies'?'movie':'tv'});if(page>=Number(payload.total_pages||1)||!payload.results.length)break}return rows}));dailyRanking.value=values.flat();rankingDay=day}catch{/* Electron daily picks can rotate matched catalog entries while ranking is offline. */}}
- async function load(){if(!isNative())return;const current=++generation;loading.value=true;try{const result=await nativeCall<Snapshot>('catalog_load');if(current===generation){data.value=result;loaded=true;error.value=scanStopNotice}}catch(e){if(current===generation)error.value=(e as Error).message}finally{if(current===generation)loading.value=false}}
+ async function readSnapshot(knownRevision?: number) {
+  if(!isNative())return
+  const current=++generation
+  latestRead=current
+  loading.value=true
+  try {
+   const result=knownRevision===undefined
+    ? await nativeCall<Snapshot>('catalog_load')
+    : await nativeCall<Snapshot|null>('catalog_load',{knownRevision})
+   if(current!==generation)return
+   if(result!==null)data.value=result
+   loaded=true
+   error.value=scanStopNotice
+  } catch(e) {
+   if(current===generation)error.value=(e as Error).message
+  } finally {
+   if(current===latestRead)loading.value=false
+  }
+ }
+ function load(){return readSnapshot()}
  async function ensureLoaded(){if(loaded)return;if(!initialLoad)initialLoad=load().finally(()=>{initialLoad=undefined});await initialLoad}
+ function refreshIfChanged(){return loaded?readSnapshot(data.value.revision):ensureLoaded()}
  function update(action:(draft:Snapshot)=>void,stillCurrent:()=>boolean=()=>true):Promise<void>{return enqueueUpdate(action,stillCurrent)}
  function enqueueUpdate(action:(draft:Snapshot)=>void,stillCurrent:()=>boolean,beforeWrite?:()=>Promise<void>,save?:(fresh:Snapshot,draft:Snapshot)=>Promise<Snapshot>):Promise<void>{
   const work=writes.then(async()=>{
@@ -569,7 +590,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
   await patch(item.id,{progress,lastWatched:new Date().toISOString(),watched:snapshot.state==='ended'||progress>=90?true:item.watched})
  }
  const items=computed(()=>data.value.items)
- return{data,items,loading,error,scanning,scanCount,scanMediaCounts,scanSource,dailyRanking,loadRanking,load,ensureLoaded,handleCatalogChanged,update,patch,remove,collection,scan,scanFolder,removeFolder,cancelScan,play,playMany,recordProgress}
+ return{data,items,loading,error,scanning,scanCount,scanMediaCounts,scanSource,dailyRanking,loadRanking,load,ensureLoaded,refreshIfChanged,handleCatalogChanged,update,patch,remove,collection,scan,scanFolder,removeFolder,cancelScan,play,playMany,recordProgress}
 })
 /** Merge a scan candidate against the latest persisted item, never its captured mutable snapshot. */
 function mergeScanItem(candidate:VideoItem,latest:VideoItem|undefined,before:VideoItem|undefined,root:string):VideoItem|undefined {
