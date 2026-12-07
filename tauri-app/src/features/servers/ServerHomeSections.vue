@@ -5,7 +5,7 @@ import {computed,onDeactivated,onMounted,onUnmounted,ref,watch,type ComputedRef}
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
 import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
-import {createServerHomeRequestQueue} from './homeRequests'
+import {createServerHomeRequestQueue,homePreviewOutOfView} from './homeRequests'
 import {useVideoCatalog} from '../library/catalog'
 import {serverPlaybackItem} from './playbackItem'
 import {serverFavorite} from '../sources/mediaServer'
@@ -194,22 +194,30 @@ function selectedRows(server: ServerHome): HomeRow[] {
  })
 }
 
-async function loadRow(server: ServerHome, row: HomeRow, { controller, request }: HomeLoad) {
- const session=controller.signal
+async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interactive = false) {
+ const {controller,request}=load,session=controller.signal
  if(row.loading||session.aborted||!servers.value.includes(server)||!server.rows.includes(row))return
+ const isVisible=()=>visibleShelves.has(server.account.id+':'+row.key)
+ const preview=row.needsPreview
+ let leftViewport=false
  row.loading=true
  try{
-  const result=await request(server.account,row.route,24,visibleShelves.has(server.account.id+':'+row.key))
+  const result=await request(server.account,row.route,24,()=>{
+   if(interactive||isVisible())return 'visible'
+   return preview?'offscreen':'background'
+  })
   if(session.aborted||!server.rows.includes(row))return
   row.items=result.items
   row.error=undefined
   pruneArtwork()
  }catch(cause){
-  if(!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
+  leftViewport=cause===homePreviewOutOfView
+  if(!leftViewport&&!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
  }finally{
-  row.needsPreview=false
+  row.needsPreview=leftViewport
   row.loading=false
  }
+ if(leftViewport&&isVisible())void loadRow(server,row,load)
 }
 
 async function discover(server: ServerHome, sessionLoad: HomeLoad) {
@@ -240,7 +248,7 @@ function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean) {
 }
 
 function retryRow(server: ServerHome,row: HomeRow) {
- if(homeLoad)void loadRow(server,row,homeLoad)
+ if(homeLoad)void loadRow(server,row,homeLoad,true)
 }
 function retryDiscovery(server: ServerHome) {
  if(homeLoad)void discover(server,homeLoad)

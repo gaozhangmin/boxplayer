@@ -5,7 +5,7 @@ import { defineComponent } from 'vue'
 import { createPinia } from 'pinia'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
-import { browseServer, normalizeItem, collectPlayable, collectEpisodeQueue, serverDetail, serverExtras, similarServerItems, serverFacets, setWatched } from '@/features/servers/workspace'
+import { browseServer, normalizeItem, collectPlayable, collectEpisodeQueue, serverDetail, serverExtras, similarServerItems, serverFacets, setWatched, type ServerPage } from '@/features/servers/workspace'
 import { serverArtwork } from '@/features/sources/serverMetadata'
 import { nativeCall } from '@/platform/native'
 import { preferenceKey, readPreferences } from '@/features/servers/preferences'
@@ -126,6 +126,43 @@ it('loads only server Home shelves that approach the viewport', async () => {
   expect(wrapper.findAll('.poster-tile')).toHaveLength(2)
  } finally {
   wrapper.unmount()
+ }
+})
+it('reopens a preview that left the single-server viewport before admission', async () => {
+ const keys = ['one','two','away','current']
+ const libraries = keys.map(key => normalizeItem({Id:key,Name:key,Type:'CollectionFolder',CollectionType:'movies'},false,true))
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:keys.map(key=>`library:${key}`),favorites:[]}))
+ const browse = vi.mocked(browseServer)
+ const blocked = new Map<string,(page:ServerPage)=>void>()
+ browse.mockImplementation(async (_source,route) => {
+  if (route.kind==='root') return {items:libraries}
+  const key=route.libraryId!
+  if (key==='one'||key==='two') return new Promise<ServerPage>(resolve=>blocked.set(key,resolve))
+  return {items:[{...film,name:`Film ${key}`}]}
+ })
+ const viewport = defineComponent({name:'HomeShelfViewport',emits:['visible'],template:'<div><slot/></div>'})
+ const wrapper=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'home',title:'Home'}},global:{
+  stubs:{...stubs,HomeShelfViewport:viewport},plugins:[createPinia()],
+ }})
+ const requests=()=>browse.mock.calls.map(([,route])=>route.libraryId).filter(Boolean)
+ try {
+  await flushPromises()
+  const rows=wrapper.findAllComponents({name:'HomeShelfViewport'})
+  for (const row of rows) row.vm.$emit('visible',true)
+  expect(requests()).toEqual(['one','two'])
+  rows[2]!.vm.$emit('visible',false)
+  blocked.get('one')!({items:[film]})
+  await flushPromises()
+  expect(requests()).toEqual(['one','two','current'])
+  expect(wrapper.text()).toContain('Film current')
+
+  rows[2]!.vm.$emit('visible',true)
+  await flushPromises()
+  expect(requests()).toEqual(['one','two','current','away'])
+  expect(wrapper.text()).toContain('Film away')
+ } finally {
+  wrapper.unmount()
+  for (const release of blocked.values()) release({items:[]})
  }
 })
 it('retries only the failed Home shelf and keeps ready cards', async () => {

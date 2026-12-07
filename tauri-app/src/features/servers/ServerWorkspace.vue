@@ -40,7 +40,7 @@ import { useServerBrowseMode } from './layout'
 import { generalPreferences } from '../library/displayPreferences'
 import { preferenceKey } from './preferences'
 import { serverContainerRoute, serverItemRoute } from './itemRoute'
-import { createServerHomeRequestQueue } from './homeRequests'
+import { createServerHomeRequestQueue, homePreviewOutOfView } from './homeRequests'
 const props = defineProps<{ account: Account; searchQuery?: string; searchRevision?: number; toolbarTarget?: string; initialRoute?: BrowseRoute; navigationRevision?: number }>()
 const toolbarReady=ref(!props.toolbarTarget)
 onMounted(()=>{toolbarReady.value=true})
@@ -65,6 +65,7 @@ interface HomeRow {
   error?: string
 }
 const homeRows = ref<HomeRow[]>([])
+const visibleHomeRows = new WeakSet<HomeRow>()
 let activeLoad: AbortController | undefined
 let homeLoad: ReturnType<typeof createServerHomeRequestQueue> | undefined
 const homeStatistics=ref<Awaited<ReturnType<typeof serverHomeStatistics>>>()
@@ -125,21 +126,33 @@ function applyPage(result: { items: ServerItem[]; nextOffset?: number; total?: n
   nextOffset.value = result.nextOffset
   total.value = result.total
 }
-async function loadHomeRow(row: HomeRow) {
+function setHomeRowVisibility(row: HomeRow, visible: boolean) {
+  if (visible) visibleHomeRows.add(row)
+  else visibleHomeRows.delete(row)
+  if (visible && !row.requested) void loadHomeRow(row)
+}
+async function loadHomeRow(row: HomeRow, interactive = false) {
   if (!homeLoad || row.loading || !homeRows.value.includes(row)) return
   const current = generation, account = { ...props.account }
+  let leftViewport = false
   row.requested = true
   row.loading = true
   try {
-    const page = await homeLoad(account, row.route, 20, true)
+    const page = await homeLoad(account, row.route, 20, () =>
+      interactive || visibleHomeRows.has(row) ? 'visible' : 'offscreen')
     if (current !== generation) return
     row.items = page.items
     row.error = undefined
   } catch (e) {
-    if (current === generation) row.error = message(e)
+    leftViewport = e === homePreviewOutOfView
+    if (!leftViewport && current === generation) row.error = message(e)
   } finally {
-    if (current === generation) row.loading = false
+    if (current === generation) {
+      row.loading = false
+      row.requested = !leftViewport
+    }
   }
+  if (current === generation && leftViewport && visibleHomeRows.has(row)) void loadHomeRow(row)
 }
 async function load(append = false) {
   if (append && (loading.value || nextOffset.value === undefined)) return
@@ -385,7 +398,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
     <HomeShelfViewport v-for="row in homeRows" :key="row.key"
       :snapshot="row.viewport" :landscape="!preferences.portrait || row.key === 'resume'"
       :reserve-height="!row.requested || (row.loading && !row.items.length)"
-      @visible="visible => { if (visible && !row.requested) void loadHomeRow(row) }"
+      @visible="visible => setHomeRowVisibility(row, visible)"
     >
       <ServerResumeRow v-if="row.key === 'resume' && row.requested && !row.loading && !row.error"
         :title="row.title" :account="account" :items="row.items"
@@ -394,7 +407,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
       />
       <ServerPosterRow v-else :title="row.title" :items="row.items" :account="account"
         :landscape="!preferences.portrait || row.key === 'resume'" :error="row.error" :loading="row.loading" more
-        @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row)"
+        @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row, true)"
         @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
       />
     </HomeShelfViewport>

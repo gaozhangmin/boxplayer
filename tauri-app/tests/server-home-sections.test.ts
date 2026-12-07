@@ -6,6 +6,7 @@ import {useFileSourcesStore} from '@/stores/fileSources'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
 import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
 import {browseServer,normalizeItem,type ServerPage} from '@/features/servers/workspace'
+import {createServerHomeRequestQueue} from '@/features/servers/homeRequests'
 import {preferenceKey,readPreferences} from '@/features/servers/preferences'
 import {serverArtwork} from '@/features/sources/serverMetadata'
 vi.mock('@/features/sources/serverMetadata',async original=>({
@@ -280,6 +281,39 @@ it('bounds a 12-server refresh and still publishes healthy shelves while one sou
  }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
 }, 15000)
 
+it('alternates eligible visible previews and background discovery under sustained demand', async () => {
+ const controller = new AbortController()
+ const request = createServerHomeRequestQueue(controller.signal)
+ const outstanding = new Map<string, (page: ServerPage) => void>()
+ const started: string[] = []
+ const browse = vi.mocked(browseServer)
+ const tasks: Promise<ServerPage>[] = []
+ browse.mockImplementation(async source => {
+  started.push(source.id)
+  return new Promise<ServerPage>(resolve => outstanding.set(source.id, resolve))
+ })
+ try {
+  for (let i=0;i<6;i++) tasks.push(request({...account,id:`active-${i}`},{kind:'category',title:'Active'},24))
+  tasks.push(request({...account,id:'directory'},{kind:'root',title:'Directory'},100))
+  for (let i=0;i<3;i++) tasks.push(request({...account,id:`visible-${i}`},{kind:'category',title:'Visible'},24,()=> 'visible'))
+  expect(started).toHaveLength(6)
+
+  outstanding.get('active-0')!({items:[]})
+  await flushPromises()
+  expect(started.at(-1)).toBe('visible-0')
+  outstanding.get('active-1')!({items:[]})
+  await flushPromises()
+  expect(started.at(-1)).toBe('directory')
+  outstanding.get('directory')!({items:[]})
+  await flushPromises()
+  expect(started.at(-1)).toBe('visible-1')
+ } finally {
+  controller.abort()
+  await Promise.allSettled(tasks)
+  browse.mockReset()
+ }
+})
+
 it('reads selected library shelves on viewport demand and refreshes only the visible ones', async () => {
  const libraries=['first','second','third'].map(id=>normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:libraries.map(library=>`library:${library.id}`),favorites:[]}))
@@ -312,6 +346,49 @@ it('reads selected library shelves on viewport demand and refreshes only the vis
   await flushPromises()
   expect(browse.mock.calls.at(-1)?.[1].id).toBe('first')
  }finally{wrapper.unmount();browse.mockReset()}
+})
+
+it('skips an offscreen queued library and loads it once when it returns', async () => {
+ const keys = ['first', 'second', 'offscreen', 'current']
+ const libraries = keys.map(id => normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({version:1,home:keys.map(key=>`library:${key}`),favorites:[]}))
+ const browse = vi.mocked(browseServer)
+ let completeFirst!: (page: ServerPage) => void
+ let completeSecond!: (page: ServerPage) => void
+ const first = new Promise<ServerPage>(resolve => { completeFirst = resolve })
+ const second = new Promise<ServerPage>(resolve => { completeSecond = resolve })
+ browse.mockImplementation(async (_source, route) => {
+  if (route.kind === 'root') return {items:libraries}
+  if (route.id === 'first') return first
+  if (route.id === 'second') return second
+  return {items:[media(route.id!,`Film ${route.id}`)]}
+ })
+ const wrapper = mount(ServerHomeSections,{props:{accounts:[account],hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:{name:'HomeShelfViewport',emits:['visible'],template:'<div><slot/></div>'}},
+ }})
+ const requests = () => browse.mock.calls.map(([,route]) => route.id).filter(Boolean)
+ try {
+  await flushPromises()
+  const viewport = wrapper.findAllComponents({name:'HomeShelfViewport'})
+  for (const row of viewport) row.vm.$emit('visible',true)
+  expect(requests()).toEqual(['first','second'])
+  viewport[2]!.vm.$emit('visible',false)
+  completeFirst({items:[media('first','Film first')]})
+  await flushPromises()
+  expect(requests()).toEqual(['first','second','current'])
+  expect(wrapper.text()).toContain('Film current')
+  expect(wrapper.find('.shelf-error').exists()).toBe(false)
+
+  viewport[2]!.vm.$emit('visible',true)
+  await flushPromises()
+  expect(requests()).toEqual(['first','second','current','offscreen'])
+  expect(wrapper.text()).toContain('Film offscreen')
+ } finally {
+  wrapper.unmount()
+  completeFirst({items:[]})
+  completeSecond({items:[]})
+  browse.mockReset()
+ }
 })
 
 it('starts built-in reads during discovery and gives a discovered library its full deadline', async () => {

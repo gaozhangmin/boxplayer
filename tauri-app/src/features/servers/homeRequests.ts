@@ -6,6 +6,9 @@ const maxDirectoryRequests = 4
 const maxRequestsPerAccount = 2
 const requestTimeoutMs = 12_000
 
+export const homePreviewOutOfView = Symbol('Home preview left the viewport')
+type HomeRequestPriority = 'visible' | 'background' | 'offscreen'
+
 async function browseHome(account: Account, route: BrowseRoute, limit: number, session: AbortSignal) {
   const request = new AbortController()
   const cancel = () => request.abort(session.reason)
@@ -27,28 +30,41 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   interface Job {
     accountId: string
     directory: boolean
-    visible: boolean
+    priority: () => HomeRequestPriority
     run: () => Promise<void>
-    cancel: () => void
+    cancel: (reason: unknown) => void
   }
   const pending: Job[] = []
   const activeByAccount = new Map<string, number>()
   let active = 0, activeDirectories = 0
+  let preferVisible = true
 
   session.addEventListener('abort', () => {
-    for (const job of pending.splice(0)) job.cancel()
+    for (const job of pending.splice(0)) job.cancel(session.reason)
   }, { once: true })
 
   function dispatch() {
     while (!session.aborted && active < maxRequests) {
-      // A slow source may have more work queued, but cannot hold up jobs for another source.
-      // Leave capacity for shelves that become visible while directories are still being discovered.
-      const canStart = (job: Job) => (activeByAccount.get(job.accountId) ?? 0) < maxRequestsPerAccount &&
-        (!job.directory || activeDirectories < maxDirectoryRequests)
-      const visibleIndex = pending.findIndex(job => job.visible && canStart(job))
-      const index = visibleIndex < 0 ? pending.findIndex(canStart) : visibleIndex
+      let visibleIndex = -1, backgroundIndex = -1
+      for (let i = 0; i < pending.length; i++) {
+        const job = pending[i]!
+        const priority = job.priority()
+        if (priority === 'offscreen') {
+          pending.splice(i--, 1)
+          job.cancel(homePreviewOutOfView)
+          continue
+        }
+        if ((activeByAccount.get(job.accountId) ?? 0) >= maxRequestsPerAccount ||
+            (job.directory && activeDirectories >= maxDirectoryRequests)) continue
+        if (priority === 'visible' && visibleIndex < 0) visibleIndex = i
+        if (priority === 'background' && backgroundIndex < 0) backgroundIndex = i
+        if (visibleIndex >= 0 && backgroundIndex >= 0) break
+      }
+      const useVisible = visibleIndex >= 0 && (preferVisible || backgroundIndex < 0)
+      const index = useVisible ? visibleIndex : backgroundIndex
       if (index < 0) return
       const job = pending.splice(index, 1)[0]!
+      preferVisible = !useVisible
       active++
       if (job.directory) activeDirectories++
       activeByAccount.set(job.accountId, (activeByAccount.get(job.accountId) ?? 0) + 1)
@@ -63,14 +79,14 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
     }
   }
 
-  return (account: Account, route: BrowseRoute, limit: number, visible = false) => new Promise<ServerPage>((resolve, reject) => {
+  return (account: Account, route: BrowseRoute, limit: number, priority: () => HomeRequestPriority = () => 'background') => new Promise<ServerPage>((resolve, reject) => {
     session.throwIfAborted()
     pending.push({
       accountId: account.id,
       directory: route.kind === 'root',
-      visible,
+      priority,
       run: () => browseHome(account, route, limit, session).then(resolve, reject),
-      cancel: () => reject(session.reason),
+      cancel: reject,
     })
     dispatch()
   })
