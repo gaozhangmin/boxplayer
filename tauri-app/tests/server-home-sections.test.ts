@@ -602,6 +602,7 @@ it('releases a shelf poster on eviction and shares mounted artwork when the shel
  })
  vi.stubGlobal('ResizeObserver', class {
   observe() {}
+  unobserve() {}
   disconnect() {}
  })
  const wrapper = mount(ServerHomeSections, {

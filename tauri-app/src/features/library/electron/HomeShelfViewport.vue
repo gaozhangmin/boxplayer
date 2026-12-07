@@ -1,6 +1,61 @@
 <script lang="ts">
 const retainedOffscreenShelves = new Set<() => void>()
 const offscreenShelfLimit = 2
+
+type VisibilityHandler = (visible: boolean) => void
+const visibilityObservers = new Map<Element | null, {
+  observer: IntersectionObserver
+  targets: Map<Element, VisibilityHandler>
+}>()
+
+function observeShelfVisibility(element: Element, handler: VisibilityHandler) {
+  const root = element.closest('.unified-home')
+  let group = visibilityObservers.get(root)
+  if (!group) {
+    const targets = new Map<Element, VisibilityHandler>()
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) targets.get(entry.target)?.(entry.isIntersecting)
+    }, { root, rootMargin: '700px 0px' })
+    group = { observer, targets }
+    visibilityObservers.set(root, group)
+  }
+  const { observer, targets } = group
+  targets.set(element, handler)
+  observer.observe(element)
+  return () => {
+    targets.delete(element)
+    observer.unobserve(element)
+    if (!targets.size) {
+      observer.disconnect()
+      visibilityObservers.delete(root)
+    }
+  }
+}
+
+type SizeHandler = (height: number) => void
+let sizeObservation: { observer: ResizeObserver; targets: Map<Element, SizeHandler> } | undefined
+function observeShelfSize(element: Element, onHeight: SizeHandler) {
+  if (!sizeObservation) {
+    const targets = new Map<Element, SizeHandler>()
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        targets.get(entry.target)?.(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height)
+      }
+    })
+    sizeObservation = { observer, targets }
+  }
+  const { observer, targets } = sizeObservation
+  targets.set(element, onHeight)
+  observer.observe(element, { box: 'border-box' })
+  return () => {
+    targets.delete(element)
+    observer.unobserve(element)
+    if (!targets.size) {
+      observer.disconnect()
+      sizeObservation = undefined
+    }
+  }
+}
 </script>
 
 <script setup lang="ts">
@@ -14,19 +69,21 @@ function saveScroll() {
   const row = host.value?.querySelector('.horizontal-row')
   if (row) props.snapshot.scrollLeft = row.scrollLeft
 }
-function measureHeight() {
+function measureHeight(observedHeight?: number) {
   const element = host.value
   if (!mounted.value || props.reserveHeight || !element?.firstElementChild) return
-  const measured = element.getBoundingClientRect().height
+  const measured = observedHeight ?? element.getBoundingClientRect().height
   if (measured > 0) props.snapshot.height = height.value = measured
 }
 let visible = false
-let observer: IntersectionObserver | undefined
-let resize: ResizeObserver | undefined
+let stopVisibility: (() => void) | undefined
+let stopSize: (() => void) | undefined
 
 function evict() {
   saveScroll()
   measureHeight()
+  stopSize?.()
+  stopSize = undefined
   mounted.value = false
 }
 
@@ -49,8 +106,9 @@ function onFocusOut(event: FocusEvent) {
 }
 
 onMounted(() => {
-  observer = new IntersectionObserver(async entries => {
-    const nextVisible = entries.some(entry => entry.isIntersecting)
+  const element = host.value
+  if (!element) return
+  stopVisibility = observeShelfVisibility(element, async nextVisible => {
     if (nextVisible === visible) return
     visible = nextVisible
     emit('visible', visible)
@@ -61,17 +119,22 @@ onMounted(() => {
     keepMounted()
     if (!mounted.value) {
       mounted.value = true
+      // The wrapper includes the row's bottom margin. Placeholders keep their
+      // last measured height without receiving resize notifications.
+      stopSize = observeShelfSize(element, measureHeight)
       await nextTick()
-      const row = host.value?.querySelector('.horizontal-row')
+      const row = element.querySelector('.horizontal-row')
       if (row) row.scrollLeft = props.snapshot.scrollLeft ?? 0
     }
-  }, { root: host.value?.closest('.unified-home') || null, rootMargin: '700px 0px' })
-  if (host.value) observer.observe(host.value)
-  // The measured wrapper includes the row's bottom margin.
-  resize = new ResizeObserver(measureHeight)
-  if (host.value) resize.observe(host.value)
+  })
 })
-onBeforeUnmount(() => { keepMounted(); saveScroll(); observer?.disconnect(); resize?.disconnect(); emit('visible', false) })
+onBeforeUnmount(() => {
+  keepMounted()
+  saveScroll()
+  stopVisibility?.()
+  stopSize?.()
+  emit('visible', false)
+})
 </script>
 <template><div ref="host" class="home-shelf-viewport" :style="!mounted ? { height: height + 'px' } : reserveHeight ? { minHeight: height + 'px' } : undefined" @focusin="keepMounted" @focusout="onFocusOut"><slot v-if="mounted" /></div></template>
 <style scoped>

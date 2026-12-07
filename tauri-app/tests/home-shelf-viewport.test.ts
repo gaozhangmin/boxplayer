@@ -3,19 +3,43 @@ import { expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import HomeShelfViewport from '@/features/library/electron/HomeShelfViewport.vue'
 
-it('keeps the same shelf in the layout after leaving and reentering the viewport', async () => {
-  let intersect!: (visible: boolean) => void
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: IntersectionObserverCallback) {
-      intersect = isIntersecting => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+function mockObservers() {
+  const intersections: MockIntersection[] = []
+  const resizes: MockResize[] = []
+  class MockIntersection {
+    readonly targets = new Set<Element>()
+    constructor(private callback: IntersectionObserverCallback, readonly options?: IntersectionObserverInit) {
+      intersections.push(this)
     }
-    observe() {}
-    disconnect() {}
-  })
-  vi.stubGlobal('ResizeObserver', class {
-    observe() {}
-    disconnect() {}
-  })
+    observe(target: Element) { this.targets.add(target) }
+    unobserve(target: Element) { this.targets.delete(target) }
+    disconnect() { this.targets.clear() }
+    notify(entries: IntersectionObserverEntry[]) {
+      this.callback(entries, this as unknown as IntersectionObserver)
+    }
+  }
+  class MockResize {
+    readonly targets = new Set<Element>()
+    constructor(private callback: ResizeObserverCallback) { resizes.push(this) }
+    observe(target: Element) { this.targets.add(target) }
+    unobserve(target: Element) { this.targets.delete(target) }
+    disconnect() { this.targets.clear() }
+    notify(entries: ResizeObserverEntry[]) {
+      this.callback(entries, this as unknown as ResizeObserver)
+    }
+  }
+  vi.stubGlobal('IntersectionObserver', MockIntersection)
+  vi.stubGlobal('ResizeObserver', MockResize)
+  return {
+    intersections, resizes,
+    intersect(target: Element, isIntersecting: boolean) {
+      intersections.find(observer => observer.targets.has(target))!.notify([{ target, isIntersecting } as IntersectionObserverEntry])
+    },
+  }
+}
+
+it('keeps the same shelf in the layout after leaving and reentering the viewport', async () => {
+  const { intersect } = mockObservers()
   const snapshot = { height: 280, scrollLeft: 30 }
   const wrapper = mount(HomeShelfViewport, {
     props: { snapshot, reserveHeight: true },
@@ -23,7 +47,7 @@ it('keeps the same shelf in the layout after leaving and reentering the viewport
   })
   try {
     expect(wrapper.find('.horizontal-row').exists()).toBe(false)
-    intersect(true)
+    intersect(wrapper.element, true)
     await nextTick()
     await nextTick()
     const row = wrapper.get<HTMLElement>('.horizontal-row').element
@@ -33,12 +57,12 @@ it('keeps the same shelf in the layout after leaving and reentering the viewport
     expect(row.scrollLeft).toBe(30)
     row.scrollLeft = 90
 
-    intersect(false)
+    intersect(wrapper.element, false)
     await nextTick()
     expect(wrapper.get('.horizontal-row').element).toBe(row)
     expect(wrapper.element.style.height).toBe('')
 
-    intersect(true)
+    intersect(wrapper.element, true)
     await nextTick()
     expect(wrapper.get('.horizontal-row').element).toBe(row)
     expect(row.scrollLeft).toBe(90)
@@ -51,26 +75,14 @@ it('keeps the same shelf in the layout after leaving and reentering the viewport
 })
 
 it('releases older shelves while retaining their height, horizontal position, and focused shelf', async () => {
-  const intersections: Array<(visible: boolean) => void> = []
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: IntersectionObserverCallback) {
-      intersections.push(isIntersecting => callback([{ isIntersecting } as IntersectionObserverEntry],
-        this as unknown as IntersectionObserver))
-    }
-    observe() {}
-    disconnect() {}
-  })
-  vi.stubGlobal('ResizeObserver', class {
-    observe() {}
-    disconnect() {}
-  })
+  const { intersect } = mockObservers()
   const snapshots = Array.from({ length: 4 }, () => ({ height: 280, scrollLeft: 0 }))
   const wrappers = snapshots.map(snapshot => mount(HomeShelfViewport, {
     attachTo: document.body, props: { snapshot },
     slots: { default: '<div class="horizontal-row"><button>Poster</button></div>' },
   }))
   try {
-    intersections.forEach(intersect => intersect(true))
+    wrappers.forEach(wrapper => intersect(wrapper.element, true))
     await nextTick()
     const focused = wrappers[0]!.get('button').element as HTMLButtonElement
     focused.focus()
@@ -80,7 +92,7 @@ it('releases older shelves while retaining their height, horizontal position, an
     priorRow.scrollLeft = 135
     vi.spyOn(expired.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 312))
 
-    intersections.forEach(intersect => intersect(false))
+    wrappers.forEach(wrapper => intersect(wrapper.element, false))
     await nextTick()
     expect(document.activeElement).toBe(focused)
     expect(expired.find('.horizontal-row').exists()).toBe(false)
@@ -89,7 +101,7 @@ it('releases older shelves while retaining their height, horizontal position, an
     expect(wrappers[2]!.find('.horizontal-row').exists()).toBe(true)
     expect(wrappers[3]!.find('.horizontal-row').exists()).toBe(true)
 
-    intersections[1]!(true)
+    intersect(expired.element, true)
     await nextTick()
     await nextTick()
     const newRow = expired.get<HTMLElement>('.horizontal-row').element
@@ -105,4 +117,46 @@ it('releases older shelves while retaining their height, horizontal position, an
     wrappers.forEach(wrapper => wrapper.unmount())
     vi.unstubAllGlobals()
   }
+})
+
+it('shares observers across shelves, isolates scroll roots and releases their targets', async () => {
+  const { intersect, intersections, resizes } = mockObservers()
+  const roots = [document.createElement('div'), document.createElement('div')]
+  for (const root of roots) {
+    root.className = 'unified-home'
+    document.body.append(root)
+  }
+  const snapshots = [{}, {}, {}] as Array<{ height?: number }>
+  const visibility = snapshots.map(() => vi.fn())
+  const wrappers = snapshots.map((snapshot, i) => mount(HomeShelfViewport, {
+    attachTo: roots[i === 2 ? 1 : 0],
+    attrs: { onVisible: visibility[i] },
+    props: { snapshot },
+    slots: { default: '<div class="horizontal-row">Shelf</div>' },
+  }))
+  const [a, b, c] = wrappers.map(wrapper => wrapper.element) as [Element, Element, Element]
+  try {
+    expect(intersections.map(observer => observer.options?.root)).toEqual(roots)
+    expect([...intersections[0]!.targets]).toEqual([a, b])
+    expect([...intersections[1]!.targets]).toEqual([c])
+    expect(resizes).toHaveLength(0)
+    intersect(a, true)
+    intersect(c, true)
+    await nextTick()
+    expect(resizes).toHaveLength(1)
+    expect([...resizes[0]!.targets]).toEqual([a, c])
+    resizes[0]!.notify([{ target: a, contentRect: new DOMRect(0, 0, 600, 304) } as ResizeObserverEntry])
+    expect(snapshots[0]!.height).toBe(304)
+    wrappers[0]!.unmount()
+    expect([...intersections[0]!.targets]).toEqual([b])
+    expect([...resizes[0]!.targets]).toEqual([c])
+    intersections[0]!.notify([{ target: a, isIntersecting: true } as IntersectionObserverEntry])
+    expect(visibility[0]!.mock.calls).toEqual([[true], [false]])
+  } finally {
+    wrappers.forEach(wrapper => { if (wrapper.element.isConnected) wrapper.unmount() })
+    roots.forEach(root => root.remove())
+    vi.unstubAllGlobals()
+  }
+  expect(intersections.every(observer => observer.targets.size === 0)).toBe(true)
+  expect(resizes.every(observer => observer.targets.size === 0)).toBe(true)
 })
