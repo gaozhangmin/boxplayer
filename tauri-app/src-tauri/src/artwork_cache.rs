@@ -1,23 +1,51 @@
 //! Public TMDB artwork and isolated account image storage.
 //! Private file snapshots use the separate account-bound file_artwork route.
 use crate::settings::AppError;
-use std::{path::{Path,PathBuf},time::{Duration,SystemTime},sync::{Mutex,Arc}};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
+};
 use sha2::{Digest,Sha256};
 use tauri::Manager;
 const MAX_IMAGE:u64=8*1024*1024;
-const MAX_CACHE:u64=128*1024*1024;
+const MAX_CACHE: u64 = 128 * 1024 * 1024;
+const EVICTION_HEADROOM: u64 = 1024 * 1024;
+const MAX_HEADROOM_EVICTIONS: usize = 12;
+const USAGE_RECHECK: Duration = Duration::from_secs(60);
 const TTL:Duration=Duration::from_secs(7*24*3600);
 fn err()->AppError{AppError::new("ARTWORK_CACHE","媒体图片暂不可用",true)}
 #[derive(Clone)]
 pub struct ArtworkCache {
     directory: PathBuf,
-    lock: Arc<Mutex<()>>,
+    usage: Arc<Mutex<HashMap<PathBuf, DirectoryUsage>>>,
     account_scoped: bool,
 }
-impl ArtworkCache{
- pub fn new(directory:PathBuf)->Self{Self{directory,lock:Arc::new(Mutex::new(())),account_scoped:false}}
- pub fn account_cache(&self,account:&str)->Self{Self{directory:self.directory.join(format!("account-{:x}",Sha256::digest(account.as_bytes()))),lock:self.lock.clone(),account_scoped:true}}
- pub fn remove_account(&self,account:&str){if let Ok(_guard)=self.lock.lock(){let _=std::fs::remove_dir_all(self.account_cache(account).directory);}}
+struct DirectoryUsage {
+    bytes: u64,
+    modified: SystemTime,
+    recheck_after: Instant,
+}
+
+impl ArtworkCache {
+    pub fn new(directory: PathBuf) -> Self {
+        Self { directory, usage: Arc::default(), account_scoped: false }
+    }
+
+    pub fn account_cache(&self, account: &str) -> Self {
+        let directory = self.directory.join(format!("account-{:x}", Sha256::digest(account.as_bytes())));
+        Self { directory, usage: self.usage.clone(), account_scoped: true }
+    }
+
+    pub fn remove_account(&self, account: &str) {
+        if let Ok(mut usage) = self.usage.lock() {
+            let directory = self.account_cache(account).directory;
+            usage.remove(&directory);
+            let _ = std::fs::remove_dir_all(directory);
+        }
+    }
+
  pub fn read_private(&self,identity:&str)->Result<Option<Vec<u8>>,AppError>{self.read(&Self::private_url(identity))}
  pub fn store_private(&self,identity:&str,data:&[u8])->Result<(),AppError>{self.store(&Self::private_url(identity),data)}
 
@@ -38,12 +66,14 @@ impl ArtworkCache{
             return Err(err());
         }
         let key = format!("{:x}", Sha256::digest(bytes));
-        let _lock = self.lock.lock().map_err(|_| err())?;
+        let mut usage = self.usage.lock().map_err(|_| err())?;
         let path = self.imported_path(&key);
         if read_image_file(&path)?.as_deref() == Some(bytes) {
             return Ok(key);
         }
         let legacy = self.directory.join(Self::legacy_import_name(&key));
+        // Creating the import directory or moving a legacy cover can change the cache inventory.
+        usage.remove(&self.directory);
         if read_image_file(&legacy)?.as_deref() == Some(bytes) {
             self.migrate_legacy_import(&legacy, &path, bytes)?;
         } else {
@@ -58,7 +88,7 @@ impl ArtworkCache{
             return Err(err());
         }
         let key = key.to_ascii_lowercase();
-        let _lock = self.lock.lock().map_err(|_| err())?;
+        let mut usage = self.usage.lock().map_err(|_| err())?;
         let path = self.imported_path(&key);
         if let Some(bytes) = read_image_file(&path)? {
             return Ok(Some(bytes));
@@ -69,6 +99,7 @@ impl ArtworkCache{
             return Ok(None);
         }
         // Keep serving the verified cover if moving it is temporarily unavailable.
+        usage.remove(&self.directory);
         let _ = self.migrate_legacy_import(&legacy, &path, &bytes);
         Ok(Some(bytes))
     }
@@ -113,42 +144,98 @@ impl ArtworkCache{
   }
  }
  fn key(url:&str)->Result<String,AppError>{if url.contains(".."){return Err(err())}let u=url::Url::parse(url).map_err(|_|err())?;if !Self::is_public_artwork_url(&u){return Err(err())}Ok(format!("{:x}",Sha256::digest(url.as_bytes())))}
- fn read(&self,url:&str)->Result<Option<Vec<u8>>,AppError>{let key=Self::key(url)?;let _lock=self.lock.lock().map_err(|_|err())?;let path=self.directory.join(key);if let Ok(meta)=std::fs::metadata(&path){if meta.len()<=MAX_IMAGE&&meta.modified().ok().and_then(|t|t.elapsed().ok()).is_some_and(|age|age<TTL){let data=std::fs::read(&path).map_err(|_|err())?;if mime(&data).is_some(){return Ok(Some(data))}}let _=std::fs::remove_file(path);}Ok(None)}
+    fn read(&self, url: &str) -> Result<Option<Vec<u8>>, AppError> {
+        let key = Self::key(url)?;
+        let mut usage = self.usage.lock().map_err(|_| err())?;
+        let path = self.directory.join(key);
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let fresh = meta.modified().ok().and_then(|time| time.elapsed().ok())
+                .is_some_and(|age| age < TTL);
+            if meta.len() <= MAX_IMAGE && fresh {
+                let data = std::fs::read(&path).map_err(|_| err())?;
+                if mime(&data).is_some() {
+                    return Ok(Some(data));
+                }
+            }
+            if std::fs::remove_file(path).is_ok() {
+                usage.remove(&self.directory);
+            }
+        }
+        Ok(None)
+    }
+
     fn store(&self, url: &str, bytes: &[u8]) -> Result<(), AppError> {
         let key = Self::key(url)?;
         let incoming = bytes.len() as u64;
         if incoming > MAX_IMAGE || mime(bytes).is_none() {
             return Err(err());
         }
-        let _lock = self.lock.lock().map_err(|_| err())?;
+        let mut usage = self.usage.lock().map_err(|_| err())?;
         ensure_private_directory(&self.directory)?;
+        let path = self.directory.join(&key);
+        let stamp = directory_modified(&self.directory);
+        let replaced = std::fs::symlink_metadata(&path).ok()
+            .filter(|meta| meta.is_file()).map_or(0, |meta| meta.len());
+
+        // Remove the snapshot before writing. A partial eviction or failed write must be rechecked.
+        let known = usage.remove(&self.directory).and_then(|previous| {
+            if stamp != Some(previous.modified) || Instant::now() >= previous.recheck_after {
+                return None;
+            }
+            let bytes = previous.bytes.checked_sub(replaced)?.checked_add(incoming)?;
+            (bytes <= MAX_CACHE).then_some((bytes, previous.recheck_after))
+        });
+        let (total, recheck_after) = match known {
+            Some(usage) => usage,
+            None => (self.reconcile_for_write(&key, incoming)?, Instant::now() + USAGE_RECHECK),
+        };
+
+        write_image(&path, bytes)?;
+        if let Some(modified) = directory_modified(&self.directory) {
+            usage.insert(self.directory.clone(), DirectoryUsage { bytes: total, modified, recheck_after });
+        }
+        Ok(())
+    }
+
+    fn reconcile_for_write(&self, key: &str, incoming: u64) -> Result<u64, AppError> {
         let mut files = Vec::new();
         let mut total = incoming;
         // The old value at the same key will be replaced by the atomic write.
         for item in std::fs::read_dir(&self.directory).map_err(|_| err())?.flatten() {
-            if item.file_name() == key.as_str() {
+            let name = item.file_name();
+            if name == key {
                 continue;
             }
             if let Ok(meta) = item.metadata() {
                 if meta.is_file() {
-                    total += meta.len();
-                    files.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), item.path()));
+                    total = total.saturating_add(meta.len());
+                    files.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), name));
                 }
             }
         }
         if total > MAX_CACHE {
+            // Reclaim a small amount of working space in one pass for the next batch of posters.
+            let target = MAX_CACHE - EVICTION_HEADROOM;
             files.sort_by_key(|file| file.0);
-            for (_, size, path) in files {
-                self.evict_image(&path)?;
-                total = total.saturating_sub(size);
+            let mut headroom_evictions = 0;
+            for (_, size, name) in files {
                 if total <= MAX_CACHE {
+                    headroom_evictions += 1;
+                }
+                self.evict_image(&self.directory.join(name))?;
+                total = total.saturating_sub(size);
+                if total <= target || headroom_evictions == MAX_HEADROOM_EVICTIONS {
                     break;
                 }
             }
         }
-        write_image(&self.directory.join(key), bytes)
+        Ok(total)
     }
  async fn image(&self,url:&str)->Result<Vec<u8>,AppError>{if let Some(bytes)=self.read(url)?{return Ok(bytes)}let parsed=url::Url::parse(url).map_err(|_|err())?;if !Self::is_public_artwork_url(&parsed){return Err(err())}let client=crate::network_proxy::builder().timeout(Duration::from_secs(30)).build().map_err(|_|err())?;let mut request=client.get(url);if matches!(parsed.host_str(),Some("y.qq.com"|"y.gtimg.cn")){request=request.header("Referer","https://y.qq.com/");}let mut response=request.send().await.map_err(|_|err())?;if !response.status().is_success()||response.content_length().is_some_and(|len|len>MAX_IMAGE){return Err(err())}let mut data=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|err())?{if data.len()+chunk.len()>MAX_IMAGE as usize{return Err(err())}data.extend_from_slice(&chunk)}self.store(url,&data)?;Ok(data)}
+}
+
+fn directory_modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
 }
 
 fn is_digest_name(name: &str) -> bool {
@@ -300,5 +387,86 @@ mod retained_artwork_tests {
         assert_eq!(cache.store_local_artwork(COVER).unwrap(), key);
         assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), original_timestamp);
         assert_eq!(cache.read_local_artwork(&key).unwrap().as_deref(), Some(COVER));
+    }
+}
+
+#[cfg(test)]
+mod directory_usage_tests {
+    use super::*;
+
+    const URL: &str = "https://api.boxplayer.cc/api/tmdb/image/w500/usage.jpg";
+    const OTHER_URL: &str = "https://api.boxplayer.cc/api/tmdb/image/w500/other.jpg";
+
+    fn image(size: usize) -> Vec<u8> {
+        let mut bytes = vec![0; size];
+        bytes[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+        bytes
+    }
+
+    fn tracked_bytes(cache: &ArtworkCache) -> u64 {
+        cache.usage.lock().unwrap().get(&cache.directory).unwrap().bytes
+    }
+
+    #[test]
+    fn replacing_an_image_counts_only_the_new_value() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(root.path().into()).account_cache("fixture");
+        cache.store(URL, &image(64)).unwrap();
+        cache.store(OTHER_URL, &image(48)).unwrap();
+        cache.store(URL, &image(96)).unwrap();
+        assert_eq!(tracked_bytes(&cache), 144);
+        assert_eq!(cache.read(URL).unwrap().unwrap(), image(96));
+        assert_eq!(cache.read(OTHER_URL).unwrap().unwrap(), image(48));
+    }
+
+    #[test]
+    fn periodic_reconciliation_detects_growth_of_an_existing_file() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(root.path().into()).account_cache("fixture");
+        cache.store(URL, &image(64)).unwrap();
+        let path = cache.directory.join(ArtworkCache::key(URL).unwrap());
+        std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(MAX_CACHE).unwrap();
+        cache.usage.lock().unwrap().get_mut(&cache.directory).unwrap().recheck_after = Instant::now();
+
+        cache.store(OTHER_URL, &image(48)).unwrap();
+        assert!(!path.exists());
+        assert_eq!(tracked_bytes(&cache), 48);
+    }
+
+    #[test]
+    fn reserves_headroom_without_evicting_many_small_images() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(root.path().into()).account_cache("fixture");
+        ensure_private_directory(&cache.directory).unwrap();
+        let newest = cache.directory.join("newest");
+        std::fs::File::create(&newest).unwrap().set_len(MAX_CACHE - 1024).unwrap();
+        for index in 0..20 {
+            let old = std::fs::File::create(cache.directory.join(format!("old-{index}"))).unwrap();
+            old.set_len(32).unwrap();
+            old.set_times(std::fs::FileTimes::new().set_modified(SystemTime::UNIX_EPOCH)).unwrap();
+        }
+
+        cache.store(URL, &image(512)).unwrap();
+        let remaining = std::fs::read_dir(&cache.directory).unwrap().flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("old-"))
+            .count();
+        assert_eq!(remaining, 20 - 4 - MAX_HEADROOM_EVICTIONS);
+        assert!(newest.exists());
+        assert!(tracked_bytes(&cache) <= MAX_CACHE);
+    }
+
+    #[test]
+    fn failed_replacement_discards_unconfirmed_usage() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(root.path().into()).account_cache("fixture");
+        cache.store(URL, &image(64)).unwrap();
+        let path = cache.directory.join(ArtworkCache::key(OTHER_URL).unwrap());
+        std::fs::create_dir(&path).unwrap();
+        assert!(cache.store(OTHER_URL, &image(48)).is_err());
+        assert!(!cache.usage.lock().unwrap().contains_key(&cache.directory));
+        std::fs::remove_dir(path).unwrap();
+
+        cache.store(OTHER_URL, &image(48)).unwrap();
+        assert_eq!(tracked_bytes(&cache), 112);
     }
 }
