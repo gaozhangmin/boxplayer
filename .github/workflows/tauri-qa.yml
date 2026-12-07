@@ -110,6 +110,7 @@ jobs:
             xvfb \
             openbox \
             xdotool \
+            gnome-keyring \
             build-essential \
             curl \
             wget \
@@ -393,8 +394,12 @@ jobs:
         run: |
           DATA_DIR="$(mktemp -d)"
           export BOXPLAYER_DEV_DATA_DIR="$DATA_DIR"
+          export XDG_DATA_HOME="$DATA_DIR/session-data"
+          mkdir -p "$XDG_DATA_HOME"
           trap 'rm -rf "$DATA_DIR"' EXIT
           dbus-run-session -- xvfb-run -a bash -c '
+            set -e
+            printf "%s" "boxplayer-ci-fixture-only" | gnome-keyring-daemon --unlock --components=secrets
             openbox >/tmp/boxplayer-openbox.log 2>&1 &
             WM_PID=$!
             tauri-driver --port 4444 >/tmp/tauri-driver.log 2>&1 &

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { measureDirectoryArtwork, startDirectoryFixture } from './ci-tauri-directory-l2.mjs'
+import { measureSearchPage, startSearchFixture } from './ci-tauri-search-l2.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const tauriAppRoot = resolve(scriptDir, '..')
@@ -368,7 +369,35 @@ async function verifyPlayerQueue(sessionId, mainHandle, video) {
   }
 }
 
-async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
+async function verifyPaginatedSearch(sessionId, fixture) {
+  const measure = async (term, count, newQuery = false) => {
+    const result = await wdReq('POST', `/session/${sessionId}/execute/async`, {
+      script: `
+        const [args, done] = arguments;
+        (${measureSearchPage.toString()})(args).then(done, error => done({ error: String(error) }));
+      `,
+      args: [{ term, count, newQuery }],
+    })
+    if (result?.error || result?.count !== count) throw new Error(`Native search fixture failed: ${JSON.stringify(result)}`)
+    return result
+  }
+
+  const firstPage = await measure('QaPaging', 100, true)
+  await fixture.waitForPage('QaPaging', 100)
+  await wdScreenshot(sessionId, 'l2-native-search-first-page.png')
+  const requests = fixture.release('QaPaging')
+  const finalPage = await measure('QaPaging', 101)
+
+  await measure('QaRetired', 100, true)
+  await fixture.waitForPage('QaRetired', 100)
+  const newQuery = await measure('QaCurrent', 1, true)
+  fixture.release('QaRetired')
+  await new Promise(resolve => setTimeout(resolve, 250))
+  await measure('QaCurrent', 1)
+  return { firstPage, finalPage, newQuery, ...requests }
+}
+
+async function runNativeWebdriver(bin, dataDir, platform, directoryFixture, searchFixture) {
   const summary = { mode: `${platform}-webdriver`, dataDir, windows: [], screenshots: [] }
   await waitForHttp(`${WD_URL}/status`, 30000)
 
@@ -404,6 +433,7 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
   }
 
   let sid = await createSession()
+  let searchAccount
   try {
     await waitForMounted(sid)
     await new Promise(r => setTimeout(r, 500))
@@ -437,6 +467,11 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
     if (!darkApplied) {
       throw new Error('Expected <html class="dark"> after dark theme update')
     }
+    searchAccount = await wdInvoke(sid, 'account_save', {
+      account: { id: '', providerId: 'jellyfin', name: searchFixture.accountName,
+        baseUrl: searchFixture.origin, userId: 'qa', authOrigins: [searchFixture.origin] },
+      credentials: { headers: { 'X-Emby-Token': 'fixture-only' } },
+    })
     await new Promise(r => setTimeout(r, 300))
     await wdScreenshot(sid, 'l2-native-main-dark.png')
     summary.screenshots.push('l2-native-main-dark.png')
@@ -547,7 +582,11 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
       }
       summary.directoryArtwork.push(result)
     }
+    summary.paginatedSearch = await verifyPaginatedSearch(sid, searchFixture)
+    summary.screenshots.push('l2-native-search-first-page.png')
   } finally {
+    if (searchAccount) await wdInvoke(sid, 'account_remove', { accountId: searchAccount.id })
+      .catch(error => console.warn('Could not remove the isolated QA account:', String(error)))
     await wdReq('DELETE', `/session/${sid}`).catch(() => {})
   }
 
@@ -617,12 +656,13 @@ async function main() {
     { cwd: tauriAppRoot, stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
-  let result, directoryFixture
+  let result, directoryFixture, searchFixture
   try {
     await waitForHttp(`${BASE_URL}/index.html`, 30000)
     if (mode === 'windows-webdriver' || mode === 'linux-webdriver') {
       directoryFixture = await startDirectoryFixture(dataDir)
-      result = await runNativeWebdriver(bin, dataDir, mode.split('-')[0], directoryFixture)
+      searchFixture = await startSearchFixture()
+      result = await runNativeWebdriver(bin, dataDir, mode.split('-')[0], directoryFixture, searchFixture)
     }
     else if (mode === 'macos-native') result = await runMacosNative(bin, dataDir)
     else throw new Error(`Unknown mode: ${mode}`)
@@ -633,6 +673,7 @@ async function main() {
     console.error(`Tauri L2 native test (${mode}) failed:`, err)
     process.exitCode = 1
   } finally {
+    await searchFixture?.close()
     await directoryFixture?.close()
     await killProcess(server)
     if (!process.env.BOXPLAYER_DEV_DATA_DIR) {
