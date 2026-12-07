@@ -164,7 +164,18 @@ it('saves custom proxy settings and tests the draft without changing saved setti
  await wrapper.get('form').trigger('submit');await flushPromises();expect(native.updateSettings).toHaveBeenCalledWith(0,{proxy:{mode:'custom',url:'socks5h://127.0.0.1:7890'}});wrapper.unmount()
 })
 it('rejects a proxy URL containing credentials before saving or testing',async()=>{
- const wrapper=await render();await wrapper.findAll('button').find(row=>row.text()==='网络与代理')!.trigger('click');await wrapper.get('[data-testid="proxy-mode"]').setValue('custom');await wrapper.get('[data-testid="proxy-url"]').setValue('http://user:secret@localhost:7890');await wrapper.get('form').trigger('submit');await wrapper.get('[data-testid="proxy-test"]').trigger('click');await flushPromises();expect(native.updateSettings).not.toHaveBeenCalled();expect(native.nativeCall).not.toHaveBeenCalled();wrapper.unmount()
+ const wrapper = await render()
+ // Mount reads diagnostics settings. Restrict these assertions to the proxy actions.
+ vi.mocked(native.nativeCall).mockClear()
+ await wrapper.findAll('button').find(row=>row.text()==='网络与代理')!.trigger('click')
+ await wrapper.get('[data-testid="proxy-mode"]').setValue('custom')
+ await wrapper.get('[data-testid="proxy-url"]').setValue('http://user:secret@localhost:7890')
+ await wrapper.get('form').trigger('submit')
+ await wrapper.get('[data-testid="proxy-test"]').trigger('click')
+ await flushPromises()
+ expect(native.updateSettings).not.toHaveBeenCalled()
+ expect(native.nativeCall).not.toHaveBeenCalled()
+ wrapper.unmount()
 })
 
 it('opens Add provider directly from sidebar into its own full content route',async()=>{
