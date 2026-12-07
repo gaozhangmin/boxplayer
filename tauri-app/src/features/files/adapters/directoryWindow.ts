@@ -1,4 +1,5 @@
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef, watch, type Ref } from 'vue'
+import { FILE_PREVIEW_MARGIN_PX } from './observeFilePreview'
 
 interface DirectoryFile { file_id: string; drive_id: string }
 interface Geometry { columns: number; width: number; height: number; top: number; estimate: number; gap: number; paddingTop: number }
@@ -6,7 +7,7 @@ type Entry<File> =
   | { kind: 'file'; key: string; index: number; file: File }
   | { kind: 'spacer'; key: string; height: number }
 
-const OVERSCAN_ROWS = 3
+const LIST_OVERSCAN_ROWS = 3
 
 /** Offsets include the following gap; subtract it at a window or scroll extent boundary. */
 export function directoryRowOffsets(rows: number, estimate: number, measured: ReadonlyMap<number, number>) {
@@ -24,6 +25,16 @@ export function directoryRowAt(offsets: Float64Array, position: number) {
     else end = middle - 1
   }
   return Math.min(start, Math.max(0, offsets.length - 2))
+}
+
+export function directoryVisibleRows(offsets: Float64Array, top: number, height: number, list: boolean) {
+  const rows = offsets.length - 1
+  const buffer = list ? 0 : FILE_PREVIEW_MARGIN_PX
+  const extraRows = list ? LIST_OVERSCAN_ROWS : 0
+  return {
+    first: Math.max(0, directoryRowAt(offsets, top - buffer) - extraRows),
+    end: Math.min(rows, directoryRowAt(offsets, top + height + buffer) + extraRows + 1),
+  }
 }
 
 export function useDirectoryWindow<File extends DirectoryFile>(
@@ -45,8 +56,7 @@ export function useDirectoryWindow<File extends DirectoryFile>(
   const offsets = computed(() => directoryRowOffsets(rows.value, stride.value, measured.value))
   const visibleRows = computed((previous?: { first: number; end: number }) => {
     const { top, height } = geometry.value
-    const first = Math.max(0, directoryRowAt(offsets.value, top) - OVERSCAN_ROWS)
-    const end = Math.min(rows.value, directoryRowAt(offsets.value, top + height) + OVERSCAN_ROWS + 1)
+    const { first, end } = directoryVisibleRows(offsets.value, top, height, list.value)
     return previous?.first === first && previous.end === end ? previous : { first, end }
   })
   const rendered = computed<Entry<File>[]>(() => {

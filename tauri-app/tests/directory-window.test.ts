@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { directoryRowAt, directoryRowOffsets } from '../src/features/files/adapters/directoryWindow'
+import { directoryRowAt, directoryRowOffsets, directoryVisibleRows } from '../src/features/files/adapters/directoryWindow'
+
+describe('directory render window', () => {
+  it('mounts only the grid rows within the artwork prefetch margin', () => {
+    const offsets = directoryRowOffsets(20, 400, new Map())
+    expect(directoryVisibleRows(offsets, 1_650, 450, false)).toEqual({ first: 3, end: 6 })
+    expect(directoryVisibleRows(offsets, 1_650, 450, true)).toEqual({ first: 1, end: 9 })
+  })
+
+  it('covers the full viewport and preview margin with shorter and uneven rows', () => {
+    const offsets = directoryRowOffsets(10, 130, new Map([[2, 200], [4, 90]]))
+    expect(directoryVisibleRows(offsets, 490, 340, false)).toEqual({ first: 2, end: 8 })
+    expect(directoryVisibleRows(offsets, 0, 130, false).first).toBe(0)
+    expect(directoryVisibleRows(offsets, 1_099, 230, false).end).toBe(10)
+    expect(directoryVisibleRows(directoryRowOffsets(0, 130, new Map()), 0, 300, false))
+      .toEqual({ first: 0, end: 0 })
+  })
+})
 
 describe('variable-height directory geometry', () => {
   it('combines measured rows with the estimate and resolves exact row boundaries', () => {

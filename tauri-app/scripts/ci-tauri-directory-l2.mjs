@@ -86,21 +86,58 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
 
   const bottom = () => container.scrollHeight - container.clientHeight
   if (bottom() <= 0) throw new Error('The directory fixture did not overflow')
-  const frames = []
   const visibility = document.visibilityState
-  if (visibility === 'visible') {
-    const frame = () => new Promise(resolve => {
-      const timeout = setTimeout(() => { cancelAnimationFrame(id); resolve(undefined) }, 500)
-      const id = requestAnimationFrame(now => { clearTimeout(timeout); resolve(now) })
-    })
-    for (let step = 1; step <= 24; step++) {
-      const before = await frame()
-      container.scrollTop = bottom() * (step / 24)
-      const after = await frame()
-      if (before === undefined || after === undefined) break
-      frames.push(after - before)
-      await wait(40)
+  const grid = container.querySelector('.folder-browser')
+  const frame = () => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { cancelAnimationFrame(id); reject(new Error('Missing visible scroll frame')) }, 750)
+    const id = requestAnimationFrame(now => { clearTimeout(timeout); resolve(now) })
+  })
+  async function sampleScroll(steps, target, settleMs) {
+    const intervals = []
+    let mounted = 0
+    const measureMounts = records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLElement && node.hasAttribute('data-directory-index')) mounted++
+        }
+      }
     }
+    const observer = new MutationObserver(measureMounts)
+    observer.observe(grid, { childList: true })
+    try {
+      let before = await frame()
+      for (let step = 1; step <= steps; step++) {
+        container.scrollTop = target(step)
+        const after = await frame()
+        intervals.push(after - before)
+        if (settleMs) {
+          await wait(settleMs)
+          before = await frame()
+        } else {
+          before = after
+        }
+      }
+      if (document.visibilityState !== 'visible') throw new Error('The directory window became hidden')
+      measureMounts(observer.takeRecords())
+    } finally {
+      observer.disconnect()
+    }
+    const ranked = intervals.slice().sort((a, b) => a - b)
+    return { intervals, mounted, p95: ranked[Math.ceil(ranked.length * .95) - 1], slowFrames: intervals.filter(ms => ms > 34).length }
+  }
+  let continuousScroll, jumpScroll
+  if (visibility === 'visible') {
+    if (layout === 'grid') {
+      const stepDistance = Math.max(1, Math.round(container.clientHeight / 8))
+      continuousScroll = await sampleScroll(48, step => Math.min(step, 48 - step) * stepDistance, 0)
+      await wait(130)
+      const area = container.getBoundingClientRect()
+      if (!Array.from(grid.querySelectorAll('[data-directory-index]')).some(card => {
+        const bounds = card.getBoundingClientRect()
+        return bounds.top < area.bottom && bounds.bottom > area.top
+      })) throw new Error('The grid is empty after continuous scrolling')
+    }
+    jumpScroll = await sampleScroll(24, step => bottom() * (step / 24), 40)
   }
   const lastFileName = `Fixture ${String(count - 2).padStart(4, '0')}.txt`
   const lastCard = () => container.querySelector(`.local-file-card[aria-label="${lastFileName}"]`)
@@ -184,14 +221,14 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
   childFolder.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
   await until(() => document.querySelector('.files-browser .local-file-card[aria-label="Child.txt"]'), 'the child folder contents')
 
-  const ranked = [...frames].sort((a, b) => a - b)
   return {
     layout, count, domMs, initialCards, firstPosterCards, bottomCards, tabCrossedWindow, initialArtwork, firstPosterMs, completedPosters, visibility,
     initialPosterDetached, retainedArtwork: retainedImages.length, retainedPixels, returnPosterMs,
     viewport: { width: container.clientWidth, height: container.clientHeight },
     userAgent: navigator.userAgent,
-    scrollFrames: frames.length,
-    p95ScrollMs: ranked[Math.ceil(ranked.length * .95) - 1] ?? null,
-    slowScrollFrames: frames.filter(ms => ms > 34).length,
+    scrollFrames: jumpScroll?.intervals.length ?? 0,
+    p95ScrollMs: jumpScroll?.p95 ?? null,
+    slowScrollFrames: jumpScroll?.slowFrames ?? 0,
+    continuousScroll, jumpScroll,
   }
 }

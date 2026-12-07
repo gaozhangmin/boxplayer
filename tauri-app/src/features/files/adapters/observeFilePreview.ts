@@ -1,5 +1,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 
+export const FILE_PREVIEW_MARGIN_PX = 200
+
 let sharedObserver: ReturnType<typeof createPreviewObserver> | undefined
 
 function createPreviewObserver() {
@@ -8,7 +10,7 @@ function createPreviewObserver() {
     for (const { isIntersecting, target } of entries) {
       callbacks.get(target)?.(isIntersecting)
     }
-  }, { rootMargin: '200px' })
+  }, { rootMargin: FILE_PREVIEW_MARGIN_PX + 'px' })
 
   function remove(target: Element) {
     if (!callbacks.delete(target)) return
