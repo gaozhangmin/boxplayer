@@ -199,6 +199,44 @@ it('shows ready shelves while another server and a sibling shelf are still loadi
  }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
 })
 
+it('keeps a ready shelf and its cards stable when a sibling publishes or retries', async () => {
+ const browse = vi.mocked(browseServer)
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['latest', 'nextup'], favorites: [] }))
+ let rejectSibling!: (error: Error) => void
+ const sibling = new Promise<ServerPage>((_, reject) => { rejectSibling = reject })
+ browse.mockImplementationOnce(async () => ({ items: [] }))
+  .mockImplementationOnce(async () => ({ items: [media('ready', 'Ready film')] }))
+  .mockImplementationOnce(() => sibling)
+ const wrapper = mount(ServerHomeSections, {
+  props: { accounts: [account], hideFavorites: true },
+  global: { plugins: [createPinia()], stubs: { HomeShelfViewport: viewportStub } },
+ })
+ const rows = () => wrapper.findAllComponents(UnifiedMediaRow)
+ try {
+  await flushPromises()
+  const first = rows().find(row => row.props('row').key === account.id + ':latest')!
+  const projection = first.props('row')
+  expect(projection.cards[0]?.title).toBe('Ready film')
+  rejectSibling(new Error('Fixture shelf failure'))
+  await flushPromises()
+  expect(wrapper.get('.shelf-error').text()).toContain('Fixture shelf failure')
+  expect(first.props('row')).toBe(projection)
+
+  browse.mockResolvedValueOnce({ items: [media('next', 'Recovered film')] })
+  await wrapper.get('button[aria-label="重试"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Recovered film')
+  expect(first.props('row')).toBe(projection)
+
+  await first.get('.media-card').trigger('click')
+  await vi.waitFor(() => expect(wrapper.emitted('navigate')?.at(-1)).toEqual([
+   account.id, { kind: 'detail', id: 'ready', title: 'Ready film' },
+  ]))
+ } finally {
+  wrapper.unmount()
+ }
+})
+
 it('bounds a 12-server refresh and still publishes healthy shelves while one source is slow', async () => {
  const accounts=Array.from({length:12},(_,index)=>({...account,id:`server-${index}`,name:`Room ${index}`}))
  const libraries=Array.from({length:8},(_,index)=>normalizeItem({Id:`lib-${index}`,Name:`Library ${index}`,Type:'CollectionFolder',IsFolder:true},false,true))

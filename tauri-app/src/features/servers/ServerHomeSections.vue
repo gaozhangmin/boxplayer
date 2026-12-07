@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isLocalCoverData, validServerCover } from './cover'
 import {useErrorNotice} from '@/lib/useErrorNotice'
-import {computed,onDeactivated,onMounted,onUnmounted,ref,watch} from 'vue'
+import {computed,onDeactivated,onMounted,onUnmounted,ref,watch,type ComputedRef} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
 import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
@@ -26,7 +26,7 @@ import ServerPlaylistPicker from './ServerPlaylistPicker.vue'
 import ServerShare from './ServerShare.vue'
 import UnifiedMediaRow from '../library/electron/UnifiedMediaRow.vue'
 import HomeShelfViewport from '../library/electron/HomeShelfViewport.vue'
-import type {UnifiedLibraryRow} from '../library/electron/types'
+import type {UnifiedLibraryCard,UnifiedLibraryRow} from '../library/electron/types'
 import ServerArtwork from './ServerArtwork.vue'
 const props=defineProps<{accounts:Account[];manager?:boolean;favoritesOnly?:boolean;hideFavorites?:boolean;unifiedLead?:boolean;hasLocalResume?:boolean}>()
 const emit=defineEmits<{navigate:[accountId:string,route:BrowseRoute];items:[items:HomeManagementItem[]];loading:[value:boolean];content:[visible:boolean];leadKind:[kind:'resume'|'latest']}>()
@@ -122,35 +122,50 @@ onDeactivated(releaseArtwork)
 onUnmounted(releaseArtwork)
 const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
-function originalServerRow(server:ServerHome,row:HomeRow):UnifiedLibraryRow {
- return {
-  key:row.key==='resume'?'resume':server.account.id+':'+row.key,
-  title:row.title+' - '+server.account.name,
-  landscape:row.key==='resume'||!server.preferences.portrait,
-  error:row.error,
-  loading:row.loading&&!row.error,
-  retry:()=>retryRow(server,row),
-  more:()=>emit('navigate',server.account.id,row.route),
-  cards:row.items.map(item=>{
-   const path=artworkPath(row,item)
-   return {
-    key:server.account.id+':'+item.id,
-    title:item.name,
-    sortValues:{title:item.name,addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt']},
-    duration:item.duration,
-    homeArtwork:path ? {account:server.account,path,revision:generation,read:homeArtwork.read} : undefined,
-    rating:item.rating,
-    overview:item.overview,
-    progress:item.progress,
-    action:()=>row.key==='resume'?playResume(server,row.route,item):emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),
-    posterMenu:{
-     server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,
-     disabled:[...(!isServerPlaylistCandidate(item)?['playlist' as const]:[]),...(!item.playable?['download' as const]:[])],
-     action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)},
-    },
-   }
-  }),
- }
+interface HomeRowProjection {
+ cards: ComputedRef<UnifiedLibraryCard[]>
+ display: ComputedRef<UnifiedLibraryRow>
+}
+const rowProjections = new WeakMap<HomeRow, HomeRowProjection>()
+function rowProjection(server: ServerHome, row: HomeRow): HomeRowProjection {
+ const cached = rowProjections.get(row)
+ if (cached) return cached
+ // Refresh replaces the row objects. Loading and error changes only invalidate
+ // the display wrapper, so its cards and the mixed lead keep their identities.
+ const cards = computed<UnifiedLibraryCard[]>(() => row.items.map(item => {
+  const path = artworkPath(row, item)
+  return {
+   key: server.account.id+':'+item.id,
+   title: item.name,
+   sortValues: { title:item.name, addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt'] },
+   duration: item.duration,
+   homeArtwork: path ? { account:server.account, path, revision:generation, read:homeArtwork.read } : undefined,
+   rating: item.rating,
+   overview: item.overview,
+   progress: item.progress,
+   action: () => row.key==='resume'
+    ? playResume(server,row.route,item)
+    : emit('navigate',server.account.id,serverItemRoute(item,row.route.libraryId)),
+   posterMenu: {
+    server:true,tv:['series','show','season'].includes(item.kind),watched:!!item.watched,favorite:!!item.favorite,
+    disabled:[...(!isServerPlaylistCandidate(item)?['playlist' as const]:[]),...(!item.playable?['download' as const]:[])],
+    action:id=>{context.value={server,route:row.route,item,x:0,y:0};void action(id)},
+   },
+  }
+ }))
+ const display = computed<UnifiedLibraryRow>(() => ({
+  key: row.key==='resume'?'resume':server.account.id+':'+row.key,
+  title: row.title+' - '+server.account.name,
+  landscape: row.key==='resume'||!server.preferences.portrait,
+  error: row.error,
+  loading: row.loading&&!row.error,
+  retry: () => retryRow(server,row),
+  more: () => emit('navigate',server.account.id,row.route),
+  cards: cards.value,
+ }))
+ const projection = { cards, display }
+ rowProjections.set(row, projection)
+ return projection
 }
 let generation=0
 interface HomeLoad {
@@ -274,10 +289,10 @@ const leadKind = computed<'resume'|'latest'>(() => generalPreferences.recentlyPl
 watch(leadKind, kind => emit('leadKind', kind), { immediate:true })
 const leadSources = computed(() => props.unifiedLead ? orderedServers.value.flatMap(server =>
  server.rows.filter(row=>row.key===leadKind.value).map(row=>({server,row}))) : [])
-const leadCards = computed(() => leadSources.value.flatMap(({server,row}) =>
- originalServerRow(server, leadKind.value==='resume'
-   ? {...row,items:row.items.filter(item=>canResume(item))}
-   : row).cards))
+const leadCards = computed(() => leadSources.value.flatMap(({ server, row }) => {
+ const cards = rowProjection(server, row).cards.value
+ return row.key === 'resume' ? cards.filter((_, index) => canResume(row.items[index]!)) : cards
+}))
 function shownRows(server: ServerHome) {
  return server.rows.filter(row=> {
   const shown = row.items.length || row.error || row.loading || row.needsPreview
@@ -302,7 +317,7 @@ useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
     <section v-if="!hideFavorites" class="server-home-favorites"><header><h2>{{server.account.name}}</h2><button @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})">查看全部</button></header><div class="server-home-cards"><div role="button" tabindex="0" class="server-source-card" @contextmenu.prevent="sourceContext={id:server.account.id,x:$event.clientX,y:$event.clientY}" @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})"><img v-if="sourceCover(server.account.id)" class="source-symbol source-cover-image" :src="sourceCover(server.account.id)" alt=""/><span v-else class="source-symbol">▣</span><strong>{{server.account.name}}</strong><span v-if="reordering"><button aria-label="前移来源" @click.stop="moveSource(server.account.id,-1)">↑</button><button aria-label="后移来源" @click.stop="moveSource(server.account.id,1)">↓</button><button @click.stop="reordering=false">完成</button></span></div><button v-for="favorite in server.preferences.favorites.filter(favorite=>favoritesOnly||!favorite.hiddenOnHome)" :key="favorite.key" @click="emit('navigate',server.account.id,favorite.route)" @contextmenu.prevent="openMenu($event,server,favorite.route,undefined,favorite)"><div class="favorite-art"><ServerArtwork v-if="favorite.cover" :account="server.account" :path="favorite.cover" :alt="favorite.title"/><span v-else>☆</span></div><strong>{{favorite.title}}</strong></button></div></section>
     <UnifiedMediaRow v-if="server.error && !server.rows.some(row => row.error)" :retrying="server.discovering"
       :row="{ key: server.account.id, title: server.account.name, cards: [], error: server.error, retry: () => retryDiscovery(server), more: () => emit('navigate', server.account.id, { kind: 'root', title: '媒体库' }) }" />
-    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>setShelfVisibility(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait" :reserve-height="row.needsPreview&&!row.items.length"><UnifiedMediaRow :row="originalServerRow(server,row)" :retrying="row.loading"/></HomeShelfViewport></template>
+    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>setShelfVisibility(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait" :reserve-height="row.needsPreview&&!row.items.length"><UnifiedMediaRow :row="rowProjection(server,row).display.value" :retrying="row.loading"/></HomeShelfViewport></template>
 
    </template>
   </template>
