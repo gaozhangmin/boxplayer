@@ -49,3 +49,60 @@ it('keeps the same shelf in the layout after leaving and reentering the viewport
   }
   expect(snapshot.scrollLeft).toBe(90)
 })
+
+it('releases older shelves while retaining their height, horizontal position, and focused shelf', async () => {
+  const intersections: Array<(visible: boolean) => void> = []
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) {
+      intersections.push(isIntersecting => callback([{ isIntersecting } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver))
+    }
+    observe() {}
+    disconnect() {}
+  })
+  vi.stubGlobal('ResizeObserver', class {
+    observe() {}
+    disconnect() {}
+  })
+  const snapshots = Array.from({ length: 4 }, () => ({ height: 280, scrollLeft: 0 }))
+  const wrappers = snapshots.map(snapshot => mount(HomeShelfViewport, {
+    attachTo: document.body, props: { snapshot },
+    slots: { default: '<div class="horizontal-row"><button>Poster</button></div>' },
+  }))
+  try {
+    intersections.forEach(intersect => intersect(true))
+    await nextTick()
+    const focused = wrappers[0]!.get('button').element as HTMLButtonElement
+    focused.focus()
+    expect(document.activeElement).toBe(focused)
+    const expired = wrappers[1]!
+    const priorRow = expired.get<HTMLElement>('.horizontal-row').element
+    priorRow.scrollLeft = 135
+    vi.spyOn(expired.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 312))
+
+    intersections.forEach(intersect => intersect(false))
+    await nextTick()
+    expect(document.activeElement).toBe(focused)
+    expect(expired.find('.horizontal-row').exists()).toBe(false)
+    expect(expired.element.style.height).toBe('312px')
+    expect(snapshots[1]).toEqual({ height: 312, scrollLeft: 135 })
+    expect(wrappers[2]!.find('.horizontal-row').exists()).toBe(true)
+    expect(wrappers[3]!.find('.horizontal-row').exists()).toBe(true)
+
+    intersections[1]!(true)
+    await nextTick()
+    await nextTick()
+    const newRow = expired.get<HTMLElement>('.horizontal-row').element
+    expect(newRow).not.toBe(priorRow)
+    expect(newRow.scrollLeft).toBe(135)
+    expect(expired.element.style.height).toBe('')
+
+    focused.blur()
+    await nextTick()
+    await nextTick()
+    expect(wrappers[2]!.find('.horizontal-row').exists()).toBe(false)
+  } finally {
+    wrappers.forEach(wrapper => wrapper.unmount())
+    vi.unstubAllGlobals()
+  }
+})
