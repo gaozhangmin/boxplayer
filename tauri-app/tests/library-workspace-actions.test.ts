@@ -82,6 +82,36 @@ describe('workspace targeted actions',()=>{
   expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['movies/ratings/rating%3A8-10'])
  })
 
+ it('uses the current Home scope for playlist covers and preserves filtered member order', async () => {
+  const cloudPoster = 'https://images.example.test/cloud.jpg'
+  const localPoster = 'https://images.example.test/local.jpg'
+  fixture.catalog.data.items = [
+   item('cloud', { local:false, sourceId:'cloud', watched:true, poster:cloudPoster }),
+   item('local', { poster:localPoster }),
+  ]
+  fixture.catalog.data.playlists = { Mix:['cloud','local'], unwatched:['cloud','local'] }
+  const wrapper = mount(Workspace, {
+   props:{route:'home'}, attachTo:document.body,
+   global:{stubs:{HomeShelfViewport:{template:'<div><slot /></div>'}}},
+  })
+  wrappers.push(wrapper)
+  const cover = (title:string) => wrapper.findAll('.home-category-row .media-card')
+   .find(card=>card.find('.group-title').text()===title)?.find('img').attributes('src')
+  await flushPromises()
+  expect(cover('Mix')).toBe(cloudPoster)
+  expect(cover('unwatched')).toBe(localPoster)
+
+  const navigation = useLibraryNavigation()
+  navigation.localOnly = true
+  await flushPromises()
+  expect(cover('Mix')).toBe(localPoster)
+
+  navigation.localOnly = false
+  await usePlacement().applyHome({...defaultHomeSettings(),hidden:['source:cloud']})
+  await flushPromises()
+  expect(cover('Mix')).toBe(localPoster)
+ })
+
  it('opens scraped movies in the shared detail page and returns to the library',async()=>{
    const wrapper=page('movies/all')
    await flushPromises()

@@ -205,7 +205,7 @@ const contextEntries=computed<MenuEntry[]>(()=>context.value?.item?posterMenu(co
 function collectionAddress(route:string){const [root,...parts]=route.split('/');return {kind:root==='playlist'?'playlists' as const:'series' as const,name:decode(parts.join('/'))}}
 function coverCandidates(route:string) {
  const candidates=new Map<string, Pick<UnifiedLibraryCard,'image'|'fallbackImage'>>()
- for (const {backdrop,poster} of filter(route,homeCoverItems.value)) {
+ for (const {backdrop,poster} of filter(route,homeCoverItems.value,()=>homeCoverItemsById.value)) {
   const image=backdrop||poster
   if (image&&!candidates.has(image)) candidates.set(image,{image,fallbackImage:poster!==image?poster:undefined})
  }
@@ -330,7 +330,7 @@ const scoped = computed(() => localOnly.value ? localItems.value : catalog.items
 const catalogItemsById = computed(() => firstItemsById(catalog.items))
 const scopedItemsById = computed(() => localOnly.value ? firstItemsById(scoped.value) : catalogItemsById.value)
 const legacyCollectionLookup = computed(() => createLibraryMemberLookup(originalLibrary()))
-function filter(route:string,eligible?:VideoItem[]){const [root,category,value='']=route.split('/'),group=decode(value)
+function filter(route:string,eligible?:VideoItem[],indexEligible?:()=>ReadonlyMap<string,VideoItem>){const [root,category,value='']=route.split('/'),group=decode(value)
  if (!category && ['playlist','series','custom-series'].includes(root)) return []
  let items=categoryItems(eligible ?? scoped.value,route)
  if(root==='detail-tag'){const metadata=(item:VideoItem)=>originalItem(item);if(category==='country')items=items.filter(item=>metadata(item).productionCountries?.includes(group));else if(['cast','crew'].includes(category||''))items=items.filter(item=>[...(metadata(item).credits?.cast||[]),...(metadata(item).credits?.crew||[])].some(person=>String(person.id)===group||person.name===group));return items}
@@ -343,7 +343,9 @@ function filter(route:string,eligible?:VideoItem[]){const [root,category,value='
   const name = decode(category)
   const members = Object.hasOwn(collections, name) ? collections[name]! : []
   if (!members.length) return []
-  return resolveCollectionMembers(eligible ? firstItemsById(items) : scopedItemsById.value, members)
+  const index = !eligible ? scopedItemsById.value
+    : items === eligible && indexEligible ? indexEligible() : firstItemsById(items)
+  return resolveCollectionMembers(index, members)
  }
  if(root==='series'&&category)items=movieCollections(items).find(group=>group.id===decode(category))?.members||[]
  if(root==='recent'||category==='recent')return [...items].sort((a,b)=>b.addedAt.localeCompare(a.addedAt))
@@ -490,6 +492,7 @@ function homeItemsFor(route: string) {
  })
 }
 const homeCoverItems=computed(()=>homeItemsFor('all'))
+const homeCoverItemsById=computed(()=>firstItemsById(homeCoverItems.value))
 function homeGroups(route:string) {
  if (route === 'playlist') return Object.keys(catalog.data.playlists)
    .map(title=>({route:'playlist/'+encodeURIComponent(title),title}))

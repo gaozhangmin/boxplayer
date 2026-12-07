@@ -34,7 +34,10 @@ function resumeTime(card: UnifiedLibraryCard) {
   return `${playbackTime(Math.min(position, duration))} / ${playbackTime(duration)}`
 }
 const cardsElement = ref<HTMLElement>()
-const itemCount = computed(() => props.row.cardAt ? props.row.count || 0 : props.row.cards.length)
+// Some Home rows generate the preview through a getter. Share its result
+// between the item count and rendering, even when rendering many cards.
+const rowCards = computed(() => props.row.cardAt ? [] : props.row.cards)
+const itemCount = computed(() => props.row.cardAt ? props.row.count || 0 : rowCards.value.length)
 const virtual = computed(() => props.mode !== 'horizontal' && itemCount.value > 80)
 const failedImages = ref(new Set<string>())
 const geometry = ref({ columns: 1, stride: 210, top: 0, height: 800, gap: 0 })
@@ -43,7 +46,7 @@ const range = computed(() => virtual.value
   : { start: 0, end: itemCount.value, top: 0, bottom: 0 })
 const visibleCards = computed(() => Array.from({ length: range.value.end - range.value.start }, (_, offset) => {
   const index = range.value.start + offset
-  const card = props.row.cardAt ? props.row.cardAt(index) : props.row.cards[index]
+  const card = props.row.cardAt ? props.row.cardAt(index) : rowCards.value[index]
   const primary = props.row.grouped ? categoryBannerArtwork(card.image) : card.image
   const image = primary && !failedImages.value.has(primary) ? primary : categoryBannerArtwork(card.fallbackImage)
   return { index, card, image: image && !failedImages.value.has(image) ? image : undefined }

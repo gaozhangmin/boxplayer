@@ -23,6 +23,36 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+it('evaluates a lazy shelf preview once and refreshes it when its inputs change', async () => {
+  const count = ref(24)
+  const preview = vi.fn(() => Array.from({ length: count.value }, (_, index) => ({
+    key: String(index), title: `Movie ${index}`, action: () => {},
+  })))
+  const activeRow = ref<UnifiedLibraryRow>({
+    key: 'preview', title: 'Preview', get cards() { return preview() }, more: () => {},
+  })
+  const wrapper = mount({ setup: () => () => h(UnifiedMediaRow, { row: activeRow.value }) })
+  try {
+    expect(wrapper.findAll('.media-card')).toHaveLength(24)
+    expect(preview).toHaveBeenCalledTimes(1)
+
+    count.value = 8
+    await nextTick()
+    expect(wrapper.findAll('.media-card')).toHaveLength(8)
+    expect(preview).toHaveBeenCalledTimes(2)
+
+    activeRow.value = {
+      ...row(100),
+      get cards(): UnifiedLibraryRow['cards'] { throw Error('Indexed rows use cardAt') },
+    }
+    await nextTick()
+    expect(preview).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.media-card')).toHaveLength(100)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('only schedules layout work while the row uses a virtualized list or grid', async () => {
   const wrapper = mount(UnifiedMediaRow, { props: { row: row(100) }, attachTo: document.body })
   try {
