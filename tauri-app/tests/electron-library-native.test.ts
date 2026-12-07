@@ -3,7 +3,8 @@ import {reactive} from 'vue'
 import {flushPromises} from '@vue/test-utils'
 import {createPinia,setActivePinia} from 'pinia'
 import type {VideoItem} from '@/features/library/catalog'
-import {originalLibrary,nativeItems,mediaIds,useMediaLibraryStore,setMediaWatched,updateOriginal} from '@/features/library/adapters/libraryData'
+import {originalItem,originalLibrary,nativeItems,mediaIds,useMediaLibraryStore,setMediaWatched,updateOriginal} from '@/features/library/adapters/libraryData'
+import type {MediaLibraryItem, MediaEpisode} from '@/features/files/electron/mediaTypes'
 import {menuOpenFile,downloadFile,type IAliGetFileModel} from '@/features/library/adapters/detailNative'
 import DownDAL from '@/features/media/electron/down/DownDAL'
 import usePlacement from '@/stores/categoryPlacement'
@@ -14,6 +15,43 @@ vi.mock('@/platform/native',()=>({nativeCall:(...args:unknown[])=>fixture.native
 const item=(id:string,patch:Partial<VideoItem>={}):VideoItem=>({id,sourceId:'owner',fileId:'remote-'+id,fileName:id+'.mkv',name:id,type:'tv',tmdbId:12,local:false,addedAt:'2026-11-07',seasonNumber:1,episodeNumber:1,genres:[],size:10,...patch})
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)});setActivePinia(createPinia());fixture.native.mockReset();const data=reactive({revision:1,items:[item('ep1'),item('ep1-version'),item('ep2',{episodeNumber:2}),item('other',{type:'movie',tmdbId:33})],playlists:{} as Record<string,string[]>,series:{} as Record<string,string[]>});fixture.catalog=reactive({data,get items(){return data.items},update:vi.fn(async(action:any)=>{action(data);data.revision++}),play:vi.fn(),playMany:vi.fn()})})
 it('projects actual episodes and retains alternate versions without generating synthetic episodes',()=>{const library=originalLibrary(),series=library.find(item=>item.type==='tv')!;expect(library).toHaveLength(2);expect(series.seasons![0].episodes!.map(episode=>episode.episodeNumber)).toEqual([1,2]);expect(series.seasons![0].episodes![0].driveFiles.map(file=>file.id).sort()).toEqual(['ep1','ep1-version']);expect(nativeItems([series]).map(item=>item.id)).toEqual(['ep1','ep1-version','ep2'])})
+
+it('reads episode metadata in one pass while preserving legacy first matches and fallback files', () => {
+ const episode = (seasonNumber: number, episodeNumber: number, name: string): MediaEpisode => ({
+  id: 500, seasonNumber, episodeNumber, name, driveFiles: [],
+ })
+ const metadata = (seasons: MediaLibraryItem['seasons']): MediaLibraryItem => ({
+  id: 'metadata', parentId: '', type: 'tv', name: 'Old series', genres: [], addedAt: new Date(0), driveFiles: [], seasons,
+ })
+ const first = item('v1', { seasonNumber: 2, episodeNumber: 3, overview: 'File description' })
+ const alternate = item('v2', { seasonNumber: 2, episodeNumber: 3 })
+ const later = item('v3', { seasonNumber: 2, episodeNumber: 2 })
+ const missing = item('v4', { seasonNumber: 1, episodeNumber: 1 })
+ const saved = [
+  metadata([{ id: 10, seasonNumber: 2, name: '', episodeCount: 99, episodes: [episode(2, 4, 'Unowned')] }]),
+  metadata([{ id: 11, seasonNumber: 2, name: 'Later season title', episodeCount: 99, episodes: [
+   episode(2, 3, 'First episode title'), episode(2, 2, 'Second episode title'),
+  ] }]),
+  metadata([{ id: 12, seasonNumber: 2, name: 'Another season title', episodeCount: 99, episodes: [
+   episode(2, 3, 'Later episode title'),
+  ] }]),
+ ]
+ let reads = 0
+ const files = [first, alternate, later, missing].map((file, index) => ({
+  ...file, get originalMetadata() { reads++; return saved[index] },
+ }))
+ const result = originalItem(files[0]!, files)
+ expect(reads).toBeLessThanOrEqual(files.length + 2)
+ expect(result.seasons?.map(season => [season.seasonNumber, season.name, season.episodeCount]))
+  .toEqual([[2, 'Season 2', 2], [1, 'Season 1', 1]])
+ const firstEpisode = result.seasons![0]!.episodes![0]!
+ expect(firstEpisode).toMatchObject({
+  id: 3, name: 'First episode title', overview: 'File description', driveFiles: [{ id: 'v1' }, { id: 'v2' }],
+ })
+ expect(firstEpisode.driveFiles[0]).not.toBe(result.driveFiles[0])
+ expect(result.seasons![0]!.episodes![1]).toMatchObject({ id: 2, name: 'Second episode title' })
+ expect(result.seasons![1]!.episodes![0]).toMatchObject({ id: 1, name: 'v4' })
+})
 it('resolves original series episode identities to native files without affecting another episode',async()=>{expect(mediaIds('ep1_1_1').sort()).toEqual(['ep1','ep1-version']);const media=useMediaLibraryStore();media.markWatched('ep1_1_1',true);await flushPromises();expect(fixture.catalog.items.map((item:VideoItem)=>!!item.watched)).toEqual([true,true,false,false]);expect(media.isWatched('ep1_1_2')).toBe(false)})
 it('persists original playlist ordering using only stable native identities',async()=>{const media=useMediaLibraryStore();media.playlists={Mix:['ep1_1_2','ep1_1_1','missing']};await flushPromises();expect(fixture.catalog.data.playlists.Mix[0]).toBe('ep2');expect(fixture.catalog.data.playlists.Mix.slice(1).sort()).toEqual(['ep1','ep1-version'])})
 it('preserves scoped episode metadata and leaves unrelated media untouched',async()=>{const series=originalLibrary()[0]!;series.seasons![0].episodes![1].name='Episode Two';series.credits={cast:[],crew:[]};await updateOriginal(series);expect(originalLibrary()[0].seasons![0].episodes![1].name).toBe('Episode Two');expect(fixture.catalog.items.find((item:VideoItem)=>item.id==='other').metadataSource).toBeUndefined();expect(fixture.catalog.items[0].metadataSource).toBe('manual')})

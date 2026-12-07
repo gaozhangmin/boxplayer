@@ -51,7 +51,10 @@ const visibleCards = computed(() => Array.from({ length: range.value.end - range
 let frame = 0
 const active = ref(true)
 onActivated(() => { active.value = true })
-onDeactivated(() => { active.value = false })
+onDeactivated(() => {
+  active.value = false
+  resetCardInteraction()
+})
 function measureWindow() {
   frame = 0
   const element = cardsElement.value
@@ -87,6 +90,7 @@ watch(() => active.value && virtual.value ? cardsElement.value : undefined, (ele
   })
 }, { flush: 'post' })
 watch(() => props.row.key, () => {
+  resetCardInteraction()
   if (props.mode === 'horizontal') return
   void nextTick(() => {
     let parent = cardsElement.value?.parentElement
@@ -106,9 +110,14 @@ function dragStart(event: DragEvent, card: UnifiedLibraryCard) { event.dataTrans
 function dropCard(event: DragEvent, card: UnifiedLibraryCard) { const source = event.dataTransfer?.getData('text/plain'); if (source && source !== card.key) emit('reorder', source, card.key) }
 function openMenu(event: MouseEvent, card: UnifiedLibraryCard) { if (card.contextMenu) { card.contextMenu(event); return }; if (!card.posterMenu) return; event.preventDefault(); clearTimeout(clickTimer); menuCard.value = card; position.value = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 205)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 350)) } }
 function closeMenu() { menuCard.value = undefined }
+function resetCardInteraction() {
+  clearTimeout(clickTimer)
+  clickTimer = undefined
+  closeMenu()
+}
 function keyMenu(event: KeyboardEvent) { if (event.key === 'Escape') closeMenu() }
 onMounted(() => { document.addEventListener('click', closeMenu); document.addEventListener('keydown', keyMenu) })
-onUnmounted(() => { clearTimeout(clickTimer); document.removeEventListener('click', closeMenu); document.removeEventListener('keydown', keyMenu) })
+onUnmounted(() => { resetCardInteraction(); document.removeEventListener('click', closeMenu); document.removeEventListener('keydown', keyMenu) })
 </script>
 
 <template>

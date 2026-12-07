@@ -84,3 +84,50 @@ it('suspends a kept-alive grid and measures again when it returns', async () => 
     wrapper.unmount()
   }
 })
+
+it('drops pending poster activation when the library route or active page changes', async () => {
+  vi.useFakeTimers()
+  const action = vi.fn()
+  const shown = ref(true)
+  const posterRow = (key: string): UnifiedLibraryRow => ({
+    key, title: key, more: () => {},
+    cards: [{
+      key, title: key, action: () => action(key),
+      posterMenu: { server: false, tv: false, watched: false, disabled: [], action: vi.fn() },
+    }],
+  })
+  const activeRow = ref(posterRow('movies/all'))
+  const wrapper = mount({
+    setup: () => () => h(KeepAlive, null, {
+      default: () => shown.value ? h(UnifiedMediaRow, { mode: 'grid', row: activeRow.value }) : undefined,
+    }),
+  })
+  try {
+    await wrapper.get('.media-card').trigger('click')
+    activeRow.value = posterRow('tv/all')
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(action).not.toHaveBeenCalled()
+
+    await wrapper.get('.media-card').trigger('click')
+    shown.value = false
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(action).not.toHaveBeenCalled()
+
+    shown.value = true
+    await nextTick()
+    await wrapper.get('.media-card').trigger('click')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(action).toHaveBeenCalledExactlyOnceWith('tv/all')
+
+    await wrapper.get('.media-card').trigger('contextmenu')
+    expect(document.body.querySelector('.home-poster-popup')).not.toBeNull()
+    activeRow.value = posterRow('tv/mini')
+    await nextTick()
+    expect(document.body.querySelector('.home-poster-popup')).toBeNull()
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
