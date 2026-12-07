@@ -1,6 +1,6 @@
 import {useFileSourcesStore} from '@/stores/fileSources'
 /** Native persistence boundary for the unchanged Electron category browser. */
-import {computed, reactive,toRaw} from 'vue'
+import {computed, reactive,toRaw,type ComputedRef} from 'vue'
 import {cachedArtwork,originalArtwork} from '../artworkCache'
 import {useVideoCatalog, type VideoItem} from '../catalog'
 import {videoGroups} from '../presentation'
@@ -78,7 +78,29 @@ function nativeReferences(item: MediaLibraryItem) {
   ...(item.seasons || []).flatMap(season => (season.episodes || []).flatMap(episode => episode.driveFiles.map(file => file.id)))]
 }
 export function nativeItems(items:MediaLibraryItem[]){const ids=new Set(items.flatMap(nativeReferences));return useVideoCatalog().items.filter(item=>ids.has(item.id))}
-export function nativeItem(item:MediaLibraryItem){return useVideoCatalog().items.find(row=>item.driveFiles.some(file=>file.id===row.id))||useVideoCatalog().items.find(row=>row.id===item.id)}
+const positionsByCatalog = new WeakMap<ReturnType<typeof useVideoCatalog>, ComputedRef<Map<string, number>>>()
+export function nativeItem(item: MediaLibraryItem) {
+ const catalog = useVideoCatalog()
+ let index = positionsByCatalog.get(catalog)
+ if (!index) {
+  index = computed(() => {
+   const positions = new Map<string, number>()
+   catalog.items.forEach((row, position) => {
+    if (!positions.has(row.id)) positions.set(row.id, position)
+   })
+   return positions
+  })
+  positionsByCatalog.set(catalog, index)
+ }
+ const positions = index.value
+ let first: number | undefined
+ for (const file of item.driveFiles) {
+  const position = positions.get(file.id)
+  if (position !== undefined && (first === undefined || position < first)) first = position
+ }
+ const position = first ?? positions.get(item.id)
+ return position === undefined ? undefined : catalog.items[position]
+}
 export function mediaIds(id:string):string[]{const catalog=useVideoCatalog();if(catalog.items.some(item=>item.id===id))return [id];for(const group of videoGroups(catalog.items)){if(id===group.item.id)return group.files.map(item=>item.id);const suffix=id.slice(group.item.id.length).match(/^_(\d+)(?:_(\d+))?$/);if(id.startsWith(group.item.id)&&suffix)return group.files.filter(item=>item.seasonNumber===Number(suffix[1])&&(!suffix[2]||item.episodeNumber===Number(suffix[2]))).map(item=>item.id)}return []}
 function persist(action:()=>Promise<unknown>){void action().catch(error=>message.error(String(error)))}
 export function updateOriginal(item:MediaLibraryItem){const catalog=useVideoCatalog(),ids=nativeItems([item]).map(row=>row.id);return catalog.update(draft=>{for(const row of draft.items)if(ids.includes(row.id))Object.assign(row,{name:item.name,type:item.type,year:item.year,rating:item.rating,overview:item.overview,certification:item.certification,poster:originalArtwork(item.posterUrl),backdrop:originalArtwork(item.backdropUrl),genres:item.genres,tmdbId:item.tmdbId,metadataSource:'manual',originalMetadata:JSON.parse(JSON.stringify(toRaw(item)))})})}

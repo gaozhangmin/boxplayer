@@ -3,7 +3,7 @@ import {reactive} from 'vue'
 import {flushPromises} from '@vue/test-utils'
 import {createPinia,setActivePinia} from 'pinia'
 import type {VideoItem} from '@/features/library/catalog'
-import {originalItem,originalLibrary,nativeItems,mediaIds,useMediaLibraryStore,setMediaWatched,updateOriginal} from '@/features/library/adapters/libraryData'
+import {originalItem,originalLibrary,nativeItem,nativeItems,mediaIds,useMediaLibraryStore,setMediaWatched,updateOriginal} from '@/features/library/adapters/libraryData'
 import type {MediaLibraryItem, MediaEpisode} from '@/features/files/electron/mediaTypes'
 import {menuOpenFile,downloadFile,type IAliGetFileModel} from '@/features/library/adapters/detailNative'
 import DownDAL from '@/features/media/electron/down/DownDAL'
@@ -15,6 +15,27 @@ vi.mock('@/platform/native',()=>({nativeCall:(...args:unknown[])=>fixture.native
 const item=(id:string,patch:Partial<VideoItem>={}):VideoItem=>({id,sourceId:'owner',fileId:'remote-'+id,fileName:id+'.mkv',name:id,type:'tv',tmdbId:12,local:false,addedAt:'2026-11-07',seasonNumber:1,episodeNumber:1,genres:[],size:10,...patch})
 beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)});setActivePinia(createPinia());fixture.native.mockReset();const data=reactive({revision:1,items:[item('ep1'),item('ep1-version'),item('ep2',{episodeNumber:2}),item('other',{type:'movie',tmdbId:33})],playlists:{} as Record<string,string[]>,series:{} as Record<string,string[]>});fixture.catalog=reactive({data,get items(){return data.items},update:vi.fn(async(action:any)=>{action(data);data.revision++}),play:vi.fn(),playMany:vi.fn()})})
 it('projects actual episodes and retains alternate versions without generating synthetic episodes',()=>{const library=originalLibrary(),series=library.find(item=>item.type==='tv')!;expect(library).toHaveLength(2);expect(series.seasons![0].episodes!.map(episode=>episode.episodeNumber)).toEqual([1,2]);expect(series.seasons![0].episodes![0].driveFiles.map(file=>file.id).sort()).toEqual(['ep1','ep1-version']);expect(nativeItems([series]).map(item=>item.id)).toEqual(['ep1','ep1-version','ep2'])})
+
+it('resolves rendered cards by catalog order without scanning the catalog for every card', () => {
+ let reads = 0
+ const rows = Array.from({length:2000}, (_, index) => ({
+  ...item('unused'), get id() { reads++; return 'file-' + index },
+ }))
+ fixture.catalog.data.items = rows
+ const first = originalItem(rows[0]!, [rows[0]!])
+ const versions = originalItem(rows[1999]!, [rows[1999]!, rows[1998]!])
+ expect(nativeItem(first)).toBe(fixture.catalog.items[0])
+ reads = 0
+ for (let count = 0; count < 20; count++) {
+  expect(nativeItem(versions)).toBe(fixture.catalog.items[1998])
+ }
+ expect(reads).toBeLessThan(100)
+ expect(nativeItem({...first, driveFiles:[]})).toBe(fixture.catalog.items[0])
+
+ fixture.catalog.data.items = [rows[1999], rows[0], rows[1998]]
+ expect(nativeItem(versions)).toBe(fixture.catalog.items[0])
+ expect(nativeItem({...first, id:'missing', driveFiles:[]})).toBeUndefined()
+})
 
 it('reads episode metadata in one pass while preserving legacy first matches and fallback files', () => {
  const episode = (seasonNumber: number, episodeNumber: number, name: string): MediaEpisode => ({
