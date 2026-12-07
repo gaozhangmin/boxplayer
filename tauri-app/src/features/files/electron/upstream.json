@@ -559,9 +559,10 @@
       "sha256": "808b59342e4b20225ca7b86c599807ada01d5bcd033e6481603ca6329f4b31ab",
       "changes": [],
       "snapshot": "src/vendor/electron-files/upstream/components__IconFont.vue.source",
-      "targetSha256": "808b59342e4b20225ca7b86c599807ada01d5bcd033e6481603ca6329f4b31ab",
+      "targetSha256": "786e55bab80fcaacf87548a1cc930c38c5dc6161128efbd0c23bf275bb2a8eb0",
       "templatePolicy": "exact",
-      "templateSha256": "1466415038f74d49927d270c86fb8d5c2722e4275e03f705abf390ec0f38d736"
+      "templateSha256": "1466415038f74d49927d270c86fb8d5c2722e4275e03f705abf390ec0f38d736",
+      "adaptation": "Reuse the module-level icon mapping shared with media views and guard unknown names."
     },
     {
       "source": "src/components/MediaEmptyFolder.vue",
@@ -2230,8 +2231,9 @@
       "target": "src/features/files/drive/electron/aliapi/fileicon.ts",
       "snapshot": "src/vendor/electron-files/upstream/aliapi__fileicon.ts.source",
       "sha256": "ba6dca896e3c3282707e4a5375316a4478126c2f7950bb4f410e7218a00b22ce",
-      "targetSha256": "ba6dca896e3c3282707e4a5375316a4478126c2f7950bb4f410e7218a00b22ce",
-      "changes": []
+      "targetSha256": "4f1ecf4b54e14de2ad13e5bb6a85062b7afea3526958a21894ff5c77ec7d944c",
+      "changes": [],
+      "adaptation": "Reuse the same audio-extension set for all lookups."
     },
     {
       "source": "src/aliapi/share.ts",

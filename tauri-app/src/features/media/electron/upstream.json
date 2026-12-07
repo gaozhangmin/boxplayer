@@ -13,9 +13,10 @@
       "source": "src/components/IconFont.vue",
       "target": "src/features/media/electron/components/IconFont.vue",
       "sourceSha256": "808b59342e4b20225ca7b86c599807ada01d5bcd033e6481603ca6329f4b31ab",
-      "targetSha256": "808b59342e4b20225ca7b86c599807ada01d5bcd033e6481603ca6329f4b31ab",
+      "targetSha256": "786e55bab80fcaacf87548a1cc930c38c5dc6161128efbd0c23bf275bb2a8eb0",
       "changes": [],
-      "templatePolicy": "exact"
+      "templatePolicy": "exact",
+      "adaptation": "Reuse the module-level icon mapping shared with file views and guard unknown names."
     },
     {
       "source": "src/components/LibraryScanPanel.vue",

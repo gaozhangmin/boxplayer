@@ -1,3 +1,5 @@
+const audioExtensions = new Set(['mp3', 'aac', 'ac3', 'amr', 'ape', 'aif', 'aiff', 'au', 'dsf', 'dts', 'dtshd', 'eac3', 'flac', 'm1a', 'm2a', 'm4a', 'm4b', 'm4r', 'mka', 'mpa', 'mpc', 'opus', 'ogg', 'f4a', 'f4b', 'ra', 'tak', 'tta', 'wav', 'wma', 'wv'])
+
 export default function getFileIcon(category: string | undefined, ext: string | undefined, mimext: string | undefined, mime: string | undefined, size: number): string[] {
   if (!ext) ext = ''
   if (!mime) mime = ''
@@ -15,7 +17,7 @@ export default function getFileIcon(category: string | undefined, ext: string | 
   mimext = '.' + mimext.toLowerCase().replace('.', '').trim() + '.'
 
   // Audio extensions take precedence over provider-supplied video categories.
-  if (new Set(['mp3', 'aac', 'ac3', 'amr', 'ape', 'aif', 'aiff', 'au', 'dsf', 'dts', 'dtshd', 'eac3', 'flac', 'm1a', 'm2a', 'm4a', 'm4b', 'm4r', 'mka', 'mpa', 'mpc', 'opus', 'ogg', 'f4a', 'f4b', 'ra', 'tak', 'tta', 'wav', 'wma', 'wv']).has(ext.slice(1, -1))) {
+  if (audioExtensions.has(ext.slice(1, -1))) {
     return ['audio2', 'iconfile-audio']
   }
 
