@@ -19,17 +19,19 @@ beforeEach(()=>{
  vi.mocked(request).mockResolvedValue(encode(xml(response('/dav/Movie.MKV','<d:getcontentlength>4096</d:getcontentlength><d:getlastmodified>Sun, 01 Nov 2026 00:00:00 GMT</d:getlastmodified><d:getcontenttype>video/x-matroska</d:getcontenttype>'))))
 })
 it('retains original WebDAV model fields while adapting native URL/account identities',async()=>{
- const result=await webdav.list(dav,''),row=result.entries[0] as any
+ const { signal } = new AbortController()
+ const result=await webdav.list(dav,'',undefined,signal),row=result.entries[0] as any
  expect(row).toMatchObject({id:'https://fixture.test/dav/Movie.MKV',name:'Movie.MKV',size:4096,playable:true,modified:1793491200000,electronModel:{drive_id:dav.id,file_id:'https://fixture.test/dav/Movie.MKV',parent_file_id:'',path:'/Movie.MKV',name:'Movie.MKV',namesearch:'movie.mkv',ext:'mkv',icon:'iconfile_video',mime_type:'video/x-matroska',size:4096,time:1793491200000}})
- expect(request).toHaveBeenCalledWith(dav,'PROPFIND',dav.baseUrl,expect.stringContaining('getlastmodified'),{Depth:'1','Content-Type':'application/xml'})
+ expect(request).toHaveBeenCalledWith(dav,'PROPFIND',dav.baseUrl,expect.stringContaining('getlastmodified'),{Depth:'1','Content-Type':'application/xml'},signal)
 })
 it.each([['Folder','<d:resourcetype><d:collection/></d:resourcetype>','iconfile-folder'],['song.mp3','','iconfile-audio'],['picture.jpg','','iconfile-img'],['book.pdf','','iconfile-pdf']])('uses the original icon for %s',async(name,properties,icon)=>{
  const row=parseDav(dav,'',xml(response('/dav/'+name,properties))).entries[0] as any
  expect(row.electronModel.icon).toBe(icon);expect(row.isDirectory).toBe(name==='Folder')
 })
 it.each([0,200])('retains original AList code=%s and complete listing request/model',async status=>{
- code=status;const row=(await alist.list(list,'')).entries[0] as any
- expect(json).toHaveBeenCalledWith(list,'POST','https://fixture.test/alist/api/fs/list',{path:'/',password:'',page:1,per_page:0,refresh:false})
+ const { signal } = new AbortController()
+ code=status;const row=(await alist.list(list,'',undefined,signal)).entries[0] as any
+ expect(json).toHaveBeenCalledWith(list,'POST','https://fixture.test/alist/api/fs/list',{path:'/',password:'',page:1,per_page:0,refresh:false},undefined,{},signal)
  expect(row).toMatchObject({id:'/Movie.MKV',playable:true,electronModel:{drive_id:list.id,file_id:'/Movie.MKV',parent_file_id:'',path:'/Movie.MKV',icon:'iconfile_video',size:4096,time:1793491200000,thumbnail:'https://fixture.test/alist/posters/movie.jpg',description:'md5:fixture-md5',content_hash:'fixture-md5'}})
  expect(json).toHaveBeenCalledOnce()
 })

@@ -32,10 +32,10 @@ export const onedrive:SourceDriver={
   if(!Array.isArray(data.value)||data['@odata.nextLink']&&data['@odata.nextLink']===cursor)throw Error('OneDrive 搜索响应无效')
   return {entries:data.value.map(i=>originalEntry(mapOneDriveItemToAliModel(i,account.id,i.parentReference?.id||''))),nextCursor:data['@odata.nextLink']}
  },
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   const url=cursor||graph+buildOneDriveChildrenPath(parent,200)
   const parsed=new URL(url);if(parsed.origin!=='https://graph.microsoft.com'||!parsed.pathname.startsWith('/v1.0/'))throw new Error('OneDrive 分页地址无效')
-  const data=await json<{value:GraphItem[];'@odata.nextLink'?:string}>(account,'GET',url)
+  const data=await json<{value:GraphItem[];'@odata.nextLink'?:string}>(account,'GET',url,undefined,JSON.parse,{},signal)
   return{entries:data.value.map(i=>originalEntry(mapOneDriveItemToAliModel(i,account.id,parent))),nextCursor:data['@odata.nextLink']}
  },
  async resolve(account,item,signal){const data=await json<GraphItem>(account,'GET',`${graph}/me/drive/items/${seg(item.id)}`,undefined,JSON.parse,{},signal);return media(account,item.id,data['@microsoft.graph.downloadUrl']||data['@content.downloadUrl']||'')}
@@ -52,17 +52,17 @@ export const dropbox:SourceDriver={
   }).filter(item=>item['.tag']!=='deleted').map(item=>originalEntry(mapDropboxFileToAliModel(item,account.id,'')))
   return {entries,nextCursor:data.has_more?data.cursor:undefined}
  },
- async list(account,parent,cursor){
-  const data=await json<{entries:DropboxMetadata[];cursor:string;has_more:boolean}>(account,'POST',`${dbx}/files/list_folder${cursor?'/continue':''}`,cursor?{cursor}:{path:parent||'',limit:200,recursive:false,include_deleted:false})
+ async list(account,parent,cursor,signal){
+  const data=await json<{entries:DropboxMetadata[];cursor:string;has_more:boolean}>(account,'POST',`${dbx}/files/list_folder${cursor?'/continue':''}`,cursor?{cursor}:{path:parent||'',limit:200,recursive:false,include_deleted:false},JSON.parse,{},signal)
   return{entries:data.entries.filter(i=>i['.tag']!=='deleted').map(i=>originalEntry(mapDropboxFileToAliModel(i,account.id,parent))),nextCursor:data.has_more?data.cursor:undefined}
  },
  async resolve(account,item,signal){const data=await json<{link:string}>(account,'POST',`${dbx}/files/get_temporary_link`,{path:item.id},JSON.parse,{},signal);return media(account,item.id,data.link)}
 }
 const boxApi='https://api.box.com/2.0'
 export const box:SourceDriver={
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   const offset=Number(cursor||0);if(!Number.isSafeInteger(offset)||offset<0)throw new Error('Box 分页参数无效')
-  const data=await json<{entries:BoxItem[];total_count:number;limit:number}>(account,'GET',boxApi+buildBoxChildrenPath(parent,200,offset),undefined,JSON.parse,{'x-rep-hints':'[jpg?dimensions=320x320]'})
+  const data=await json<{entries:BoxItem[];total_count:number;limit:number}>(account,'GET',boxApi+buildBoxChildrenPath(parent,200,offset),undefined,JSON.parse,{'x-rep-hints':'[jpg?dimensions=320x320]'},signal)
   return{entries:data.entries.map(i=>originalEntry(mapBoxItemToAliModel(i,account.id,parent))),nextCursor:offset+data.entries.length<data.total_count?String(offset+data.entries.length):undefined}
  },
  async resolve(account,item){return media(account,item.id,`${boxApi}/files/${seg(item.id)}/content`)}
@@ -79,13 +79,13 @@ export const google:SourceDriver={
   if(!Array.isArray(data.files)||data.nextPageToken&&data.nextPageToken===cursor)throw Error('Google 搜索响应无效')
   return {entries:data.files.map(item=>originalEntry(mapGoogleFileToAliModel(item,account.id,item.parents?.[0]||''))),nextCursor:data.nextPageToken}
  },
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   const owner=JSON.stringify(account);let folders=googleSharedFolders.get(owner)
   if(!folders){folders=new Map();googleSharedFolders.set(owner,folders)}
   if(parent==='google_shared_drives'){
    const params=new URLSearchParams({pageSize:'100',fields:'nextPageToken,drives(id,name)'})
    if(cursor)params.set('pageToken',cursor)
-   const data=await json<{drives:{id:string;name:string}[];nextPageToken?:string}>(account,'GET',googleApi+'/drives?'+params)
+   const data=await json<{drives:{id:string;name:string}[];nextPageToken?:string}>(account,'GET',googleApi+'/drives?'+params,undefined,JSON.parse,{},signal)
    if(!Array.isArray(data.drives)||data.nextPageToken&&data.nextPageToken===cursor)throw Error('Google共享硬盘分页响应无效')
    const ids=new Set<string>()
    const entries=data.drives.map(d=>{if(typeof d.id!=='string'||!d.id||typeof d.name!=='string'||!d.name||ids.has(d.id))throw Error('Google共享硬盘身份无效');ids.add(d.id);folders!.set(d.id,d.id);return originalEntry(mapGoogleFileToAliModel({id:d.id,name:d.name,mimeType:'application/vnd.google-apps.folder'},account.id,parent))})
@@ -93,7 +93,7 @@ export const google:SourceDriver={
   }
   const shared=folders.get(parent)
   const path=parent==='google_shared'?buildGoogleSharedWithMeListPath(cursor||'',200):shared?buildGoogleSharedDriveFilesListPath(shared,parent,cursor||''):buildGoogleFilesListPath(parent,cursor||'',200)
-  const data=await json<{files:GoogleDriveFile[];nextPageToken?:string}>(account,'GET',googleApi+path)
+  const data=await json<{files:GoogleDriveFile[];nextPageToken?:string}>(account,'GET',googleApi+path,undefined,JSON.parse,{},signal)
   if(!Array.isArray(data.files)||data.nextPageToken&&data.nextPageToken===cursor)throw Error('Google文件分页响应无效')
   if(shared)for(const file of data.files)folders.set(file.shortcutDetails?.targetId||file.id,shared)
   const entries=data.files.map(i=>originalEntry(mapGoogleFileToAliModel(i,account.id,parent)))
@@ -105,9 +105,9 @@ export const google:SourceDriver={
 interface Cloud123Result<T>{code:number;message:string;data:T}
 function unwrap123<T>(data:Cloud123Result<T>,stage:'目录列表'|'下载地址'):T{if(data.code!==0)throw new Error(`123 ${stage}请求失败（${data.code}）`);return data.data}
 export const cloud123:SourceDriver={
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   const q=new URLSearchParams({parentFileId:cloud123Id(parent||'0',true),limit:'100',trashed:'0'});if(cursor)q.set('lastFileId',cloud123Id(cursor,true))
-  const data=unwrap123(await json<Cloud123Result<{fileList:unknown[];lastFileId:number}>>(account,'GET',`https://open-api.123pan.com/api/v2/file/list?${q}`,undefined,JSON.parse,{Platform:'open_platform'}),'目录列表')
+  const data=unwrap123(await json<Cloud123Result<{fileList:unknown[];lastFileId:number}>>(account,'GET',`https://open-api.123pan.com/api/v2/file/list?${q}`,undefined,JSON.parse,{Platform:'open_platform'},signal),'目录列表')
   const last=data?.lastFileId??-1
   if(!data||!Array.isArray(data.fileList)||!Number.isSafeInteger(last)||last< -1||last>=0&&String(last)===cursor||!data.fileList.length&&last>=0)throw Error('123 目录分页响应无效或游标重复')
   const entries=data.fileList.filter(row=>!row||typeof row!=='object'||!('trashed'in row)||row.trashed!==1).map(row=>cloud123DirectoryEntry(account,parent,row))
@@ -118,8 +118,8 @@ export const cloud123:SourceDriver={
 }
 
 export const drive115:SourceDriver={
- async search(account,query,cursor){const {searchDrive115}=await import('@/features/files/drive/drive115Search');return searchDrive115(account,query,cursor)},
- async list(account,parent,cursor){const {listDrive115}=await import('@/features/files/drive/drive115Listing');return listDrive115(account,parent,cursor)},
+ async search(account,query,cursor,signal){const {searchDrive115}=await import('@/features/files/drive/drive115Search');return searchDrive115(account,query,cursor,signal)},
+ async list(account,parent,cursor,signal){const {listDrive115}=await import('@/features/files/drive/drive115Listing');return listDrive115(account,parent,cursor,signal)},
  async resolve(account,item,signal){return resolveNativeMedia<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id},signal)}
 }
 

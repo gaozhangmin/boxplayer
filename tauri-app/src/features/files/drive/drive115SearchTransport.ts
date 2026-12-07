@@ -1,9 +1,9 @@
 import {request,text} from '@/features/sources/transport'
 import {drive115Check,drive115Id} from './drive115FileTransport'
-export async function drive115SearchRequest(user:string,url:string){
+export async function drive115SearchRequest(user:string,url:string,signal?:AbortSignal){
  const account=drive115Check(user),target=new URL(url),offset=Number(target.searchParams.get('offset')),limit=Number(target.searchParams.get('limit'))
  if(target.origin!=='https://proapi.115.com'||target.pathname!=='/open/ufile/search'||!target.searchParams.get('search_value')?.trim()||!target.searchParams.has('offset')||!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>200||[...target.searchParams.keys()].some(key=>!['search_value','offset','limit'].includes(key)))throw Error('115 搜索参数无效')
- const response=await request(account,'GET',url),data=JSON.parse(text(response))
+ const response=await request(account,'GET',url,undefined,{},signal),data=JSON.parse(text(response))
  if(data?.code!==0||data.state===false||!Array.isArray(data.data)||(data.count===undefined||!Number.isSafeInteger(Number(data.count))||Number(data.count)<0))throw Error('115 搜索响应无效')
  const seen=new Set<string>()
  if(data.data.length&&offset+data.data.length>Number(data.count))throw Error('115 搜索总数不匹配')

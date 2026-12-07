@@ -12,21 +12,21 @@ interface Item { Id:string; Name:string; IsFolder?:boolean; Type?:string; Size?:
 interface Items { Items:Item[]; TotalRecordCount:number }
 const entry=(item:Item):SourceEntry=>({serverType:item.Type,favorite:item.UserData?.IsFavorite,id:item.Type==='Playlist'?'playlist:'+item.Id:item.Id,name:item.Name,isDirectory:!!item.IsFolder||['Folder','CollectionFolder','UserView','Series','Season','BoxSet','MusicAlbum','MusicArtist','Playlist'].includes(item.Type||''),size:item.Size||0,playable:!item.IsFolder&&['Movie','Episode','Video','MusicVideo'].includes(item.Type||'')})
 export const mediaServer:SourceDriver={
- async search(account,query,cursor){
+ async search(account,query,cursor,signal){
   if(!account.userId)throw new Error('服务器账号缺少用户标识，请重新登录')
   const term=query.trim();if(!term)return{entries:[]}
   const start=Number(cursor||0);if(!Number.isSafeInteger(start)||start<0)throw new Error('搜索分页参数无效')
   const params=new URLSearchParams({SearchTerm:term,Recursive:'true',IncludeItemTypes:'Movie,Series,Season,Episode,BoxSet,Folder,Playlist',Fields:'Size',EnableUserData:'true',StartIndex:String(start),Limit:'100',SortBy:'SortName',SortOrder:'Ascending'})
-  const data=await json<Items>(account,'GET',endpoint(account,`Users/${segment(account.userId)}/Items?${params}`))
+  const data=await json<Items>(account,'GET',endpoint(account,`Users/${segment(account.userId)}/Items?${params}`),undefined,JSON.parse,{},signal)
   if(!Array.isArray(data.Items))throw new Error('服务器搜索响应无效')
   return{entries:data.Items.map(entry),nextCursor:data.Items.length>0&&start+data.Items.length<data.TotalRecordCount?String(start+data.Items.length):undefined}
  },
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   if(!account.userId)throw new Error('服务器账号缺少用户标识，请重新登录')
-  if(!parent){const data=await json<Items>(account,'GET',endpoint(account,`Users/${segment(account.userId)}/Views`));return{entries:data.Items.map(entry)}}
+  if(!parent){const data=await json<Items>(account,'GET',endpoint(account,`Users/${segment(account.userId)}/Views`),undefined,JSON.parse,{},signal);return{entries:data.Items.map(entry)}}
   const start=Number(cursor||0);if(!Number.isSafeInteger(start)||start<0)throw new Error('分页参数无效')
   const playlist=parent.startsWith('playlist:');const params=new URLSearchParams({...(playlist?{UserId:account.userId}:{ParentId:parent}),StartIndex:String(start),Limit:'100',Fields:'Size',EnableUserData:'true'})
-  const data=await json<Items>(account,'GET',endpoint(account,`${playlist?'Playlists/'+segment(serverItemId(parent))+'/Items':'Users/'+segment(account.userId)+'/Items'}?${params}`))
+  const data=await json<Items>(account,'GET',endpoint(account,`${playlist?'Playlists/'+segment(serverItemId(parent))+'/Items':'Users/'+segment(account.userId)+'/Items'}?${params}`),undefined,JSON.parse,{},signal)
   return{entries:data.Items.map(entry),nextCursor:data.Items.length>0&&start+data.Items.length<data.TotalRecordCount?String(start+data.Items.length):undefined}
  },
  async resolve(account,item,signal){

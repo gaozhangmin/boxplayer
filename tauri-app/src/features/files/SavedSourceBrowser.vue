@@ -5,6 +5,7 @@ import { computed, ref, watch, onUnmounted } from 'vue'
 import { ArrowLeft, Folder, File, Film, Star, Download, RefreshCw } from 'lucide-vue-next'
 import { nativeCall, asAppError } from '@/platform/native'
 import { driver, playSource } from '@/features/sources/drivers'
+import { createDirectoryRequests, directoryConnectionKey } from './directoryRequests'
 import { readPreferences, writePreferences, putFavorite, routeKey } from '@/features/servers/preferences'
 import type { BrowseRoute } from '@/features/servers/workspace'
 import { serverFavorite } from '@/features/sources/mediaServer'
@@ -26,20 +27,22 @@ const atDevice=computed(()=>props.device&&!localSourceId.value)
 const busy=ref(false),downloading=ref('')
 const pending=ref<{row:Row;remove:boolean}>(),favoriteName=ref('')
 let generation=0,playbackRevision=0
-onUnmounted(()=>{generation++})
+const directoryRequests = createDirectoryRequests()
+onUnmounted(()=>{generation++;directoryRequests.cancel()})
 function serverContent(row:Row){return ['Series','Season','show','season','Movie','movie','Episode','episode','Video'].includes(row.serverType||'')}
 function favoriteRoute(row:Row):BrowseRoute{return !history.value.length?{kind:'category',category:'all',id:row.id,libraryId:row.id,title:row.name}:{kind:'children',id:row.id,libraryId:history.value[1]?.path||path.value,title:row.name}}
 function isFavorite(row:Row){if(server.value){if(serverContent(row))return !!row.favorite;return readPreferences(sourceId.value).favorites.some(f=>f.key===routeKey(favoriteRoute(row)))}if(row.deviceFolder)return !sources.preferences.hiddenLocalRoots[row.id];if(local.value&&!row.path)return !sources.preferences.hiddenLocalRoots[sourceId.value];return sources.preferences.favorites.some(f=>f.sourceId===sourceId.value&&f.path===row.path)}
 async function load(next?:string){
  const current=++generation;error.value='';cursor.value=undefined
- if(atDevice.value){rows.value=sources.snapshot.localFolders.map(f=>({id:f.id,name:f.name,path:'',deviceFolder:true,isDirectory:true,size:0,playable:false}));loading.value=false;return}
- if(!sourceId.value)return
+ if(atDevice.value){directoryRequests.cancel();rows.value=sources.snapshot.localFolders.map(f=>({id:f.id,name:f.name,path:'',deviceFolder:true,isDirectory:true,size:0,playable:false}));loading.value=false;return}
+ if(!sourceId.value){directoryRequests.cancel();loading.value=false;return}
+ const signal=directoryRequests.start()
  loading.value=true
- try{if(account.value){const page=await driver(account.value).list(account.value,path.value,next);if(current!==generation)return;const mapped=page.entries.map(row=>({...row,path:row.id}));rows.value=next?[...rows.value,...mapped]:mapped;cursor.value=page.nextCursor}
+ try{if(account.value){const page=await driver(account.value).list(account.value,path.value,next,signal);if(current!==generation)return;const mapped=page.entries.map(row=>({...row,path:row.id}));rows.value=next?[...rows.value,...mapped]:mapped;cursor.value=page.nextCursor}
  else{const result=await nativeCall<LocalListing>('local_list',{sourceId:sourceId.value,relativePath:path.value});if(current!==generation)return;rows.value=result.entries.map(row=>({...row,path:row.relativePath}))}}
- catch(cause){if(current===generation)error.value=asAppError(cause).message}finally{if(current===generation)loading.value=false}
+ catch(cause){if(current===generation)error.value=asAppError(cause).message}finally{directoryRequests.finish(signal);if(current===generation)loading.value=false}
 }
-watch(()=>[props.sourceId,props.device],()=>{generation++;history.value=[];localSourceId.value='';path.value='';rows.value=[];void load()},{immediate:true})
+watch([()=>props.sourceId,()=>props.device,()=>directoryConnectionKey(account.value)],()=>{generation++;history.value=[];localSourceId.value='';path.value='';rows.value=[];void load()},{immediate:true})
 async function open(row:Row){
  const playback=++playbackRevision
  if(row.isDirectory){history.value.push({sourceId:localSourceId.value,path:path.value,name:row.name});if(row.deviceFolder)localSourceId.value=row.id;path.value=row.path;rows.value=[];await load();return}

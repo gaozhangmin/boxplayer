@@ -565,7 +565,14 @@ pub async fn network_share_list(
     state: tauri::State<'_, Backend>,
     account_id: String,
     parent: String,
+    request_id: Option<String>,
 ) -> Result<serde_json::Value, AppError> {
+    let active = request_id.as_deref()
+        .map(|id| state.gateway.start_account_request(id, &account_id, None))
+        .transpose()?;
+    if let Some(request) = &active {
+        request.check_cancelled()?;
+    }
     let c = config(&state.accounts, &account_id)?;
     let relative = if parent.is_empty() {
         ""
@@ -573,7 +580,16 @@ pub async fn network_share_list(
         parent.strip_prefix("network:/").ok_or_else(invalid)?
     };
     path(relative)?;
-    let entries = list_with_routes(&c, relative).await?;
+    let listing = list_with_routes(&c, relative);
+    let entries = if let Some(request) = &active {
+        tokio::select! {
+            biased;
+            error = request.cancelled() => return Err(error),
+            result = listing => result?,
+        }
+    } else {
+        listing.await?
+    };
     Ok(serde_json::json!({"entries":entries}))
 }
 

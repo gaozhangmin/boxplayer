@@ -42,6 +42,7 @@ const RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 1000
 type Drive115RequestOptions = {
   silent?: boolean
   strict?: boolean
+  signal?: AbortSignal
 }
 
 let listQueue: Promise<unknown> = Promise.resolve()
@@ -56,10 +57,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const isRateLimitMessage = (text: string) => /访问上限|频繁|稍后再试|rate/i.test(text)
 
-const enqueueListRequest = async <T>(runner: () => Promise<T>): Promise<T> => {
+const enqueueListRequest = async <T>(runner: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
   const run = async () => {
+    signal?.throwIfAborted()
     const wait = Math.max(0, LIST_REQUEST_GAP_MS - (Date.now() - lastListRequestAt))
     if (wait > 0) await sleep(wait)
+    signal?.throwIfAborted()
     lastListRequestAt = Date.now()
     return runner()
   }
@@ -106,6 +109,7 @@ export const apiDrive115FileList = async (
   showDir = true,
   options: Drive115RequestOptions = {}
 ): Promise<Drive115FileItem[]> => {
+  options.signal?.throwIfAborted()
   drive115Check(user_id)
   if (rateLimitedUntil > Date.now()) {
     reportDrive115ListError('已达到当前访问上限，请稍后再试', options)
@@ -128,7 +132,7 @@ export const apiDrive115FileList = async (
       if (options.strict) throw new Error(msg)
       return []
     }
-    const resp = await drive115ListRequest(user_id, url)
+    const resp = await drive115ListRequest(user_id, url, options.signal)
     if (!resp.ok) {
       if (resp.status === 429) {
         const retryAfter = resp.headers.get('Retry-After') || ''
@@ -152,7 +156,7 @@ export const apiDrive115FileList = async (
       return []
     }
     return data.data
-  })
+  }, options.signal)
 }
 
 export const mapDrive115FileToAliModel = (item: Drive115FileItem, drive_id: string): IAliGetFileModel => {

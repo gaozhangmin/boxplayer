@@ -45,7 +45,8 @@ export const apiDrive115Search = async (
   user_id: string,
   searchValue: string,
   limit = 200,
-  offset = 0
+  offset = 0,
+  signal?: AbortSignal
 ): Promise<{ items: Drive115SearchItem[]; total: number }> => {
   drive115Check(user_id)
   const params = new URLSearchParams()
@@ -53,7 +54,7 @@ export const apiDrive115Search = async (
   params.set('limit', String(limit))
   params.set('offset', String(offset))
   const url = `${SEARCH_URL}?${params.toString()}`
-  const resp = await drive115SearchRequest(user_id, url)
+  const resp = await drive115SearchRequest(user_id, url, signal)
   if (!resp.ok) {
     throw new Error('获取 115 网盘搜索结果失败')
   }

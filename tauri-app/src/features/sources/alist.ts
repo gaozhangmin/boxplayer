@@ -5,12 +5,12 @@ interface Envelope<T>{code:number;message:string;data:T}
 function unwrap<T>(value:Envelope<T>):T{if(!value||typeof value!=='object'||![0,200].includes(value.code)||!value.data||typeof value.data!=='object'||Array.isArray(value.data))throw Error(`AList 请求失败（${value?.code??'无效响应'}）`);return value.data}
 function location(value:string){const path=['','root','backup_root'].includes(value)?'/':value;if(!path.startsWith('/')||/[\u0000-\u001f\\]/.test(path)||path.split('/').slice(1).some((part,index,parts)=>part==='.'||part==='..'||!part&&index!==parts.length-1))throw Error('AList目录路径无效');return path.replace(/\/+$/,'')||'/'}
 export const alist:SourceDriver={
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   const check=readonlySourceCheck(account);check();if(account.providerId!=='alist'||cursor)throw Error('AList来源或分页位置无效')
   const path=location(parent)
   // Retain Electron's complete readonly listing request. Pagination belongs to
   // the transport boundary, not a different UI sort/model implementation.
-  const data=unwrap(await json<Envelope<{content:any[]|null;total?:number}>>(account,'POST',endpoint(account,'api/fs/list'),{path,password:'',page:1,per_page:0,refresh:false}));check()
+  const data=unwrap(await json<Envelope<{content:any[]|null;total?:number}>>(account,'POST',endpoint(account,'api/fs/list'),{path,password:'',page:1,per_page:0,refresh:false},undefined,{},signal));check()
   if(data.content!==undefined&&data.content!==null&&!Array.isArray(data.content))throw Error('AList目录响应无效')
   const raw=data.content||[]
   if(typeof data.total==='number'&&Number.isSafeInteger(data.total)&&data.total>raw.length)throw Error('AList未返回完整目录，请检查服务端分页配置')
@@ -19,7 +19,7 @@ export const alist:SourceDriver={
    for(const field of ['modified','created'])if(item[field]!==undefined&&item[field]!==null&&(typeof item[field]!=='string'||item[field]&&!Number.isFinite(Date.parse(item[field]))))throw Error('AList文件时间无效')
    if(item.thumb!==undefined&&item.thumb!==null&&typeof item.thumb!=='string'||item.hash_info!==undefined&&item.hash_info!==null&&(!item.hash_info||typeof item.hash_info!=='object'||Array.isArray(item.hash_info)||item.hash_info.md5!==undefined&&item.hash_info.md5!==null&&typeof item.hash_info.md5!=='string'))throw Error('AList缩略图或摘要无效')
   }
-  const models=await originalAListModels(account,path,data);check()
+  const models=await originalAListModels(account,path,data);signal?.throwIfAborted();check()
   const seen=new Set<string>()
   const entries=models.map((model,index)=>{
    const item=raw[index],id=(path==='/'?'':path)+'/'+model.name

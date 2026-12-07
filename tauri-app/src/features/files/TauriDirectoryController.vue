@@ -25,6 +25,7 @@ import { useAgentContextBridge } from '@/features/netdisk-agent/state/useAgentCo
 import { normalizeUploadParent } from '@/features/netdisk-agent/tools/uploadPlanner'
 import type { BrowseRoute } from '@/features/servers/workspace'
 import { useFileBrowseMode } from './browseMode'
+import { createDirectoryRequests, directoryConnectionKey } from './directoryRequests'
 import { toggleFolderFavorite } from './folderFavorites'
 import { useUploadDirectoryRefresh } from './uploadDirectoryRefresh'
 import { sortedFiles } from './preferences'
@@ -58,7 +59,7 @@ watch(() => agentStore.directoryDirtyRevision, () => {
     void browse(listing.value?.relativePath || '')
     void catalog.load()
   } else if (remoteAccount.value) {
-    void browseRemote(remotePath.value)
+    void browseRemote(remotePath.value, undefined, remoteQuery.value)
   }
 })
 const stagingBadgeSummary = computed(() => {
@@ -211,7 +212,7 @@ const visibleRemoteRows = computed(() => visibleFileRows(remoteEntries.value))
 const orderedRemoteEntries = computed(() => sortedFiles(visibleRemoteRows.value, sources.preferences.sort, sources.preferences.descending))
 
 function closeDetail(){}
-onUnmounted(()=>{requestSequence++})
+onUnmounted(()=>{requestSequence++;directoryRequests.cancel()})
 const remoteEntries=ref<SourceEntry[]>([])
 const remotePath=ref(''),remoteTitle=ref('')
 const remoteHistory=ref<{path:string;query:string;title:string;entries:SourceEntry[];cursor?:string;stale?:boolean}[]>([])
@@ -221,6 +222,7 @@ const cursor=ref<string>()
 const retryDirectory=ref<()=>Promise<void>>()
 watch(()=>props.source?.sourceId,id=>{if(currentBookmark.value&&currentBookmark.value.sourceId!==id)openedBookmark.value=undefined})
 const remoteAccount=computed(()=>sources.accounts.find(a=>a.id===props.source?.sourceId))
+const directoryRequests = createDirectoryRequests()
 useUploadDirectoryRefresh(
  () => remoteAccount.value ? {sourceId:remoteAccount.value.id,parentId:normalizeUploadParent(remoteAccount.value.providerId,remotePath.value)} : undefined,
  () => browseRemote(remotePath.value,undefined,remoteQuery.value),
@@ -230,14 +232,16 @@ useUploadDirectoryRefresh(
 async function browseRemote(path='',next?:string,query='',title?:string,enterFolder=false){
  const account=remoteAccount.value;if(!account)return
  retryDirectory.value=undefined
- const sequence=++requestSequence;loading.value=true;error.value=''
- try{const protocol=driver(account);if(query&&!protocol.search)throw new Error('此来源不支持搜索');const result=await(query?protocol.search!(account,query,next):protocol.list(account,path,next));if(sequence!==requestSequence)return;if(enterFolder)remoteHistory.value.push({ path: remotePath.value, query: remoteQuery.value, title: remoteTitle.value, entries: remoteEntries.value, cursor: cursor.value });remoteEntries.value=next?[...remoteEntries.value,...result.entries]:result.entries;cursor.value=result.nextCursor;remotePath.value=path;remoteQuery.value=query;if(!next)remoteTitle.value=title||(!path?props.source?.title||'':remoteTitle.value)}
- catch(e){if(sequence===requestSequence){retryDirectory.value=()=>browseRemote(path,next,query,title,enterFolder);error.value=asAppError(e).message}}finally{if(sequence===requestSequence)loading.value=false}
+ const sequence=++requestSequence, signal=directoryRequests.start();loading.value=true;error.value=''
+ try{const protocol=driver(account);if(query&&!protocol.search)throw new Error('此来源不支持搜索');const result=await(query?protocol.search!(account,query,next,signal):protocol.list(account,path,next,signal));if(sequence!==requestSequence)return;if(enterFolder)remoteHistory.value.push({ path: remotePath.value, query: remoteQuery.value, title: remoteTitle.value, entries: remoteEntries.value, cursor: cursor.value });remoteEntries.value=next?[...remoteEntries.value,...result.entries]:result.entries;cursor.value=result.nextCursor;remotePath.value=path;remoteQuery.value=query;if(!next)remoteTitle.value=title||(!path?props.source?.title||'':remoteTitle.value)}
+ catch(e){if(sequence===requestSequence){retryDirectory.value=()=>browseRemote(path,next,query,title,enterFolder);error.value=asAppError(e).message}}finally{directoryRequests.finish(signal);if(sequence===requestSequence)loading.value=false}
 }
 function remoteBack() {
  const previous = remoteHistory.value.pop()
  if (!previous) return false
  requestSequence++
+ directoryRequests.cancel()
+ retryDirectory.value = undefined
  loading.value = false
  error.value = ''
  remotePath.value = previous.path
@@ -302,6 +306,10 @@ function goBack() {
   return true
  }
  if (remoteBack()) return true
+ requestSequence++
+ directoryRequests.cancel()
+ retryDirectory.value = undefined
+ loading.value = false
  emit('goBack')
  return false
 }
@@ -314,13 +322,37 @@ defineExpose({goBack,revealTransferLocation})
 async function browse(path = '', enterFolder = false) {
   if (!props.source?.sourceId || !canBrowse.value) return
   const sequence = ++requestSequence
+  directoryRequests.cancel()
   retryDirectory.value=undefined
   loading.value = true; error.value = ''
   try { const result = await localList(props.source.sourceId, path); if (sequence === requestSequence) { if (enterFolder && listing.value) localHistory.value.push({listing:listing.value}); listing.value = result } }
   catch (e) { if (sequence === requestSequence) {retryDirectory.value=()=>browse(path,enterFolder);error.value = asAppError(e).message} }
   finally { if (sequence === requestSequence) loading.value = false }
 }
-watch([() => props.source?.id, () => props.source?.sourceId, () => props.searchQuery, () => props.searchRevision, () => currentBookmark.value?.id], () => { closeDetail();requestSequence++; listing.value = undefined; error.value = ''; remoteEntries.value=[];remoteHistory.value=[];localHistory.value=[];if (canBrowse.value) void browse(currentBookmark.value?.path||'');else if(remoteAccount.value)void browseRemote(currentBookmark.value?.path||'',undefined,props.searchQuery||'') }, { immediate: true })
+watch([() => props.source?.id, () => props.source?.sourceId, () => props.searchQuery, () => props.searchRevision,
+ () => currentBookmark.value?.id, () => directoryConnectionKey(remoteAccount.value)], (_, previous) => {
+ closeDetail()
+ requestSequence++
+ directoryRequests.cancel()
+ retryDirectory.value = undefined
+ loading.value = false
+ listing.value = undefined
+ error.value = ''
+ remoteEntries.value = []
+ remoteHistory.value = []
+ localHistory.value = []
+ remotePath.value = ''
+ remoteTitle.value = ''
+ remoteQuery.value = ''
+ cursor.value = undefined
+ if (previous?.[1] !== props.source?.sourceId || previous?.[5] !== directoryConnectionKey(remoteAccount.value)) {
+  selected.value = []
+  selection.value = false
+  assignment.value = undefined
+ }
+ if (canBrowse.value) void browse(currentBookmark.value?.path || '')
+ else if (remoteAccount.value) void browseRemote(currentBookmark.value?.path || '', undefined, props.searchQuery || '')
+}, { immediate: true })
 async function open(entry: LocalEntry) {if(selection.value){selected.value=selected.value.includes(entry.relativePath)?selected.value.filter(id=>id!==entry.relativePath):[...selected.value,entry.relativePath];return}
   if (entry.isDirectory) { await browse(entry.relativePath, true); return }
   if (!props.source?.sourceId) return

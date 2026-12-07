@@ -20,8 +20,9 @@ describe('ported cloud protocol contracts',()=>{
  })
  it('Dropbox continuation uses its opaque cursor and preserves account identity',async()=>{
   vi.mocked(json).mockResolvedValueOnce({entries:[],cursor:'next',has_more:true}).mockResolvedValueOnce({link:'https://cdn.test/video'})
-  expect((await dropbox.list(account('dropbox'),'','opaque')).nextCursor).toBe('next')
-  expect(json).toHaveBeenNthCalledWith(1,account('dropbox'),'POST','https://api.dropboxapi.com/2/files/list_folder/continue',{cursor:'opaque'})
+  const { signal } = new AbortController()
+  expect((await dropbox.list(account('dropbox'),'','opaque',signal)).nextCursor).toBe('next')
+  expect(json).toHaveBeenNthCalledWith(1,account('dropbox'),'POST','https://api.dropboxapi.com/2/files/list_folder/continue',{cursor:'opaque'},JSON.parse,{},signal)
   expect(await dropbox.resolve(account('dropbox'),item)).toMatchObject({accountId:'dropbox',fileId:'file/1',headers:{}})
  })
  it('Box offset derives from returned item count and content uses header-bound API URL',async()=>{

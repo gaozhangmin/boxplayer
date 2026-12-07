@@ -481,13 +481,24 @@ async fn api_timeout_and_cancel_are_distinct() {
     let id = r.request_id.clone();
     let cloned = g.clone();
     let task = tokio::spawn(async move { cloned.request(r).await });
-    while !g.requests.lock().unwrap().contains_key(&id) {
+    while !g.requests.lock().unwrap().active.contains_key(&id) {
         tokio::task::yield_now().await;
     }
     assert!(g.cancel(&id));
     assert_eq!(task.await.unwrap().err().unwrap().code, "CANCELLED");
     assert!(!g.cancel(&id));
 }
+#[tokio::test]
+async fn cancelling_before_registration_prevents_the_request_from_starting() {
+    let f = fixture().await;
+    let gateway = gateway(&f);
+    let request = request(&f.base, "/slow");
+    assert!(!gateway.cancel(&request.request_id));
+    let error = gateway.start_request(&request).err().unwrap();
+    assert_eq!(error.code, "CANCELLED");
+    assert!(gateway.start_request(&request).is_ok());
+}
+
 #[tokio::test]
 async fn proxy_refreshes_expired_url_preserves_range_and_subtitle_identity() {
     let f = fixture().await;
@@ -537,7 +548,7 @@ async fn logging_out_one_account_cancels_its_requests_and_revokes_only_its_media
     let id = slow.request_id.clone();
     let owner = g.clone();
     let task = tokio::spawn(async move { owner.request(slow).await });
-    while !g.requests.lock().unwrap().contains_key(&id) {
+    while !g.requests.lock().unwrap().active.contains_key(&id) {
         tokio::task::yield_now().await;
     }
     g.revoke_account(&account_id).await;

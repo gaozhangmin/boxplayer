@@ -8,6 +8,18 @@ afterEach(()=>vi.useRealTimers())
 describe('original 115 queued list and model through native raw transport',()=>{
  it('uses original 200-row query and native protected timeout without renderer credentials',async()=>{const page=await list(account,'drive115_root');expect(page.entries[0]).toMatchObject({id,originalParent:'0',playable:true,modified:1700000000000,electronModel:{icon:'iconfile_video',sizeStr:'1.00KB',thumbnail:row.thumb}});expect((page.entries[0] as any).electronModel.namesearch).toContain('dian');expect(nativeCall).toHaveBeenCalledWith('http_request',{request:expect.objectContaining({providerId:'115',accountId:'source',method:'GET',url:'https://proapi.115.com/open/ufile/files?cid=0&limit=200&offset=0&cur=1&show_dir=1',headers:{},body:null,timeoutMs:30000})})});
  it('preserves original 900ms spacing and parses the prior response before proceeding',async()=>{const first=list(account,'0'),second=list(account,'0');await first;expect(nativeCall).toHaveBeenCalledOnce();await vi.advanceTimersByTimeAsync(899);expect(nativeCall).toHaveBeenCalledOnce();await vi.advanceTimersByTimeAsync(1);await second;expect(nativeCall).toHaveBeenCalledTimes(2)});
+ it('skips a cancelled listing while preserving spacing for the next request', async () => {
+  const controller = new AbortController()
+  const first = list(account, '0')
+  const obsolete = expect(list(account, '0', undefined, controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  const replacement = list(account, '0')
+  await first
+  controller.abort()
+  await vi.advanceTimersByTimeAsync(900)
+  await obsolete
+  expect((await replacement).entries[0]?.id).toBe(id)
+  expect(nativeCall).toHaveBeenCalledTimes(2)
+ })
  it('keeps HTTP429 and Retry-After visible to the original queue and blocks queued requests',async()=>{vi.mocked(nativeCall).mockResolvedValue(response({},429,{'retry-after':'300'}));const first=expect(list(account,'0')).rejects.toThrow('HTTP 429'),second=expect(list(account,'0')).rejects.toThrow('访问上限');await first;await vi.advanceTimersByTimeAsync(900);await second;expect(nativeCall).toHaveBeenCalledOnce();await vi.advanceTimersByTimeAsync(120000);await expect(list(account,'0')).rejects.toThrow('访问上限');expect(nativeCall).toHaveBeenCalledOnce()});
  it.each([{code:99,message:'访问频繁'},{message:'访问频繁'}])('retains original business-rate-limit cooldown and strict failure semantics %j',async body=>{vi.mocked(nativeCall).mockResolvedValue(response(body));await expect(list(account,'0')).rejects.toThrow('访问频繁');await expect(list(account,'0')).rejects.toThrow('访问上限');expect(nativeCall).toHaveBeenCalledOnce()});
  it.each([{...row,fid:Number(id)},{...row,pid:'12'},{...row,fc:'bad'},{...row,fn:''}])('rejects precision or wrong-parent/type/name rows %j',async value=>{vi.mocked(nativeCall).mockResolvedValue(response({code:0,data:[value]}));await expect(list(account,'0')).rejects.toThrow()});

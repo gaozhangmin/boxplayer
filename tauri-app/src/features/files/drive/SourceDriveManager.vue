@@ -30,6 +30,7 @@ import type { LocalListing } from '@/platform/contracts'
 import type { SourceEntry } from '@/features/sources/contracts'
 import type { DriveOperation } from '../electron/drive/services/agent/providerCapabilityTypes'
 import { driver, playSource } from '@/features/sources/drivers'
+import { createDirectoryRequests } from '../directoryRequests'
 import { isMountedPlaylist } from '@/features/sources/mountedPlaylist'
 import {electronProviderCapabilities} from '../adapters/providerCapabilities'
 import {submitTransferEntry,transferEntryScope} from './transferEntry'
@@ -101,6 +102,7 @@ const folderPreview=ref<InstanceType<typeof FolderPreviewPopover>>()
 let sizeRefresh:ReturnType<typeof startAliDirectorySizeRefresh>|undefined
 const withDirectorySize=(file:IAliGetFileModel)=>settings.uiFolderSize&&sizeRefresh?sizeRefresh.apply(file):file
 let disposed=false,generation=0,sourceGeneration=0,playbackRevision=0,cursor:string|undefined,query='',currentPath=props.initialPath||''
+const directoryRequests = createDirectoryRequests()
 let rawEntries=new Map<string,SourceEntry>()
 const playlistRows = computed(() => store.ListDataRaw.flatMap(row => {
   const entry = rawEntries.get(row.file_id)
@@ -124,7 +126,7 @@ function model(row:SourceEntry,parent:string):IAliGetFileModel{
  return withDirectorySize({__v_skip:true,file_id:id,drive_id:props.sourceId,parent_file_id:'originalParent'in row&&typeof row.originalParent==='string'?row.originalParent:parent,name:row.name,namesearch:row.name,path:id,isDir:row.isDirectory,ext,mime_type:'',mime_extension:ext,category:row.playable||!props.local&&isMountedPlaylist(account.value,row)?'video':'',icon:row.isDirectory?'iconfile-folder':row.playable?'iconfile_video':'iconfile-txt',size:row.size,sizeStr:row.size>=1024**3?(row.size/1024**3).toFixed(1)+' GB':row.size>=1024**2?(row.size/1024**2).toFixed(1)+' MB':Math.ceil(row.size/1024)+' KB',time:modified,timeStr:modified?new Date(modified<1e12?modified*1000:modified).toLocaleDateString():'',starred:row.favorite===true,description:'description'in row&&typeof row.description==='string'?row.description:'contentHash'in row&&typeof row.contentHash==='string'?row.contentHash:'',thumbnail:''})
 }
 const titleFor=(path:string)=>!props.local&&account.value?.providerId==='aliyun'&&['video','video.recentplay','video.compilation'].includes(path)?t(path==='video.compilation'?'file.allAlbums':'file.nowWatching'):!props.local&&path==='trash'?t('pan.trash'):!props.local&&path==='recover'?t('tree.recover'):!props.local&&path==='favorite'?t('tree.favorites'):store.ListDataRaw.find(file=>file.file_id===path)?.name||crumbs.find(crumb=>crumb.path===path)?.title||props.name
-async function page(path:string,next?:string){
+async function page(path:string,next?:string,signal?:AbortSignal){
  if(props.local){const listing=await nativeCall<LocalListing>('local_list',{sourceId:props.sourceId,relativePath:path});if(listing.sourceId!==props.sourceId)throw Error('文件列表来源不匹配');return {entries:listing.entries as SourceEntry[],nextCursor:undefined}}
  const source=account.value;if(!source)throw Error('来源已移除')
  if(path.startsWith('video')&&source.providerId==='aliyun')return aliVideoPage(source,path,next)
@@ -135,7 +137,7 @@ async function page(path:string,next?:string){
  if(path==='recover'){if(source.providerId!=='aliyun')throw Error('此来源不支持独立恢复视图');return aliTrashPage(source,next,true)}
  const protocol=driver(source)
  if(query&&!protocol.search)throw Error('此来源不支持搜索')
- return query?protocol.search!(source,query,next):protocol.list(source,path,next)
+ return query?protocol.search!(source,query,next,signal):protocol.list(source,path,next,signal)
 }
 function breadcrumbKey(path:string){return props.local?localDirectoryKey(path):path||'backup_root'}
 function paths(){tree.selectDirPath=crumbs.map((crumb,index)=>({...model({id:crumb.path,name:crumb.title,isDirectory:true,size:0,playable:false},index?breadcrumbKey(crumbs[index-1]!.path):''),file_id:breadcrumbKey(crumb.path),icon:!props.local&&crumb.path==='trash'?'icondelete':'iconfile-folder'}));tree.selectDir=tree.selectDirPath.at(-1)||model({id:'backup_root',name:props.name,isDirectory:true,size:0,playable:false},'');tree.navigationOptions=account.value&&supportsRemoteTrash(account.value)?[{...model({id:'trash',name:t('pan.trash'),isDirectory:true,size:0,playable:false},''),icon:'icondelete'},...(account.value.providerId==='aliyun'?[...settings.uiFileColorArray.map(color=>({...model({id:'color'+color.key,name:color.title||color.key,isDirectory:true,size:0,playable:false},''),icon:'iconwbiaoqian'})),{...model({id:'favorite',name:t('tree.favorites'),isDirectory:true,size:0,playable:false},''),icon:'iconcrown'},{...model({id:'recover',name:t('tree.recover'),isDirectory:true,size:0,playable:false},''),icon:'iconrecover'},{...model({id:'video',name:t('file.nowWatching'),isDirectory:true,size:0,playable:false},''),icon:'iconfile_video'}]:[])]:[];if(account.value?.providerId==='alipan-open')tree.navigationOptions.push({...model({id:'favorite',name:t('tree.favorites'),isDirectory:true,size:0,playable:false},''),icon:'iconcrown'});tree.PanHistoryCount=history.length}
@@ -147,6 +149,7 @@ async function load(_drive:string,path:string,push:boolean){
  const actualLocalPath=props.local?localDirectoryPath(path):undefined
  if(!props.local&&path==='search'){
   generation++
+  directoryRequests.cancel()
   cursor=undefined
   seenCursors.clear()
   error.value=''
@@ -162,7 +165,7 @@ async function load(_drive:string,path:string,push:boolean){
   const previous=history.pop();if(!previous)return
   target=previous.path;query=previous.query;title=previous.title
  }else if(push&&target!==currentPath){history.push({path:currentPath,query,title:crumbs.at(-1)?.title||props.name});query=''}
- const revision=++generation;error.value='';cursor=undefined;seenCursors.clear()
+ const revision=++generation,signal=directoryRequests.start();error.value='';cursor=undefined;seenCursors.clear()
  store.mSaveDirFileLoading(props.sourceId,props.local?localDirectoryKey(target):query?'search:'+query:target||'backup_root',title)
  try{
   const recoverySource=account.value
@@ -187,7 +190,7 @@ async function load(_drive:string,path:string,push:boolean){
    const recovery=await recoverCloud139Trash(recoverySource,catalog,stillCurrent);if(!stillCurrent())return
    if(recovery.attempted)operationError.value=recovery.failures.join('\n')
   }
-  const result=await page(target);if(revision!==generation)return
+  const result=await page(target,undefined,signal);if(revision!==generation)return
   rawEntries=new Map(result.entries.map(row=>[props.local&&'relativePath'in row?String(row.relativePath):row.id,row]))
   const files=result.entries.map(row=>model(row,target));for(const file of files)commandRows.set(file.file_id,file);store.ListDataRaw=files;currentPath=target;cursor=result.nextCursor
   if(!crumbs.length)crumbs.push({path:rootPath,title:props.name})
@@ -196,17 +199,18 @@ async function load(_drive:string,path:string,push:boolean){
   if(index>=0)crumbs.splice(index+1);else crumbs.push({path:target,title})
   paths();store.mSaveDirFileLoadingFinish(props.sourceId,store.DirID,files)
  }catch(cause){if(revision===generation){store.ListLoading=false;error.value=asAppError(cause).message}}
+ finally{directoryRequests.finish(signal)}
 }
 async function more(){
  if(!cursor||store.ListLoading)return
  if(seenCursors.has(cursor)){error.value='来源分页游标重复，请刷新后重试';return}
- const marker=cursor,revision=generation;store.ListLoading=true
- try{const result=await page(currentPath,marker);if(revision!==generation)return
+ const marker=cursor,revision=generation,signal=directoryRequests.start();store.ListLoading=true
+ try{const result=await page(currentPath,marker,signal);if(revision!==generation)return
   const files=result.entries.map(row=>model(row,currentPath)),known=new Set(store.ListDataRaw.map(row=>row.file_id))
   for(const row of result.entries)rawEntries.set(props.local&&'relativePath'in row?String(row.relativePath):row.id,row)
   store.ListDataRaw=[...store.ListDataRaw,...files.filter(file=>!known.has(file.file_id))]
   seenCursors.add(marker);cursor=result.nextCursor;store.mRefreshListDataShow(true)
- }catch(cause){if(revision===generation)error.value=asAppError(cause).message}finally{if(revision===generation)store.ListLoading=false}
+ }catch(cause){if(revision===generation)error.value=asAppError(cause).message}finally{directoryRequests.finish(signal);if(revision===generation)store.ListLoading=false}
 }
 async function list(user:string,drive:string,path:string,validate:()=>void=()=>{}){
  validate()
@@ -608,7 +612,7 @@ watch([()=>props.sourceId,()=>props.local,()=>account.value?.providerId,()=>prop
   updatedAt:new Date().toISOString()
  })
 },{immediate:true})
-onBeforeUnmount(()=>{disposeNativeDrop();sizeRefresh?.stop();folderPreview.value?.cancel();cancelTextCreationScope(props.sourceId);window.removeEventListener('click',onHideRightMenu);window.removeEventListener('keydown',dismissMenuKey,true);onHideRightMenu();disposed=true;generation++;importing?.dispose();disposeImageErrors();observer?.disconnect();unbind();store.$dispose()})
+onBeforeUnmount(()=>{disposeNativeDrop();sizeRefresh?.stop();folderPreview.value?.cancel();cancelTextCreationScope(props.sourceId);window.removeEventListener('click',onHideRightMenu);window.removeEventListener('keydown',dismissMenuKey,true);onHideRightMenu();disposed=true;generation++;directoryRequests.cancel();importing?.dispose();disposeImageErrors();observer?.disconnect();unbind();store.$dispose()})
 watch(()=>[props.sourceId,props.initialPath],(_next,previous)=>{folderPreview.value?.cancel();if(previous?.[0])cancelTextCreationScope(previous[0]);generation++;sourceGeneration++;relocationRetry=undefined;operationError.value='';importing?.dispose();importing=undefined;dialog.value=undefined;localTransitions.length=0;commandRows.clear();history.length=0;crumbs.length=0;tree.user_id=props.sourceId;tree.drive_id=props.sourceId;rootPath=props.initialPath||'';currentPath=rootPath;query='';void load(props.sourceId,props.local?localDirectoryKey(currentPath):currentPath,false)},{immediate:true})
 watch(()=>[props.sourceId,props.initialPath,JSON.stringify(account.value),settings.uiFolderSize],()=>{
  sizeRefresh?.stop();sizeRefresh=undefined

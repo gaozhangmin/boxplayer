@@ -86,16 +86,17 @@ async function davProbe(account: Account, target: URL, routes: URL[], list: bool
 }
 
 export const webdav: SourceDriver = {
- async list(account,parent,cursor){
+ async list(account,parent,cursor,signal){
   const check=readonlySourceCheck(account);check();if(account.providerId!=='webdav'||cursor)throw Error('WebDAV来源或分页位置无效')
   const primary=davUrl(account,parent)
   const routes=await webdavRoutes(account)
+  signal?.throwIfAborted()
   if (!routes.length) {
-   const response = await request(account, 'PROPFIND', primary.href, listingQuery, {Depth:'1','Content-Type':'application/xml'})
+   const response = await request(account, 'PROPFIND', primary.href, listingQuery, {Depth:'1','Content-Type':'application/xml'}, signal)
    check()
    return parseDav(account, parent, text(response))
   }
-  const {url,response}=await davProbe(account,primary,routes,true)
+  const {url,response}=await davProbe(account,primary,routes,true,signal)
   check()
   if (url.origin===primary.origin) return parseDav(account,parent,text(response))
   const routed={...account,baseUrl:replaceOrigin(new URL(account.baseUrl),url).href}

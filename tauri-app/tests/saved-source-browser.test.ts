@@ -27,3 +27,32 @@ it('saves server-library stars into shared server preferences without scraping',
  const scanFolder=vi.fn();vi.mocked(driver).mockReturnValue({list:vi.fn(async()=>({entries:[{id:'library',name:'Movies',serverType:'CollectionFolder',isDirectory:true,playable:false,size:0}]})),resolve:vi.fn()})
  wrapper=mount(SavedSourceBrowser,{props:{sourceId:'server',folderCatalog:{scanFolder,removeFolder:vi.fn()}},global:{plugins:[pinia]}});await flushPromises();await wrapper.get('[aria-label="收藏 Movies"]').trigger('click');await wrapper.get('form').trigger('submit');await flushPromises();expect(scanFolder).not.toHaveBeenCalled();expect(readPreferences('server').favorites[0]).toMatchObject({title:'Movies',route:{kind:'category',category:'all',id:'library'}});expect(store.cards.some(card=>card.serverFavorite?.title==='Movies')).toBe(true)
 })
+
+it('aborts a pending saved source read on source switch and ignores its late response', async () => {
+ const pinia = createPinia()
+ const store = useFileSourcesStore(pinia)
+ const old = { id:'old-source',providerId:'alist' as const,name:'Old',baseUrl:'https://old.example',authOrigins:[] }
+ const replacement = { ...old,id:'replacement',name:'Replacement',baseUrl:'https://replacement.example' }
+ store.accounts = [old, replacement]
+ let obsoleteSignal: AbortSignal | undefined
+ let resolveObsolete!: (page: {entries: Array<{id:string;name:string;isDirectory:boolean;playable:boolean;size:number}>}) => void
+ vi.mocked(driver).mockReturnValue({
+  list: vi.fn((account, _path, _cursor, signal) => {
+   if (account.id === old.id) {
+    obsoleteSignal = signal
+    return new Promise(resolve => { resolveObsolete = resolve })
+   }
+   return Promise.resolve({ entries:[{id:'fresh',name:'Fresh folder',isDirectory:true,playable:false,size:0}] })
+  }),
+  resolve: vi.fn(),
+ })
+ wrapper = mount(SavedSourceBrowser, { props:{sourceId:old.id},global:{plugins:[pinia]} })
+ await flushPromises()
+ await wrapper.setProps({sourceId:replacement.id})
+ await flushPromises()
+ expect(obsoleteSignal?.aborted).toBe(true)
+ resolveObsolete({ entries:[{id:'stale',name:'Stale folder',isDirectory:true,playable:false,size:0}] })
+ await flushPromises()
+ expect(wrapper.text()).toContain('Fresh folder')
+ expect(wrapper.text()).not.toContain('Stale folder')
+})

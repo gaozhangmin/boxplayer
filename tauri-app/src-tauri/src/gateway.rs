@@ -11,14 +11,14 @@ use futures_util::StreamExt;
 use reqwest::{redirect::Policy, Client};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     future::Future,
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Mutex as AsyncMutex, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -27,6 +27,8 @@ use url::Url;
 pub type Headers = BTreeMap<String, String>;
 const EMBY_COMPAT_USER_AGENT: &str = "senplayer";
 const MEDIA_RANGE_RETRIES: usize = 2;
+const EARLY_CANCEL_TTL: Duration = Duration::from_secs(30);
+const MAX_EARLY_CANCEL_IDS: usize = 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MediaByteRange {
@@ -144,6 +146,24 @@ struct RequestCancellation {
     cancel: CancellationToken,
 }
 
+#[derive(Default)]
+struct RequestRegistry {
+    active: HashMap<String, RequestCancellation>,
+    early_cancel: VecDeque<(String, Instant)>,
+}
+
+impl RequestRegistry {
+    fn expire_early_cancellations(&mut self) {
+        while self
+            .early_cancel
+            .front()
+            .is_some_and(|(_, at)| at.elapsed() >= EARLY_CANCEL_TTL)
+        {
+            self.early_cancel.pop_front();
+        }
+    }
+}
+
 pub(crate) struct ActiveRequest<'a> {
     owner: &'a Gateway,
     id: String,
@@ -174,7 +194,7 @@ impl ActiveRequest<'_> {
 
 impl Drop for ActiveRequest<'_> {
     fn drop(&mut self) {
-        self.owner.requests.lock().unwrap().remove(&self.id);
+        self.owner.requests.lock().unwrap().active.remove(&self.id);
     }
 }
 
@@ -182,7 +202,7 @@ pub struct Gateway {
     subtitles: Mutex<HashMap<String, (std::time::Instant, ResolvedMedia, Vec<crate::player::Subtitle>)>>,
     pub cookies: crate::cookie_sessions::CookieSessions,
     server_selections: Mutex<HashMap<String, (std::time::Instant, Arc<crate::server_playback::Selection>)>>,
-    requests: Mutex<HashMap<String, RequestCancellation>>,
+    requests: Mutex<RequestRegistry>,
     resources: RwLock<HashMap<String, Arc<Resource>>>,
     refresh: RefreshHook,
     identity: IdentityHook,
@@ -316,7 +336,7 @@ impl Gateway {
             subtitles: Default::default(),
             cookies: Default::default(),
             server_selections: Default::default(),
-            requests: Mutex::new(HashMap::new()),
+            requests: Mutex::new(RequestRegistry::default()),
             resources: RwLock::new(HashMap::new()),
             refresh,
             identity,
@@ -510,6 +530,7 @@ impl Gateway {
             .requests
             .lock()
             .unwrap()
+            .active
             .values()
             .filter(|r| r.account_id == account_id)
             .map(|r| r.cancel.clone())
@@ -533,12 +554,22 @@ impl Gateway {
         }
     }
     pub fn cancel(&self, id: &str) -> bool {
-        if let Some(token) = self.requests.lock().unwrap().get(id) {
+        let mut requests = self.requests.lock().unwrap();
+        if let Some(token) = requests.active.get(id) {
             token.cancel.cancel();
-            true
-        } else {
-            false
+            return true;
         }
+        // The webview can deliver cancellation before the invocation reaches the gateway.
+        if uuid::Uuid::parse_str(id).is_ok_and(|id| id.get_version_num() == 4) {
+            requests.expire_early_cancellations();
+            if !requests.early_cancel.iter().any(|(pending, _)| pending == id) {
+                if requests.early_cancel.len() == MAX_EARLY_CANCEL_IDS {
+                    requests.early_cancel.pop_front();
+                }
+                requests.early_cancel.push_back((id.to_owned(), Instant::now()));
+            }
+        }
+        false
     }
     pub async fn request(self: &Arc<Self>,request:HttpRequest)->Result<HttpResponse,AppError>{self.request_controlled(request,None).await}
     pub(crate) async fn request_controlled(self: &Arc<Self>, request: HttpRequest,flow:Option<crate::transfer::upload::UploadFlow>) -> Result<HttpResponse, AppError> {
@@ -555,28 +586,33 @@ impl Gateway {
         request: &HttpRequest,
         parent: Option<&CancellationToken>,
     ) -> Result<ActiveRequest<'_>, AppError> {
-        if request.request_id.is_empty() {
+        self.start_account_request(&request.request_id, &request.account_id, parent)
+    }
+
+    pub(crate) fn start_account_request(
+        &self,
+        id: &str,
+        account_id: &str,
+        parent: Option<&CancellationToken>,
+    ) -> Result<ActiveRequest<'_>, AppError> {
+        if id.is_empty() {
             return Err(failure("REQUEST_INVALID", "Request ID is required"));
         }
-        let cancel = parent.map_or_else(CancellationToken::new, CancellationToken::child_token);
-        {
-            let mut requests = self.requests.lock().unwrap();
-            if requests.contains_key(&request.request_id) {
-                return Err(failure("REQUEST_DUPLICATE", "Request ID is already active"));
-            }
-            requests.insert(
-                request.request_id.clone(),
-                RequestCancellation {
-                    account_id: request.account_id.clone(),
-                    cancel: cancel.clone(),
-                },
-            );
+        let mut requests = self.requests.lock().unwrap();
+        if requests.active.contains_key(id) {
+            return Err(failure("REQUEST_DUPLICATE", "Request ID is already active"));
         }
-        Ok(ActiveRequest {
-            owner: self,
-            id: request.request_id.clone(),
-            cancel,
-        })
+        requests.expire_early_cancellations();
+        if let Some(index) = requests.early_cancel.iter().position(|(pending, _)| pending == id) {
+            requests.early_cancel.remove(index);
+            return Err(failure("CANCELLED", "Request cancelled"));
+        }
+        let cancel = parent.map_or_else(CancellationToken::new, CancellationToken::child_token);
+        requests.active.insert(
+            id.to_owned(),
+            RequestCancellation { account_id: account_id.to_owned(), cancel: cancel.clone() },
+        );
+        Ok(ActiveRequest { owner: self, id: id.to_owned(), cancel })
     }
 
     async fn send_request_attempt(
