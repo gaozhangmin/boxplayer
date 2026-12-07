@@ -325,7 +325,10 @@ watch(() => props.route === 'home', (active, _, onCleanup) => {
 
 async function run(action:()=>unknown|Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await action()}catch(cause){error.value=(cause as Error).message}finally{busy.value=false}}
 function decode(value:string){try{return decodeURIComponent(value)}catch{return value}}
-const scoped=computed(()=>catalog.items.filter(item=>!localOnly.value||item.local))
+const scoped=computed(()=>localOnly.value?catalog.items.filter(item=>item.local):catalog.items)
+const catalogItemsById = computed(() => firstItemsById(catalog.items))
+const scopedItemsById = computed(() => localOnly.value ? firstItemsById(scoped.value) : catalogItemsById.value)
+const legacyCollectionLookup = computed(() => createLibraryMemberLookup(originalLibrary()))
 function filter(route:string,eligible=scoped.value){const [root,category,value='']=route.split('/'),group=decode(value)
  if (!category && ['playlist','series','custom-series'].includes(root)) return []
  let items=categoryItems(eligible,route)
@@ -336,7 +339,10 @@ function filter(route:string,eligible=scoped.value){const [root,category,value='
  if(root==='search'){const query=(props.query||'').trim().toLocaleLowerCase();items=query?items.filter(item=>[item.name,item.fileName,item.overview,...item.genres].some(value=>value?.toLocaleLowerCase().includes(query))):[]}
  if (category && (root === 'playlist' || root === 'custom-series')) {
   const collections = root === 'playlist' ? catalog.data.playlists : catalog.data.series
-  return resolveCollectionMembers(firstItemsById(items), collections[decode(category)] || [])
+  const name = decode(category)
+  const members = Object.hasOwn(collections, name) ? collections[name]! : []
+  if (!members.length) return []
+  return resolveCollectionMembers(items === scoped.value ? scopedItemsById.value : firstItemsById(items), members)
  }
  if(root==='series'&&category)items=movieCollections(items).find(group=>group.id===decode(category))?.members||[]
  if(root==='recent'||category==='recent')return [...items].sort((a,b)=>b.addedAt.localeCompare(a.addedAt))
@@ -352,7 +358,17 @@ function resolveCollectionMembers(index: ReadonlyMap<string, VideoItem>, ids: re
  const members: VideoItem[] = []
  for (const id of ids) {
   const item = index.get(id)
-  if (item) members.push(item)
+  if (item) {
+   members.push(item)
+   continue
+  }
+  // A native member in another source remains excluded by the current scope.
+  if (catalogItemsById.value.has(id)) continue
+  const [legacyMember] = legacyCollectionLookup.value([id])
+  for (const file of legacyMember?.driveFiles ?? []) {
+   const version = index.get(file.id)
+   if (version) members.push(version)
+  }
  }
  return members
 }
@@ -525,7 +541,14 @@ async function saveEdit(){const item=editing.value;if(item)await run(async()=>{a
 
 const fileMenu=ref<InstanceType<typeof UnifiedFilesPage>>()
 watch(showSourceManager,async value=>{if(value){await nextTick();fileMenu.value?.openAdd();showSourceManager.value=false}})
-function objectAction(event:Event){const value=(event as CustomEvent<{route:string;action:string}>).detail;if(!value||value.route.startsWith('home-entry/'))return;context.value={x:0,y:0,route:value.route};const action=value.action;void menuAction(action==='delete'?'deleteCollection':action==='rename'?'renameCollection':action)}
+function objectAction(event: Event) {
+ if (!toolbarReady.value) return
+ const value = (event as CustomEvent<{route:string;action:string}>).detail
+ if (!value || value.route.startsWith('home-entry/')) return
+ context.value = { x: 0, y: 0, route: value.route }
+ const action = value.action
+ void menuAction(action === 'delete' ? 'deleteCollection' : action === 'rename' ? 'renameCollection' : action)
+}
 onMounted(()=>window.addEventListener('boxplayer:library-object-action',objectAction))
 onUnmounted(()=>window.removeEventListener('boxplayer:library-object-action',objectAction))
 const playlistReordering=ref(false)

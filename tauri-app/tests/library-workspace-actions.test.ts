@@ -7,7 +7,7 @@ import LibraryMediaDetail from '@/features/library/electron/MediaDetail.vue'
 import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
-import {reactive} from 'vue'
+import {h,KeepAlive,reactive,ref} from 'vue'
 import {createPinia,setActivePinia} from 'pinia'
 import {serverLibraryStatistics,reorderSourceSlots} from '@/features/library/workspaceIntegration'
 import {visibleHomeItems,visibleHomeSections,defaultHomeSettings} from '@/features/library/unifiedHomeManagement'
@@ -20,6 +20,7 @@ import {generalPreferences,seriesPreferences} from '@/features/library/displayPr
 import type {VideoItem} from '@/features/library/catalog'
 import type {IMusicTrack} from '@/features/media/electron/types/music'
 import {useFileSourcesStore} from '@/stores/fileSources'
+import {useLibraryNavigation} from '@/stores/libraryNavigation'
 vi.mock('@/features/servers/ServerHomeSections.vue',()=>({default:{name:'ServerHomeSections',props:{hideFavorites:Boolean,hasLocalResume:Boolean},setup:()=>({card:{key:'remote-film',title:'Remote film',duration:300,progress:20,action:()=>{}}}),template:`<div><slot name="lead" :kind="hasLocalResume ? 'resume' : 'latest'" :cards="[card]" /></div>`}}))
 vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
 const fixture=vi.hoisted(()=>({catalog:null as any,native:vi.fn(),list:vi.fn(),browse:vi.fn(),share:vi.fn()}))
@@ -100,6 +101,46 @@ describe('workspace targeted actions',()=>{
  it('cancels delayed navigation on double click and opens the original poster menu without playback',async()=>{vi.useFakeTimers();const wrapper=page('recent');await flushPromises();const card=wrapper.find('.media-card');await card.trigger('click');await card.trigger('dblclick');await vi.advanceTimersByTimeAsync(350);expect(wrapper.find('.media-detail').exists()).toBe(false);expect(document.querySelector('[role=menu],.media-poster-menu')).not.toBeNull();expect(fixture.catalog.playMany).not.toHaveBeenCalled();vi.useRealTimers()})
  it('sorts favorite display without changing stored manual order and restores it for reordering',async()=>{const sources=useFileSourcesStore();sources.preferences.favorites.push({id:'z',sourceId:'cloud',path:'z',name:'Zulu',local:false},{id:'a',sourceId:'cloud',path:'a',name:'Alpha',local:false});const placement=usePlacement();await placement.reorderFavorites(['source:folder:z','source:folder:a']);const target=document.createElement('div');target.id='favorite-toolbar';document.body.append(target);const wrapper=page('favorites','#favorite-toolbar');await flushPromises();const before=wrapper.findAll('.favorite-shortcut').map(card=>card.text());await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click');await flushPromises();menuButton('排序方式: 片名');await flushPromises();expect(wrapper.findAll('.favorite-shortcut').findIndex(card=>card.text()==='Alpha')).toBeLessThan(wrapper.findAll('.favorite-shortcut').findIndex(card=>card.text()==='Zulu'));await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click');await flushPromises();menuButton('重新排序');await flushPromises();expect(wrapper.findAll('.favorite-shortcut').map(card=>card.text())).toEqual(before);expect(localStorage.getItem('boxplayer:favorite-cards-sort-title')).toBe('false')})
  it('updates a manually added zero-progress continue item and can remove it again',async()=>{const wrapper=page('movies/all');await flushPromises();await wrapper.find('.media-card').trigger('contextmenu');await flushPromises();menuButton('添加到继续观看');await flushPromises();expect(fixture.catalog.items[0].continueAdded).toBe(true);await wrapper.setProps({route:'continue'});expect(wrapper.findAll('.media-card')).toHaveLength(1);await wrapper.find('.media-card').trigger('contextmenu');await flushPromises();menuButton('从继续观看移除');await flushPromises();expect(wrapper.findAll('.media-card')).toHaveLength(0);expect(fixture.catalog.items[0].progress).toBeUndefined()})
+ it('plays saved legacy episode IDs in collection order and respects the local source scope', async () => {
+  const cloudEpisode = item('show', {type:'tv', tmdbId:4, seasonNumber:1, episodeNumber:1, local:false, sourceId:'cloud', size:200})
+  const localAlternate = item('local-episode', {type:'tv', tmdbId:4, seasonNumber:1, episodeNumber:1, size:20})
+  const laterEpisode = item('later-episode', {type:'tv', tmdbId:4, seasonNumber:1, episodeNumber:2})
+  fixture.catalog.data.items = [cloudEpisode, localAlternate, laterEpisode]
+  fixture.catalog.data.playlists = {Mix:['show_1_2','missing','show_1_1']}
+  seriesPreferences.playbackVersion = 'largest'
+  const wrapper = page('playlist')
+  await flushPromises()
+
+  await wrapper.get('.media-card').trigger('contextmenu')
+  menuButton('播放')
+  await flushPromises()
+  expect(fixture.catalog.playMany).toHaveBeenLastCalledWith([laterEpisode, cloudEpisode], 'play')
+
+  useLibraryNavigation().localOnly = true
+  await flushPromises()
+  await wrapper.get('.media-card').trigger('contextmenu')
+  menuButton('循环播放')
+  await flushPromises()
+  expect(fixture.catalog.playMany).toHaveBeenLastCalledWith([laterEpisode, localAlternate], 'loop')
+ })
+
+ it('does not send a second playback command from the retained Home page', async () => {
+  const route = ref('home')
+  const wrapper = mount({
+   render: () => h(KeepAlive, () => h(Workspace, {key:route.value, route:route.value})),
+  }, {attachTo:document.body})
+  wrappers.push(wrapper)
+  await flushPromises()
+  route.value = 'playlist'
+  await flushPromises()
+
+  await wrapper.get('.media-card').trigger('contextmenu')
+  menuButton('播放')
+  await flushPromises()
+  expect(fixture.catalog.playMany).toHaveBeenCalledTimes(1)
+  expect(fixture.catalog.playMany).toHaveBeenCalledWith([fixture.catalog.items[0]], 'play')
+ })
+
  it("appends to an existing playlist without overwriting other members",async()=>{const wrapper=page('recent');await flushPromises();await wrapper.findAll('.media-card')[1]!.trigger('contextmenu');await flushPromises();menuButton('播放列表');await flushPromises();const body=new DOMWrapper(document.body);const label=body.findAll('.arco-checkbox').find(row=>row.text()==='Mix')!;await label.get('input').setValue(true);await body.findAll('.arco-modal').find(row=>row.find('.arco-modal-title').exists()&&row.find('.arco-modal-title').text()==='播放列表')!.get('.arco-modal-footer .arco-btn-primary').trigger('click');await flushPromises();expect(fixture.catalog.data.playlists.Mix).toEqual(['One','Two'])})
  it('shows movie/TV roots as indexes and keeps settings separate from the favorite library card',async()=>{const wrapper=page('movies');await flushPromises();expect(wrapper.findAll('.media-card')).toHaveLength(0);expect(wrapper.text()).toContain('按分辨率');await wrapper.setProps({route:'library'});expect(wrapper.text()).toContain('刷新元数据');expect(wrapper.find('.media-items').exists()).toBe(false);await wrapper.setProps({route:'favorites'});await wrapper.findAll('.favorite-shortcut').find(b=>b.text().startsWith('媒体库'))!.trigger('click');expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['library-shortcuts'])})
  it('renders the favorite Library card destination with the original poster index in both modes',async()=>{localStorage.setItem('MediaLibrary_BrowseMode','list');const wrapper=page('library-shortcuts');await flushPromises();expect(wrapper.get('.category-grid').classes()).toContain('category-list');expect(wrapper.findAll('.category-tile')).toHaveLength(8);expect(wrapper.findAll('.category-art svg').every(icon=>icon.attributes('width')==='28')).toBe(true);expect(wrapper.find('.category-tile small').exists()).toBe(false);expect(wrapper.find('h2').exists()).toBe(false);await wrapper.get('.category-tile').trigger('click');expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['playlist']);localStorage.setItem('MediaLibrary_BrowseMode','grid');window.dispatchEvent(new Event('boxplayer:browse-mode-changed'));await flushPromises();expect(wrapper.get('.category-grid').classes()).not.toContain('category-list');expect(wrapper.findAll('.category-art svg').every(icon=>icon.attributes('width')==='48')).toBe(true)})
