@@ -21,6 +21,7 @@ import type {VideoItem} from '@/features/library/catalog'
 import type {IMusicTrack} from '@/features/media/electron/types/music'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {useLibraryNavigation} from '@/stores/libraryNavigation'
+import * as recommendations from '@/features/library/recommendations'
 vi.mock('@/features/servers/ServerHomeSections.vue',()=>({default:{name:'ServerHomeSections',props:{hideFavorites:Boolean,hasLocalResume:Boolean},setup:()=>({card:{key:'remote-film',title:'Remote film',duration:300,progress:20,action:()=>{}}}),template:`<div><slot name="lead" :kind="hasLocalResume ? 'resume' : 'latest'" :cards="[card]" /></div>`}}))
 vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
 const fixture=vi.hoisted(()=>({catalog:null as any,native:vi.fn(),list:vi.fn(),browse:vi.fn(),share:vi.fn()}))
@@ -122,6 +123,70 @@ describe('workspace targeted actions',()=>{
   menuButton('循环播放')
   await flushPromises()
   expect(fixture.catalog.playMany).toHaveBeenLastCalledWith([laterEpisode, localAlternate], 'loop')
+ })
+
+ it('rebuilds daily picks only on the daily page when the source scope changes', async () => {
+  const rank = vi.spyOn(recommendations, 'matchDailyLibraryRanking')
+  try {
+   fixture.catalog.data.items = [
+    item('local-title', {tmdbId:101}),
+    item('cloud-title', {tmdbId:102, local:false, sourceId:'cloud'}),
+   ]
+   fixture.catalog.dailyRanking = [{type:'movie', id:102}, {type:'movie', id:101}]
+   fixture.catalog.data.playlists = {Mix:['local-title','cloud-title']}
+   const wrapper = page('playlist/Mix')
+   await flushPromises()
+   useLibraryNavigation().localOnly = true
+   await flushPromises()
+   expect(rank).not.toHaveBeenCalled()
+
+   await wrapper.setProps({route:'daily'})
+   await flushPromises()
+   expect(rank).toHaveBeenCalled()
+   expect(wrapper.get('.library-browser').text()).toContain('local-title')
+   expect(wrapper.get('.library-browser').text()).not.toContain('cloud-title')
+
+   useLibraryNavigation().localOnly = false
+   await flushPromises()
+   expect(wrapper.get('.library-browser').text()).toContain('cloud-title')
+  } finally {
+   rank.mockRestore()
+  }
+ })
+
+ it('defers source scope updates in the retained Home until it is visible again', async () => {
+  fixture.catalog.data.items = [
+   item('local-preview'),
+   item('cloud-preview', {local:false, sourceId:'cloud'}),
+  ]
+  fixture.catalog.data.playlists = {Mix:['local-preview','cloud-preview']}
+  const route = ref('home')
+  const navigation = useLibraryNavigation()
+  const wrapper = mount({
+   render: () => h(KeepAlive, () => h(Workspace, {key:route.value, route:route.value})),
+  }, {attachTo:document.body})
+  wrappers.push(wrapper)
+  await flushPromises()
+  const home = wrapper.get('.unified-home').element
+  expect(home.textContent).toContain('cloud-preview')
+
+  route.value = 'playlist/Mix'
+  await flushPromises()
+  navigation.localOnly = true
+  await flushPromises()
+  expect(wrapper.get('.library-browser').text()).toContain('local-preview')
+  expect(wrapper.get('.library-browser').text()).not.toContain('cloud-preview')
+  expect(home.textContent).toContain('cloud-preview')
+
+  route.value = 'home'
+  await flushPromises()
+  expect(wrapper.get('.unified-home').element).toBe(home)
+  expect(home.textContent).toContain('local-preview')
+  expect(home.textContent).not.toContain('cloud-preview')
+
+  navigation.localOnly = false
+  await flushPromises()
+  expect(home.textContent).toContain('cloud-preview')
  })
 
  it('does not send a second playback command from the retained Home page', async () => {

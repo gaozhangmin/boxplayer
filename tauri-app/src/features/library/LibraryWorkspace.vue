@@ -325,13 +325,14 @@ watch(() => props.route === 'home', (active, _, onCleanup) => {
 
 async function run(action:()=>unknown|Promise<unknown>){if(busy.value)return;busy.value=true;error.value='';try{await action()}catch(cause){error.value=(cause as Error).message}finally{busy.value=false}}
 function decode(value:string){try{return decodeURIComponent(value)}catch{return value}}
-const scoped=computed(()=>localOnly.value?catalog.items.filter(item=>item.local):catalog.items)
+const localItems = computed(() => catalog.items.filter(item => item.local))
+const scoped = computed(() => localOnly.value ? localItems.value : catalog.items)
 const catalogItemsById = computed(() => firstItemsById(catalog.items))
 const scopedItemsById = computed(() => localOnly.value ? firstItemsById(scoped.value) : catalogItemsById.value)
 const legacyCollectionLookup = computed(() => createLibraryMemberLookup(originalLibrary()))
-function filter(route:string,eligible=scoped.value){const [root,category,value='']=route.split('/'),group=decode(value)
+function filter(route:string,eligible?:VideoItem[]){const [root,category,value='']=route.split('/'),group=decode(value)
  if (!category && ['playlist','series','custom-series'].includes(root)) return []
- let items=categoryItems(eligible,route)
+ let items=categoryItems(eligible ?? scoped.value,route)
  if(root==='detail-tag'){const metadata=(item:VideoItem)=>originalItem(item);if(category==='country')items=items.filter(item=>metadata(item).productionCountries?.includes(group));else if(['cast','crew'].includes(category||''))items=items.filter(item=>[...(metadata(item).credits?.cast||[]),...(metadata(item).credits?.crew||[])].some(person=>String(person.id)===group||person.name===group));return items}
  if(root==='unwatched'||category==='unwatched')items=items.filter(item=>!item.watched)
  if(root==='continue')items=items.filter(item=>!item.continueHidden&&((item.progress||0)>0||!!item.continueAdded))
@@ -342,7 +343,7 @@ function filter(route:string,eligible=scoped.value){const [root,category,value='
   const name = decode(category)
   const members = Object.hasOwn(collections, name) ? collections[name]! : []
   if (!members.length) return []
-  return resolveCollectionMembers(items === scoped.value ? scopedItemsById.value : firstItemsById(items), members)
+  return resolveCollectionMembers(eligible ? firstItemsById(items) : scopedItemsById.value, members)
  }
  if(root==='series'&&category)items=movieCollections(items).find(group=>group.id===decode(category))?.members||[]
  if(root==='recent'||category==='recent')return [...items].sort((a,b)=>b.addedAt.localeCompare(a.addedAt))
@@ -465,10 +466,16 @@ const homeRootsBySource = computed(() => {
  }
  return roots
 })
+// A retained Home can render even while another workspace is on screen.
+const homeLocalOnly = ref(localOnly.value)
+watch([localOnly, toolbarReady], ([scope, active]) => {
+ if (active) homeLocalOnly.value = scope
+}, { flush: 'sync' })
+const homeScopedItems = computed(() => homeLocalOnly.value ? localItems.value : catalog.items)
 function homeItemsFor(route: string) {
  const hidden = hiddenHomeItems.value
  const rootsBySource = homeRootsBySource.value
- return filter(route).filter(item => {
+ return filter(route, homeScopedItems.value).filter(item => {
   if (hidden.has('source:' + item.sourceId) || hidden.has('source:server:' + item.sourceId)) return false
   const roots = rootsBySource.get(item.sourceId)
   if (!roots) return true
@@ -583,7 +590,9 @@ const libraryBrowser=ref<InstanceType<typeof UnifiedLibraryBrowser>>()
 const catalogTitle=ref('')
 const recommendationLoading=computed(()=>false)
 const recommendationError=computed(()=>catalog.error)
-const dailyRecommendations=computed(()=>filter('daily').map(item=>originalItem(item)))
+const dailyRecommendations = computed(() => props.route === 'daily'
+ ? filter('daily').map(item => originalItem(item))
+ : [])
 const libraryShortcutCards=computed(()=>libraryIndexRoutes.map(([key,title])=>({key,title,action:()=>emit('navigate',key)})))
 const librarySourceGroupsOriginal=computed(()=>{const folders=sources.cards.filter(card=>!card.serverFavorite&&(card.local||card.favorite));return [...[{key:'local',title:t('librarySettings.localFolders'),sources:folders.filter(card=>card.local).map(card=>({key:'source:folder:'+card.id,title:card.name}))},{key:'cloud',title:t('librarySettings.cloudFolders'),sources:folders.filter(card=>!card.local).map(card=>({key:'source:folder:'+card.id,title:card.name}))}].filter(group=>group.sources.length),...sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId)).map(account=>({key:account.id,title:account.name,sources:[{key:'source:server:'+account.id,title:t('librarySettings.showOnHome')}]}))]})
 const libraryStatisticsOriginal=computed(()=>libraryStatistics.value.map(stat=>({label:stat.title,count:stat.count})))
