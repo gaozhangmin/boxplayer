@@ -4,6 +4,7 @@ import { link, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { measureDirectoryArtwork, startDirectoryFixture } from './ci-tauri-directory-l2.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const tauriAppRoot = resolve(scriptDir, '..')
@@ -367,7 +368,7 @@ async function verifyPlayerQueue(sessionId, mainHandle, video) {
   }
 }
 
-async function runNativeWebdriver(bin, dataDir, platform) {
+async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
   const summary = { mode: `${platform}-webdriver`, dataDir, windows: [], screenshots: [] }
   await waitForHttp(`${WD_URL}/status`, 30000)
 
@@ -519,6 +520,31 @@ async function runNativeWebdriver(bin, dataDir, platform) {
     }
     summary.restartPersisted = true
     summary.persistedRevision = persisted.revision
+
+    await wdInvoke(sid, 'settings_update', {
+      expectedRevision: persisted.revision,
+      patch: { sidebarCollapsed: false },
+    })
+    summary.directoryArtwork = []
+    for (const fixtureCase of directoryFixture.cases) {
+      const result = await wdReq('POST', `/session/${sid}/execute/async`, {
+        script: `
+          const [fixture, done] = arguments;
+          (${measureDirectoryArtwork.toString()})(fixture)
+            .then(done, error => done({ error: String(error) }));
+        `,
+        args: [fixtureCase],
+      })
+      console.log('Native directory artwork:', JSON.stringify({
+        ...result, requestsAfterScroll: directoryFixture.requests[fixtureCase.layout],
+      }))
+      if (result?.error || result?.count !== fixtureCase.count ||
+          result.initialArtwork >= fixtureCase.count / 4 ||
+          result.completedPosters < 1 || result.completedPosters >= fixtureCase.count / 4) {
+        throw new Error(`Native directory artwork fixture failed: ${JSON.stringify(result)}`)
+      }
+      summary.directoryArtwork.push(result)
+    }
   } finally {
     await wdReq('DELETE', `/session/${sid}`).catch(() => {})
   }
@@ -589,11 +615,13 @@ async function main() {
     { cwd: tauriAppRoot, stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
-  let result
+  let result, directoryFixture
   try {
     await waitForHttp(`${BASE_URL}/index.html`, 30000)
-    if (mode === 'windows-webdriver') result = await runNativeWebdriver(bin, dataDir, 'windows')
-    else if (mode === 'linux-webdriver') result = await runNativeWebdriver(bin, dataDir, 'linux')
+    if (mode === 'windows-webdriver' || mode === 'linux-webdriver') {
+      directoryFixture = await startDirectoryFixture(dataDir)
+      result = await runNativeWebdriver(bin, dataDir, mode.split('-')[0], directoryFixture)
+    }
     else if (mode === 'macos-native') result = await runMacosNative(bin, dataDir)
     else throw new Error(`Unknown mode: ${mode}`)
 
@@ -603,6 +631,7 @@ async function main() {
     console.error(`Tauri L2 native test (${mode}) failed:`, err)
     process.exitCode = 1
   } finally {
+    await directoryFixture?.close()
     await killProcess(server)
     if (!process.env.BOXPLAYER_DEV_DATA_DIR) {
       await rm(dataDir, { recursive: true, force: true }).catch(() => {})
