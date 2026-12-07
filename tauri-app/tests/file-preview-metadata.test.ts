@@ -105,3 +105,35 @@ it('shares visibility checks across local and remote cards and ignores removed t
   remote.unmount()
  }
 })
+
+it('defers artwork while keeping offscreen cards selectable and keyboard accessible', async () => {
+ let notify: IntersectionObserverCallback | undefined
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback) { notify = callback }
+  observe() {}
+  unobserve() {}
+ })
+ const local = mount(LocalCard, {
+  props: { name: 'Local.mp4', thumbnail: image, selection: true, selected: true, deferArtwork: true },
+ })
+ const remote = mount(RemoteCard, {
+  props: { name: 'Remote.mkv', directory: false, poster: image, deferArtwork: true },
+ })
+ try {
+  expect(local.find('img').exists()).toBe(false)
+  expect(remote.find('img').exists()).toBe(false)
+  expect(local.get('input').element.checked).toBe(true)
+  expect(remote.get('button').attributes('aria-label')).toBe('Remote.mkv')
+  await local.trigger('keydown', { key: 'Enter' })
+  expect(local.emitted('open')).toHaveLength(1)
+  await remote.get('button').trigger('focusin')
+  expect(remote.get('img').attributes('src')).toBe(image)
+  expect(local.find('img').exists()).toBe(false)
+  notify?.([{ target: local.element, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+  await flushPromises()
+  expect(local.get('img').attributes('src')).toBe(image)
+ } finally {
+  local.unmount()
+  remote.unmount()
+ }
+})

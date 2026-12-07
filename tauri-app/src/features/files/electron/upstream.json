@@ -26,10 +26,11 @@
         "2026-11-14: Replace hover brightness filter with light/dark host surface tokens, a visible border, and primary selection outlines; avoid whitening folder art against light backgrounds."
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__FileBrowserCard.vue.source",
-      "targetSha256": "1cbf603d840e9ecf563cd280a59246def1f263b18d1643e92c085d202e8d6640",
+      "targetSha256": "3c20f2e86aee668acec245277dbfa95e773369a55e4014a6ea8d6f96caa7c13b",
       "templatePolicy": "extended",
       "templateSha256": "9cd2ad10845848043eed0339c427401a73b807a833dd12cceff59baef5e09aff",
       "nativeExtensions": [
+        "Defer artwork and file glyphs near the viewport in large directories, including on keyboard focus.",
         "Share the one-shot preview observer with local cards.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
       ],
@@ -71,10 +72,11 @@
         }
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__LocalMediaFileCard.vue.source",
-      "targetSha256": "802728514403e589c39e4e6bfbb33a367242f7f0e7b1ad807f7beeb3f9f9fe7b",
+      "targetSha256": "0fd2a500feb1d5c9acc1ed71caf56885ff23adbb59f2c62b7982819391fd3f68",
       "templatePolicy": "extended",
       "templateSha256": "21d9acaad49a156778cdf0f58bd51200c4742fdc3d0274d99d51b592c8258b9e",
       "nativeExtensions": [
+        "Defer artwork, file glyphs, and the watched marker near the viewport in large directories, including on keyboard focus.",
         "Share the one-shot preview observer with remote cards.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
       ],
@@ -397,9 +399,10 @@
       "sha256": "cf40512373f95128862048a3537270269e8f80e0ee427e6f5a98c13eae5ef768",
       "extraction": "unifiedFiles template, original fileMenuActions/runFileAction, select/open handlers, folder/menu CSS. Data store and metadata enter as typed native props.",
       "snapshot": "src/vendor/electron-files/upstream/components__MediaPanRight.vue.source",
-      "targetSha256": "8f873797105f4abfdcfdda46b1e68b62f8335548f54033eedfea86b23f0524a9",
+      "targetSha256": "73b28b392c8dab6c200057d6beda21ae94beb285185f163e2c7124ff02f3ffc2",
       "m5Adaptation": "Use unchanged Electron selection helpers via pane adapter; preserve parent ordering instead of re-sorting every view by name. Capture original pointer modifiers at the pane boundary because the unchanged local card emits an argumentless open event.",
       "nativeExtensions": [
+        "Enable deferred artwork for folders with more than 80 visible entries while retaining every file control.",
         "Reuse the selection membership index across all cards and event handlers.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority.",
         "M7 favorites include supported music/book/document/preview files as well as videos; preserve original file open handlers.",

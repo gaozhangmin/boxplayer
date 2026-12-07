@@ -6,13 +6,15 @@ import { Folder, Check, Star } from 'lucide-vue-next'
 import { getLocalVideoPreview, previewFileName, type LocalVideoPreview } from '../adapters/localVideoPreview'
 import { observeFilePreview } from '../adapters/observeFilePreview'
 import { t } from './i18n'
-const props = withDefaults(defineProps<{ name: string; seasonLabel?: string; metadata?: { title?: string; rating?: number; year?: string; certification?: string; overview?: string }; path?: string; thumbnail?: string; duration?: string | number; height?: number; mode?: 'grid' | 'list'; portraitList?: boolean; video?: boolean; directory?: boolean; watched?: boolean; selection?: boolean; selected?: boolean }>(), { video: undefined })
+const props = withDefaults(defineProps<{ name: string; seasonLabel?: string; metadata?: { title?: string; rating?: number; year?: string; certification?: string; overview?: string }; path?: string; thumbnail?: string; duration?: string | number; height?: number; mode?: 'grid' | 'list'; portraitList?: boolean; video?: boolean; directory?: boolean; watched?: boolean; selection?: boolean; selected?: boolean; deferArtwork?: boolean }>(), { video: undefined })
 const emit = defineEmits<{ open: []; watched: []; context: [event: MouseEvent] }>()
 const root = ref<HTMLElement>()
 const preview = ref<LocalVideoPreview>({ thumbnail: '', duration: 0, height: 0 })
 let stopObserving: (() => void) | undefined
 let version = 0
-let visible = false
+const nearViewport = ref(false)
+const artworkFocused = ref(false)
+const mountArtwork = computed(() => !props.deferArtwork || nearViewport.value || artworkFocused.value)
 async function load() {
   const current = ++version
   preview.value = { thumbnail: '', duration: 0, height: 0 }
@@ -20,7 +22,7 @@ async function load() {
   const result = await getLocalVideoPreview(props.path,()=>current===version)
   if (current === version) preview.value = result
 }
-watch(() => [props.path, props.directory, props.video], () => { if (visible) void load() })
+watch(() => [props.path, props.directory, props.video], () => { if (nearViewport.value) void load() })
 const failedPoster = ref('')
 watch(() => props.thumbnail, () => { failedPoster.value = '' })
 const artwork = computed(() => props.thumbnail && props.thumbnail !== failedPoster.value ? props.thumbnail : preview.value.thumbnail)
@@ -40,19 +42,21 @@ watch(artwork, () => { imageFailed.value = false })
 onMounted(() => {
   if (!root.value) return
   stopObserving = observeFilePreview(root.value, () => {
-    visible = true
+    nearViewport.value = true
     void load()
   })
 })
 onUnmounted(() => { version++; stopObserving?.() })
 </script>
 <template>
-  <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
+  <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @focusin="artworkFocused = true" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
     <div class="local-file-art">
-      <img v-if="artwork && !imageFailed" :src="artwork" alt="" @error="onArtworkError" />
-      <Folder v-else-if="directory" :size="mode === 'list' ? 30 : 56" aria-hidden="true" />
-      <FileTypeIcon v-else :filename="path ? previewFileName(path) : name" :size="mode === 'list' ? 30 : 56" />
-      <WatchedIndicator v-if="!directory" corner :watched="!!watched" />
+      <template v-if="mountArtwork">
+        <img v-if="artwork && !imageFailed" :src="artwork" alt="" @error="onArtworkError" />
+        <Folder v-else-if="directory" :size="mode === 'list' ? 30 : 56" aria-hidden="true" />
+        <FileTypeIcon v-else :filename="path ? previewFileName(path) : name" :size="mode === 'list' ? 30 : 56" />
+        <WatchedIndicator v-if="!directory" corner :watched="!!watched" />
+      </template>
       <input v-if="selection" type="checkbox" tabindex="-1" :checked="selected" :aria-label="name" />
     </div>
     <div class="local-file-info">

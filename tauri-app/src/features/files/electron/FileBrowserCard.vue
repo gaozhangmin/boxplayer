@@ -24,6 +24,7 @@ const props = withDefaults(defineProps<{
   selected?: boolean
   downloadable?: boolean
   downloadLabel?: string
+  deferArtwork?: boolean
 }>(), { mode: 'grid', thumbnail: '', sizeText: '', selection: false, selected: false })
 
 const failedPoster = ref<string>()
@@ -33,18 +34,20 @@ watch(() => props.poster, () => { failedPoster.value = undefined })
 const root=ref<HTMLElement>(),resolved=ref('')
 let stopObserving: (() => void) | undefined
 let version = 0
-let visible = false
+const nearViewport = ref(false)
+const artworkFocused = ref(false)
+const mountArtwork = computed(() => !props.deferArtwork || nearViewport.value || artworkFocused.value)
 async function load(){const current=++version;resolved.value='';if(poster.value||props.directory||!props.sourceId||!props.fileId)return
  const active=()=>current===version
  let image=nativeImage(props.thumbnail)?props.thumbnail!:await sourceArtwork(props.sourceId,props.fileId,props.thumbnail||'',active)
  if(!image&&props.video&&active())image=await remoteThumbnail(props.sourceId,props.fileId,active)
  if(active())resolved.value=image||''
 }
-watch(()=>[props.sourceId,props.fileId,props.directory,props.thumbnail,poster.value],()=>{if(visible)void load()})
+watch(()=>[props.sourceId,props.fileId,props.directory,props.thumbnail,poster.value],()=>{if(nearViewport.value)void load()})
 onMounted(() => {
   if (!root.value) return
   stopObserving = observeFilePreview(root.value, () => {
-    visible = true
+    nearViewport.value = true
     void load()
   })
 })
@@ -64,12 +67,14 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
 </script>
 
 <template>
-  <div ref="root" class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }">
+  <div ref="root" class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }" @focusin="artworkFocused = true">
   <button type="button" class="folder-browser-card" :class="{ 'folder-browser-card-list': mode === 'list' }" :aria-label="name" @click="emit('open', $event)" @contextmenu.prevent="emit('context', $event)">
     <span class="folder-browser-art">
-      <img v-if="showThumbnail" :src="image" loading="lazy" alt="" @error="onImageError" />
-      <Folder v-else-if="directory" :size="mode === 'list' ? 28 : 56" aria-hidden="true" />
-      <FileTypeIcon v-else :filename="filename || name" :icon="icon" :category="category" :file-size="fileSize" :size="mode === 'list' ? 28 : 56" />
+      <template v-if="mountArtwork">
+        <img v-if="showThumbnail" :src="image" loading="lazy" alt="" @error="onImageError" />
+        <Folder v-else-if="directory" :size="mode === 'list' ? 28 : 56" aria-hidden="true" />
+        <FileTypeIcon v-else :filename="filename || name" :icon="icon" :category="category" :file-size="fileSize" :size="mode === 'list' ? 28 : 56" />
+      </template>
       <input v-if="selection" type="checkbox" :checked="selected" tabindex="-1" :aria-label="name" />
     </span>
     <span class="folder-browser-info">
