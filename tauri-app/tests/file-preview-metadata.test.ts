@@ -5,7 +5,16 @@ import RemoteCard from '@/features/files/electron/FileBrowserCard.vue'
 import {nativeCall} from '@/platform/native'
 vi.mock('@/platform/native',()=>({nativeCall:vi.fn()}))
 const image='data:image/png;base64,cHJldmlldw=='
-beforeEach(()=>{vi.clearAllMocks();vi.stubGlobal('IntersectionObserver',class{constructor(private cb:Function){}observe(){this.cb([{isIntersecting:true}])}disconnect(){}})})
+beforeEach(() => {
+ vi.clearAllMocks()
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(private callback: IntersectionObserverCallback) {}
+  observe(target: Element) {
+   this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
+  }
+  unobserve() {}
+ })
+})
 afterEach(()=>vi.unstubAllGlobals())
 it('shows real duration, 4K and DV in portrait list without replacing a scraped poster',async()=>{
  vi.mocked(nativeCall).mockResolvedValue({thumbnail:image,duration:29,width:3840,height:2160,hdr:true,dolbyVision:true})
@@ -55,5 +64,44 @@ it('shows the extracted image in grid view if the poster cannot be loaded', asyn
   expect(card.get('img').attributes('src')).toBe(image)
  } finally {
   card.unmount()
+ }
+})
+
+it('shares visibility checks across local and remote cards and ignores removed targets', async () => {
+ const observers: IntersectionObserverCallback[] = []
+ const unobserve = vi.fn()
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+   expect(options.rootMargin).toBe('200px')
+   observers.push(callback)
+  }
+  observe() {}
+  unobserve(target: Element) { unobserve(target) }
+ })
+ vi.mocked(nativeCall).mockResolvedValue(null)
+ const local = mount(LocalCard, { props: { name: 'nearby.mp4', path: JSON.stringify(['local', 'nearby.mp4']) } })
+ const remoteProps = { name: 'document.pdf', directory: false, sourceId: 'remote', thumbnail: 'https://example.com/document' }
+ const removed = mount(RemoteCard, { props: { ...remoteProps, fileId: 'removed' } })
+ const remote = mount(RemoteCard, { props: { ...remoteProps, fileId: 'active' } })
+ const removedTarget = removed.element
+ removed.unmount()
+ const notify = (...entries: Array<[Element, boolean]>) => {
+  expect(observers).toHaveLength(1)
+  observers[0]!(entries.map(([target, isIntersecting]) => ({ target, isIntersecting } as IntersectionObserverEntry)), {} as IntersectionObserver)
+ }
+ try {
+  notify([local.element, false], [removedTarget, true])
+  expect(nativeCall).not.toHaveBeenCalled()
+  notify([local.element, true], [local.element, true], [remote.element, false])
+  await flushPromises()
+  expect(nativeCall).toHaveBeenCalledExactlyOnceWith('local_video_preview', { sourceId: 'local', relativePath: 'nearby.mp4' })
+  expect(unobserve.mock.calls).toEqual([[removedTarget], [local.element]])
+  notify([remote.element, true])
+  await flushPromises()
+  expect(nativeCall).toHaveBeenLastCalledWith('source_artwork', { sourceId: 'remote', fileId: 'active', thumbnail: remoteProps.thumbnail })
+  expect(unobserve).toHaveBeenLastCalledWith(remote.element)
+ } finally {
+  local.unmount()
+  remote.unmount()
  }
 })

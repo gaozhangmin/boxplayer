@@ -36,8 +36,8 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) })
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private callback: IntersectionObserverCallback) {}
-    observe() { this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) }
-    disconnect() {}
+    observe(target: Element) { this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) }
+    unobserve() {}
   })
   vi.mocked(nativeCall).mockImplementation(async command => {
     if (command === 'transfer_snapshot') return { sequence: 0, config: { revision: 0 }, uploads: [], downloads: [] }

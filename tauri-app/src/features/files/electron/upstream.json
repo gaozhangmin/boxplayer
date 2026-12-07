@@ -26,10 +26,11 @@
         "2026-11-14: Replace hover brightness filter with light/dark host surface tokens, a visible border, and primary selection outlines; avoid whitening folder art against light backgrounds."
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__FileBrowserCard.vue.source",
-      "targetSha256": "2f4578c366509656ac1ec27770f896d99371e7c55774bb707f346e7a9d52ca07",
+      "targetSha256": "1cbf603d840e9ecf563cd280a59246def1f263b18d1643e92c085d202e8d6640",
       "templatePolicy": "extended",
       "templateSha256": "9cd2ad10845848043eed0339c427401a73b807a833dd12cceff59baef5e09aff",
       "nativeExtensions": [
+        "Share the one-shot preview observer with local cards.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
       ],
       "templateReplacements": [
@@ -70,10 +71,11 @@
         }
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__LocalMediaFileCard.vue.source",
-      "targetSha256": "5022507ea54b50fa2485d06ebad482a767f21c215de269e4a6a5c280bae0230f",
+      "targetSha256": "802728514403e589c39e4e6bfbb33a367242f7f0e7b1ad807f7beeb3f9f9fe7b",
       "templatePolicy": "extended",
       "templateSha256": "21d9acaad49a156778cdf0f58bd51200c4742fdc3d0274d99d51b592c8258b9e",
       "nativeExtensions": [
+        "Share the one-shot preview observer with remote cards.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
       ],
       "templateReplacements": [
@@ -395,9 +397,10 @@
       "sha256": "cf40512373f95128862048a3537270269e8f80e0ee427e6f5a98c13eae5ef768",
       "extraction": "unifiedFiles template, original fileMenuActions/runFileAction, select/open handlers, folder/menu CSS. Data store and metadata enter as typed native props.",
       "snapshot": "src/vendor/electron-files/upstream/components__MediaPanRight.vue.source",
-      "targetSha256": "450794ec4288cc2b8ad14cf395618d9cbac53d0ebd0dcb293be232c759079492",
+      "targetSha256": "8f873797105f4abfdcfdda46b1e68b62f8335548f54033eedfea86b23f0524a9",
       "m5Adaptation": "Use unchanged Electron selection helpers via pane adapter; preserve parent ordering instead of re-sorting every view by name. Capture original pointer modifiers at the pane boundary because the unchanged local card emits an argumentless open event.",
       "nativeExtensions": [
+        "Reuse the selection membership index across all cards and event handlers.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority.",
         "M7 favorites include supported music/book/document/preview files as well as videos; preserve original file open handlers.",
         "User-requested repeat-click sort direction, four real time/name fields with missing values last, More submenu file filtering and responsive grid columns (2026-11-19)."

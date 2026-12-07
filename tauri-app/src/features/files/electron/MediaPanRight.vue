@@ -17,7 +17,8 @@ const browserMedia=computed(()=>props.media),browserPosters=computed(()=>props.p
 const browserMetadata=computed(()=>new Map([...props.media].map(([id,item])=>[id,{title:item.name,rating:item.rating,year:item.year,certification:item.certification,overview:item.overview}])))
 const selectedFiles=computed({get:()=>props.selected,set:ids=>emit('select',ids)})
 const fileSelection=useFileSelection(browserItems,selectedFiles)
-const mediaPanFileStore={get ListSelected(){return new Set(props.selected)},get ListFocusKey(){return fileSelection.focus.value},set ListFocusKey(value:string){fileSelection.focus.value=value},mMouseSelect:fileSelection.mouse,GetSelectedFirst(){return props.files.find(file=>props.selected.includes(file.file_id))}}
+const selectedIds = computed(() => new Set(props.selected))
+const mediaPanFileStore={get ListSelected(){return selectedIds.value},get ListFocusKey(){return fileSelection.focus.value},set ListFocusKey(value:string){fileSelection.focus.value=value},mMouseSelect:fileSelection.mouse,GetSelectedFirst(){return props.files.find(file=>selectedIds.value.has(file.file_id))}}
 const browserTree={user_id:''},library={get folders(){return props.files.filter(file=>props.favoriteIds.includes(file.file_id)).map(file=>({userId:'',driveId:file.drive_id,fileId:file.file_id,isFavorite:true,isDriveRootFavorite:true}))}}
 const localFileWatched=(file:BrowserFile)=>!!props.media.get(file.file_id)?.watched
 const toggleLocalFileWatched=(file:BrowserFile)=>emit('fileAction','watched',file)

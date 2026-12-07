@@ -10,7 +10,7 @@ const state=vi.hoisted(()=>({open:vi.fn(),pdf:vi.fn()}))
 vi.mock('@/features/media/electron/services/documents/insight',async original=>({...await original<typeof import('@/features/media/electron/services/documents/insight')>(),openDocumentInsight:state.open}))
 vi.mock('@/features/intelligence/pdfTools',()=>({openPdfTools:state.pdf}))
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>false,localList:vi.fn(async()=>({sourceId:'fixture',relativePath:'',parentPath:null,entries:[{id:'note',relativePath:'notes.pdf',name:'notes.pdf',isDirectory:false,size:10,modified:1,playable:false},{id:'clip',relativePath:'clip.mp4',name:'clip.mp4',isDirectory:false,size:20,modified:1,playable:true}]}))}))
-beforeEach(()=>{state.open.mockReset();state.pdf.mockReset();vi.stubGlobal('IntersectionObserver',class{observe(){}disconnect(){}})})
+beforeEach(()=>{state.open.mockReset();state.pdf.mockReset();vi.stubGlobal('IntersectionObserver',class{observe(){}unobserve(){}})})
 it('opens document analysis from the actual local file-card menu without creating catalog video records',async()=>{
  const pinia=createPinia(),sources=useFileSourcesStore(pinia),catalog=useVideoCatalog(pinia)
  sources.replaceSnapshot({localFolders:[{id:'fixture',name:'Fixture'}],drives:[],mediaServers:[],hasDirectURLs:false})

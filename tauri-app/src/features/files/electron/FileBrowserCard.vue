@@ -2,6 +2,7 @@
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { Folder, Download } from 'lucide-vue-next'
 import FileTypeIcon from './FileTypeIcon.vue'
+import { observeFilePreview } from '../adapters/observeFilePreview'
 import {sourceArtwork,remoteThumbnail} from '../thumbnails'
 
 const props = withDefaults(defineProps<{
@@ -30,7 +31,9 @@ const poster = computed(() => props.poster && props.poster !== failedPoster.valu
 watch(() => props.poster, () => { failedPoster.value = undefined })
 
 const root=ref<HTMLElement>(),resolved=ref('')
-let observer:IntersectionObserver|undefined,version=0,visible=false
+let stopObserving: (() => void) | undefined
+let version = 0
+let visible = false
 async function load(){const current=++version;resolved.value='';if(poster.value||props.directory||!props.sourceId||!props.fileId)return
  const active=()=>current===version
  let image=nativeImage(props.thumbnail)?props.thumbnail!:await sourceArtwork(props.sourceId,props.fileId,props.thumbnail||'',active)
@@ -38,8 +41,14 @@ async function load(){const current=++version;resolved.value='';if(poster.value|
  if(active())resolved.value=image||''
 }
 watch(()=>[props.sourceId,props.fileId,props.directory,props.thumbnail,poster.value],()=>{if(visible)void load()})
-onMounted(()=>{observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){visible=true;observer?.disconnect();void load()}},{rootMargin:'200px'});if(root.value)observer.observe(root.value)})
-onUnmounted(()=>{version++;observer?.disconnect()})
+onMounted(() => {
+  if (!root.value) return
+  stopObserving = observeFilePreview(root.value, () => {
+    visible = true
+    void load()
+  })
+})
+onUnmounted(() => { version++; stopObserving?.() })
 const nativeImage=(value:string|undefined)=>!!value&&(/^(data:image\/|mscache:\/\/localhost\/file-thumbnail\?)/.test(value)||/^https?:\/\/mscache\.localhost\/file-thumbnail\?/.test(value))
 const image=computed(()=>poster.value||resolved.value||(nativeImage(props.thumbnail)?props.thumbnail!:''))
 const imageFailed = ref(false)

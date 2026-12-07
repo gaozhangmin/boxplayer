@@ -4,12 +4,13 @@ import FileTypeIcon from './FileTypeIcon.vue'
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { Folder, Check, Star } from 'lucide-vue-next'
 import { getLocalVideoPreview, previewFileName, type LocalVideoPreview } from '../adapters/localVideoPreview'
+import { observeFilePreview } from '../adapters/observeFilePreview'
 import { t } from './i18n'
 const props = withDefaults(defineProps<{ name: string; seasonLabel?: string; metadata?: { title?: string; rating?: number; year?: string; certification?: string; overview?: string }; path?: string; thumbnail?: string; duration?: string | number; height?: number; mode?: 'grid' | 'list'; portraitList?: boolean; video?: boolean; directory?: boolean; watched?: boolean; selection?: boolean; selected?: boolean }>(), { video: undefined })
 const emit = defineEmits<{ open: []; watched: []; context: [event: MouseEvent] }>()
 const root = ref<HTMLElement>()
 const preview = ref<LocalVideoPreview>({ thumbnail: '', duration: 0, height: 0 })
-let observer: IntersectionObserver | undefined
+let stopObserving: (() => void) | undefined
 let version = 0
 let visible = false
 async function load() {
@@ -37,12 +38,13 @@ function onArtworkError() {
 const imageFailed = ref(false)
 watch(artwork, () => { imageFailed.value = false })
 onMounted(() => {
-  observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) { visible = true; observer?.disconnect(); void load() }
-  }, { rootMargin: '200px' })
-  if (root.value) observer.observe(root.value)
+  if (!root.value) return
+  stopObserving = observeFilePreview(root.value, () => {
+    visible = true
+    void load()
+  })
 })
-onUnmounted(() => { version++; observer?.disconnect() })
+onUnmounted(() => { version++; stopObserving?.() })
 </script>
 <template>
   <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
