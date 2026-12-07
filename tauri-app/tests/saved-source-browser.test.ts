@@ -5,6 +5,7 @@ import SavedSourceBrowser from '@/features/files/SavedSourceBrowser.vue'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import { nativeCall } from '@/platform/native'
 import { driver } from '@/features/sources/drivers'
+import type { SourceDriver, SourcePage } from '@/features/sources/contracts'
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),nativeCall:vi.fn()}))
 vi.mock('@/features/sources/drivers',()=>({driver:vi.fn(),playSource:vi.fn()}))
 let wrapper:ReturnType<typeof mount>|undefined
@@ -35,12 +36,12 @@ it('aborts a pending saved source read on source switch and ignores its late res
  const replacement = { ...old,id:'replacement',name:'Replacement',baseUrl:'https://replacement.example' }
  store.accounts = [old, replacement]
  let obsoleteSignal: AbortSignal | undefined
- let resolveObsolete!: (page: {entries: Array<{id:string;name:string;isDirectory:boolean;playable:boolean;size:number}>}) => void
+ let resolveObsolete!: (page: SourcePage) => void
  vi.mocked(driver).mockReturnValue({
-  list: vi.fn((account, _path, _cursor, signal) => {
+  list: vi.fn<SourceDriver['list']>((account, _path, _cursor, signal) => {
    if (account.id === old.id) {
     obsoleteSignal = signal
-    return new Promise(resolve => { resolveObsolete = resolve })
+    return new Promise<SourcePage>(resolve => { resolveObsolete = resolve })
    }
    return Promise.resolve({ entries:[{id:'fresh',name:'Fresh folder',isDirectory:true,playable:false,size:0}] })
   }),
