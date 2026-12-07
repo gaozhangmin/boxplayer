@@ -1,14 +1,12 @@
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+
 let sharedObserver: ReturnType<typeof createPreviewObserver> | undefined
 
 function createPreviewObserver() {
-  const callbacks = new Map<Element, () => void>()
+  const callbacks = new Map<Element, (isNear: boolean) => void>()
   const observer = new IntersectionObserver(entries => {
     for (const { isIntersecting, target } of entries) {
-      if (!isIntersecting) continue
-      const load = callbacks.get(target)
-      if (!load) continue
-      remove(target)
-      load()
+      callbacks.get(target)?.(isIntersecting)
     }
   }, { rootMargin: '200px' })
 
@@ -19,15 +17,39 @@ function createPreviewObserver() {
   }
 
   return {
-    observe(target: Element, load: () => void) {
-      callbacks.set(target, load)
+    observe(target: Element, update: (isNear: boolean) => void) {
+      callbacks.set(target, update)
       observer.observe(target)
       return () => remove(target)
     },
   }
 }
 
-export function observeFilePreview(target: Element, load: () => void) {
-  sharedObserver ??= createPreviewObserver()
-  return sharedObserver.observe(target, load)
+export function useFilePreviewVisibility(deferArtwork: () => boolean | undefined) {
+  const root = ref<HTMLElement>()
+  const nearViewport = ref(false)
+  const visited = ref(false)
+  const focused = ref(false)
+  const inRange = computed(() => nearViewport.value || focused.value)
+  const showArtwork = computed(() => !deferArtwork() || inRange.value)
+  const loadPreview = computed(() => inRange.value || !deferArtwork() && visited.value)
+  let stop: (() => void) | undefined
+
+  onMounted(() => {
+    if (!root.value) return
+    sharedObserver ??= createPreviewObserver()
+    stop = sharedObserver.observe(root.value, (isNear) => {
+      nearViewport.value = isNear
+      if (isNear) visited.value = true
+    })
+  })
+  onUnmounted(() => stop?.())
+
+  function focusIn() { focused.value = true }
+  function focusOut(event: FocusEvent) {
+    if (event.relatedTarget instanceof Node && root.value?.contains(event.relatedTarget)) return
+    focused.value = false
+  }
+
+  return { root, showArtwork, loadPreview, focusIn, focusOut }
 }

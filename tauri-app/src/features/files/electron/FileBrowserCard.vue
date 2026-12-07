@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import { Folder, Download } from 'lucide-vue-next'
 import FileTypeIcon from './FileTypeIcon.vue'
-import { observeFilePreview } from '../adapters/observeFilePreview'
+import { useFilePreviewVisibility } from '../adapters/observeFilePreview'
 import {sourceArtwork,remoteThumbnail} from '../thumbnails'
 
 const props = withDefaults(defineProps<{
@@ -31,27 +31,21 @@ const failedPoster = ref<string>()
 const poster = computed(() => props.poster && props.poster !== failedPoster.value ? props.poster : '')
 watch(() => props.poster, () => { failedPoster.value = undefined })
 
-const root=ref<HTMLElement>(),resolved=ref('')
-let stopObserving: (() => void) | undefined
+const resolved = ref('')
+const { root, showArtwork: mountArtwork, loadPreview, focusIn, focusOut } = useFilePreviewVisibility(() => props.deferArtwork)
 let version = 0
-const nearViewport = ref(false)
-const artworkFocused = ref(false)
-const mountArtwork = computed(() => !props.deferArtwork || nearViewport.value || artworkFocused.value)
-async function load(){const current=++version;resolved.value='';if(poster.value||props.directory||!props.sourceId||!props.fileId)return
- const active=()=>current===version
- let image=nativeImage(props.thumbnail)?props.thumbnail!:await sourceArtwork(props.sourceId,props.fileId,props.thumbnail||'',active)
- if(!image&&props.video&&active())image=await remoteThumbnail(props.sourceId,props.fileId,active)
- if(active())resolved.value=image||''
+async function load() {
+  const current = ++version
+  resolved.value = ''
+  if (!loadPreview.value || poster.value || props.directory || !props.sourceId || !props.fileId) return
+  const active = () => current === version && loadPreview.value
+  let image = nativeImage(props.thumbnail) ? props.thumbnail : await sourceArtwork(props.sourceId, props.fileId, props.thumbnail || '', active)
+  if (!image && props.video && active()) image = await remoteThumbnail(props.sourceId, props.fileId, active)
+  if (active()) resolved.value = image || ''
 }
-watch(()=>[props.sourceId,props.fileId,props.directory,props.thumbnail,poster.value],()=>{if(nearViewport.value)void load()})
-onMounted(() => {
-  if (!root.value) return
-  stopObserving = observeFilePreview(root.value, () => {
-    nearViewport.value = true
-    void load()
-  })
-})
-onUnmounted(() => { version++; stopObserving?.() })
+watch([loadPreview, () => props.sourceId, () => props.fileId, () => props.directory,
+  () => props.thumbnail, () => props.video, poster], () => void load())
+onUnmounted(() => { version++ })
 const nativeImage=(value:string|undefined)=>!!value&&(/^(data:image\/|mscache:\/\/localhost\/file-thumbnail\?)/.test(value)||/^https?:\/\/mscache\.localhost\/file-thumbnail\?/.test(value))
 const image=computed(()=>poster.value||resolved.value||(nativeImage(props.thumbnail)?props.thumbnail!:''))
 const imageFailed = ref(false)
@@ -67,7 +61,7 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
 </script>
 
 <template>
-  <div ref="root" class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }" @focusin="artworkFocused = true">
+  <div ref="root" class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }" @focusin="focusIn" @focusout="focusOut">
   <button type="button" class="folder-browser-card" :class="{ 'folder-browser-card-list': mode === 'list' }" :aria-label="name" @click="emit('open', $event)" @contextmenu.prevent="emit('context', $event)">
     <span class="folder-browser-art">
       <template v-if="mountArtwork">

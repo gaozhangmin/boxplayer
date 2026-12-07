@@ -1,28 +1,25 @@
 <script setup lang="ts">
 import WatchedIndicator from '@/features/library/electron/WatchedIndicator.vue'
 import FileTypeIcon from './FileTypeIcon.vue'
-import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import { Folder, Check, Star } from 'lucide-vue-next'
 import { getLocalVideoPreview, previewFileName, type LocalVideoPreview } from '../adapters/localVideoPreview'
-import { observeFilePreview } from '../adapters/observeFilePreview'
+import { useFilePreviewVisibility } from '../adapters/observeFilePreview'
 import { t } from './i18n'
 const props = withDefaults(defineProps<{ name: string; seasonLabel?: string; metadata?: { title?: string; rating?: number; year?: string; certification?: string; overview?: string }; path?: string; thumbnail?: string; duration?: string | number; height?: number; mode?: 'grid' | 'list'; portraitList?: boolean; video?: boolean; directory?: boolean; watched?: boolean; selection?: boolean; selected?: boolean; deferArtwork?: boolean }>(), { video: undefined })
 const emit = defineEmits<{ open: []; watched: []; context: [event: MouseEvent] }>()
-const root = ref<HTMLElement>()
+const { root, showArtwork: mountArtwork, loadPreview, focusIn, focusOut } = useFilePreviewVisibility(() => props.deferArtwork)
 const preview = ref<LocalVideoPreview>({ thumbnail: '', duration: 0, height: 0 })
-let stopObserving: (() => void) | undefined
 let version = 0
-const nearViewport = ref(false)
-const artworkFocused = ref(false)
-const mountArtwork = computed(() => !props.deferArtwork || nearViewport.value || artworkFocused.value)
 async function load() {
   const current = ++version
   preview.value = { thumbnail: '', duration: 0, height: 0 }
-  if (!props.path || props.directory || !(props.video ?? /\.(mp4|m4v|mov|webm|mkv|avi|ts|m2ts)$/i.test(previewFileName(props.path)))) return
-  const result = await getLocalVideoPreview(props.path,()=>current===version)
-  if (current === version) preview.value = result
+  if (!loadPreview.value || !props.path || props.directory || !(props.video ?? /\.(mp4|m4v|mov|webm|mkv|avi|ts|m2ts)$/i.test(previewFileName(props.path)))) return
+  const active = () => current === version && loadPreview.value
+  const result = await getLocalVideoPreview(props.path, active)
+  if (active()) preview.value = result
 }
-watch(() => [props.path, props.directory, props.video], () => { if (nearViewport.value) void load() })
+watch([loadPreview, () => props.path, () => props.directory, () => props.video], () => void load())
 const failedPoster = ref('')
 watch(() => props.thumbnail, () => { failedPoster.value = '' })
 const artwork = computed(() => props.thumbnail && props.thumbnail !== failedPoster.value ? props.thumbnail : preview.value.thumbnail)
@@ -39,17 +36,10 @@ function onArtworkError() {
 }
 const imageFailed = ref(false)
 watch(artwork, () => { imageFailed.value = false })
-onMounted(() => {
-  if (!root.value) return
-  stopObserving = observeFilePreview(root.value, () => {
-    nearViewport.value = true
-    void load()
-  })
-})
-onUnmounted(() => { version++; stopObserving?.() })
+onUnmounted(() => { version++ })
 </script>
 <template>
-  <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @focusin="artworkFocused = true" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
+  <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @focusin="focusIn" @focusout="focusOut" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
     <div class="local-file-art">
       <template v-if="mountArtwork">
         <img v-if="artwork && !imageFailed" :src="artwork" alt="" @error="onArtworkError" />

@@ -95,11 +95,11 @@ it('shares visibility checks across local and remote cards and ignores removed t
   notify([local.element, true], [local.element, true], [remote.element, false])
   await flushPromises()
   expect(nativeCall).toHaveBeenCalledExactlyOnceWith('local_video_preview', { sourceId: 'local', relativePath: 'nearby.mp4' })
-  expect(unobserve.mock.calls).toEqual([[removedTarget], [local.element]])
+  expect(unobserve.mock.calls).toEqual([[removedTarget]])
   notify([remote.element, true])
   await flushPromises()
   expect(nativeCall).toHaveBeenLastCalledWith('source_artwork', { sourceId: 'remote', fileId: 'active', thumbnail: remoteProps.thumbnail })
-  expect(unobserve).toHaveBeenLastCalledWith(remote.element)
+  expect(unobserve.mock.calls).toEqual([[removedTarget]])
  } finally {
   local.unmount()
   remote.unmount()
@@ -132,8 +132,50 @@ it('defers artwork while keeping offscreen cards selectable and keyboard accessi
   notify?.([{ target: local.element, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
   await flushPromises()
   expect(local.get('img').attributes('src')).toBe(image)
+
+  const selected = local.get('input').element
+  notify?.([{ target: local.element, isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver)
+  await flushPromises()
+  expect(local.find('img').exists()).toBe(false)
+  expect(local.get('input').element).toBe(selected)
+  expect(selected.checked).toBe(true)
+  await remote.get('button').trigger('focusout', { relatedTarget: document.body })
+  expect(remote.find('img').exists()).toBe(false)
+  await remote.get('button').trigger('focusin')
+  expect(remote.get('img').attributes('src')).toBe(image)
  } finally {
   local.unmount()
   remote.unmount()
+ }
+})
+
+it('discards a pending offscreen remote preview and restores it from cache on reentry', async () => {
+ let notify: IntersectionObserverCallback | undefined
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback) { notify = callback }
+  observe() {}
+  unobserve() {}
+ })
+ let finish!: (value: string) => void
+ vi.mocked(nativeCall).mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve }))
+ const card = mount(RemoteCard, {
+  props: { name: 'Background.mp4', directory: false, sourceId: 'preview-source', fileId: 'background', video: true, deferArtwork: true },
+ })
+ const visibility = async (isIntersecting: boolean) => {
+  notify!([{ target: card.element, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+  await flushPromises()
+ }
+ try {
+  await visibility(true)
+  expect(nativeCall).toHaveBeenCalledTimes(1)
+  await visibility(false)
+  finish(image)
+  await flushPromises()
+  expect(card.find('img').exists()).toBe(false)
+  await visibility(true)
+  expect(card.get('img').attributes('src')).toBe(image)
+  expect(nativeCall).toHaveBeenCalledTimes(1)
+ } finally {
+  card.unmount()
  }
 })

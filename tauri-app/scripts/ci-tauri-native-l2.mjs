@@ -540,7 +540,8 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture) {
       }))
       if (result?.error || result?.count !== fixtureCase.count ||
           result.initialArtwork >= fixtureCase.count / 4 ||
-          result.completedPosters < 1 || result.completedPosters >= fixtureCase.count / 4) {
+          result.completedPosters < 1 || result.completedPosters >= fixtureCase.count / 4 ||
+          !result.initialPosterDetached || result.retainedArtwork < 1 || result.retainedArtwork >= fixtureCase.count / 4) {
         throw new Error(`Native directory artwork fixture failed: ${JSON.stringify(result)}`)
       }
       summary.directoryArtwork.push(result)

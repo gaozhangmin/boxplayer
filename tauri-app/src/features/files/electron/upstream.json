@@ -26,12 +26,12 @@
         "2026-11-14: Replace hover brightness filter with light/dark host surface tokens, a visible border, and primary selection outlines; avoid whitening folder art against light backgrounds."
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__FileBrowserCard.vue.source",
-      "targetSha256": "3c20f2e86aee668acec245277dbfa95e773369a55e4014a6ea8d6f96caa7c13b",
+      "targetSha256": "30e51ac529eda550b0b503136d49c7a1819461f52a83cf4be82a915788a47efc",
       "templatePolicy": "extended",
-      "templateSha256": "9cd2ad10845848043eed0339c427401a73b807a833dd12cceff59baef5e09aff",
+      "templateSha256": "36e02d57eefde904f8b71b87cb30ec505f33db33bee50f7ac56c111bdece1c7d",
       "nativeExtensions": [
         "Defer artwork and file glyphs near the viewport in large directories, including on keyboard focus.",
-        "Share the one-shot preview observer with local cards.",
+        "Share viewport tracking and release artwork outside the viewport when the card is unfocused.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
       ],
       "templateReplacements": [
@@ -46,6 +46,18 @@
         {
           "from": "      <FileVideo v-else :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n",
           "to": "      <FileVideo v-else-if=\"video\" :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n      <File v-else :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n"
+        },
+        {
+          "from": "  <div ref=\"root\" class=\"folder-browser-entry\" :class=\"{ 'folder-browser-entry-list': mode === 'list' }\">\n",
+          "to": "  <div ref=\"root\" class=\"folder-browser-entry\" :class=\"{ 'folder-browser-entry-list': mode === 'list' }\" @focusin=\"focusIn\" @focusout=\"focusOut\">\n"
+        },
+        {
+          "from": "      <img v-if=\"showThumbnail\" :src=\"image\" alt=\"\" @error=\"imageFailed = true\" />\n      <Folder v-else-if=\"directory\" :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n      <FileVideo v-else-if=\"video\" :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n      <File v-else :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n",
+          "to": "      <template v-if=\"mountArtwork\">\n        <img v-if=\"showThumbnail\" :src=\"image\" loading=\"lazy\" alt=\"\" @error=\"onImageError\" />\n        <Folder v-else-if=\"directory\" :size=\"mode === 'list' ? 28 : 56\" aria-hidden=\"true\" />\n        <FileTypeIcon v-else :filename=\"filename || name\" :icon=\"icon\" :category=\"category\" :file-size=\"fileSize\" :size=\"mode === 'list' ? 28 : 56\" />\n      </template>\n"
+        },
+        {
+          "from": "  <button v-if=\"downloadable && !selection && mode === 'list'\" type=\"button\" class=\"folder-browser-download\" :aria-label=\"downloadLabel\" @click.stop=\"emit('download')\"><Download :size=\"22\" /></button>\n",
+          "to": "  <button v-if=\"downloadable && !selection && mode === 'list'\" type=\"button\" class=\"folder-browser-download\" data-glass-control=\"off\" :aria-label=\"downloadLabel\" @click.stop=\"emit('download')\"><Download :size=\"22\" /></button>\n"
         }
       ]
     },
@@ -72,18 +84,30 @@
         }
       ],
       "snapshot": "src/vendor/electron-files/upstream/components__LocalMediaFileCard.vue.source",
-      "targetSha256": "0fd2a500feb1d5c9acc1ed71caf56885ff23adbb59f2c62b7982819391fd3f68",
+      "targetSha256": "3cd039a4bab98482e72ad9db22f0219e47bcb28c753ac9fe49a0859d6f037559",
       "templatePolicy": "extended",
-      "templateSha256": "21d9acaad49a156778cdf0f58bd51200c4742fdc3d0274d99d51b592c8258b9e",
+      "templateSha256": "e065057842829886c84ddc1bfc7fa384b11a676330e0f8b5fb13301320c29a88",
       "nativeExtensions": [
         "Defer artwork, file glyphs, and the watched marker near the viewport in large directories, including on keyboard focus.",
-        "Share the one-shot preview observer with remote cards.",
+        "Share viewport tracking and release artwork outside the viewport when the card is unfocused.",
         "Account-scoped lazy artwork and real libmpv duration/resolution/HDR/Dolby Vision preview; scraped posters retain priority."
       ],
       "templateReplacements": [
         {
           "from": "      <template v-if=\"mode === 'list' && !directory && !portraitList\">\n        <small><span v-if=\"Number(duration) || preview.duration\">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if=\"height || preview.height\">{{ height || preview.height }}p</span></small>\n        <button v-if=\"!selection\" :class=\"['local-file-watched', { 'is-watched': watched }]\" :aria-pressed=\"!!watched\" :aria-label=\"t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')\" @click.stop=\"emit('watched')\" @keydown.stop><Check :size=\"14\" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>\n",
           "to": "      <template v-if=\"mode === 'list' && !directory\">\n        <small><span v-if=\"Number(duration) || preview.duration\">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if=\"height || preview.height\">{{ Math.max(preview.width || 0, height || preview.height) >= 3840 || (height || preview.height) >= 2160 ? '4K' : (height || preview.height) + 'p' }}</span><span v-if=\"preview.dolbyVision\" class=\"video-range-badge\">DV</span><span v-else-if=\"preview.hdr\" class=\"video-range-badge\">HDR</span></small>\n        <button v-if=\"!selection && !portraitList\" :class=\"['local-file-watched', { 'is-watched': watched }]\" :aria-pressed=\"!!watched\" :aria-label=\"t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')\" @click.stop=\"emit('watched')\" @keydown.stop><Check :size=\"14\" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>\n"
+        },
+        {
+          "from": "  <div ref=\"root\" class=\"local-file-card\" :class=\"{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }\" role=\"button\" tabindex=\"0\" :aria-label=\"name\" :aria-pressed=\"selection ? !!selected : undefined\" @click=\"emit('open')\" @keydown.enter.prevent=\"emit('open')\" @keydown.space.prevent=\"emit('open')\" @contextmenu.prevent=\"emit('context', $event)\">\n",
+          "to": "  <div ref=\"root\" class=\"local-file-card\" :class=\"{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }\" role=\"button\" tabindex=\"0\" :aria-label=\"name\" :aria-pressed=\"selection ? !!selected : undefined\" @focusin=\"focusIn\" @focusout=\"focusOut\" @click=\"emit('open')\" @keydown.enter.prevent=\"emit('open')\" @keydown.space.prevent=\"emit('open')\" @contextmenu.prevent=\"emit('context', $event)\">\n"
+        },
+        {
+          "from": "      <img v-if=\"thumbnail || preview.thumbnail\" :src=\"thumbnail || preview.thumbnail\" alt=\"\" />\n      <Folder v-else-if=\"directory\" :size=\"mode === 'list' ? 30 : 56\" />\n      <MediaPosterPlaceholder v-else />\n      <WatchedIndicator v-if=\"!directory\" corner :watched=\"!!watched\" />\n",
+          "to": "      <template v-if=\"mountArtwork\">\n        <img v-if=\"artwork && !imageFailed\" :src=\"artwork\" alt=\"\" @error=\"onArtworkError\" />\n        <Folder v-else-if=\"directory\" :size=\"mode === 'list' ? 30 : 56\" aria-hidden=\"true\" />\n        <FileTypeIcon v-else :filename=\"path ? previewFileName(path) : name\" :size=\"mode === 'list' ? 30 : 56\" />\n        <WatchedIndicator v-if=\"!directory\" corner :watched=\"!!watched\" />\n      </template>\n"
+        },
+        {
+          "from": "        <small><span v-if=\"Number(duration) || preview.duration\">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if=\"height || preview.height\">{{ Math.max(preview.width || 0, height || preview.height) >= 3840 || (height || preview.height) >= 2160 ? '4K' : (height || preview.height) + 'p' }}</span><span v-if=\"preview.dolbyVision\" class=\"video-range-badge\">DV</span><span v-else-if=\"preview.hdr\" class=\"video-range-badge\">HDR</span></small>\n",
+          "to": "        <small><span v-if=\"Number(duration) || preview.duration\">{{ t('unified.durationMinutes', { count: Math.max(1, Math.ceil((Number(duration) || preview.duration) / 60)) }) }}</span><span v-if=\"resolution\">{{ resolution }}</span><span v-if=\"preview.dolbyVision\" class=\"video-range-badge\">DV</span><span v-else-if=\"preview.hdr\" class=\"video-range-badge\">HDR</span></small>\n"
         }
       ]
     },

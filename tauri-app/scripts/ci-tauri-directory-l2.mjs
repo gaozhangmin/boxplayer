@@ -74,6 +74,7 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
   if (!poster.currentSrc.startsWith(`${origin}/${layout}/`)) throw new Error(`Unexpected directory poster: ${poster.currentSrc}`)
   if (poster.decode) await poster.decode()
   const firstPosterMs = performance.now() - start
+  const firstCard = poster.closest('.local-file-card')
   await wait(130)
   const completedPosters = performance.getEntriesByType('resource')
     .filter(entry => entry.name.startsWith(`${origin}/${layout}/`)).length
@@ -93,10 +94,27 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
       const after = await frame()
       if (before === undefined || after === undefined) break
       frames.push(after - before)
+      await wait(40)
     }
   }
   container.scrollTop = end
   await until(() => Math.abs(container.scrollTop - end) <= 1, 'the bottom of the directory')
+  const bottomPoster = await until(() => {
+    const area = container.getBoundingClientRect()
+    return Array.from(container.querySelectorAll('.local-file-art img')).find(img => {
+      const bounds = img.getBoundingClientRect()
+      return img.naturalWidth && bounds.bottom > area.top && bounds.top < area.bottom
+    })
+  }, 'a decoded poster at the bottom of the directory')
+  if (bottomPoster === poster) throw new Error('Scrolling did not reach a different poster')
+  const initialPosterDetached = !poster.isConnected
+  const retainedImages = Array.from(container.querySelectorAll('.local-file-art img'))
+  const retainedPixels = retainedImages.reduce((total, img) => total + img.naturalWidth * img.naturalHeight, 0)
+  const returnStart = performance.now()
+  container.scrollTop = 0
+  await until(() => firstCard?.querySelector('img')?.naturalWidth, 'the first poster after returning to the top')
+  const returnPosterMs = performance.now() - returnStart
+  container.scrollTop = end
   const childFolder = container.querySelector('.local-file-card[aria-label="zz-Child"]')
   if (!childFolder) throw new Error('The nested folder disappeared after scrolling')
   childFolder.focus()
@@ -107,6 +125,7 @@ export async function measureDirectoryArtwork({ layout, count, origin, title }) 
   const ranked = [...frames].sort((a, b) => a - b)
   return {
     layout, count, domMs, initialArtwork, firstPosterMs, completedPosters, visibility,
+    initialPosterDetached, retainedArtwork: retainedImages.length, retainedPixels, returnPosterMs,
     viewport: { width: container.clientWidth, height: container.clientHeight },
     userAgent: navigator.userAgent,
     scrollFrames: frames.length,
