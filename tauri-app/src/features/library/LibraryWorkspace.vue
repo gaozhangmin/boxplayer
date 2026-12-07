@@ -32,7 +32,7 @@ import MediaLoadingIndicator from '@/features/files/electron/MediaLoadingIndicat
 import LibraryObjectActions from './electron/LibraryObjectActions.vue'
 import {originalItem,originalLibrary,nativeItem,nativeItems,setCatalogWatched,updateOriginal} from './adapters/libraryData'
 import type {CastMember,MediaLibraryItem} from '@/features/files/electron/mediaTypes'
-import {libraryPlaylistMembers,libraryMovieSeries} from './electron/unifiedLibraryCategories'
+import {createLibraryMemberLookup,libraryMovieSeries} from './electron/unifiedLibraryCategories'
 import {movieVersionItems} from './electron/seriesVersionPreferences'
 import {loadCustomSeries} from './adapters/customSeries'
 type Card=UnifiedLibraryCard
@@ -595,6 +595,7 @@ onMounted(() => { if (props.route === 'home' && homeElement.value) homeElement.v
 onActivated(async()=>{toolbarReady.value=true;emit('title',title.value);emit('detailActive',!!current.value);await nextTick();if(props.route==='home'&&homeElement.value)homeElement.value.scrollTop=homeScrollTop.value})
 onDeactivated(()=>{toolbarReady.value=false;menu.value=false;context.value=undefined;sourceContext.value=undefined;serverFavoriteContext.value=undefined})
 const homeLibrary=computed(()=>videoGroups(homeCoverItems.value).map(group=>originalItem(group.item,group.files)))
+const homeMemberLookup=computed(()=>createLibraryMemberLookup(homeLibrary.value))
 const customSeriesGroups=computed(()=>loadCustomSeries())
 function openVideo(item:MediaLibraryItem){const native=nativeItem(item);if(native)openItemDetail(native.id,props.route)}
 function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (item: MediaLibraryItem) => Card = localCard): Row {
@@ -606,7 +607,7 @@ function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (ite
   const groups: { id: string; title: string; members: MediaLibraryItem[] }[] = []
   if ((movieList && seriesPreferences.showMovies) || (tvList && seriesPreferences.showTV)) {
     if (seriesPreferences.useCustom) for (const group of customSeriesGroups.value) {
-      const members = libraryPlaylistMembers(homeLibrary.value, group.members.filter(member => !member.serverId).map(member => member.id))
+      const members = homeMemberLookup.value(group.members.filter(member => !member.serverId).map(member => member.id))
         .filter(item => (allowAllTypes ? (item.type === 'movie' || item.type === 'tv') : item.type === (tvList ? 'tv' : 'movie')) && (!unwatchedFiltered || allowedIds.has(item.id)))
       if (members.length) groups.push({ id: 'custom:' + group.id, title: group.title, members })
     }

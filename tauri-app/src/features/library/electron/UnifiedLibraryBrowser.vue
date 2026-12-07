@@ -6,7 +6,7 @@ import { libraryCategoryIcon } from './libraryCategoryIcon'
 import DB from '../adapters/libraryData'
 import type { MediaLibraryItem } from '@/features/files/electron/mediaTypes'
 import type { UnifiedLibraryCard, UnifiedLibraryRow } from './types'
-import { LIBRARY_CATEGORY_IDS, MOVIE_CATEGORY_IDS, TV_CATEGORY_IDS, libraryHomeId, libraryGroupRoute, libraryGroupLabel, filterLibraryCategory, libraryCategoryGroups, libraryMovieSeries, libraryPlaylistMembers } from './unifiedLibraryCategories'
+import { LIBRARY_CATEGORY_IDS, MOVIE_CATEGORY_IDS, TV_CATEGORY_IDS, libraryHomeId, libraryGroupRoute, libraryGroupLabel, filterLibraryCategory, libraryCategoryGroups, libraryMovieSeries, createLibraryMemberLookup } from './unifiedLibraryCategories'
 import { hasLocalMedia } from './unifiedMediaScope'
 import { seriesPreferences, movieVersionItems, expandedMovieCollections } from './seriesVersionPreferences'
 import { loadCustomSeries } from '../adapters/libraryData'
@@ -64,7 +64,17 @@ function label(route: string): string {
 const title = computed(() => label(props.route))
 watch(title, value => emit('title', value), { immediate: true })
 const filtered = computed(() => filterLibraryCategory(items.value, props.route, media.isItemWatched))
-const playlists = computed(() => Object.entries(media.playlists).map(([name, ids]) => ({ name, members: libraryPlaylistMembers(items.value, ids) })))
+const memberLookup = computed(() => createLibraryMemberLookup(items.value))
+function resolveMembers(ids: readonly string[]): MediaLibraryItem[] {
+  if (!ids.length) return []
+  const members = memberLookup.value(ids)
+  return props.localOnly ? members.filter(hasLocalMedia) : members
+}
+function playlistMembers(name: string): MediaLibraryItem[] {
+  const playlists = media.playlists
+  return Object.prototype.hasOwnProperty.call(playlists, name) ? resolveMembers(playlists[name]!) : []
+}
+const playlists = computed(() => Object.entries(media.playlists).map(([name, ids]) => ({ name, members: resolveMembers(ids) })))
 const series = computed(() => libraryMovieSeries(items.value))
 const inlineSeries = computed(() => {
   const showMovies = (root.value === 'movies' && ['all', 'unwatched', 'recent'].includes(category.value)) || ['unwatched', 'recent'].includes(root.value)
@@ -75,7 +85,7 @@ const inlineSeries = computed(() => {
   const automatic = showMovies ? libraryMovieSeries(filtered.value) : []
   const isUnwatchedRoute = root.value === 'unwatched' || category.value === 'unwatched'
   const custom = seriesPreferences.useCustom ? loadCustomSeries().map(group => ({ id: 'custom:' + group.id, title: group.title,
-    members: libraryPlaylistMembers(items.value, group.members.filter(member => !member.serverId).map(member => member.id)).filter(item =>
+    members: resolveMembers(group.members.filter(member => !member.serverId).map(member => member.id)).filter(item =>
       (root.value === 'tv' ? item.type === 'tv' : root.value === 'movies' ? item.type === 'movie' : (item.type === 'movie' || item.type === 'tv'))
       && (!isUnwatchedRoute || allowed.has(item.id))
     ) })).filter(group => group.members.length) : []
@@ -88,7 +98,7 @@ function openCollection(id: string, members: MediaLibraryItem[]) {
 }
 const selectedMembers = computed(() => {
   const name = decodeURIComponent(category.value)
-  if (root.value === 'playlist') return playlists.value.find(group => group.name === name)?.members || []
+  if (root.value === 'playlist') return playlistMembers(name)
   if (root.value === 'series') return series.value.find(group => group.id === name)?.members || []
   if (root.value === 'daily') return props.localOnly ? props.dailyItems.filter(hasLocalMedia) : props.dailyItems
   return filtered.value
@@ -108,7 +118,7 @@ const groupCards = computed<UnifiedLibraryCard[]>(() => {
   if (props.route === 'series') return [
     ...series.value.map(group => ({ key: 'series/' + group.id, title: group.title, image: group.members[0]?.posterUrl, subtitle: t('customSeries.memberCount', { count: group.members.length }), contextMenu: (event: MouseEvent) => openMenu(event, 'series/' + group.id), action: () => openCollection(group.id, group.members) })),
     ...(seriesPreferences.useCustom ? loadCustomSeries() : []).map(group => {
-      const members = libraryPlaylistMembers(items.value, group.members.filter(member => !member.serverId).map(member => member.id))
+      const members = resolveMembers(group.members.filter(member => !member.serverId).map(member => member.id))
       return { key: 'custom-series/' + group.id, title: group.title, image: members.find(item => item.posterUrl)?.posterUrl, subtitle: t('customSeries.memberCount', { count: group.members.length }), contextMenu: (event: MouseEvent) => openMenu(event, 'custom-series/' + group.id), action: () => openCollection('custom:' + group.id, members) }
     })
   ]
@@ -137,7 +147,7 @@ const row = computed<UnifiedLibraryRow>(() => {
   const groupedIDs = new Set(inline.flatMap(group => group.members.map(item => item.id)))
   const members = memberPage.value ? movieVersionItems((sortedMembers.value ?? []).filter(item => !groupedIDs.has(item.id))) : []
   void coverRevision.value
-  return { key: props.route, title: title.value, cards, grouped, landscape: grouped,
+  return { key: (props.localOnly ? 'local:' : 'all:') + props.route, title: title.value, cards, grouped, landscape: grouped,
     count: cards.length + members.length,
     cardAt: !memberPage.value ? undefined : index => { if (index < cards.length) return cards[index]; const item = members[index - cards.length]; const card = props.card(item, false, root.value === 'playlist' ? decodeURIComponent(category.value) : undefined); return seriesPreferences.mergeVersions ? card : { ...card, key: card.key + ':file:' + item.driveFiles[0]?.id } },
     more: () => {} }
@@ -152,13 +162,14 @@ function reorder(source: string, target: string) {
   ids.splice(to, 0, ...ids.splice(from, 1)); media.playlists = { ...media.playlists, [name]: ids }
 }
 const menu = ref<{ route: string; x: number; y: number }>()
+watch([() => props.route, () => props.localOnly], () => { menu.value = undefined; reordering.value = false })
 function closeMenuOnEscape(event: KeyboardEvent) { if (event.key === 'Escape') menu.value = undefined }
 onMounted(() => document.addEventListener('keydown', closeMenuOnEscape))
 onUnmounted(() => { generation++; document.removeEventListener('keydown', closeMenuOnEscape) })
 function openMenu(event: MouseEvent, route: string) { event.preventDefault(); menu.value = { route, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 240)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 280)) } }
 function play(mode: 'play' | 'loop' | 'shuffle') {
   const route = menu.value?.route || props.route
-  const members = route === 'daily' ? props.dailyItems.filter(item => !props.localOnly || hasLocalMedia(item)) : route.startsWith('playlist/') ? playlists.value.find(group => group.name === decodeURIComponent(route.slice(9)))?.members || [] : route.startsWith('series/') ? series.value.find(group => group.id === route.slice(7))?.members || [] : route.startsWith('custom-series/') ? libraryPlaylistMembers(items.value, loadCustomSeries().find(group => group.id === route.slice('custom-series/'.length))?.members.filter(member => !member.serverId).map(member => member.id) || []) : filterLibraryCategory(items.value, route, media.isItemWatched)
+  const members = route === 'daily' ? props.dailyItems.filter(item => !props.localOnly || hasLocalMedia(item)) : route.startsWith('playlist/') ? playlistMembers(decodeURIComponent(route.slice(9))) : route.startsWith('series/') ? series.value.find(group => group.id === route.slice(7))?.members || [] : route.startsWith('custom-series/') ? resolveMembers(loadCustomSeries().find(group => group.id === route.slice('custom-series/'.length))?.members.filter(member => !member.serverId).map(member => member.id) || []) : filterLibraryCategory(items.value, route, media.isItemWatched)
   emit('play', members, mode, label(route))
   menu.value = undefined
 }

@@ -1,5 +1,5 @@
 import { seriesPreferences, expandedMovieCollections } from './seriesVersionPreferences'
-import type { MediaLibraryItem } from '@/features/files/electron/mediaTypes'
+import type { MediaEpisode, MediaLibraryItem, MediaSeason } from '@/features/files/electron/mediaTypes'
 import { t } from '@/features/files/electron/i18n'
 import { tmdbImageUrl } from '@/features/files/adapters/tmdb'
 import { categoryGroupValue, categoryRoute } from '../categoryPlacement'
@@ -165,17 +165,67 @@ export function libraryMovieSeries(items: MediaLibraryItem[]) {
   return [...groups.values()]
 }
 
-export function libraryPlaylistMembers(items: MediaLibraryItem[], ids: string[]): MediaLibraryItem[] {
-  const byId = new Map(items.flatMap(item => [item, ...(item.collectionMovies || [])]).map(item => [item.id, item]))
-  const seriesItems = items.filter(item => item.type === 'tv')
-  return ids.flatMap(id => {
-    const exact = byId.get(id)
-    if (exact) return [exact]
-    for (const series of seriesItems) {
-      const season = series.seasons?.find(season => season.episodes?.some(episode => `${series.id}_${episode.seasonNumber}_${episode.episodeNumber}` === id))
-      const episode = season?.episodes?.find(episode => `${series.id}_${episode.seasonNumber}_${episode.episodeNumber}` === id)
-      if (episode) return [{ ...series, id, parentId: series.id, name: `${series.name} · S${episode.seasonNumber}E${episode.episodeNumber}${episode.name ? ` ${episode.name}` : ''}`, type: 'unmatched' as const, posterUrl: season?.posterPath ? tmdbImageUrl(season.posterPath) : series.posterUrl, seasons: season ? [{ ...season, episodes: [episode] }] : series.seasons, driveFiles: episode.driveFiles }]
+export function createLibraryMemberLookup(items: readonly MediaLibraryItem[]) {
+  const byId = new Map<string, MediaLibraryItem>()
+  const shows = new Map<string, MediaLibraryItem[]>()
+  for (const item of items) {
+    byId.set(item.id, item)
+    for (const movie of item.collectionMovies ?? []) byId.set(movie.id, movie)
+    if (item.type !== 'tv') continue
+    const entries = shows.get(item.id)
+    if (entries) entries.push(item)
+    else shows.set(item.id, [item])
+  }
+
+  type EpisodeMatch = { series: MediaLibraryItem; season: MediaSeason; episode: MediaEpisode }
+  const episodesByShow = new Map<string, Map<string, EpisodeMatch>>()
+  function episodeMatch(id: string): EpisodeMatch | undefined {
+    const episodeSeparator = id.lastIndexOf('_')
+    if (episodeSeparator <= 0) return
+    const seasonSeparator = id.lastIndexOf('_', episodeSeparator - 1)
+    if (seasonSeparator < 0) return
+    const seriesId = id.slice(0, seasonSeparator)
+    const seriesItems = shows.get(seriesId)
+    if (!seriesItems) return
+
+    let matches = episodesByShow.get(seriesId)
+    if (!matches) {
+      matches = new Map()
+      for (const series of seriesItems) {
+        for (const season of series.seasons ?? []) {
+          for (const episode of season.episodes ?? []) {
+            const suffix = `${episode.seasonNumber}_${episode.episodeNumber}`
+            if (!matches.has(suffix)) matches.set(suffix, { series, season, episode })
+          }
+        }
+      }
+      episodesByShow.set(seriesId, matches)
     }
-    return []
-  })
+    return matches.get(id.slice(seasonSeparator + 1))
+  }
+
+  return (ids: readonly string[]): MediaLibraryItem[] => {
+    const members: MediaLibraryItem[] = []
+    for (const id of ids) {
+      const exact = byId.get(id)
+      if (exact) {
+        members.push(exact)
+        continue
+      }
+      const match = episodeMatch(id)
+      if (!match) continue
+      const { series, season, episode } = match
+      members.push({
+        ...series, id, parentId: series.id, type: 'unmatched',
+        name: `${series.name} · S${episode.seasonNumber}E${episode.episodeNumber}${episode.name ? ` ${episode.name}` : ''}`,
+        posterUrl: season.posterPath ? tmdbImageUrl(season.posterPath) : series.posterUrl,
+        seasons: [{ ...season, episodes: [episode] }], driveFiles: episode.driveFiles,
+      })
+    }
+    return members
+  }
+}
+
+export function libraryPlaylistMembers(items: MediaLibraryItem[], ids: string[]): MediaLibraryItem[] {
+  return ids.length ? createLibraryMemberLookup(items)(ids) : []
 }
