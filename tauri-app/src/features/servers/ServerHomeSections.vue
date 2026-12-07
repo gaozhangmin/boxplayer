@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isLocalCoverData, validServerCover } from './cover'
 import {useErrorNotice} from '@/lib/useErrorNotice'
-import {computed,onDeactivated,onMounted,onUnmounted,ref,watch,type ComputedRef} from 'vue'
+import {computed,onMounted,onUnmounted,ref,watch,type ComputedRef} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
 import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
@@ -9,7 +9,7 @@ import {createServerHomeRequestQueue,homePreviewOutOfView} from './homeRequests'
 import {useVideoCatalog} from '../library/catalog'
 import {serverPlaybackItem} from './playbackItem'
 import {serverFavorite} from '../sources/mediaServer'
-import {createHomeArtwork,homeArtworkKey} from './homeArtwork'
+import {createHomeArtwork} from './homeArtwork'
 import {deleteServerMedia} from '../sources/playlists'
 import {generalPreferences} from '../library/displayPreferences'
 import {asAppError,nativeCall} from '@/platform/native'
@@ -103,23 +103,6 @@ const visibleShelves=new Set<string>()
 function artworkPath(row: HomeRow,item: ServerItem) {
  return row.key==='resume' ? item.backdropPath||item.imagePath : item.imagePath
 }
-function pruneArtwork() {
- homeArtwork.retain(() => {
-  const keys=new Set<string>()
-  for(const server of servers.value) {
-   for(const row of server.rows) {
-    for(const item of row.items) {
-     const path=artworkPath(row,item)
-     if(path)keys.add(homeArtworkKey(server.account,path))
-    }
-   }
-  }
-  return keys
- })
-}
-function releaseArtwork() { homeArtwork.retain(() => new Set()) }
-onDeactivated(releaseArtwork)
-onUnmounted(releaseArtwork)
 const shelfSnapshots=new Map<string,{height?:number;scrollLeft?:number}>()
 function snapshot(key:string){let value=shelfSnapshots.get(key);if(!value){value={};shelfSnapshots.set(key,value)}return value}
 interface HomeRowProjection {
@@ -209,7 +192,6 @@ async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interac
   if(session.aborted||!server.rows.includes(row))return
   row.items=result.items
   row.error=undefined
-  pruneArtwork()
  }catch(cause){
   leftViewport=cause===homePreviewOutOfView
   if(!leftViewport&&!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
@@ -234,7 +216,6 @@ async function discover(server: ServerHome, sessionLoad: HomeLoad) {
  }finally{server.discovering=false}
  if(session.aborted)return
  server.rows=selectedRows(server)
- pruneArtwork()
  await Promise.all(server.rows.filter(row=>row.needsPreview && visibleShelves.has(server.account.id+':'+row.key))
   .map(row=>loadRow(server,row,sessionLoad)))
 }
@@ -274,7 +255,6 @@ async function load() {
   server.rows=selectedRows(server)
   return server
  })
- pruneArtwork()
  // Built-in categories already have their routes. Discovered library rows
  // get their own timeout when their routes are available.
  await Promise.all(servers.value.flatMap(server=>[

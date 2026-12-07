@@ -579,6 +579,88 @@ it('reads only displayed aggregate lead and shelf cards and shares requests for 
   vi.unstubAllGlobals()
  }
 })
+it('releases a shelf poster on eviction and shares mounted artwork when the shelf returns', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['movies', 'shows', 'all'], favorites: [] }))
+ const poster = (id: string) => ({ ...media(id, id), imagePath: 'Items/' + id + '/Images/Primary' })
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => ({ items:
+  route.kind === 'root' || route.category === 'resume' ? []
+   : route.category === 'movies' ? [poster('shared'), poster('unique')]
+   : route.category === 'latest' ? [poster('shared')]
+   : [media(route.category!, route.title)],
+ }))
+ const load = vi.mocked(serverArtwork)
+ let nextBlob = 0
+ load.mockImplementation(async (_account, path) => 'blob:' + path.split('/')[1] + '-' + ++nextBlob)
+ const revoke = vi.spyOn(URL, 'revokeObjectURL')
+ const observed = new Map<Element, IntersectionObserverCallback>()
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(private callback: IntersectionObserverCallback) {}
+  observe(target: Element) { observed.set(target, this.callback) }
+  unobserve(target: Element) { observed.delete(target) }
+  disconnect() { for (const [target, callback] of observed) if (callback === this.callback) observed.delete(target) }
+ })
+ vi.stubGlobal('ResizeObserver', class {
+  observe() {}
+  disconnect() {}
+ })
+ const wrapper = mount(ServerHomeSections, {
+  attachTo: document.body,
+  props: { accounts: [account], hideFavorites: true, unifiedLead: true },
+  slots: { lead: ({ cards }) => h(UnifiedMediaRow, { row: { key: 'lead', title: 'Lead', cards, more: () => {} } }) },
+  global: { plugins: [createPinia()] },
+ })
+ const intersect = (target: Element, isIntersecting: boolean) => {
+  expect(observed.get(target)).toBeDefined()
+  observed.get(target)!([{ target, isIntersecting } as IntersectionObserverEntry], {} as IntersectionObserver)
+ }
+ try {
+  await flushPromises()
+  const shelves = wrapper.findAll('.home-shelf-viewport')
+  expect(shelves).toHaveLength(3)
+  shelves.forEach(shelf => intersect(shelf.element, true))
+  await flushPromises()
+  const shelf = shelves[0]!
+  const leadArt = wrapper.get('.home-row .artwork').element
+  intersect(leadArt, true)
+  shelf.findAll('.artwork').forEach(art => intersect(art.element, true))
+  await flushPromises()
+  const shared = shelf.get('img[alt="shared"]').attributes('src')
+  const unique = shelf.get('img[alt="unique"]').attributes('src')
+  expect(wrapper.get('img[alt="shared"]').attributes('src')).toBe(shared)
+  expect(load).toHaveBeenCalledTimes(2)
+  shelf.get<HTMLElement>('.horizontal-row').element.scrollLeft = 85
+  shelf.findAll('.artwork').forEach(art => intersect(art.element, false))
+  intersect(leadArt, false)
+  await flushPromises()
+  expect(revoke).not.toHaveBeenCalled()
+
+  shelves.forEach(shelf => intersect(shelf.element, false))
+  await flushPromises()
+  expect(shelf.find('.horizontal-row').exists()).toBe(false)
+  expect(revoke.mock.calls).toEqual([[unique]])
+  expect(wrapper.get('img[alt="shared"]').attributes('src')).toBe(shared)
+
+  intersect(shelf.element, true)
+  await flushPromises()
+  shelf.findAll('.artwork').forEach(art => intersect(art.element, true))
+  await flushPromises()
+  expect(shelf.get<HTMLElement>('.horizontal-row').element.scrollLeft).toBe(85)
+  expect(shelf.get('img[alt="shared"]').attributes('src')).toBe(shared)
+  const restored = shelf.get('img[alt="unique"]').attributes('src')
+  expect(restored).not.toBe(unique)
+  expect(load).toHaveBeenCalledTimes(3)
+  wrapper.unmount()
+  expect(revoke.mock.calls.map(([url]) => url).sort()).toEqual([unique, shared, restored].sort())
+ } finally {
+  if (wrapper.exists()) wrapper.unmount()
+  load.mockReset()
+  browse.mockReset()
+  revoke.mockRestore()
+  vi.unstubAllGlobals()
+ }
+})
+
 it('keeps existing cards after a failed refresh and drops late results from the old endpoint', async () => {
  mockVisibleArtwork()
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:['latest'],favorites:[]}))

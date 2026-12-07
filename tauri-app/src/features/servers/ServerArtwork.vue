@@ -44,21 +44,21 @@ watch(() => active.value && observesVisibility.value ? artwork.value?.parentElem
 }, { flush: 'post' })
 
 const url = ref('')
-let ownsBlob = false
+let releaseArtwork: (() => void) | undefined
 function clear() {
-  if (ownsBlob && url.value.startsWith('blob:')) URL.revokeObjectURL(url.value)
+  releaseArtwork?.()
+  releaseArtwork = undefined
   url.value = ''
-  ownsBlob = false
 }
 onActivated(() => { active.value = true })
 onDeactivated(() => {
   active.value = false
-  if (props.homeSource || ownsBlob) clear()
+  if (props.homeSource || releaseArtwork) clear()
 })
 
-const identity = computed((previous?: (string | undefined)[]) => {
-  const { account = props.account, path = props.path } = props.homeSource ?? {}
-  const source = [account?.id, account?.baseUrl, account?.userId, account?.providerId, path]
+const identity = computed((previous?: readonly unknown[]) => {
+  const { account = props.account, path = props.path, read } = props.homeSource ?? {}
+  const source = [account?.id, account?.baseUrl, account?.userId, account?.providerId, path, read]
   return previous && source.every((part, index) => part === previous[index]) ? previous : source
 })
 const canRead = computed(() => !observesVisibility.value || visible.value)
@@ -79,10 +79,11 @@ watch([identity, canRead, active, () => props.homeSource?.revision], async ([sou
   try {
     const value = await (read ?? serverArtwork)(account, path, controller.signal)
     if (controller.signal.aborted || !active.value) {
-      if (!read) URL.revokeObjectURL(value)
+      if (read) controller.abort()
+      else URL.revokeObjectURL(value)
     } else {
+      releaseArtwork = read ? () => controller.abort() : () => URL.revokeObjectURL(value)
       url.value = value
-      ownsBlob = !read
     }
   } catch {
     // Keep the accessible fallback when the artwork is unavailable.
