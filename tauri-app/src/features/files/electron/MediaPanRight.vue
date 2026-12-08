@@ -51,16 +51,13 @@ const fileMenuActions = computed<Array<{ id: string; icon: typeof Play; label: P
   { id: 'metadata', icon: Pencil, label: 'fileContext.editMetadata' }, { id: 'watched', icon: Eye, label: localFileWatched(menuFile.value!) ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched' },
   { id: 'continue', icon: Bookmark, label: fileInContinueWatching.value ? 'fileContext.removeContinue' : 'fileContext.continue' }, { id: 'playlist', icon: ListPlus, label: 'media.playlist' }, { id: 'series', icon: Library, label: 'fileContext.series' }, { id: 'delete', icon: Trash2, label: 'common.delete', disabled: true }
 ])
-const runFileAction = (action: string) => { const file = menuFile.value; menuFile.value = undefined; if (!file) return; if (action === 'select') handleSelect(file.file_id, {} as MouseEvent, true); else if (action === 'watched') toggleLocalFileWatched(file); else emit('fileAction', action, file) }
-let capturedPointer: MouseEvent | undefined
-const capturePointer = (event: MouseEvent) => { capturedPointer = event; queueMicrotask(()=>{capturedPointer=undefined}) }
-const handleSelect = (file_id: string, event: MouseEvent, isCtrl: boolean = false) => {
-  const pointer = capturedPointer || event
-  mediaPanFileStore.mMouseSelect(file_id, pointer.ctrlKey || pointer.metaKey || isCtrl, pointer.shiftKey)
+const runFileAction = (action: string) => { const file = menuFile.value; menuFile.value = undefined; if (!file) return; if (action === 'select') handleSelect(file.file_id, undefined, true); else if (action === 'watched') toggleLocalFileWatched(file); else emit('fileAction', action, file) }
+const handleSelect = (file_id: string, event?: MouseEvent | KeyboardEvent, isCtrl = false) => {
+  mediaPanFileStore.mMouseSelect(file_id, event?.ctrlKey || event?.metaKey || isCtrl, !!event?.shiftKey)
   if (!mediaPanFileStore.ListSelected.has(file_id)) mediaPanFileStore.ListFocusKey = ''
 }
 
-const handleOpenFile = (event: Event, file: BrowserFile | undefined) => {
+const handleOpenFile = (file: BrowserFile | undefined) => {
   if (!file) file = mediaPanFileStore.GetSelectedFirst()
   if (!file) return
 
@@ -87,7 +84,7 @@ const handleOpenFile = (event: Event, file: BrowserFile | undefined) => {
 
 </script>
 <template>
-  <div class="media-pan-right" @click.capture="capturePointer">
+  <div class="media-pan-right">
     <div v-if="props.unifiedFiles" ref="directoryGrid" class="folder-browser"
       :class="{ 'folder-browser-list': browseMode === 'list', 'folder-browser-windowed': deferArtwork }"
       :data-directory-count="browserItems.length"
@@ -104,7 +101,7 @@ const handleOpenFile = (event: Event, file: BrowserFile | undefined) => {
             :thumbnail="browserPosters.get(entry.file.file_id) || entry.file.thumbnail"
             :duration="entry.file.media_duration" :height="entry.file.media_height" :directory="entry.file.isDir"
             :mode="browseMode" :selection="props.browseSelection" :selected="mediaPanFileStore.ListSelected.has(entry.file.file_id)"
-            @open="props.browseSelection ? handleSelect(entry.file.file_id, {} as MouseEvent, true) : handleOpenFile({} as Event, entry.file)"
+            @open="props.browseSelection ? handleSelect(entry.file.file_id, $event, true) : handleOpenFile(entry.file)"
             @watched="toggleLocalFileWatched(entry.file)" @context="openFileMenu($event, entry.file)"
           />
           <FileBrowserCard v-else
@@ -118,7 +115,7 @@ const handleOpenFile = (event: Event, file: BrowserFile | undefined) => {
             :size-text="entry.file.isDir ? '' : browserSubtitle(entry.file)" :mode="browseMode"
             :selection="props.browseSelection" :selected="mediaPanFileStore.ListSelected.has(entry.file.file_id)"
             @download="emit('fileAction', 'download', entry.file)" @context="openFileMenu($event, entry.file)"
-            @open="props.browseSelection ? handleSelect(entry.file.file_id, $event, true) : handleOpenFile($event, entry.file)"
+            @open="props.browseSelection ? handleSelect(entry.file.file_id, $event, true) : handleOpenFile(entry.file)"
           />
         </template>
       </template>

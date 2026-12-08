@@ -16,6 +16,7 @@ import NativeFilesDialogs from './adapters/NativeFilesDialogs.vue'
 import {useFilesPorts} from './adapters/filesPorts'
 import MediaPanRight from './electron/MediaPanRight.vue'
 import type {BrowserFile} from './electron/MediaPanRight.vue'
+import { t as fileText } from './electron/i18n'
 import {decodeLocal,encodeLocal,message} from './adapters/sourceServices'
 import { computed, ref, watch, onUnmounted, onMounted } from 'vue'
 import { useVideoCatalog,type VideoItem } from '@/features/library/catalog'
@@ -219,6 +220,13 @@ const remoteHistory=ref<{path:string;query:string;title:string;entries:SourceEnt
 const localHistory=ref<{listing:LocalListing;stale?:boolean}[]>([])
 const remoteQuery=ref('')
 const cursor=ref<string>()
+const directoryPage = ref<{ error?: string }>()
+const showDirectoryPager = computed(() => !gridView.value && !canBrowse.value && !props.searchQuery && !!cursor.value)
+function loadNextDirectoryPage() {
+ if (showDirectoryPager.value && !loading.value && cursor.value) {
+  void browseRemote(remotePath.value, cursor.value)
+ }
+}
 const retryDirectory=ref<()=>Promise<void>>()
 watch(()=>props.source?.sourceId,id=>{if(currentBookmark.value&&currentBookmark.value.sourceId!==id)openedBookmark.value=undefined})
 const remoteAccount=computed(()=>sources.accounts.find(a=>a.id===props.source?.sourceId))
@@ -232,9 +240,32 @@ useUploadDirectoryRefresh(
 async function browseRemote(path='',next?:string,query='',title?:string,enterFolder=false){
  const account=remoteAccount.value;if(!account)return
  retryDirectory.value=undefined
+ directoryPage.value = next ? {} : undefined
  const sequence=++requestSequence, signal=directoryRequests.start();loading.value=true;error.value=''
- try{const protocol=driver(account);if(query&&!protocol.search)throw new Error('此来源不支持搜索');const result=await(query?protocol.search!(account,query,next,signal):protocol.list(account,path,next,signal));if(sequence!==requestSequence)return;if(enterFolder)remoteHistory.value.push({ path: remotePath.value, query: remoteQuery.value, title: remoteTitle.value, entries: remoteEntries.value, cursor: cursor.value });remoteEntries.value=next?[...remoteEntries.value,...result.entries]:result.entries;cursor.value=result.nextCursor;remotePath.value=path;remoteQuery.value=query;if(!next)remoteTitle.value=title||(!path?props.source?.title||'':remoteTitle.value)}
- catch(e){if(sequence===requestSequence){retryDirectory.value=()=>browseRemote(path,next,query,title,enterFolder);error.value=asAppError(e).message}}finally{directoryRequests.finish(signal);if(sequence===requestSequence)loading.value=false}
+ try {
+  const protocol = driver(account)
+  if (query && !protocol.search) throw new Error('此来源不支持搜索')
+  const result = await (query ? protocol.search!(account, query, next, signal) : protocol.list(account, path, next, signal))
+  if (sequence !== requestSequence) return
+  if (enterFolder) remoteHistory.value.push({ path: remotePath.value, query: remoteQuery.value, title: remoteTitle.value, entries: remoteEntries.value, cursor: cursor.value })
+  remoteEntries.value = next ? [...remoteEntries.value, ...result.entries] : result.entries
+  cursor.value = result.nextCursor
+  remotePath.value = path
+  remoteQuery.value = query
+  if (!next) remoteTitle.value = title || (!path ? props.source?.title || '' : remoteTitle.value)
+  directoryPage.value = undefined
+ } catch (cause) {
+  if (sequence !== requestSequence) return
+  const failure = asAppError(cause).message
+  if (next) directoryPage.value = { error: failure }
+  else {
+   retryDirectory.value = () => browseRemote(path, next, query, title, enterFolder)
+   error.value = failure
+  }
+ } finally {
+  directoryRequests.finish(signal)
+  if (sequence === requestSequence) loading.value = false
+ }
 }
 function remoteBack() {
  const previous = remoteHistory.value.pop()
@@ -242,6 +273,7 @@ function remoteBack() {
  requestSequence++
  directoryRequests.cancel()
  retryDirectory.value = undefined
+ directoryPage.value = undefined
  loading.value = false
  error.value = ''
  remotePath.value = previous.path
@@ -309,6 +341,7 @@ function goBack() {
  requestSequence++
  directoryRequests.cancel()
  retryDirectory.value = undefined
+ directoryPage.value = undefined
  loading.value = false
  emit('goBack')
  return false
@@ -335,6 +368,7 @@ watch([() => props.source?.id, () => props.source?.sourceId, () => props.searchQ
  requestSequence++
  directoryRequests.cancel()
  retryDirectory.value = undefined
+ directoryPage.value = undefined
  loading.value = false
  listing.value = undefined
  error.value = ''
@@ -412,8 +446,14 @@ watch(
     </div>
     <div v-if="selection" class="poster-selection-bar"><span>已选择 {{selected.length}} 项</span><button @click="selection=false;selected=[]">取消</button></div>
     <div v-if="error" class="browser-error" role="alert"><strong>无法显示文件</strong><span>{{error}}</span><button v-if="retryDirectory" data-glass-control="off" type="button" @click="retryDirectory()">{{t('retry')}}</button></div>
-    <ContentLoading v-else-if="loading" class="files-loading" :label="t('loadingFiles')" />
-    <MediaEmptyFolder v-else-if="!error&&!browserFiles.length"/><MediaPanRight v-else-if="browserFiles.length" :files="browserFiles" :media="browserMedia" :posters="browserPosters" :selected="browserSelected" :favorite-ids="browserFavorites" :favorite-browse="!!currentBookmark||canBrowse" :browse-mode="gridView?'grid':'list'" :browse-selection="selection" :descending="sources.preferences.descending" @enter-folder="openBrowserFile" @open-file="openBrowserFile" @open-media="item=>catalog.play(item)" @select="selectBrowserFiles" @file-action="browserAction"/>
+    <ContentLoading v-else-if="loading && !directoryPage" class="files-loading" :label="t('loadingFiles')" />
+    <MediaEmptyFolder v-else-if="!error&&!browserFiles.length&&!showDirectoryPager"/><MediaPanRight v-else-if="browserFiles.length" :files="browserFiles" :media="browserMedia" :posters="browserPosters" :selected="browserSelected" :favorite-ids="browserFavorites" :favorite-browse="!!currentBookmark||canBrowse" :browse-mode="gridView?'grid':'list'" :browse-selection="selection" :descending="sources.preferences.descending" @enter-folder="openBrowserFile" @open-file="openBrowserFile" @open-media="item=>catalog.play(item)" @select="selectBrowserFiles" @file-action="browserAction"/>
+    <div v-if="showDirectoryPager && !error && (!loading || directoryPage)" class="directory-pagination" :aria-busy="loading">
+      <span v-if="directoryPage?.error" role="alert">{{ directoryPage.error }}</span>
+      <button type="button" :aria-disabled="loading" @click="loadNextDirectoryPage">
+        {{ loading ? t('loadingFiles') : directoryPage?.error ? t('retry') : fileText('mediaServer.speedMore') }}
+      </button>
+    </div>
     <a-modal
       :visible="!!favoritePrompt"
       title="添加到收藏夹"
@@ -432,5 +472,8 @@ watch(
 </template>
 
 <style scoped>.files-browser{display:flex;flex:1;flex-direction:column;min-height:0;height:100%;overflow-y:auto;overflow-x:hidden;padding:0}.browser-error{flex:1;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center;color:var(--muted-text);overflow-wrap:anywhere}.browser-error strong{font-size:15px;color:var(--foreground)}.browser-error button{border:0;border-radius:6px;padding:8px 18px;background:var(--secondary);color:var(--primary);cursor:pointer}.poster-selection-bar{display:flex;justify-content:space-between;padding:10px 20px;font-size:13px}.na-dir-staging-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 16px;font-size:12px;background:color-mix(in srgb,var(--primary) 12%,var(--background));border-bottom:1px solid color-mix(in srgb,var(--primary) 30%,var(--border))}.na-dir-staging-banner button{border:1px solid var(--primary);background:transparent;color:var(--primary);border-radius:6px;padding:2px 9px;font-size:11px;font-weight:600;cursor:pointer}
+.directory-pagination{display:grid;justify-items:center;gap:8px;flex:none;padding:12px 16px;overflow-anchor:none;color:var(--muted-text);overflow-wrap:anywhere}
+.directory-pagination button{border:0;border-radius:6px;padding:8px 18px;background:var(--secondary);color:var(--primary);cursor:pointer}
+.directory-pagination button[aria-disabled="true"]{cursor:wait}
 .files-loading{display:grid;place-items:center;flex:1;min-height:240px;color:var(--primary)}
 </style>

@@ -7,7 +7,7 @@ import { getLocalVideoPreview, previewFileName, type LocalVideoPreview } from '.
 import { useFilePreviewVisibility } from '../adapters/observeFilePreview'
 import { t } from './i18n'
 const props = withDefaults(defineProps<{ name: string; seasonLabel?: string; metadata?: { title?: string; rating?: number; year?: string; certification?: string; overview?: string }; path?: string; thumbnail?: string; duration?: string | number; height?: number; mode?: 'grid' | 'list'; portraitList?: boolean; video?: boolean; directory?: boolean; watched?: boolean; selection?: boolean; selected?: boolean; deferArtwork?: boolean }>(), { video: undefined })
-const emit = defineEmits<{ open: []; watched: []; context: [event: MouseEvent] }>()
+const emit = defineEmits<{ open: [event: MouseEvent | KeyboardEvent]; watched: []; context: [event: MouseEvent] }>()
 const { root, showArtwork: mountArtwork, loadPreview, focusIn, focusOut } = useFilePreviewVisibility(() => props.deferArtwork)
 const preview = ref<LocalVideoPreview>({ thumbnail: '', duration: 0, height: 0 })
 let version = 0
@@ -39,7 +39,7 @@ watch(artwork, () => { imageFailed.value = false })
 onUnmounted(() => { version++ })
 </script>
 <template>
-  <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @focusin="focusIn" @focusout="focusOut" @click="emit('open')" @keydown.enter.prevent="emit('open')" @keydown.space.prevent="emit('open')" @contextmenu.prevent="emit('context', $event)">
+  <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @focusin="focusIn" @focusout="focusOut" @click="emit('open', $event)" @keydown.enter.prevent="emit('open', $event)" @keydown.space.prevent="emit('open', $event)" @contextmenu.prevent="emit('context', $event)">
     <div class="local-file-art">
       <template v-if="mountArtwork">
         <img v-if="artwork && !imageFailed" :src="artwork" alt="" @error="onArtworkError" />
