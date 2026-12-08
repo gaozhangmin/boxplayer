@@ -397,7 +397,7 @@ it('reads selected library shelves on viewport demand and refreshes only the vis
  }finally{wrapper.unmount();browse.mockReset()}
 })
 
-it('starts a newly visible preview when abandoned rows hold both account slots', async () => {
+it.each([false, true])('starts a visible preview when earlier rows hold both account slots (nearby=%s)', async (nearby) => {
  const keys = ['first', 'second', 'target']
  const libraries = keys.map(id => normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:keys.map(key=>`library:${key}`),favorites:[]}))
@@ -415,7 +415,7 @@ it('starts a newly visible preview when abandoned rows hold both account slots',
   return {items:[media(id,`Film ${id}`)]}
  })
  const wrapper = mount(ServerHomeSections,{props:{accounts:[account],hideFavorites:true},global:{
-  plugins:[createPinia()],stubs:{HomeShelfViewport:{name:'HomeShelfViewport',emits:['visible'],template:'<div><slot/></div>'}},
+  plugins:[createPinia()],stubs:{HomeShelfViewport:{name:'HomeShelfViewport',emits:['visible','inViewport'],template:'<div><slot/></div>'}},
  }})
  try {
   await flushPromises()
@@ -423,19 +423,25 @@ it('starts a newly visible preview when abandoned rows hold both account slots',
   viewport[0]!.vm.$emit('visible',true)
   viewport[1]!.vm.$emit('visible',true)
   expect(started.map(request => request.id)).toEqual(['first','second'])
-  viewport[0]!.vm.$emit('visible',false)
-  viewport[1]!.vm.$emit('visible',false)
+  if (!nearby) {
+   viewport[0]!.vm.$emit('visible',false)
+   viewport[1]!.vm.$emit('visible',false)
+  } else {
+   viewport[1]!.vm.$emit('inViewport',true)
+  }
   await flushPromises()
   expect(started.every(request => !request.signal?.aborted)).toBe(true)
 
+  viewport[2]!.vm.$emit('inViewport',true)
   viewport[2]!.vm.$emit('visible',true)
   await flushPromises()
-  expect(started.map(request => request.id)).toEqual(['first','second','target'])
+  expect(started.slice(0,3).map(request => request.id)).toEqual(['first','second','target'])
   const cancelled = started.filter(request => request.signal?.aborted)
   expect(cancelled.map(request => request.id)).toEqual(['first'])
   expect(wrapper.text()).toContain('Film target')
   expect(wrapper.find('.shelf-error').exists()).toBe(false)
 
+  viewport[0]!.vm.$emit('inViewport',true)
   viewport[0]!.vm.$emit('visible',true)
   await flushPromises()
   complete.get('first')?.({items:[media('discard','Obsolete response')]})

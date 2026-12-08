@@ -65,7 +65,8 @@ interface HomeRow {
   error?: string
 }
 const homeRows = ref<HomeRow[]>([])
-const visibleHomeRows = new WeakSet<HomeRow>()
+const nearbyHomeRows = new WeakSet<HomeRow>()
+const viewportHomeRows = new WeakSet<HomeRow>()
 let activeLoad: AbortController | undefined
 let plexCatalogPager: ReturnType<typeof createPlexCatalogPager>
 let homeLoad: ReturnType<typeof createServerHomeRequestQueue> | undefined
@@ -127,9 +128,9 @@ function applyPage(result: { items: ServerItem[]; nextOffset?: number; total?: n
   nextOffset.value = result.nextOffset
   total.value = result.total
 }
-function setHomeRowVisibility(row: HomeRow, visible: boolean) {
-  if (visible) visibleHomeRows.add(row)
-  else visibleHomeRows.delete(row)
+function setHomeRowVisibility(row: HomeRow, visible: boolean, rows: WeakSet<HomeRow>) {
+  if (visible) rows.add(row)
+  else rows.delete(row)
   if (visible && !row.requested) void loadHomeRow(row)
   homeLoad?.prioritiesChanged()
 }
@@ -141,7 +142,7 @@ async function loadHomeRow(row: HomeRow, interactive = false) {
   row.loading = true
   try {
     const page = await homeLoad(account, row.route, 20, () =>
-      interactive || visibleHomeRows.has(row) ? 'visible' : 'offscreen')
+      interactive || viewportHomeRows.has(row) ? 'visible' : nearbyHomeRows.has(row) ? 'prefetch' : 'offscreen')
     if (current !== generation) return
     row.items = page.items
     row.error = undefined
@@ -154,7 +155,7 @@ async function loadHomeRow(row: HomeRow, interactive = false) {
       row.requested = !leftViewport
     }
   }
-  if (current === generation && leftViewport && visibleHomeRows.has(row)) void loadHomeRow(row)
+  if (current === generation && leftViewport && (nearbyHomeRows.has(row) || viewportHomeRows.has(row))) void loadHomeRow(row)
 }
 function syncHomeRows() {
   const available = new Map(choices.value.map(choice => [choice.key, choice]))
@@ -449,7 +450,9 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
     <HomeShelfViewport v-for="row in homeRows" :key="row.key"
       :snapshot="row.viewport" :landscape="!preferences.portrait || row.key === 'resume'"
       :reserve-height="!row.requested || (row.loading && !row.items.length)"
-      @visible="visible => setHomeRowVisibility(row, visible)"
+      report-viewport
+      @visible="visible => setHomeRowVisibility(row, visible, nearbyHomeRows)"
+      @in-viewport="visible => setHomeRowVisibility(row, visible, viewportHomeRows)"
     >
       <ServerResumeRow v-if="row.key === 'resume' && row.requested && !row.loading && !row.error"
         :title="row.title" :account="account" :items="row.items"

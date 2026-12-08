@@ -7,7 +7,7 @@ const maxRequestsPerAccount = 2
 const requestTimeoutMs = 12_000
 
 export const homePreviewOutOfView = Symbol('Home preview left the viewport')
-type HomeRequestPriority = 'visible' | 'background' | 'offscreen'
+type HomeRequestPriority = 'visible' | 'background' | 'prefetch' | 'offscreen'
 
 async function browseHome(account: Account, route: BrowseRoute, limit: number, session: AbortSignal) {
   const request = new AbortController()
@@ -64,9 +64,19 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
       if (next.directory || next.priority() !== 'visible') continue
       const accountFull = (activeByAccount.get(next.accountId) ?? 0) >= maxRequestsPerAccount
       if (!accountFull && active < maxRequests) continue
+      let prefetch: Job | undefined
+      let offscreen: Job | undefined
       for (const job of running) {
-        if (job.directory || job.priority() !== 'offscreen' ||
-            (accountFull && job.accountId !== next.accountId)) continue
+        if (job.directory || (accountFull && job.accountId !== next.accountId)) continue
+        const priority = job.priority()
+        if (priority === 'offscreen') {
+          offscreen = job
+          break
+        }
+        if (priority === 'prefetch') prefetch ??= job
+      }
+      const job = offscreen ?? prefetch
+      if (job) {
         releasingPreview = job
         job.cancel(homePreviewOutOfView)
         return
@@ -76,7 +86,7 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
 
   function dispatch() {
     while (!session.aborted && active < maxRequests) {
-      let visibleIndex = -1, backgroundIndex = -1
+      let visibleIndex = -1, backgroundIndex = -1, prefetchIndex = -1
       for (let i = 0; i < pending.length; i++) {
         const job = pending[i]!
         const priority = job.priority()
@@ -89,10 +99,11 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
             (job.directory && activeDirectories >= maxDirectoryRequests)) continue
         if (priority === 'visible' && visibleIndex < 0) visibleIndex = i
         if (priority === 'background' && backgroundIndex < 0) backgroundIndex = i
+        if (priority === 'prefetch' && prefetchIndex < 0) prefetchIndex = i
         if (visibleIndex >= 0 && backgroundIndex >= 0) break
       }
       const useVisible = visibleIndex >= 0 && (preferVisible || backgroundIndex < 0)
-      const index = useVisible ? visibleIndex : backgroundIndex
+      const index = useVisible ? visibleIndex : backgroundIndex >= 0 ? backgroundIndex : prefetchIndex
       if (index < 0) return
       const job = pending.splice(index, 1)[0]!
       preferVisible = !useVisible

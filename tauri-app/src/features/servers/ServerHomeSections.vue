@@ -109,7 +109,8 @@ function sourceCover(id: string) { return sources.cards.find(card => card.id ===
 const orderedServers=computed(()=>[...servers.value].sort((a,b)=>{const order=sources.preferences.order,ai=order.indexOf(a.account.id),bi=order.indexOf(b.account.id);return (ai<0?99999:ai)-(bi<0?99999:bi)}))
 function moveSource(id:string,offset:number){const order=sources.cards.map(card=>card.id),index=order.indexOf(id),target=index+offset;if(index<0||target<0||target>=order.length)return;[order[index],order[target]]=[order[target]!,order[index]!];sources.reorder(order)}
 const homeArtwork=createHomeArtwork()
-const visibleShelves=new Set<string>()
+const nearbyShelves=new Set<string>()
+const viewportShelves=new Set<string>()
 function artworkPath(row: HomeRow,item: ServerItem) {
  return row.key==='resume' ? item.backdropPath||item.imagePath : item.imagePath
 }
@@ -203,14 +204,16 @@ function ownsHomeLoad(server: ServerHome, load: HomeLoad) {
 
 async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interactive = false) {
  if(row.loading||!ownsHomeLoad(server,load)||!server.rows.includes(row))return
- const isVisible=()=>visibleShelves.has(server.account.id+':'+row.key)
+ const shelfKey=server.account.id+':'+row.key
+ const hasDemand=()=>nearbyShelves.has(shelfKey)||viewportShelves.has(shelfKey)
  const preview=row.needsPreview
  let leftViewport=false
  row.loading=true
  try{
   const result=await load.request(server.account,row.route,24,()=>{
-   if(interactive||isVisible())return 'visible'
-   return preview?'offscreen':'background'
+   if(interactive||viewportShelves.has(shelfKey))return 'visible'
+   if(!preview)return 'background'
+   return nearbyShelves.has(shelfKey)?'prefetch':'offscreen'
   })
   if(!ownsHomeLoad(server,load)||!server.rows.includes(row))return
   row.items=result.items
@@ -222,7 +225,7 @@ async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interac
   row.needsPreview=leftViewport
   row.loading=false
  }
- if(leftViewport&&isVisible())void loadRow(server,row,load)
+ if(leftViewport&&hasDemand())void loadRow(server,row,load)
 }
 
 async function discover(server: ServerHome, sessionLoad: HomeLoad) {
@@ -238,15 +241,16 @@ async function discover(server: ServerHome, sessionLoad: HomeLoad) {
  }finally{server.discovering=false}
  if(!ownsHomeLoad(server,sessionLoad))return
  server.rows=selectedRows(server)
- await Promise.all(server.rows.filter(row=>row.needsPreview && visibleShelves.has(server.account.id+':'+row.key))
+ await Promise.all(server.rows.filter(row=>row.needsPreview &&
+  (nearbyShelves.has(server.account.id+':'+row.key)||viewportShelves.has(server.account.id+':'+row.key)))
   .map(row=>loadRow(server,row,sessionLoad)))
 }
 
-function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean) {
+function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean, shelves: Set<string>) {
  if(visible && !servers.value.includes(server))return
  const key=server.account.id+':'+row.key
- if(visible)visibleShelves.add(key)
- else visibleShelves.delete(key)
+ if(visible)shelves.add(key)
+ else shelves.delete(key)
  if(visible && row.needsPreview && !server.discovering && homeLoad)void loadRow(server,row,homeLoad)
  homeLoad?.request.prioritiesChanged()
 }
@@ -372,7 +376,7 @@ useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
     <section v-if="!hideFavorites" class="server-home-favorites"><header><h2>{{server.account.name}}</h2><button @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})">查看全部</button></header><div class="server-home-cards"><div role="button" tabindex="0" class="server-source-card" @contextmenu.prevent="sourceContext={id:server.account.id,x:$event.clientX,y:$event.clientY}" @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})"><img v-if="sourceCover(server.account.id)" class="source-symbol source-cover-image" :src="sourceCover(server.account.id)" alt=""/><span v-else class="source-symbol">▣</span><strong>{{server.account.name}}</strong><span v-if="reordering"><button aria-label="前移来源" @click.stop="moveSource(server.account.id,-1)">↑</button><button aria-label="后移来源" @click.stop="moveSource(server.account.id,1)">↓</button><button @click.stop="reordering=false">完成</button></span></div><button v-for="favorite in server.preferences.favorites.filter(favorite=>favoritesOnly||!favorite.hiddenOnHome)" :key="favorite.key" @click="emit('navigate',server.account.id,favorite.route)" @contextmenu.prevent="openMenu($event,server,favorite.route,undefined,favorite)"><div class="favorite-art"><ServerArtwork v-if="favorite.cover" :account="server.account" :path="favorite.cover" :alt="favorite.title"/><span v-else>☆</span></div><strong>{{favorite.title}}</strong></button></div></section>
     <UnifiedMediaRow v-if="server.error && !server.rows.some(row => row.error)" :retrying="server.discovering"
       :row="{ key: server.account.id, title: server.account.name, cards: [], error: server.error, retry: () => retryDiscovery(server), more: () => emit('navigate', server.account.id, { kind: 'root', title: '媒体库' }) }" />
-    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport @visible="visible=>setShelfVisibility(server,row,visible)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait" :reserve-height="row.needsPreview&&!row.items.length"><UnifiedMediaRow :row="rowProjection(server,row).display.value" :retrying="row.loading"/></HomeShelfViewport></template>
+    <template v-for="row in shownRows(server)" :key="row.key"><HomeShelfViewport report-viewport @visible="visible=>setShelfVisibility(server,row,visible,nearbyShelves)" @in-viewport="visible=>setShelfVisibility(server,row,visible,viewportShelves)" :snapshot="snapshot(server.account.id+':'+row.key)" :landscape="row.key==='resume'||!server.preferences.portrait" :reserve-height="row.needsPreview&&!row.items.length"><UnifiedMediaRow :row="rowProjection(server,row).display.value" :retrying="row.loading"/></HomeShelfViewport></template>
 
    </template>
   </template>

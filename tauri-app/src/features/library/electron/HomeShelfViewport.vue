@@ -3,21 +3,24 @@ const retainedOffscreenShelves = new Set<() => void>()
 const offscreenShelfLimit = 2
 
 type VisibilityHandler = (visible: boolean) => void
-const visibilityObservers = new Map<Element | null, {
+type VisibilityGroups = Map<Element | null, {
   observer: IntersectionObserver
   targets: Map<Element, VisibilityHandler>
-}>()
+}>
+const nearbyObservers: VisibilityGroups = new Map()
+const viewportObservers: VisibilityGroups = new Map()
 
-function observeShelfVisibility(element: Element, handler: VisibilityHandler) {
+function observeShelfVisibility(element: Element, handler: VisibilityHandler, viewportOnly = false) {
+  const groups = viewportOnly ? viewportObservers : nearbyObservers
   const root = element.closest('.unified-home')
-  let group = visibilityObservers.get(root)
+  let group = groups.get(root)
   if (!group) {
     const targets = new Map<Element, VisibilityHandler>()
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) targets.get(entry.target)?.(entry.isIntersecting)
-    }, { root, rootMargin: '700px 0px' })
+    }, { root, rootMargin: viewportOnly ? '0px' : '700px 0px' })
     group = { observer, targets }
-    visibilityObservers.set(root, group)
+    groups.set(root, group)
   }
   const { observer, targets } = group
   targets.set(element, handler)
@@ -27,7 +30,7 @@ function observeShelfVisibility(element: Element, handler: VisibilityHandler) {
     observer.unobserve(element)
     if (!targets.size) {
       observer.disconnect()
-      visibilityObservers.delete(root)
+      groups.delete(root)
     }
   }
 }
@@ -60,8 +63,8 @@ function observeShelfSize(element: Element, onHeight: SizeHandler) {
 
 <script setup lang="ts">
 import { nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
-const props = defineProps<{ landscape?: boolean; reserveHeight?: boolean; snapshot: { height?: number; scrollLeft?: number } }>()
-const emit = defineEmits<{ (event: 'visible', visible: boolean): void }>()
+const props = defineProps<{ reportViewport?: boolean; landscape?: boolean; reserveHeight?: boolean; snapshot: { height?: number; scrollLeft?: number } }>()
+const emit = defineEmits<{ visible: [visible: boolean]; inViewport: [visible: boolean] }>()
 const host = ref<HTMLElement>()
 const mounted = ref(false)
 const height = ref(props.snapshot.height ?? (props.landscape ? 260 : 340))
@@ -77,6 +80,7 @@ function measureHeight(observedHeight?: number) {
 }
 let visible = false
 let stopVisibility: (() => void) | undefined
+let stopViewport: (() => void) | undefined
 let stopSize: (() => void) | undefined
 
 function evict() {
@@ -108,6 +112,9 @@ function onFocusOut(event: FocusEvent) {
 onMounted(() => {
   const element = host.value
   if (!element) return
+  if (props.reportViewport) {
+    stopViewport = observeShelfVisibility(element, visible => emit('inViewport', visible), true)
+  }
   stopVisibility = observeShelfVisibility(element, async nextVisible => {
     if (nextVisible === visible) return
     visible = nextVisible
