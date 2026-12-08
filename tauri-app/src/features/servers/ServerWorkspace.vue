@@ -131,6 +131,7 @@ function setHomeRowVisibility(row: HomeRow, visible: boolean) {
   if (visible) visibleHomeRows.add(row)
   else visibleHomeRows.delete(row)
   if (visible && !row.requested) void loadHomeRow(row)
+  homeLoad?.prioritiesChanged()
 }
 async function loadHomeRow(row: HomeRow, interactive = false) {
   if (!homeLoad || row.loading || !homeRows.value.includes(row)) return

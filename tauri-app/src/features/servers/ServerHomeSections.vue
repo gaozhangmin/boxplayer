@@ -238,6 +238,7 @@ function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean) {
  if(visible)visibleShelves.add(key)
  else visibleShelves.delete(key)
  if(visible && row.needsPreview && !server.discovering && homeLoad)void loadRow(server,row,homeLoad)
+ homeLoad?.request.prioritiesChanged()
 }
 
 function retryRow(server: ServerHome,row: HomeRow) {

@@ -351,6 +351,60 @@ it('reads selected library shelves on viewport demand and refreshes only the vis
  }finally{wrapper.unmount();browse.mockReset()}
 })
 
+it('starts a newly visible preview when abandoned rows hold both account slots', async () => {
+ const keys = ['first', 'second', 'target']
+ const libraries = keys.map(id => normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
+ localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:keys.map(key=>`library:${key}`),favorites:[]}))
+ const browse = vi.mocked(browseServer)
+ const started: {id:string;signal:AbortSignal|undefined}[] = []
+ const complete = new Map<string,(page: ServerPage) => void>()
+ browse.mockImplementation(async (_source, route, options) => {
+  if (route.kind === 'root') return {items:libraries}
+  const id = route.id!
+  const previouslyStarted = started.some(request => request.id === id)
+  started.push({id,signal:options?.signal})
+  if (!previouslyStarted && id !== 'target') {
+   return new Promise<ServerPage>(resolve => complete.set(id, resolve))
+  }
+  return {items:[media(id,`Film ${id}`)]}
+ })
+ const wrapper = mount(ServerHomeSections,{props:{accounts:[account],hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:{name:'HomeShelfViewport',emits:['visible'],template:'<div><slot/></div>'}},
+ }})
+ try {
+  await flushPromises()
+  const viewport = wrapper.findAllComponents({name:'HomeShelfViewport'})
+  viewport[0]!.vm.$emit('visible',true)
+  viewport[1]!.vm.$emit('visible',true)
+  expect(started.map(request => request.id)).toEqual(['first','second'])
+  viewport[0]!.vm.$emit('visible',false)
+  viewport[1]!.vm.$emit('visible',false)
+  await flushPromises()
+  expect(started.every(request => !request.signal?.aborted)).toBe(true)
+
+  viewport[2]!.vm.$emit('visible',true)
+  await flushPromises()
+  expect(started.map(request => request.id)).toEqual(['first','second','target'])
+  const cancelled = started.filter(request => request.signal?.aborted)
+  expect(cancelled.map(request => request.id)).toEqual(['first'])
+  expect(wrapper.text()).toContain('Film target')
+  expect(wrapper.find('.shelf-error').exists()).toBe(false)
+
+  viewport[0]!.vm.$emit('visible',true)
+  await flushPromises()
+  complete.get('first')?.({items:[media('discard','Obsolete response')]})
+  complete.get('second')?.({items:[media('second','Film second')]})
+  await flushPromises()
+  expect(started.map(request => request.id)).toEqual(['first','second','target','first'])
+  expect(wrapper.text()).toContain('Film first')
+  expect(wrapper.text()).not.toContain('Obsolete response')
+ } finally {
+  wrapper.unmount()
+  for (const resolve of complete.values()) resolve({items:[]})
+  browse.mockReset()
+ }
+})
+
 it('skips an offscreen queued library and loads it once when it returns', async () => {
  const keys = ['first', 'second', 'offscreen', 'current']
  const libraries = keys.map(id => normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
@@ -875,6 +929,40 @@ it('refreshes one changed Home source and keeps unrelated discovery in flight', 
   expect(discoveryIDs().sort()).toEqual(accounts.map(source=>source.id).sort())
  } finally {
   wrapper.unmount()
+  browse.mockReset()
+ }
+})
+
+it('reclaims a global preview slot when a different server enters the viewport', async () => {
+ const controller = new AbortController()
+ const request = createServerHomeRequestQueue(controller.signal)
+ const browse = vi.mocked(browseServer)
+ const started = new Map<string, AbortSignal>()
+ let visible = true
+ browse.mockImplementation((_account, route, options) => {
+  started.set(route.id!, options!.signal!)
+  return new Promise<ServerPage>(resolve => {
+   options!.signal!.addEventListener('abort', () => resolve({items:[]}), {once:true})
+  })
+ })
+ const tasks = Array.from({length:6}, (_, index) => {
+  const server = {...account,id:`server-${Math.floor(index / 2)}`}
+  return request(server,{kind:'children',id:`old-${index}`,title:'Old shelf'},24,() =>
+   index === 0 && !visible ? 'offscreen' : 'visible')
+ })
+ const incoming = request({...account,id:'new-server'},{kind:'children',id:'target',title:'Target shelf'},24,() => 'visible')
+ const outcomes = Promise.allSettled([...tasks,incoming])
+ try {
+  await flushPromises()
+  expect(started.has('target')).toBe(false)
+  visible = false
+  request.prioritiesChanged()
+  await flushPromises()
+  expect([...started].filter(([,signal])=>signal.aborted).map(([id])=>id)).toEqual(['old-0'])
+  expect(started.has('target')).toBe(true)
+ } finally {
+  controller.abort()
+  await outcomes
   browse.mockReset()
  }
 })

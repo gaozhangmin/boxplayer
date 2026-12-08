@@ -39,11 +39,40 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   const activeByAccount = new Map<string, number>()
   let active = 0, activeDirectories = 0
   let preferVisible = true
+  let checkingViewport = false
+  let releasingPreview: Job | undefined
 
   session.addEventListener('abort', () => {
     for (const job of pending.splice(0)) job.cancel(session.reason)
     for (const job of running) job.cancel(session.reason)
   }, { once: true })
+
+  function prioritiesChanged() {
+    if (session.aborted || checkingViewport || !pending.length) return
+    checkingViewport = true
+    // A single observer delivery can mark several shelves as entering or leaving.
+    queueMicrotask(() => {
+      checkingViewport = false
+      dispatch()
+      releaseOffscreenPreview()
+    })
+  }
+
+  function releaseOffscreenPreview() {
+    if (session.aborted || releasingPreview) return
+    for (const next of pending) {
+      if (next.directory || next.priority() !== 'visible') continue
+      const accountFull = (activeByAccount.get(next.accountId) ?? 0) >= maxRequestsPerAccount
+      if (!accountFull && active < maxRequests) continue
+      for (const job of running) {
+        if (job.directory || job.priority() !== 'offscreen' ||
+            (accountFull && job.accountId !== next.accountId)) continue
+        releasingPreview = job
+        job.cancel(homePreviewOutOfView)
+        return
+      }
+    }
+  }
 
   function dispatch() {
     while (!session.aborted && active < maxRequests) {
@@ -78,7 +107,12 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
         const remaining = (activeByAccount.get(job.accountId) ?? 1) - 1
         if (remaining) activeByAccount.set(job.accountId, remaining)
         else activeByAccount.delete(job.accountId)
+        if (releasingPreview === job) {
+          releasingPreview = undefined
+          preferVisible = true
+        }
         dispatch()
+        prioritiesChanged()
       })
     }
   }
@@ -98,6 +132,7 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
         },
       })
       dispatch()
+      prioritiesChanged()
     })
   }
 
@@ -112,5 +147,5 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
     dispatch()
   }
 
-  return Object.assign(request, { cancelAccount })
+  return Object.assign(request, { cancelAccount, prioritiesChanged })
 }
