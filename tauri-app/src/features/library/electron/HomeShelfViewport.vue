@@ -139,8 +139,10 @@ onBeforeUnmount(() => {
   keepMounted()
   saveScroll()
   stopVisibility?.()
+  stopViewport?.()
   stopSize?.()
   emit('visible', false)
+  if (stopViewport) emit('inViewport', false)
 })
 </script>
 <template><div ref="host" class="home-shelf-viewport" :style="!mounted ? { height: height + 'px' } : reserveHeight ? { minHeight: height + 'px' } : undefined" @focusin="keepMounted" @focusout="onFocusOut"><slot v-if="mounted" /></div></template>

@@ -621,6 +621,56 @@ it('releases decoded and pending server artwork while Home is cached and reloads
  }
 })
 
+it.each([false, true])('cancels reads while Home is cached and resumes only interrupted sources (refresh=%s)', async refresh => {
+ const ready = { ...account, id: 'ready' }
+ const pending = { ...account, id: 'pending' }
+ const browse = vi.mocked(browseServer)
+ let completeOld!: (page: ServerPage) => void
+ let oldSignal: AbortSignal | undefined
+ browse.mockImplementation(async (source, route, options) => {
+  if (route.kind === 'root') return { items: [] }
+  if (source.id === pending.id && !oldSignal) {
+   oldSignal = options?.signal
+   return new Promise(resolve => { completeOld = resolve })
+  }
+  return { items: [media(source.id, 'Ready ' + source.id)] }
+ })
+ for (const source of [ready, pending]) {
+  localStorage.setItem(preferenceKey(source.id), JSON.stringify({ version: 1, home: ['latest'] }))
+ }
+ const shown = ref(true)
+ const accounts = [ready, pending]
+ const wrapper = mount({
+  setup: () => () => h(KeepAlive, null, {
+   default: () => shown.value ? h(ServerHomeSections, { accounts, hideFavorites: true }) : h('main', 'Other server'),
+  }),
+ }, { global: { plugins: [createPinia()], stubs: { HomeShelfViewport: viewportStub } } })
+ try {
+  await flushPromises()
+  expect(wrapper.text()).toContain('Ready ready')
+  expect(oldSignal?.aborted).toBe(false)
+  shown.value = false
+  await flushPromises()
+  expect(oldSignal?.aborted).toBe(true)
+  const beforeRefresh = browse.mock.calls.length
+  if (refresh) window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed', { detail: pending.id }))
+  await flushPromises()
+  expect(browse.mock.calls).toHaveLength(beforeRefresh)
+
+  shown.value = true
+  await flushPromises()
+  completeOld({ items: [media('old', 'Obsolete shelf')] })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Ready pending')
+  expect(wrapper.text()).not.toContain('Obsolete shelf')
+  expect(browse.mock.calls.slice(beforeRefresh).map(([source]) => source.id)).toEqual([pending.id, pending.id])
+ } finally {
+  completeOld?.({ items: [] })
+  wrapper.unmount()
+  browse.mockReset()
+ }
+})
+
 it('reads only displayed aggregate lead and shelf cards and shares requests for the same account artwork', async () => {
  localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['movies'], favorites: [] }))
  const other = { ...account, id: 'other', name: 'Other server' }

@@ -1,7 +1,7 @@
 import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { defineComponent } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import { createPinia } from 'pinia'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
@@ -10,6 +10,7 @@ import { browseServer, normalizeItem, collectPlayable, collectEpisodeQueue, serv
 import { serverArtwork } from '@/features/sources/serverMetadata'
 import { nativeCall } from '@/platform/native'
 import { preferenceKey, readPreferences } from '@/features/servers/preferences'
+import { useFileSourcesStore } from '@/stores/fileSources'
 const { play, playMany } = vi.hoisted(() => ({ play: vi.fn(async () => {}), playMany: vi.fn(async () => {}) }))
 vi.mock('@/features/library/catalog', () => ({ useVideoCatalog: () => ({ play, playMany }) }))
 vi.mock('@/platform/native', () => ({ nativeCall: vi.fn() }))
@@ -266,6 +267,209 @@ it('retries only the failed Home shelf and keeps ready cards', async () => {
   expect(browse.mock.calls.map(([,route])=>route.category)).toEqual([undefined,'nextup','latest','nextup'])
   expect(wrapper.findAll('.server-home .poster-meta h5').map(card=>card.text())).toEqual(['Recovered film',film.name])
  }finally{wrapper.unmount()}
+})
+
+const homeRoute = { kind: 'home', title: 'Home' } as const
+const controlledHomeShelf = defineComponent({
+ name: 'HomeShelfViewport', emits: ['visible', 'inViewport'], template: '<div><slot/></div>',
+})
+
+async function mockHomeTransport() {
+ const workspace = await vi.importActual<typeof import('@/features/servers/workspace')>('@/features/servers/workspace')
+ vi.mocked(browseServer).mockImplementation(workspace.browseServer)
+ const reads: { accountId: string; requestId: string; path: string; respond: (data: unknown, status?: number) => void }[] = []
+ const selections: { accountId: string; finish: (source: typeof account) => void; fail: (error: Error) => void }[] = []
+ const active = new Set<string>()
+ const cancelled: string[] = []
+ let peak = 0
+ vi.mocked(nativeCall).mockImplementation(async (command, args) => {
+  if (command === 'server_endpoints') {
+   if (args?.action === 'get') return { endpoints: { backupAddresses: {}, selectedLineName: '' } }
+   return new Promise((resolve, reject) => selections.push({
+    accountId: String(args?.accountId), finish: source => resolve({ account: source }), fail: reject,
+   }))
+  }
+  if (command === 'http_cancel') {
+   const requestId = String(args?.requestId)
+   cancelled.push(requestId)
+   active.delete(requestId)
+   return
+  }
+  if (command !== 'http_request') return
+  const request = args!.request as { accountId: string; requestId: string; url: string }
+  const url = new URL(request.url)
+  const path = url.pathname.endsWith('/Items')
+   ? url.searchParams.get('IncludeItemTypes')! : url.pathname
+  active.add(request.requestId)
+  peak = Math.max(peak, active.size)
+  return new Promise(resolve => reads.push({
+   ...request, path,
+   respond(data, status = 200) {
+    active.delete(request.requestId)
+    resolve({ status, headers: {}, finalUrl: url.href, body: [...new TextEncoder().encode(JSON.stringify(data))] })
+   },
+  }))
+ })
+ return { reads, selections, active, cancelled, peak: () => peak }
+}
+
+function mountHomeSwitcher(accounts: (typeof account)[]) {
+ const pinia = createPinia()
+ const sources = useFileSourcesStore(pinia)
+ sources.accounts = accounts
+ const selectedId = ref(accounts[0]!.id)
+ const switched: string[] = []
+ const wrapper = mount({
+  setup: () => () => h(ServerWorkspace, {
+   key: selectedId.value,
+   account: sources.accounts.find(source => source.id === selectedId.value)!,
+   initialRoute: homeRoute,
+   onSwitchAccount(id: string) {
+    switched.push(id)
+    selectedId.value = id
+   },
+  }),
+ }, { global: { plugins: [pinia], stubs: { ...stubs, HomeShelfViewport: visibleHomeShelf } } })
+ return { wrapper, switched, selectedId }
+}
+
+it('keeps the last Home switch when 12 selections complete out of order and an older selection fails', async () => {
+ const accounts = Array.from({ length: 12 }, (_, i) => ({ ...account, id: `rapid-${i}`, name: `Room ${i}` }))
+ const { reads, selections } = await mockHomeTransport()
+ const { wrapper, switched, selectedId } = mountHomeSwitcher(accounts)
+ try {
+  await flushPromises()
+  await wrapper.get('.server-switch-trigger').trigger('click')
+  await flushPromises()
+  for (const choice of wrapper.findAll('[role=menuitem]')) await choice.trigger('click')
+  expect(selections.map(selection => selection.accountId)).toEqual(accounts.map(source => source.id))
+  // One older success and one older error arrive before the requested room is ready.
+  selections[9]!.finish(accounts[9]!)
+  selections[10]!.fail(new Error('Superseded selection failed'))
+  await flushPromises()
+  expect(selectedId.value).toBe(accounts[0]!.id)
+  expect(wrapper.text()).not.toContain('Superseded selection failed')
+  selections[11]!.finish(accounts[11]!)
+  await flushPromises()
+  for (let i = 8; i >= 0; i--) selections[i]!.finish(accounts[i]!)
+  await flushPromises()
+  expect(switched).toEqual([accounts[11]!.id])
+  expect(new Set(reads.map(read => read.accountId))).toEqual(new Set([accounts[0]!.id, accounts[11]!.id]))
+ } finally {
+  wrapper.unmount()
+  for (const selection of selections) selection.fail(new Error('Fixture torn down'))
+  for (const read of reads) read.respond({ Items: [] })
+  await flushPromises()
+ }
+})
+
+it('cancels obsolete Home IPC reads while switching through 12 servers and back from a failed Home', async () => {
+ const accounts = Array.from({ length: 12 }, (_, i) => ({ ...account, id: `cycle-${i}`, name: `Room ${i}` }))
+ for (const source of accounts) localStorage.setItem(preferenceKey(source.id), JSON.stringify({ version: 1, home: ['nextup', 'latest'] }))
+ const { reads, selections, cancelled, active, peak } = await mockHomeTransport()
+ const { wrapper, switched } = mountHomeSwitcher(accounts)
+ async function select(index: number) {
+  await wrapper.get('.server-switch-trigger').trigger('click')
+  await wrapper.findAll('[role=menuitem]')[index]!.trigger('click')
+  selections.at(-1)!.finish(accounts[index]!)
+  await flushPromises()
+ }
+ try {
+  await flushPromises()
+  for (let i = 1; i < accounts.length; i++) await select(i)
+  const failedServerReads = reads.filter(read => read.accountId === accounts[11]!.id)
+  failedServerReads.find(read => read.path.endsWith('/Views'))!.respond({}, 503)
+  await flushPromises()
+  expect(wrapper.get('.server-load-error').text()).toContain('503')
+  const obsolete = [...reads]
+  await select(0)
+  const current = reads.slice(obsolete.length)
+  expect(current).toHaveLength(2)
+  expect(cancelled).toEqual(expect.arrayContaining(obsolete.filter(read => !read.path.endsWith('/Views') || !failedServerReads.includes(read)).map(read => read.requestId)))
+  for (const read of obsolete) read.respond({ Items: [{ Id: 'old', Name: 'Obsolete film', Type: 'Movie' }] })
+  current.find(read => read.path.endsWith('/Views'))!.respond({ Items: [] })
+  current.find(read => read.path.endsWith('/NextUp'))!.respond({ Items: [{ Id: 'fresh', Name: 'Current film', Type: 'Movie' }] })
+  await flushPromises()
+  expect(switched).toEqual([...accounts.slice(1).map(source => source.id), accounts[0]!.id])
+  expect(wrapper.get('.server-home').text()).toContain('Current film')
+  expect(wrapper.text()).not.toMatch(/Obsolete film|503/)
+  expect(peak()).toBe(2)
+ } finally {
+  wrapper.unmount()
+  for (const read of reads) read.respond({ Items: [] })
+  await flushPromises()
+  expect(active.size).toBe(0)
+ }
+})
+
+it('shares the single-server Home limit between same-source shelves and statistics', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['movies', 'shows', 'latest'] }))
+ const { reads, active, peak } = await mockHomeTransport()
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: homeRoute },
+  global: { plugins: [createPinia()], stubs: { ...stubs, HomeShelfViewport: controlledHomeShelf } },
+ })
+ try {
+  const rows = wrapper.findAllComponents({ name: 'HomeShelfViewport' })
+  rows[0]!.vm.$emit('inViewport', true)
+  rows[1]!.vm.$emit('inViewport', true)
+  rows[2]!.vm.$emit('visible', true)
+  expect(reads.map(read => read.path)).toEqual(['/Users/u/Views', 'Movie'])
+  reads[0]!.respond({ Items: [] })
+  await flushPromises()
+  expect(reads.map(read => read.path)).toEqual(['/Users/u/Views', 'Movie', 'Series'])
+  reads[2]!.respond({ Items: [{ Id: 'series', Name: 'Visible series', Type: 'Series' }] })
+  await flushPromises()
+  expect(reads.at(-1)?.path).toBe('Movie,Series,Video')
+  reads.at(-1)!.respond({ Items: [] })
+  await flushPromises()
+  expect(reads.at(-1)?.path).toBe('/Items/Counts')
+  expect(wrapper.text()).toContain('Visible series')
+  expect(peak()).toBe(2)
+ } finally {
+  wrapper.unmount()
+  for (const read of reads) read.respond({ Items: [] })
+  await flushPromises()
+  expect(active.size).toBe(0)
+ }
+})
+
+it('lets an onscreen shelf take the slot from in-flight Home statistics', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['movies', 'shows'] }))
+ const { reads, cancelled, peak } = await mockHomeTransport()
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: homeRoute },
+  global: { plugins: [createPinia()], stubs: { ...stubs, HomeShelfViewport: controlledHomeShelf } },
+ })
+ try {
+  const rows = wrapper.findAllComponents({ name: 'HomeShelfViewport' })
+  rows[0]!.vm.$emit('inViewport', true)
+  reads[0]!.respond({ Items: [] })
+  await flushPromises()
+  const statistics = reads.at(-1)!
+  expect(statistics.path).toBe('/Items/Counts')
+  rows[1]!.vm.$emit('inViewport', true)
+  await flushPromises()
+  expect(cancelled).toEqual([statistics.requestId])
+  const visible = reads.at(-1)!
+  expect(visible.path).toBe('Series')
+  visible.respond({ Items: [{ Id: 'series', Name: 'Current series', Type: 'Series' }] })
+  await flushPromises()
+  const retry = reads.at(-1)!
+  expect(retry.path).toBe('/Items/Counts')
+  expect(retry.requestId).not.toBe(statistics.requestId)
+  retry.respond({ MovieCount: 7 })
+  statistics.respond({ MovieCount: 999 })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Current series')
+  expect(wrapper.get('.statistics-row').text()).toContain('7')
+  expect(wrapper.text()).not.toContain('999')
+  expect(peak()).toBe(2)
+ } finally {
+  wrapper.unmount()
+  for (const read of reads) read.respond({ Items: [] })
+  await flushPromises()
+ }
 })
 it('shows a server-specific empty state after a successful empty response', async () => {
  vi.mocked(browseServer).mockResolvedValueOnce({ items: [] })

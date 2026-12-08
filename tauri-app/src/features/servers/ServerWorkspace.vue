@@ -169,14 +169,14 @@ function syncHomeRows() {
 }
 
 async function discoverHomeLibraries(
-  account: Account, current: number, request: ReturnType<typeof createServerHomeRequestQueue>, signal: AbortSignal,
+  account: Account, current: number, request: ReturnType<typeof createServerHomeRequestQueue>,
 ) {
   try {
     const root = await request(account, libraryRoot, 60)
     if (current !== generation) return
     libraries.value = root.items
     syncHomeRows()
-    void serverHomeStatistics(account, root.items, signal).then(value => {
+    void request.statistics(account, root.items).then(value => {
       if (current === generation) homeStatistics.value = value
     }).catch(() => {})
   } catch (cause) {
@@ -195,7 +195,7 @@ async function retryPageLoad() {
   pageLoadFailed.value = false
   error.value = ''
   try {
-    await discoverHomeLibraries({ ...props.account }, current, homeLoad, activeLoad.signal)
+    await discoverHomeLibraries({ ...props.account }, current, homeLoad)
   } finally {
     if (current === generation) loading.value = false
   }
@@ -237,7 +237,7 @@ async function load(append = false) {
       // Built-in routes exist before their server has returned its library directory.
       libraries.value = []
       syncHomeRows()
-      await discoverHomeLibraries(account, current, request, controller.signal)
+      await discoverHomeLibraries(account, current, request)
     } else if(target.kind==='search'&&!target.query?.trim()){const page=await browseServer(account,{kind:'category',category:'nextup',title:'推荐剧集'},{limit:20});if(current===generation){items.value=page.items;total.value=page.total}} else if (target.kind === 'detail') {
       const value = await serverDetail(account, target.id!); if (current !== generation) return; detail.value = value
       if (value.isDirectory) {

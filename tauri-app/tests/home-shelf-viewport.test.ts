@@ -160,3 +160,25 @@ it('shares observers across shelves, isolates scroll roots and releases their ta
   expect(intersections.every(observer => observer.targets.size === 0)).toBe(true)
   expect(resizes.every(observer => observer.targets.size === 0)).toBe(true)
 })
+
+it('releases both visibility observers when a server Home shelf unmounts', () => {
+  const { intersections } = mockObservers()
+  const inViewport = vi.fn()
+  const wrapper = mount(HomeShelfViewport, {
+    props: { snapshot: {}, reportViewport: true },
+    attrs: { onInViewport: inViewport },
+  })
+  try {
+    const target = wrapper.element
+    const viewport = intersections.find(observer => observer.options?.rootMargin === '0px')!
+    const entry = { target, isIntersecting: true } as IntersectionObserverEntry
+    viewport.notify([entry])
+    expect(inViewport.mock.calls).toEqual([[true]])
+    wrapper.unmount()
+    expect(intersections.every(observer => observer.targets.size === 0)).toBe(true)
+    viewport.notify([entry])
+    expect(inViewport.mock.calls).toEqual([[true], [false]])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})

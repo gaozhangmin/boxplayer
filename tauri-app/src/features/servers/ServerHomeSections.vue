@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isLocalCoverData, validServerCover } from './cover'
 import {useErrorNotice} from '@/lib/useErrorNotice'
-import {computed,onMounted,onUnmounted,ref,watch,type ComputedRef} from 'vue'
+import {computed,onActivated,onBeforeUnmount,onDeactivated,onMounted,ref,watch,type ComputedRef} from 'vue'
 import type {Account} from '../sources/contracts'
 import {serverItemRoute} from './itemRoute'
 import {categories,collectPlayable,collectEpisodeQueue,isServerPlaylistCandidate,setWatched,type BrowseRoute,type ServerItem} from './workspace'
@@ -165,6 +165,14 @@ interface HomeLoad {
  request: ReturnType<typeof createServerHomeRequestQueue>
 }
 let homeLoad: HomeLoad | undefined
+let active = true
+let reloadOnActivate = false
+const interruptedSources = new Set<string>()
+
+function startHomeLoad(): HomeLoad {
+ const controller = new AbortController()
+ return homeLoad = { controller, request: createServerHomeRequestQueue(controller.signal) }
+}
 const standardChoices = new Map<string, HomeChoice>(categories.map(category => [
  category.id, {key:category.id,title:category.title,route:{kind:'category',category:category.id,title:category.title}},
 ]))
@@ -197,13 +205,16 @@ function selectedRows(server: ServerHome): HomeRow[] {
 }
 
 function ownsHomeLoad(server: ServerHome, load: HomeLoad) {
- return !load.controller.signal.aborted && servers.value.includes(server)
+ return active && !load.controller.signal.aborted && servers.value.includes(server)
+}
+
+function hasShelfDemand(key: string) {
+ return nearbyShelves.has(key) || viewportShelves.has(key)
 }
 
 async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interactive = false) {
  if(row.loading||!ownsHomeLoad(server,load)||!server.rows.includes(row))return
  const shelfKey=server.account.id+':'+row.key
- const hasDemand=()=>nearbyShelves.has(shelfKey)||viewportShelves.has(shelfKey)
  const preview=row.needsPreview
  let leftViewport=false
  row.loading=true
@@ -220,10 +231,15 @@ async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interac
   leftViewport=cause===homePreviewOutOfView
   if(!leftViewport&&ownsHomeLoad(server,load)&&server.rows.includes(row))row.error=asAppError(cause).message
  }finally{
-  row.needsPreview=leftViewport
+  if (!load.controller.signal.aborted) row.needsPreview=leftViewport
   row.loading=false
  }
- if(leftViewport&&hasDemand())void loadRow(server,row,load)
+ if(leftViewport&&hasShelfDemand(shelfKey))void loadRow(server,row,load)
+}
+
+function loadNearbyRows(server: ServerHome, sessionLoad: HomeLoad) {
+ return Promise.all(server.rows.filter(row => row.needsPreview && hasShelfDemand(server.account.id + ':' + row.key))
+  .map(row => loadRow(server, row, sessionLoad)))
 }
 
 async function discover(server: ServerHome, sessionLoad: HomeLoad) {
@@ -239,13 +255,11 @@ async function discover(server: ServerHome, sessionLoad: HomeLoad) {
  }finally{server.discovering=false}
  if(!ownsHomeLoad(server,sessionLoad))return
  server.rows=selectedRows(server)
- await Promise.all(server.rows.filter(row=>row.needsPreview &&
-  (nearbyShelves.has(server.account.id+':'+row.key)||viewportShelves.has(server.account.id+':'+row.key)))
-  .map(row=>loadRow(server,row,sessionLoad)))
+ await loadNearbyRows(server, sessionLoad)
 }
 
 function setShelfVisibility(server: ServerHome,row: HomeRow,visible: boolean, shelves: Set<string>) {
- if(visible && !servers.value.includes(server))return
+ if(visible && (!servers.value.includes(server) || !server.rows.includes(row)))return
  const key=server.account.id+':'+row.key
  if(visible)shelves.add(key)
  else shelves.delete(key)
@@ -280,11 +294,14 @@ async function loadServer(server: ServerHome, load: HomeLoad) {
 }
 
 async function load() {
+ if (!active) {
+  reloadOnActivate = true
+  return
+ }
  generation++
  homeLoad?.controller.abort()
  homeArtwork.cancelPending()
- const controller=new AbortController()
- const sessionLoad=homeLoad={controller,request:createServerHomeRequestQueue(controller.signal)}
+ const sessionLoad = startHomeLoad()
  // An open item action belongs to the connection that produced the item.
  for(const target of [deleting,playlistTarget,ratingTarget,shareTarget]) {
   if(target.value&&!isCurrentConnection(target.value.account))target.value=undefined
@@ -345,8 +362,16 @@ function shelfDisplay(server: ServerHome): ServerHomeShelfDisplay {
  return display
 }
 watch([()=>JSON.stringify([...currentConnections.value]),()=>props.manager,()=>props.favoritesOnly,()=>props.unifiedLead],()=>void load(),{immediate:true})
+
+function reloadSource(index: number, sessionLoad: HomeLoad) {
+ const current = servers.value[index]!
+ generation++
+ servers.value[index] = serverForLoad(current.account, current)
+ sessionLoad.request.cancelAccount(current.account.id)
+ void loadServer(servers.value[index]!, sessionLoad)
+}
+
 function refresh(event: Event) {
- const sessionLoad = homeLoad
  let match: ((server: ServerHome) => boolean) | undefined
  if (event instanceof StorageEvent) {
   if (!event.key?.startsWith('boxplayer:server-workspace:')) return
@@ -356,17 +381,37 @@ function refresh(event: Event) {
   match = server => server.account.id === accountId
  }
  if (!match) { void load(); return }
- if (!sessionLoad) return
  const index = servers.value.findIndex(match)
  const current = servers.value[index]
  if (!current || !isCurrentConnection(current.account)) return
- generation++
- servers.value[index] = serverForLoad(current.account, current)
- sessionLoad.request.cancelAccount(current.account.id)
- void loadServer(servers.value[index]!, sessionLoad)
+ if (!active) interruptedSources.add(current.account.id)
+ else if (homeLoad) reloadSource(index, homeLoad)
 }
+
+onDeactivated(() => {
+ active = false
+ for (const server of servers.value) {
+  if (server.discovering || server.rows.some(row => row.loading)) interruptedSources.add(server.account.id)
+ }
+ homeLoad?.controller.abort()
+})
+onActivated(() => {
+ if (active) return
+ active = true
+ if (reloadOnActivate) {
+  reloadOnActivate = false
+  void load()
+ } else {
+  const sessionLoad = startHomeLoad()
+  servers.value.forEach((server, index) => {
+   if (interruptedSources.has(server.account.id)) reloadSource(index, sessionLoad)
+   else void loadNearbyRows(server, sessionLoad)
+  })
+ }
+ interruptedSources.clear()
+})
 onMounted(()=>{window.addEventListener('storage',refresh);window.addEventListener('boxplayer:server-home-changed',refresh)})
-onUnmounted(()=>{generation++;homeLoad?.controller.abort();window.removeEventListener('storage',refresh);window.removeEventListener('boxplayer:server-home-changed',refresh)})
+onBeforeUnmount(()=>{active=false;homeLoad?.controller.abort();window.removeEventListener('storage',refresh);window.removeEventListener('boxplayer:server-home-changed',refresh)})
 useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
 </script>
 <template>
