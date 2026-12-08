@@ -147,7 +147,10 @@ impl Backend {
             if task.account_identity.as_ref().is_some_and(|identity|!crate::transfer::identity_matches(identity,&account)){return Err(AppError::new("TRANSFER_IDENTITY","下载来源账号已变化",false))}
             let media=if task.is_directory{ResolvedMedia{schema_version:1,source_id:task.source_id.clone(),account_id:task.account_id.clone(),file_id:task.file_id.clone(),url:"boxplayer-directory:".into(),headers:Default::default(),expires_at:None}}else if let Some(spec)=&task.zip{crate::transfer::zip::resolve(&backend,&account,&task,spec).await?}else if matches!(account.provider_id.as_str(),"plex"|"jellyfin"|"emby"){crate::server_playback::file_media_selected(&backend.accounts,&backend.gateway,&backend.prepared_media,&task.account_id,&task.file_id,task.preferred_source_id.as_deref()).await?}else{backend.gateway.resolve_queue_item(ResolvedMedia{schema_version:1,source_id:task.source_id,account_id:task.account_id,file_id:task.file_id,url:"boxplayer-queue:".into(),headers:Default::default(),expires_at:None}).await?};
             if task.is_directory{return Ok(media)}let mut proxy=media.clone();proxy.url=backend.gateway.register(media).await?;proxy.headers.clear();Ok(proxy)
-        })}),Arc::new(move|url|{let gateway=revoke_gateway.clone();tauri::async_runtime::spawn(async move{gateway.revoke(&url).await;});}),Some(transfer_app))?;
+        })}), Arc::new(move |url| {
+            let gateway = revoke_gateway.clone();
+            Box::pin(async move { gateway.revoke(&url).await })
+        }), Some(transfer_app))?;
         Ok(Self {
             transfers,
             library,

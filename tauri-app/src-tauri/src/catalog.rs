@@ -309,21 +309,25 @@ pub struct ScanRegistry {
     sessions: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ScanLease>>>,
 }
 struct ScanLease {
-    source: ScanSource,
-    phase: std::sync::Mutex<ScanPhase>,
+    state: std::sync::Mutex<ScanState>,
+}
+enum ScanState {
+    Active(ScanSource),
+    Cancelled,
+    Committed,
 }
 enum ScanSource { Remote(crate::accounts::Account), Local(crate::storage::LocalSource) }
 #[derive(Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all="snake_case")]
-pub enum ScanPhase { Active, Cancelled, Committed }
+pub enum ScanPhase { Cancelled, Committed }
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct ScanCancelReceipt { pub phase: ScanPhase }
 impl ScanRegistry {
     pub fn has_active_scan(&self) -> bool {
         self.sessions.lock().is_ok_and(|sessions| {
-            sessions.values().any(|lease| match lease.phase.try_lock() {
-                Ok(phase) => *phase == ScanPhase::Active,
+            sessions.values().any(|lease| match lease.state.try_lock() {
+                Ok(state) => matches!(*state, ScanState::Active(_)),
                 Err(std::sync::TryLockError::WouldBlock) => true,
                 Err(std::sync::TryLockError::Poisoned(_)) => false,
             })
@@ -335,12 +339,17 @@ impl ScanRegistry {
             let mut sessions=self.sessions.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
             // Bound closed receipts while retaining recent idempotent cancel acknowledgements.
             if sessions.len() >= 128 {
-                let closed=sessions.iter().find_map(|(key,lease)| lease.phase.try_lock().ok().filter(|phase| **phase!=ScanPhase::Active).map(|_|key.clone()));
+                let closed = sessions.iter().find_map(|(key, lease)| {
+                    let state = lease.state.try_lock().ok()?;
+                    (!matches!(*state, ScanState::Active(_))).then(|| key.clone())
+                });
                 if let Some(key)=closed { sessions.remove(&key); }
                 else { return Err(error("CATALOG_SCAN_LIMIT", "活跃扫描任务过多")); }
             }
             let token=uuid::Uuid::new_v4().to_string();
-            sessions.insert(token.clone(),std::sync::Arc::new(ScanLease{source,phase:std::sync::Mutex::new(ScanPhase::Active)}));
+            sessions.insert(token.clone(), std::sync::Arc::new(ScanLease {
+                state: std::sync::Mutex::new(ScanState::Active(source)),
+            }));
             Ok(token)
         };
         if let Some(expected)=expected {
@@ -358,9 +367,16 @@ impl ScanRegistry {
     }
     pub fn cancel(&self,token:&str)->Result<ScanCancelReceipt,AppError>{
         let lease=self.lease(token)?;
-        let mut phase=lease.phase.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
-        if *phase==ScanPhase::Active { *phase=ScanPhase::Cancelled; }
-        Ok(ScanCancelReceipt{phase:*phase})
+        let mut state = lease.state.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
+        let phase = match *state {
+            ScanState::Active(_) => {
+                *state = ScanState::Cancelled;
+                ScanPhase::Cancelled
+            }
+            ScanState::Cancelled => ScanPhase::Cancelled,
+            ScanState::Committed => ScanPhase::Committed,
+        };
+        Ok(ScanCancelReceipt { phase })
     }
     pub fn save(&self,library:&Library,accounts:&crate::accounts::Accounts,token:&str,revision:u64,catalog:Catalog,complete:bool)->Result<Catalog,AppError>{
         self.commit_with(library,accounts,token,revision,catalog,complete,||{})
@@ -375,17 +391,17 @@ impl ScanRegistry {
         allowed_source_ids: &std::collections::HashSet<String>,
     ) -> Result<ScanBatchCommitReceipt, AppError> {
         let lease = self.lease(token)?;
-        let phase = lease
-            .phase
+        let state = lease
+            .state
             .lock()
             .map_err(|_| error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
-        if *phase != ScanPhase::Active {
+        let ScanState::Active(source) = &*state else {
             return Err(error(
                 "CATALOG_SCAN_CLOSED",
                 "扫描已取消或完成，已拒绝迟到提交",
             ));
-        }
-        match &lease.source {
+        };
+        match source {
             // No accounts.list/other account lock acquisition is allowed inside this closure.
             ScanSource::Remote(expected) => accounts.with_current(expected, || {
                 save_batch_inner(library, revision, items, None, allowed_source_ids)
@@ -397,14 +413,16 @@ impl ScanRegistry {
     }
     fn commit_with(&self,library:&Library,accounts:&crate::accounts::Accounts,token:&str,revision:u64,catalog:Catalog,complete:bool,at_commit:impl FnOnce())->Result<Catalog,AppError>{
         let lease=self.lease(token)?;
-        let mut phase=lease.phase.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
-        if *phase!=ScanPhase::Active { return Err(error("CATALOG_SCAN_CLOSED", "扫描已取消或完成，已拒绝迟到提交")); }
-        let saved=match &lease.source {
+        let mut state = lease.state.lock().map_err(|_|error("CATALOG_SCAN_LOCK", "扫描状态不可用"))?;
+        let ScanState::Active(source) = &*state else {
+            return Err(error("CATALOG_SCAN_CLOSED", "扫描已取消或完成，已拒绝迟到提交"));
+        };
+        let saved=match source {
             // No accounts.list/other account lock acquisition is allowed inside this closure.
             ScanSource::Remote(expected)=>accounts.with_current(expected,||{at_commit();save_inner(library,revision,catalog,None,None).map(|(catalog, _)| catalog)}),
             ScanSource::Local(source)=>{at_commit();save_inner(library,revision,catalog,Some(source),None).map(|(catalog, _)| catalog)},
         }?;
-        if complete { *phase=ScanPhase::Committed; }
+        if complete { *state = ScanState::Committed; }
         Ok(saved)
     }
 }
@@ -448,10 +466,14 @@ mod tests {
         assert!(scans.has_active_scan());
         scans.cancel(&token).unwrap();
         assert!(!scans.has_active_scan());
+        assert!(matches!(*scans.lease(&token).unwrap().state.lock().unwrap(), ScanState::Cancelled));
+        assert!(matches!(scans.cancel(&token).unwrap().phase, ScanPhase::Cancelled));
         let token = scans.begin(&library, &accounts, &source.id, None).unwrap();
         let current = load(&library).unwrap();
         scans.save(&library, &accounts, &token, current.revision, current, true).unwrap();
         assert!(!scans.has_active_scan());
+        assert!(matches!(*scans.lease(&token).unwrap().state.lock().unwrap(), ScanState::Committed));
+        assert!(matches!(scans.cancel(&token).unwrap().phase, ScanPhase::Committed));
     }
 
     #[test]

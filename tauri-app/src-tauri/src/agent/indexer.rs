@@ -7,7 +7,7 @@ use crate::settings::AppError;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 fn db_error(_: rusqlite::Error) -> AppError {
     AppError::new("AGENT_INDEX_DB", "无法读写本地目录快照索引", true)
@@ -189,6 +189,21 @@ pub fn replace_folder_snapshot(
             false,
         ));
     }
+    let mut file_ids = HashSet::with_capacity(entries.len());
+    for entry in entries {
+        if entry.source_id != source_id
+            || entry.drive_id != drive_id
+            || entry.parent_id != parent_id
+            || entry.file_id.trim().is_empty()
+            || !file_ids.insert(entry.file_id.as_str())
+        {
+            return Err(AppError::new(
+                "AGENT_INPUT",
+                "目录快照范围或文件标识无效，已保留原索引",
+                false,
+            ));
+        }
+    }
     let mut db = ledger.connect()?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -220,9 +235,6 @@ pub fn replace_folder_snapshot(
             )
             .map_err(db_error)?;
         for entry in entries {
-            if entry.file_id.trim().is_empty() {
-                continue;
-            }
             let key = compute_entry_key(source_id, drive_id, &entry.file_id);
             let ext = extract_ext(&entry.name, entry.is_dir);
             stmt.execute(params![
@@ -528,6 +540,39 @@ mod tests {
         assert_eq!(cjk.entries.len(), 1);
         assert_eq!(cjk.entries[0].file_id, "fid_8888");
         assert!(cjk.elapsed_ms < 50);
+    }
+
+    #[test]
+    fn invalid_folder_refresh_keeps_previous_entries_and_fts_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = AgentLedger::open(dir.path()).unwrap();
+        let valid = IndexEntryInput {
+            source_id: "source".into(),
+            drive_id: "drive".into(),
+            file_id: "file".into(),
+            parent_id: "parent".into(),
+            name: "ExistingReport.pdf".into(),
+            is_dir: false,
+            size: 12,
+            modified: None,
+            content_hash: None,
+        };
+        let replace = |entries: &[IndexEntryInput]| {
+            replace_folder_snapshot(&ledger, "source", "drive", "parent", entries)
+        };
+        assert_eq!(replace(std::slice::from_ref(&valid)).unwrap(), 1);
+        let mut invalid = valid.clone();
+        invalid.file_id = " ".into();
+        assert_eq!(replace(&[invalid]).unwrap_err().code, "AGENT_INPUT");
+        let mut mismatched = valid.clone();
+        mismatched.drive_id = "other".into();
+        assert_eq!(replace(&[mismatched]).unwrap_err().code, "AGENT_INPUT");
+        assert_eq!(replace(&[valid.clone(), valid]).unwrap_err().code, "AGENT_INPUT");
+        let query = IndexSearchQuery { query: "ExistingReport".into(), ..Default::default() };
+        assert_eq!(search_fts(&ledger, &query).unwrap().entries.len(), 1);
+
+        assert_eq!(replace(&[]).unwrap(), 0);
+        assert!(search_fts(&ledger, &query).unwrap().entries.is_empty());
     }
 
     #[test]

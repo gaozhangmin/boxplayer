@@ -32,15 +32,7 @@ pub(super) async fn copy(
 ) -> Result<bool, AppError> {
     let probe = open_http(media, Some("bytes=0-0".into()), None, cancel).await?;
     if probe.status().as_u16() == 200 {
-        store
-            .database
-            .lock()
-            .unwrap()
-            .execute("DELETE FROM transfer_chunks WHERE task_id=?1", [&task.id])
-            .map_err(disk)?;
-        task.offset = 0;
-        task.etag = None;
-        store.save(task)?;
+        reset_checkpoint(store, task)?;
         return Ok(false);
     }
     if matches!(probe.status().as_u16(), 401 | 403) {
@@ -70,15 +62,7 @@ pub(super) async fn copy(
         .map(str::to_owned);
     drop(probe);
     let Some(validator) = validator else {
-        store
-            .database
-            .lock()
-            .unwrap()
-            .execute("DELETE FROM transfer_chunks WHERE task_id=?1", [&task.id])
-            .map_err(disk)?;
-        task.offset = 0;
-        task.etag = None;
-        store.save(task)?;
+        reset_checkpoint(store, task)?;
         return Ok(false);
     };
     let path = store.part(&task.id);
@@ -118,6 +102,9 @@ pub(super) async fn copy(
         correct
     }) && next == task.size;
     if task.etag.as_deref() != Some(&validator) || current_length != task.size || !valid {
+        if !parts.is_empty() {
+            reset_checkpoint(store, task)?;
+        }
         file.set_len(0).map_err(disk)?;
         file.set_len(task.size).map_err(disk)?;
         file.sync_all().map_err(disk)?;
@@ -202,6 +189,20 @@ pub(super) async fn copy(
     }
     Ok(true)
 }
+fn reset_checkpoint(store: &Downloads, task: &mut Task) -> Result<(), AppError> {
+    // A crash between these steps must leave the old manifest unusable.
+    task.offset = 0;
+    task.etag = None;
+    store.save(task)?;
+    store
+        .database
+        .lock()
+        .map_err(disk)?
+        .execute("DELETE FROM transfer_chunks WHERE task_id=?1", [&task.id])
+        .map_err(disk)?;
+    Ok(())
+}
+
 fn failure_fn() -> AppError {
     failure("TRANSFER_LENGTH", "下载分片总长度不完整")
 }
@@ -363,7 +364,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn paused_segments_resume_only_missing_bytes_and_can_reduce_threads() {
+    async fn paused_segments_resume_only_missing_bytes_with_one_thread() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Downloads::open(&dir.path().join("state")).unwrap());
         let (f, media, server) = fixture(false).await;
@@ -389,26 +390,55 @@ mod tests {
                     .await
             })
         };
-        for _ in 0..100 {
-            if store.get(&task.id).unwrap().offset > 65536 {
-                break;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let has_non_prefix = store.database.lock().unwrap().query_row(
+                    "SELECT EXISTS(SELECT 1 FROM transfer_chunks
+                      WHERE task_id=?1 AND part_index>0 AND done>0)",
+                    [&task.id],
+                    |row| row.get::<_, bool>(0),
+                ).unwrap();
+                if has_non_prefix {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        }).await.unwrap();
         cancel.cancel();
         let paused = worker.await.unwrap().unwrap();
         assert_eq!(paused.status, super::super::download::Status::Paused);
         assert!(paused.offset > 0 && paused.offset < task.size);
+        let mut missing_ranges = {
+            let db = store.database.lock().unwrap();
+            let mut query = db.prepare(
+                "SELECT start_byte, length, done FROM transfer_chunks WHERE task_id=?1 AND done<length",
+            ).unwrap();
+            let rows = query.query_map([&task.id], |row| {
+                let (start, length, done): (u64, u64, u64) =
+                    (row.get(0)?, row.get(1)?, row.get(2)?);
+                Ok(format!("bytes={}-{}", start + done, start + length - 1))
+            }).unwrap();
+            rows.collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        missing_ranges.sort();
+        assert!(!missing_ranges.is_empty());
+
         let before = f.requests.lock().unwrap().len();
         store
-            .run_configured(&task.id, &media, CancellationToken::new(), None, None, 2)
+            .run_configured(&task.id, &media, CancellationToken::new(), None, None, 1)
             .await
             .unwrap();
-        assert_eq!(std::fs::read(&task.destination).unwrap(), *f.bytes);
+        assert!(
+            std::fs::read(&task.destination).unwrap().as_slice() == f.bytes.as_slice(),
+            "resumed download differs from the original content"
+        );
         let ranges = f.requests.lock().unwrap();
-        assert!(ranges[before + 1..]
-            .iter()
-            .all(|range| range != "bytes=0-524287"));
+        assert_eq!(ranges[before], "bytes=0-0");
+        let mut resumed_ranges = ranges[before + 1..].to_vec();
+        resumed_ranges.sort();
+        assert_eq!(resumed_ranges, missing_ranges);
+        drop(ranges);
         server.abort();
+        let _ = server.await;
     }
 }

@@ -419,12 +419,18 @@ impl Downloads {
         task.error_code = None;
         self.save(&task)?;
         let result = async {
-            // A durable serial prefix has no chunk manifest. Repartitioning it would
-            // discard valid progress when parallel downloads are enabled on resume.
-            let serial_checkpoint = task.offset > 0 && self.database.lock().unwrap()
-                .query_row("SELECT COUNT(*) FROM transfer_chunks WHERE task_id=?1", [&task.id], |row| row.get::<_, i64>(0))
-                .map_err(disk)? == 0;
-            if task.size_known && threads > 1 && task.size >= 1024 * 1024 && !serial_checkpoint {
+            let has_segments = self.database.lock().map_err(disk)?
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM transfer_chunks WHERE task_id=?1)",
+                    [&task.id],
+                    |row| row.get::<_, bool>(0),
+                )
+                .map_err(disk)?;
+            // A segmented offset counts bytes across disjoint ranges. Keep using
+            // the manifest even when the new concurrency limit is one.
+            let start_segmented =
+                threads > 1 && task.size_known && task.size >= 1024 * 1024 && task.offset == 0;
+            if has_segments || start_segmented {
                 if super::segments::copy(
                     self,
                     &mut task,
