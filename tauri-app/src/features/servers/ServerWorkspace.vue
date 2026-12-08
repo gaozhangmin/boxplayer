@@ -459,7 +459,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
         @play="item => play(itemRoute(item), 'play', item)"
         @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
       />
-      <ServerPosterRow v-else :title="row.title" :items="row.items" :account="account"
+      <ServerPosterRow v-else fit-to-card :title="row.title" :items="row.items" :account="account"
         :landscape="!preferences.portrait || row.key === 'resume'" :error="row.error" :loading="row.loading" more
         @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row, true)"
         @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"

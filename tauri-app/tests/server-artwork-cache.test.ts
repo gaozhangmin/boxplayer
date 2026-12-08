@@ -59,3 +59,23 @@ it.each([true, false])('decodes valid native artwork with or without the WebView
   vi.unstubAllGlobals()
  }
 })
+
+it('passes the card rendition to native with the same cancellation identity', async () => {
+ const account = {id:'server-a', providerId:'emby' as const, name:'Fixture',
+  baseUrl:'https://fixture.invalid', authOrigins:[]}
+ const path = 'Items/movie/Images/Primary?maxWidth=400&tag=v1'
+ const load = vi.mocked(nativeCall)
+ const createObjectURL = vi.fn(() => 'blob:fixture')
+ vi.stubGlobal('URL', class extends URL { static createObjectURL = createObjectURL })
+ try {
+  load.mockResolvedValueOnce('data:image/png;base64,iVBORw0KGgo=')
+  await expect(serverArtwork(account, path, new AbortController().signal, {width:128,height:192}))
+   .resolves.toBe('blob:fixture')
+  expect(load).toHaveBeenCalledWith('server_artwork', {
+   accountId:account.id, path, requestId:expect.any(String), rendition:{width:128,height:192},
+  })
+ } finally {
+  load.mockReset()
+  vi.unstubAllGlobals()
+ }
+})

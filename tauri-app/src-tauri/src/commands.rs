@@ -2766,12 +2766,89 @@ pub async fn account_update_metadata(app:tauri::AppHandle,state:State<'_,Backend
  if saved.base_url!=previous_base{state.gateway.revoke_account(&account_id).await;}let _=app.emit("library:changed",());Ok(saved)
 }
 
+#[derive(serde::Deserialize)]
+pub struct HomeArtworkDimensions {
+    pub width: u32,
+    pub height: u32,
+}
+
+fn home_artwork_rendition(
+    provider_id: &str,
+    original: &url::Url,
+    box_size: HomeArtworkDimensions,
+) -> Option<String> {
+    if !matches!(provider_id, "jellyfin" | "emby")
+        || box_size.width == 0 || box_size.height == 0 || box_size.height > 1920
+    {
+        return None;
+    }
+    let mut segments = original.path_segments()?.rev();
+    let image_type = segments.next()?;
+    if segments.next()? != "Images" || segments.next()?.is_empty() || segments.next()? != "Items" {
+        return None;
+    }
+    let ceiling = match image_type {
+        "Primary" => 400,
+        "Thumb" => 1200,
+        "Backdrop" => 1920,
+        _ => return None,
+    };
+    if box_size.width >= ceiling || original.fragment().is_some() {
+        return None;
+    }
+    let mut params = original.query_pairs();
+    let (size_key, size_value) = params.next()?;
+    let (version_key, _) = params.next()?;
+    if size_key != "maxWidth" || size_value.parse::<u32>().ok() != Some(ceiling)
+        || version_key != "tag" || params.next().is_some()
+    {
+        return None;
+    }
+    let mut sized = original.clone();
+    sized.query_pairs_mut()
+        .append_pair("fillWidth", &box_size.width.to_string())
+        .append_pair("fillHeight", &box_size.height.to_string());
+    Some(sized.into())
+}
+
+#[cfg(test)]
+mod home_artwork_rendition_tests {
+    use super::{home_artwork_rendition, HomeArtworkDimensions};
+    use url::Url;
+
+    #[test]
+    fn sizes_an_existing_jellyfin_poster_without_rewriting_its_base_or_tag() {
+        let original = Url::parse(
+            "http://127.0.0.1:8080/emby/Items/a%20b/Images/Primary?maxWidth=400&tag=v%2B1",
+        ).unwrap();
+        let sized = home_artwork_rendition("emby", &original, HomeArtworkDimensions { width: 128, height: 192 }).unwrap();
+        assert_eq!(sized, format!("{original}&fillWidth=128&fillHeight=192"));
+    }
+
+    #[test]
+    fn keeps_other_urls_and_requests_outside_the_existing_size_range() {
+        let prefix = "http://127.0.0.1:8080";
+        for (provider, path, width, height) in [
+            ("plex", "/Items/a/Images/Primary?maxWidth=400&tag=v1", 192, 288),
+            ("jellyfin", "/Items/a/Images/Primary?maxWidth=400&tag=v1", 400, 288),
+            ("jellyfin", "/Items/a/Images/Primary?maxWidth=400&tag=v1", 192, 0),
+            ("jellyfin", "/Items/a/Images/Primary?maxWidth=400&tag=v1", 192, u32::MAX),
+            ("jellyfin", "/Items/a/Images/Primary?maxWidth=400&tag=v1&quality=90", 192, 288),
+            ("jellyfin", "/catalog/a/Images/Primary?maxWidth=400&tag=v1", 192, 288),
+        ] {
+            let url = Url::parse(&format!("{prefix}{path}")).unwrap();
+            assert!(home_artwork_rendition(provider, &url, HomeArtworkDimensions { width, height }).is_none());
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn server_artwork(
     app: tauri::AppHandle,
     account_id: String,
     path: String,
     request_id: Option<String>,
+    rendition: Option<HomeArtworkDimensions>,
 ) -> Result<String, AppError> {
     if path.len() > 4096
         || path.contains(['\\', '\r', '\n'])
@@ -2796,39 +2873,65 @@ pub async fn server_artwork(
         return Err(AppError::new("ACCOUNT_ORIGIN", "该账号未授权此请求目标", false));
     }
 
-    let identity = format!("{}|{}|{}", account.base_url, account.user_id, url);
+    let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let active = backend.gateway.start_account_request(&request_id, &account_id, None)?;
+    active.check_cancelled()?;
     let cache = app.state::<crate::artwork_cache::ArtworkCache>().account_cache(&account_id);
-    let bytes = if let Some(bytes) = cache.read_private(&identity)? {
-        backend.accounts.with_server_artwork_source(&account, || Ok(bytes))?
-    } else {
-        let response = backend.request(HttpRequest {
-            request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
-            provider_id: account.provider_id.clone(),
-            account_id,
-            method: "GET".into(),
-            url,
-            headers: Default::default(),
-            body: None,
-            timeout_ms: Some(30000),
-            proxy: None,
-        }).await?;
-        if response.status != 200
-            || response.body.len() > 8 * 1024 * 1024
-            || crate::artwork_cache::mime(&response.body).is_none()
-        {
-            return Err(AppError::new("ARTWORK_FORMAT", "服务器封面格式无效或过大", false));
+    let rendition = rendition.and_then(|size| home_artwork_rendition(&account.provider_id, &parsed, size));
+    let urls = rendition.iter().chain(std::iter::once(&url));
+    let mut requests = Vec::new();
+    for url in urls {
+        let key = format!("{}|{}|{}", account.base_url, account.user_id, url);
+        if let Some(bytes) = cache.read_private(&key)? {
+            active.check_cancelled()?;
+            backend.accounts.with_server_artwork_source(&account, || Ok(()))?;
+            return Ok(encode_server_artwork(&bytes));
         }
-        backend.accounts.with_server_artwork_source(&account, || {
-            cache.store_private(&identity, &response.body)
-        })?;
-        response.body
-    };
+        requests.push((url, key));
+    }
+
+    for (candidate, key) in requests {
+        active.check_cancelled()?;
+        backend.accounts.with_server_artwork_source(&account, || Ok(()))?;
+        let response = Backend::send_provider_request(
+            &backend.accounts, &backend.gateway, &backend.token_refresh,
+            HttpRequest {
+                request_id: request_id.clone(),
+                provider_id: account.provider_id.clone(),
+                account_id: account_id.clone(),
+                method: "GET".into(),
+                url: candidate.clone(),
+                headers: Default::default(),
+                body: None,
+                timeout_ms: Some(30000),
+                proxy: None,
+            },
+            None,
+            &active,
+        ).await?;
+        active.check_cancelled()?;
+        let valid = response.status == 200 && response.body.len() <= 8 * 1024 * 1024
+            && crate::artwork_cache::mime(&response.body).is_some();
+        if valid {
+            backend.accounts.with_server_artwork_source(&account, || {
+                cache.store_private(&key, &response.body)
+            })?;
+            return Ok(encode_server_artwork(&response.body));
+        }
+        if candidate == &url || !matches!(response.status, 200 | 400 | 404 | 415 | 422) {
+            break;
+        }
+    }
+    Err(AppError::new("ARTWORK_FORMAT", "服务器封面格式无效或过大", false))
+}
+
+fn encode_server_artwork(bytes: &[u8]) -> String {
     use base64::Engine;
-    Ok(format!(
+    format!(
         "data:{};base64,{}",
-        crate::artwork_cache::mime(&bytes).unwrap_or("image/jpeg"),
+        crate::artwork_cache::mime(bytes).unwrap_or("image/jpeg"),
         base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+    )
 }
 
 // Provider artwork stays native: CSP need not admit arbitrary remote images or tokens.

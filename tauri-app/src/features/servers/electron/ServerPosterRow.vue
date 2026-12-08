@@ -7,7 +7,7 @@ import WatchedIndicator from '../../library/electron/WatchedIndicator.vue'
 import PosterRatingBadge from '../../library/electron/PosterRatingBadge.vue'
 import type {ServerItem} from '../workspace'
 import type {Account} from '../../sources/contracts'
-const props=defineProps<{title:string;items:ServerItem[];account?:Account;landscape?:boolean;loading?:boolean;error?:string;more?:boolean}>()
+const props=defineProps<{title:string;items:ServerItem[];account?:Account;landscape?:boolean;fitToCard?:boolean;loading?:boolean;error?:string;more?:boolean}>()
 const emit=defineEmits<{select:[item:ServerItem];context:[event:MouseEvent,item:ServerItem];more:[];retry:[]}>()
 const posterTileClass=computed(()=>props.landscape?'poster-tile-landscape':'poster-tile-portrait')
 const showPosterLabels=true,showTopOverlay=true
@@ -21,7 +21,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
           @click="emit('select',item)" @contextmenu.prevent="emit('context',$event,item)"
         >
           <div class="poster-image media-image-frame" :class="{ 'has-image': !!item.imagePath }">
-            <ServerArtwork defer-until-visible :account="account" :path="landscape?item.backdropPath||item.imagePath:item.imagePath" :alt="item.name"/>
+            <ServerArtwork defer-until-visible :fit-to-card="fitToCard" :account="account" :path="landscape?item.backdropPath||item.imagePath:item.imagePath" :alt="item.name"/>
             <WatchedIndicator v-if="['movie', 'series', 'season', 'episode'].includes(item.kind)" corner :watched="item.watched" />
             <PosterRatingBadge :rating="item.rating" :is-movie="item.kind === 'movie'" />
             <div class="media-card-placeholder media-image-placeholder"><MediaPosterPlaceholder /></div>

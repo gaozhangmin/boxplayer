@@ -1,5 +1,5 @@
 import type { Account } from '../sources/contracts'
-import { serverArtwork } from '../sources/serverMetadata'
+import { serverArtwork, type ArtworkDimensions } from '../sources/serverMetadata'
 
 interface ArtworkEntry {
   controller: AbortController
@@ -11,12 +11,15 @@ interface ArtworkEntry {
 export function createHomeArtwork() {
   const entries = new Map<string, ArtworkEntry>()
 
-  function start(account: Account, path: string, key: string) {
+  function start(account: Account, path: string, key: string, rendition?: ArtworkDimensions) {
     const controller = new AbortController()
+    const load = rendition
+      ? serverArtwork(account, path, controller.signal, rendition)
+      : serverArtwork(account, path, controller.signal)
     const entry: ArtworkEntry = {
       controller,
       readers: 0,
-      result: serverArtwork(account, path, controller.signal).then(url => {
+      result: load.then(url => {
         if (controller.signal.aborted) {
           URL.revokeObjectURL(url)
           throw controller.signal.reason
@@ -32,10 +35,10 @@ export function createHomeArtwork() {
     return entry
   }
 
-  async function read(account: Account, path: string, signal: AbortSignal) {
+  async function read(account: Account, path: string, signal: AbortSignal, rendition?: ArtworkDimensions) {
     signal.throwIfAborted()
-    const key = JSON.stringify([account.id, account.providerId, account.baseUrl, account.userId, path])
-    const entry = entries.get(key) ?? start(account, path, key)
+    const key = JSON.stringify([account.id, account.providerId, account.baseUrl, account.userId, path, rendition?.width, rendition?.height])
+    const entry = entries.get(key) ?? start(account, path, key, rendition)
     entry.readers++
     const release = () => {
       entry.readers--

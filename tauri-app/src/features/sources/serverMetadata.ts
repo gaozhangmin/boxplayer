@@ -22,11 +22,13 @@ function decodeArtworkBytes(base64: string): Uint8Array<ArrayBuffer> {
  return bytes
 }
 
-export async function serverArtwork(account: Account, path: string, signal?: AbortSignal) {
+export interface ArtworkDimensions { width: number; height: number }
+
+export async function serverArtwork(account: Account, path: string, signal?: AbortSignal, rendition?: ArtworkDimensions) {
  const invalid = () => new Error('服务器封面格式无效')
  if (/^https?:/i.test(path) || path.startsWith('//')) throw new Error('服务器封面地址无效')
  if (isNative()) {
-  const args = { accountId: account.id, path }
+  const args = { accountId: account.id, path, ...(rendition && { rendition }) }
   const data = signal
    ? await cancellableNativeRequest(requestId => nativeCall<string>('server_artwork', { ...args, requestId }), signal)
    : await nativeCall<string>('server_artwork', args)
