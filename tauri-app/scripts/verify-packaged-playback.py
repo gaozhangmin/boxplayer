@@ -26,6 +26,7 @@ RENDERER_SYMBOLS = (
     "soia_utils_uses_render_context",
 )
 ARCHITECTURES = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
+BLURAY_FIXTURE = Path(__file__).parent.parent / "tests/fixtures/bluray-color-bars.iso.gz"
 
 
 def load(directory, filename):
@@ -43,6 +44,53 @@ def bind(library, name, result, *arguments):
     function.restype = result
     function.argtypes = arguments
     return function
+
+
+def extract_bluray_title(library, image, output):
+    handle = ctypes.c_void_p
+    read_blocks = ctypes.CFUNCTYPE(ctypes.c_int, handle, handle, ctypes.c_int, ctypes.c_int)
+    init = bind(library, "bd_init", handle)
+    open_stream = bind(library, "bd_open_stream", ctypes.c_int, handle, handle, read_blocks)
+    titles = bind(library, "bd_get_titles", ctypes.c_uint32, handle, ctypes.c_uint8, ctypes.c_uint32)
+    main_title = bind(library, "bd_get_main_title", ctypes.c_int, handle)
+    select = bind(library, "bd_select_title", ctypes.c_int, handle, ctypes.c_uint32)
+    size = bind(library, "bd_get_title_size", ctypes.c_uint64, handle)
+    read = bind(library, "bd_read", ctypes.c_int, handle, handle, ctypes.c_int)
+    close = bind(library, "bd_close", None, handle)
+
+    @read_blocks
+    def read_image(_state, destination, lba, count):
+        if lba < 0 or count <= 0 or not destination:
+            return -1
+        start = lba * 2048
+        end = start + count * 2048
+        if end > len(image):
+            return -1
+        ctypes.memmove(destination, image[start:end], end - start)
+        return count
+
+    disc = init()
+    if not disc:
+        raise RuntimeError("Packaged libbluray could not create a disc reader")
+    try:
+        if open_stream(disc, None, read_image) != 1 or not titles(disc, 3, 0):
+            raise RuntimeError("Packaged libbluray could not open the ISO and enumerate Blu-ray titles")
+        title = main_title(disc)
+        if select(disc, max(0, title)) != 1:
+            raise RuntimeError("Packaged libbluray could not select the Blu-ray title")
+        remaining = size(disc)
+        if not remaining:
+            raise RuntimeError("Packaged libbluray reported an empty Blu-ray title")
+        buffer = ctypes.create_string_buffer(128 * 1024)
+        with output.open("wb") as target:
+            while remaining:
+                count = read(disc, buffer, min(remaining, len(buffer)))
+                if count <= 0 or count > remaining:
+                    raise RuntimeError("Packaged libbluray could not read the complete Blu-ray title")
+                target.write(buffer.raw[:count])
+                remaining -= count
+    finally:
+        close(disc)
 
 
 @contextmanager
@@ -98,11 +146,11 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
         if missing:
             raise RuntimeError(f"{directory} omitted staged dependencies: {', '.join(missing)}")
     mpv_name, renderer_name = RUNTIMES[sys.platform]
-    mpv = load(directory, mpv_name)
     patterns = {"linux": "libbluray.so.2", "win32": "libbluray-*.dll", "darwin": "libbluray.*.dylib"}
     bluray_path = next(iter(sorted(directory.glob(patterns[sys.platform]))), None)
     if bluray_path is None:
         raise RuntimeError(f"Packaged Blu-ray library missing from {directory}")
+    mpv = load(directory, mpv_name)
     bluray = load(directory, bluray_path.name)
     if sys.platform == "linux":
         load(directory, "libudfread.so.0")
@@ -144,24 +192,34 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
         check(initialize(context), "Initialize packaged libmpv")
         renderer = software_output(mpv, context, check) if linux else nullcontext(lambda: True)
         with renderer as picture_ready, tempfile.TemporaryDirectory(prefix="boxplayer-release-playback-") as temporary:
-            fixture = Path(temporary) / "playback.y4m"
-            frame = b"FRAME\n" + bytes([96]) * 256 + bytes([128]) * 128
-            fixture.write_bytes(b"YUV4MPEG2 W16 H16 F25:1 Ip A1:1 C420jpeg\n" + frame * 50)
+            if linux:
+                fixture = Path(temporary) / "blu-ray-title.m2ts"
+                extract_bluray_title(bluray, gzip.decompress(BLURAY_FIXTURE.read_bytes()), fixture)
+            else:
+                fixture = Path(temporary) / "playback.y4m"
+                frame = b"FRAME\n" + bytes([96]) * 256 + bytes([128]) * 128
+                fixture.write_bytes(b"YUV4MPEG2 W16 H16 F25:1 Ip A1:1 C420jpeg\n" + frame * 50)
             arguments = (ctypes.c_char_p * 3)(b"loadfile", str(fixture).encode("utf-8"), None)
             check(command(context, arguments), "Open video fixture")
             position = ctypes.c_double()
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 if picture_ready() and get_property(context, b"time-pos", 5, ctypes.byref(position)) == 0 and position.value >= 0.2:
-                    print(f"{directory}: native {expected_architecture} playback advanced to {position.value:.3f}s")
+                    if linux:
+                        width, height = ctypes.c_int64(), ctypes.c_int64()
+                        check(get_property(context, b"width", 4, ctypes.byref(width)), "Read Blu-ray video width")
+                        check(get_property(context, b"height", 4, ctypes.byref(height)), "Read Blu-ray video height")
+                        if (width.value, height.value) != (1280, 720):
+                            raise RuntimeError(f"Unexpected Blu-ray fixture size: {width.value}×{height.value}")
+                    label = "Blu-ray playback" if linux else "playback"
+                    print(f"{directory}: native {expected_architecture} {label} advanced to {position.value:.3f}s")
                     if macos and not macos_headless:
                         driver = directory / "MoltenVK_icd.json"
                         if not driver.is_file():
                             raise RuntimeError(f"Missing packaged Vulkan driver description: {driver}")
                         probe = Path(__file__).with_name("verify-macos-video-surface.swift")
                         iso = Path(temporary) / "color-bars.iso"
-                        sample = probe.parent.parent / "tests/fixtures/bluray-color-bars.iso.gz"
-                        iso.write_bytes(gzip.decompress(sample.read_bytes()))
+                        iso.write_bytes(gzip.decompress(BLURAY_FIXTURE.read_bytes()))
                         env = dict(os.environ, VK_DRIVER_FILES=str(driver), VK_ICD_FILENAMES=str(driver))
                         subprocess.run(
                             ["xcrun", "swift", "-swift-version", "5", str(probe), str(directory / mpv_name), str(iso)],

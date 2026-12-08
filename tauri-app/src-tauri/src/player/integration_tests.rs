@@ -535,6 +535,15 @@ async fn nfs_iso_lists_and_plays_through_the_range_bridge() {
     mpv.set("pause", "no").unwrap();
     mpv.load_media(&proxy, true).unwrap();
     wait_for_remote_disc_playback(&mut mpv);
+    assert!(mpv.string("path").is_some_and(|path| path.starts_with("boxplayer-bluray://")));
+    assert!(mpv.number("duration").is_some_and(|duration| duration >= 4.0));
+    mpv.set("pause", "yes").unwrap();
+    mpv.command(&["seek", "2", "absolute+exact"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !mpv.number("time-pos").is_some_and(|position| (1.9..2.2).contains(&position)) {
+        mpv.wait(0.05);
+        assert!(Instant::now() < deadline, "NFS Blu-ray seek did not reach two seconds");
+    }
     drop(mpv);
     gateway.revoke(&proxy).await;
     range_job.abort();
