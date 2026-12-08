@@ -30,7 +30,7 @@ import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import { membershipBillingPeriod, useMembershipStore } from '@/stores/membership'
 import { useI18n } from '@/lib/i18n'
-import { asAppError, checkAppUpdate, installAppUpdate, isNative, onAppUpdateProgress, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
+import { asAppError, checkAppUpdate, installAppUpdate, isNative, nativeCall, onAppUpdateProgress, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
 import type { AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
 const settings = useSettingsStore()
 const membership = useMembershipStore()
@@ -111,7 +111,8 @@ type PanelItem = (typeof panelGroups)[number]['items'][number]
 const panels: readonly PanelItem[] = panelGroups.flatMap(group => [...group.items])
 type PanelId = PanelItem['id']
 function isPanelId(value: unknown): value is PanelId { return typeof value === 'string' && panels.some(panel => panel.id === value) }
-const initialPanel = new URL(window.location.href).searchParams.get('panel')
+const windowParams = new URL(window.location.href).searchParams
+const initialPanel = windowParams.get('panel')
 const selectedPanel = ref<PanelId>(isPanelId(initialPanel) ? initialPanel : 'general')
 function panelLabel(panel: PanelItem) { return 'label' in panel ? t(panel.label) : en.value ? panel.en : panel.zh }
 const playbackMode = computed(() => ['player','video','audio','subtitle'].includes(selectedPanel.value) ? selectedPanel.value as 'player'|'video'|'audio'|'subtitle' : undefined)
@@ -209,7 +210,15 @@ onMounted(async () => {
   if(!isNative())return
   await Promise.all([
     runtimeInfo().then(value=>{if(!disposed)info.value=value}).catch(error=>toast.error(asAppError(error).message)),
-    listen<unknown>('settings:panel', event=>{if(event.payload==='account')accountOpen.value=true;else if(isPanelId(event.payload))selectedPanel.value=event.payload}).then(stop=>{if(disposed)stop();else stopPanelListener=stop}).catch(error=>toast.error(asAppError(error).message)),
+    listen<unknown>('settings:panel', event => {
+      if (event.payload === 'account') accountOpen.value = true
+      else if (isPanelId(event.payload)) selectedPanel.value = event.payload
+    }).then(async stop => {
+      if (disposed) { stop(); return }
+      stopPanelListener = stop
+      const generation = windowParams.get('generation')
+      if (generation !== null) await nativeCall<void>('settings_window_ready', { generation: Number(generation) })
+    }).catch(error => { if (!disposed) toast.error(asAppError(error).message) }),
     onAppUpdateProgress(progress=>{if(!disposed)updateProgress.value=progress}).then(stop=>{if(disposed)stop();else stopUpdateProgressListener=stop}).catch(()=>{}),
   ])
   if (!disposed) void runUpdateCheck({ silent: true })

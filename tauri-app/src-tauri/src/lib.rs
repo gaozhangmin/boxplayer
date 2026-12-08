@@ -98,7 +98,16 @@ struct ShellState {
     store: Mutex<SettingsStore>,
     data_dir: PathBuf,
     pending: Mutex<OpenInbox>,
+    settings_window: Mutex<SettingsWindowNavigation>,
 }
+
+#[derive(Default)]
+struct SettingsWindowNavigation {
+    generation: u32,
+    listening: bool,
+    pending_panel: Option<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RuntimeInfo {
@@ -388,10 +397,25 @@ fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Res
         "lyrics" => ("BoxPlayer · Lyrics", "media.html", 720.0, 180.0),
         _ => return Err(AppError::new("WINDOW_INVALID", "Unknown window", false)),
     };
+    let state = app.state::<ShellState>();
+    // Serialize settings creation and panel delivery on the command workers.
+    let mut settings_window = if kind == "settings" {
+        Some(state.settings_window.lock().map_err(|_| poisoned())?)
+    } else {
+        None
+    };
     if let Some(window) = app.get_webview_window(&kind) {
         if let Some(view) = view.as_deref() {
-            let event = if kind == "settings" { "settings:panel" } else { "sources:view" };
-            window.emit(event, view).map_err(|_| platform_error("Unable to switch source view"))?;
+            if let Some(navigation) = &mut settings_window {
+                if navigation.listening {
+                    emit_settings_panel(&window, view)?;
+                } else {
+                    navigation.pending_panel = Some(view.to_owned());
+                }
+            } else {
+                window.emit("sources:view", view)
+                    .map_err(|_| platform_error("Unable to switch source view"))?;
+            }
         }
         window
             .show()
@@ -401,15 +425,19 @@ fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Res
             .set_focus()
             .map_err(|_| platform_error("Unable to focus window"));
     }
-    let state = app.state::<ShellState>();
     let selected_theme = state.store.lock().map_err(|_| poisoned())?.current.theme;
     let file = if kind == "sources" {
         format!("{file}?view={}", view.as_deref().unwrap_or("shares"))
-    } else if kind == "settings" {
+    } else if let Some(navigation) = &mut settings_window {
+        let generation = navigation.generation.wrapping_add(1);
+        **navigation = SettingsWindowNavigation {
+            generation,
+            ..Default::default()
+        };
         if let Some(panel) = view.as_deref() {
-            format!("{file}?panel={panel}")
+            format!("{file}?generation={generation}&panel={panel}")
         } else {
-            file.to_owned()
+            format!("{file}?generation={generation}")
         }
     } else {
         file.to_owned()
@@ -431,6 +459,31 @@ fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Res
         .map_err(|_| platform_error("Unable to create window"))?;
     Ok(())
 }
+fn emit_settings_panel(window: &tauri::WebviewWindow, panel: &str) -> Result<(), AppError> {
+    window.emit_to(window.label(), "settings:panel", panel)
+        .map_err(|_| platform_error("Unable to switch settings panel"))
+}
+
+#[tauri::command(async)]
+fn settings_window_ready(
+    window: tauri::WebviewWindow,
+    state: State<'_, ShellState>,
+    generation: u32,
+) -> Result<(), AppError> {
+    if window.label() != "settings" {
+        return Err(AppError::new("WINDOW_NOT_ALLOWED", "此窗口不能领取设置页签", false));
+    }
+    let mut navigation = state.settings_window.lock().map_err(|_| poisoned())?;
+    if navigation.generation == generation {
+        if let Some(panel) = &navigation.pending_panel {
+            emit_settings_panel(&window, panel)?;
+        }
+        navigation.pending_panel = None;
+        navigation.listening = true;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn choose_file(app: tauri::AppHandle) -> Result<Option<String>, AppError> {
     let selected =
@@ -660,6 +713,7 @@ pub fn run() {
             runtime_info,
             take_open_requests,
             window_open,
+            settings_window_ready,
             player_window_drag::player_start_window_drag,
             choose_file,
             transfer_entry::choose_transfer_paths,
@@ -899,6 +953,7 @@ pub fn run() {
                 store: Mutex::new(store),
                 data_dir: directory,
                 pending: Mutex::new(OpenInbox::default()),
+                settings_window: Mutex::new(SettingsWindowNavigation::default()),
             });
             app.manage(commands::Backend::new(
                 app.handle().clone(),

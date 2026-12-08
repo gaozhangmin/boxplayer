@@ -231,6 +231,26 @@ it('routes settings:panel to every panel, ignores unknown events and defaults un
  handle({payload:'not-supported'});await flushPromises();expect(wrapper.get('[data-testid="settings-nav-about"]').attributes('aria-current')).toBe('page')
  wrapper.unmount();expect(events.handlers.has('settings:panel')).toBe(false)
 })
+it('registers the panel listener before asking native to deliver a queued panel', async () => {
+  window.history.replaceState({}, '', '/settings.html?generation=4&panel=general')
+  const invoke = vi.mocked(native.nativeCall)
+  invoke.mockImplementation(async (command) => {
+    if (command === 'settings_window_ready') {
+      const deliver = events.handlers.get('settings:panel')
+      expect(deliver).toBeTypeOf('function')
+      deliver?.({ payload: 'about' })
+    }
+    return undefined as never
+  })
+  try {
+    const wrapper = await render()
+    expect(invoke).toHaveBeenCalledWith('settings_window_ready', { generation: 4 })
+    expect(wrapper.get('[data-testid="settings-nav-about"]').attributes('aria-current')).toBe('page')
+    wrapper.unmount()
+  } finally {
+    invoke.mockReset()
+  }
+})
 it.each([
  ['player','seekForwardSeconds',30],['video','hardwareDecode',false],['audio','audioDelay',1.5],['subtitle','subtitleFont','Fixture Sans'],
 ] as const)('saves the %s playback group through an isolated nested patch',async(panel,key,value)=>{
