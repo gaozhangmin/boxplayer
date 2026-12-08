@@ -41,10 +41,9 @@ pub fn loaded_start_position(preferences:&PlaybackPreferences,position:f64,durat
     let intro=preferences.skip_intro_seconds as f64;
     Some(if intro<duration{position.max(intro)}else{position})
 }
-pub fn seek_target(preferences:&PlaybackPreferences,forward:bool,position:f64,duration:f64)->f64 {
-    let step=if forward{preferences.seek_forward_seconds as f64}else{-(preferences.seek_backward_seconds as f64)};
+pub fn seek_target(position:f64,seconds:f64,duration:f64)->f64 {
     let position=if position.is_finite(){position.max(0.0)}else{0.0};
-    let target=(position+step).max(0.0);
+    let target=(position+seconds).max(0.0);
     if duration.is_finite()&&duration>0.0{target.min(duration)}else{target}
 }
 pub fn outro_reached(preferences:&PlaybackPreferences,position:f64,duration:f64,playing:bool)->bool {
@@ -83,13 +82,13 @@ mod tests {
     #[test]
     fn playback_default_seek_and_resume_preserve_existing_behavior_and_clamp_offsets(){
         let defaults=PlaybackPreferences::default();
-        assert_eq!(seek_target(&defaults,true,10.0,100.0),15.0);assert_eq!(seek_target(&defaults,false,2.0,100.0),0.0);
+        assert_eq!(seek_target(10.0, f64::from(defaults.seek_forward_seconds), 100.0),15.0);assert_eq!(seek_target(2.0, -f64::from(defaults.seek_backward_seconds), 100.0),0.0);
         assert_eq!(start_position(&defaults,Some((50.0,100.0)),None),50.0);
         assert_eq!(start_position(&defaults,Some((96.0,100.0)),None),0.0);
         let custom=PlaybackPreferences{seek_forward_seconds:30,seek_backward_seconds:10,resume_offset_seconds:8,skip_intro_seconds:20,..defaults};
         assert_eq!(start_position(&custom,Some((50.0,100.0)),None),42.0);assert_eq!(start_position(&custom,None,None),0.0);
         assert_eq!(start_position(&custom,Some((3.0,100.0)),None),0.0);
-        assert_eq!(seek_target(&custom,true,90.0,100.0),100.0);assert_eq!(seek_target(&custom,false,20.0,100.0),10.0);
+        assert_eq!(seek_target(90.0, f64::from(custom.seek_forward_seconds), 100.0),100.0);assert_eq!(seek_target(20.0, -f64::from(custom.seek_backward_seconds), 100.0),10.0);
         assert_eq!(start_position(&custom,Some((f64::NAN,100.0)),None),0.0);
     }
     #[test]

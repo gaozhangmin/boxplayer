@@ -120,11 +120,93 @@ fn libmpv_applies_every_step_in_a_seek_burst() {
         seek_exact(&mut mpv, &mut pending, start).unwrap();
         let started = Instant::now();
         for forward in steps {
-            seek_step(&mut mpv, &mut pending, &defaults, forward, &snapshot, duration).unwrap();
+            let seconds = if forward { f64::from(defaults.seek_forward_seconds) }
+                else { -f64::from(defaults.seek_backward_seconds) };
+            seek_step(&mut mpv, &mut pending, &snapshot, seconds, duration).unwrap();
         }
         wait_position(&mut mpv, expected);
         println!("seek burst from {start:.2}s to {expected:.2}s settled in {:?}", started.elapsed());
     }
+
+    let mut pending = None;
+    let snapshot = Snapshot { position: 12.0, duration, ..Snapshot::default() };
+    seek_exact(&mut mpv, &mut pending, 12.0).unwrap();
+    for seconds in [10.0, 10.0, -10.0] {
+        seek_step(&mut mpv, &mut pending, &snapshot, seconds, duration).unwrap();
+    }
+    // The second forward reaches the 30-second boundary before stepping back.
+    wait_position(&mut mpv, 20.0);
+}
+
+#[test]
+#[ignore = "Requires prepared libmpv runtime and ffmpeg"]
+fn libmpv_ignores_queued_events_from_replaced_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let video = temp.path().join("video.mp4");
+    let output = std::process::Command::new(
+        std::env::var_os("BOXPLAYER_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x54:rate=24:duration=4", "-c:v", "mpeg4"])
+    .arg(&video)
+    .output()
+    .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    let clip = video.to_str().unwrap();
+    let missing = temp.path().join("missing.mp4");
+    let missing = missing.to_str().unwrap();
+    let old = mpv.replace_file(clip).unwrap();
+    // Observe engine properties without draining the old START and FILE_LOADED events.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mpv.number("time-pos").is_none() {
+        assert!(Instant::now() < deadline, "first clip did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let failed = mpv.replace_file(missing).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while mpv.flag("idle-active") != Some(true) {
+        assert!(Instant::now() < deadline, "missing clip did not return to idle");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let current = mpv.replace_file(clip).unwrap();
+    assert_ne!(old, current, "reopening the same path must get a new entry");
+
+    // The replacement is queued after both retired entries, including the
+    // earlier successful load of the same path.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut starts = 0;
+    loop {
+        assert!(Instant::now() < deadline, "replacement clip did not reach FILE_LOADED");
+        let event = mpv.wait_playback_event(0.02);
+        let Some(event) = (unsafe { event.as_ref() }) else { continue };
+        match event.id {
+            ffi::EVENT_START_FILE => starts += 1,
+            ffi::EVENT_END_FILE => {
+                let end = unsafe { &*event.data.cast::<ffi::EndFile>() };
+                panic!("replacement accepted END_FILE for retired entry {} ({})", end.playlist_entry_id, end.error);
+            }
+            ffi::EVENT_FILE_LOADED => break,
+            _ => {}
+        }
+    }
+    assert_eq!(starts, 1);
+    assert_eq!(mpv.number("duration"), Some(4.0));
+
+    let missing_now = mpv.replace_file(missing).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "current failure was discarded");
+        let event = mpv.wait_playback_event(0.02);
+        let Some(event) = (unsafe { event.as_ref() }) else { continue };
+        if event.id == ffi::EVENT_END_FILE {
+            let end = unsafe { &*event.data.cast::<ffi::EndFile>() };
+            assert_eq!(end.playlist_entry_id, missing_now);
+            assert_eq!(end.error, ffi::ERROR_LOADING_FAILED);
+            break;
+        }
+    }
+    println!("discarded retired successful entry {old} and failed entry {failed}; loaded {current}; kept current failure {missing_now}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

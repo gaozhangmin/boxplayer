@@ -396,3 +396,22 @@ it('keeps one snapshot read in flight and ignores duplicate and out-of-order sna
     vi.useRealTimers()
   }
 })
+
+it('sends a separate ten-second step for each click before native progress changes', async () => {
+  const playing = { ...initial, position: 12, duration: 60, timelineRevision: 3 }
+  vi.mocked(native.playerState).mockResolvedValue(playing)
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const forward = wrapper.get('button[title="快进 10 秒"]')
+    await forward.trigger('click')
+    await forward.trigger('click')
+    await wrapper.get('button[title="后退 10 秒"]').trigger('click')
+
+    expect(vi.mocked(native.playerControl).mock.calls).toEqual(
+      [10, 10, -10].map(step => [playing.sessionId, 'seekRelative', step, undefined, playing]),
+    )
+  } finally {
+    wrapper.unmount()
+  }
+})

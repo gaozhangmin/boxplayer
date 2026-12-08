@@ -15,8 +15,17 @@ pub struct Event {
 }
 pub const ERROR_LOADING_FAILED: i32 = -13;
 pub(super) const EVENT_COMMAND_REPLY: i32 = 5;
+pub(super) const EVENT_START_FILE: i32 = 6;
+pub(super) const EVENT_END_FILE: i32 = 7;
+pub(super) const EVENT_FILE_LOADED: i32 = 8;
+pub(super) const EVENT_PLAYBACK_RESTART: i32 = 21;
 pub(super) const EVENT_PROPERTY_CHANGE: i32 = 22;
 pub(super) const EVENT_QUEUE_OVERFLOW: i32 = 24;
+
+#[repr(C)]
+struct StartFile {
+    playlist_entry_id: i64,
+}
 
 #[repr(C)]
 pub struct EndFile {
@@ -57,6 +66,7 @@ type Create = unsafe extern "C" fn() -> *mut c_void;
 type Init = unsafe extern "C" fn(*mut c_void) -> c_int;
 type Set = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
 type Command = unsafe extern "C" fn(*mut c_void, *const *const c_char) -> c_int;
+type CommandRet = unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> c_int;
 type CommandAsync = unsafe extern "C" fn(*mut c_void, u64, *const *const c_char) -> c_int;
 type AbortAsync = unsafe extern "C" fn(*mut c_void, u64);
 type Get = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_void) -> c_int;
@@ -78,6 +88,7 @@ pub struct Mpv {
     free: Free,
     free_node: FreeNode,
     _library: Library,
+    playback_events: PlaybackEvents,
     iso_fallback: Option<(i64, String)>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     renderer: Option<super::soia::Renderer>,
@@ -86,6 +97,52 @@ pub struct Mpv {
     disc: Option<Box<super::disc::DiscProtocol>>,
     runtime: std::path::PathBuf,
 }
+#[derive(Default)]
+struct PlaybackEvents {
+    entries: Vec<std::ops::Range<i64>>,
+    started: bool,
+}
+
+impl PlaybackEvents {
+    fn replace(&mut self, entry: i64) {
+        self.entries.clear();
+        self.entries.push(entry..entry + 1);
+        self.started = false;
+    }
+
+    fn owns(&self, entry: i64) -> bool {
+        self.entries.iter().any(|range| range.contains(&entry))
+    }
+
+    fn accept(&mut self, event: &Event) -> bool {
+        // START and END carry entry IDs. FILE_LOADED and PLAYBACK_RESTART are
+        // ordered after START and have no entry ID of their own.
+        match event.id {
+            EVENT_START_FILE => {
+                self.started = unsafe { event.data.cast::<StartFile>().as_ref() }
+                    .is_some_and(|start| self.owns(start.playlist_entry_id));
+                self.started
+            }
+            EVENT_END_FILE => {
+                let Some(end) = (unsafe { event.data.cast::<EndFile>().as_ref() }) else {
+                    return false;
+                };
+                if !self.owns(end.playlist_entry_id) {
+                    return false;
+                }
+                if end.playlist_insert_num_entries > 0 {
+                    let first = end.playlist_insert_id;
+                    self.entries.push(first..first + i64::from(end.playlist_insert_num_entries));
+                    self.started = false;
+                }
+                true
+            }
+            EVENT_FILE_LOADED | EVENT_PLAYBACK_RESTART => self.started,
+            _ => true,
+        }
+    }
+}
+
 fn error() -> AppError {
     AppError::new(
         "MPV_ERROR",
@@ -199,6 +256,7 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
+                playback_events: PlaybackEvents::default(),
                 iso_fallback: None,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
@@ -252,6 +310,26 @@ impl Mpv {
             Ok(mpv)
         }
     }
+    pub(super) fn replace_file(&mut self, url: &str) -> Result<i64, AppError> {
+        let url = c(url)?;
+        let args = [c"loadfile".as_ptr(), url.as_ptr(), c"replace".as_ptr(), std::ptr::null()];
+        let entry = unsafe {
+            let command: CommandRet = *self._library.get(b"mpv_command_ret\0").map_err(|_| error())?;
+            let mut result = Node { value: Value { int64: 0 }, format: 0 };
+            if command(self.ctx, args.as_ptr(), &mut result) < 0 {
+                return Err(error());
+            }
+            let entry = node_value(&result, 0).get("playlist_entry_id")
+                .and_then(|id| id.as_i64());
+            (self.free_node)(&mut result);
+            entry
+        };
+        let entry = entry.or_else(|| self.json("playlist/0/id").and_then(|id| id.as_i64()))
+            .ok_or_else(error)?;
+        self.playback_events.replace(entry);
+        Ok(entry)
+    }
+
     pub(super) fn load_media(&mut self, url: &str, remote_disc: bool) -> Result<(), AppError> {
         use super::disc::DiscImage;
 
@@ -261,7 +339,7 @@ impl Mpv {
         }
         if remote_disc {
             let uri = self.disc_uri(DiscImage::Remote(url.to_owned()))?;
-            return self.command(&["loadfile", &uri, "replace"]);
+            return self.replace_file(&uri).map(|_| ());
         }
         let path = Path::new(url);
         if path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("iso")) {
@@ -272,14 +350,12 @@ impl Mpv {
                 self.disc_uri(DiscImage::Local(path.to_owned())).ok()
             };
             if let Some(disc) = disc {
-                self.command(&["loadfile", &disc, "replace"])?;
-                self.iso_fallback = self.json("playlist/0/id")
-                    .and_then(|value| value.as_i64())
-                    .map(|entry| (entry, url.to_owned()));
+                let entry = self.replace_file(&disc)?;
+                self.iso_fallback = Some((entry, url.to_owned()));
                 return Ok(());
             }
         }
-        self.command(&["loadfile", url, "replace"])
+        self.replace_file(url).map(|_| ())
     }
 
     fn disc_uri(&mut self, image: super::disc::DiscImage) -> Result<String, AppError> {
@@ -296,7 +372,7 @@ impl Mpv {
         let Some((_, path)) = self.iso_fallback.take() else {
             return Ok(false);
         };
-        self.command(&["loadfile", &path, "replace"])?;
+        self.replace_file(&path)?;
         Ok(true)
     }
 
@@ -336,6 +412,7 @@ impl Mpv {
                     .get(b"mpv_free_node_contents\0")
                     .map_err(|_| error())?,
                 _library: library,
+                playback_events: PlaybackEvents::default(),
                 iso_fallback: None,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
@@ -497,11 +574,19 @@ impl Mpv {
     pub fn wait(&mut self, timeout: f64) -> *mut Event {
         unsafe { (self.wait)(self.ctx, timeout) }
     }
+    pub(super) fn wait_playback_event(&mut self, timeout: f64) -> *mut Event {
+        let event = self.wait(timeout);
+        if unsafe { event.as_ref() }.is_some_and(|event| self.playback_events.accept(event)) {
+            event
+        } else {
+            std::ptr::null_mut()
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn audio_spectrum(&self)->Option<Vec<u8>>{self.audio_analysis().map(|frame|frame.0)}
     /// Bounded in-memory FFT/RMS sample of the private 3x1024 live video branch.
     pub(crate) fn audio_analysis(&self) -> Option<(Vec<u8>,Option<f64>)> {
-        type CommandRet = unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> c_int;
         unsafe {
             let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
             let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), c"rgba".as_ptr(), std::ptr::null()];
@@ -516,7 +601,6 @@ impl Mpv {
     }
     /// In-memory RGB frame capture without requiring an FFmpeg image encoder.
     pub(crate) fn screenshot_raw(&self) -> Option<RawScreenshot> {
-        type CommandRet = unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> c_int;
         unsafe {
             let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
             let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), std::ptr::null()];

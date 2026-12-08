@@ -403,9 +403,9 @@ function closeLayer(event: KeyboardEvent) {
           </div>
           <div class="electron-transport">
             <button class="electron-icon" title="上一个" aria-label="上一个" type="button" :disabled="snapshot.queueIndex <= 0" @click="act('previous')"><SkipBack :size="21" fill="currentColor" /></button>
-            <button class="electron-icon" title="后退 10 秒" aria-label="后退 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="seek(position - 10)"><RotateCcw :size="23" /></button>
+            <button class="electron-icon" title="后退 10 秒" aria-label="后退 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="act('seekRelative', -10)"><RotateCcw :size="23" /></button>
             <button class="electron-icon" :title="playing ? '暂停' : '播放'" :aria-label="playing ? '暂停' : '播放'" type="button" @click="act('pause', playing ? 1 : 0)"><Pause v-if="playing" :size="22" fill="currentColor" /><Play v-else :size="22" fill="currentColor" /></button>
-            <button class="electron-icon" title="快进 10 秒" aria-label="快进 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="seek(position + 10)"><RotateCw :size="23" /></button>
+            <button class="electron-icon" title="快进 10 秒" aria-label="快进 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="act('seekRelative', 10)"><RotateCw :size="23" /></button>
             <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="act('next')"><SkipForward :size="21" fill="currentColor" /></button>
           </div>
           <div class="electron-window-actions">

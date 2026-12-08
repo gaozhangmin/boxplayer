@@ -1,7 +1,7 @@
 import type { PlayerSnapshot } from '@/platform/contracts'
 
 const timelineActions = new Set([
-  'seek', 'seekForward', 'seekBackward', 'nextChapter', 'previousChapter',
+  'seek', 'seekRelative', 'seekForward', 'seekBackward', 'nextChapter', 'previousChapter',
   'audio', 'subtitle', 'subtitleSecondary',
 ])
 

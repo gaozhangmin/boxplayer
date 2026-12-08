@@ -253,7 +253,7 @@ impl From<&Snapshot> for ControlTarget {
 impl Control {
     fn targets_timeline(&self) -> bool {
         matches!(self.action.as_str(),
-            "seek" | "seekForward" | "seekBackward" | "nextChapter" | "previousChapter"
+            "seek" | "seekRelative" | "seekForward" | "seekBackward" | "nextChapter" | "previousChapter"
             | "audio" | "subtitle" | "subtitleSecondary")
     }
 
@@ -390,7 +390,7 @@ impl Player {
             ));
         }
         match control.action.as_str() {
-            "pause" | "seek" | "volume" | "speed" | "zoom" | "aspect" | "audioDelay"
+            "pause" | "seek" | "seekRelative" | "volume" | "speed" | "zoom" | "aspect" | "audioDelay"
             | "subDelay" | "brightness" | "contrast" | "saturation" | "gamma" | "hue" | "loop"
             | "queue" | "queueLoop" => {
                 if !control.value.is_some_and(|v| v.is_finite()) {
@@ -778,7 +778,7 @@ fn reload_hls_session(mpv: &mut ffi::Mpv, url: &str) -> Result<(), AppError> {
     // HLS demuxer start offsets may skip the containing segment. Seek exactly
     // after FILE_LOADED instead, while decoding remains paused.
     mpv.set("start", "none")?;
-    mpv.command(&["loadfile", url, "replace"])
+    mpv.replace_file(url).map(|_| ())
 }
 struct StreamReplacement {
     quality: String,
@@ -791,7 +791,6 @@ struct StreamReplacement {
 struct PendingQuality {
     replacement: StreamReplacement,
     deadline: Instant,
-    playlist_entry: Option<i64>,
     reply: tokio::sync::oneshot::Sender<Result<(), AppError>>,
 }
 
@@ -905,14 +904,13 @@ fn seek_exact(
 fn seek_step(
     mpv: &mut ffi::Mpv,
     pending: &mut Option<PendingSeek>,
-    preferences: &crate::settings::PlaybackPreferences,
-    forward: bool,
     snapshot: &Snapshot,
+    seconds: f64,
     duration: f64,
 ) -> Result<(), AppError> {
     let position = PendingSeek::position(pending, Instant::now(), || mpv.flag("seeking"))
         .unwrap_or_else(|| mpv.number("time-pos").unwrap_or(snapshot.position));
-    let target = preferences::seek_target(preferences, forward, position, duration);
+    let target = preferences::seek_target(position, seconds, duration);
     seek_exact(mpv, pending, target)
 }
 
@@ -1116,7 +1114,6 @@ fn run_worker(
                                 pending_quality = Some(PendingQuality {
                                     replacement, reply,
                                     deadline: Instant::now() + Duration::from_secs(35),
-                                    playlist_entry: mpv.json("playlist/0/id").and_then(|value| value.as_i64()),
                                 });
                                 recovery_position = Some(position);
                                 recovery_tracks = Some(tracks);
@@ -1149,21 +1146,23 @@ fn run_worker(
                             want_paused = value != 0.0;
                             mpv.set("pause", if want_paused { "yes" } else { "no" })
                         }
-                        "seek" | "seekForward" | "seekBackward" => {
+                        "seek" | "seekRelative" | "seekForward" | "seekBackward" => {
                             let duration = if state.duration > 0.0 {
                                 state.duration
                             } else {
                                 mpv.number("duration").unwrap_or(0.0).max(0.0)
                             };
-                            let result = if control.action == "seek" {
-                                seek_exact(&mut mpv, &mut pending_seek, value.clamp(0.0, duration))
-                            } else {
-                                preferences::current(app).and_then(|latest| {
-                                    seek_step(
-                                        &mut mpv, &mut pending_seek, &latest,
-                                        control.action == "seekForward", &state, duration,
-                                    )
-                                })
+                            let result = match control.action.as_str() {
+                                "seek" => seek_exact(&mut mpv, &mut pending_seek, value.clamp(0.0, duration)),
+                                "seekRelative" => seek_step(&mut mpv, &mut pending_seek, &state, value, duration),
+                                action => preferences::current(app).and_then(|latest| {
+                                    let seconds = if action == "seekForward" {
+                                        f64::from(latest.seek_forward_seconds)
+                                    } else {
+                                        -f64::from(latest.seek_backward_seconds)
+                                    };
+                                    seek_step(&mut mpv, &mut pending_seek, &state, seconds, duration)
+                                }),
                             };
                             if result.is_ok() {
                                 intro_pending = false;
@@ -1251,7 +1250,7 @@ fn run_worker(
             let _ = change.reply.send(Err(quality_unavailable()));
             reload_hls_session(&mut mpv, &proxies.urls[0])?;
         }
-        let event = mpv.wait(if cfg!(target_os = "linux") { 0.008 } else { 0.04 });
+        let event = mpv.wait_playback_event(if cfg!(target_os = "linux") { 0.008 } else { 0.04 });
         if load_cancel.is_cancelled() {
             continue 'playback;
         }
@@ -1270,21 +1269,16 @@ fn run_worker(
                     ffi::EVENT_COMMAND_REPLY => {
                         sidecars.complete(&mut mpv, (*event).userdata, (*event).error >= 0);
                     }
-                    6 if !load_failed => { // MPV_EVENT_START_FILE
+                    ffi::EVENT_START_FILE if !load_failed => {
                         sidecars.reset(&mut mpv);
                         state.video_ready = false;
                     }
-                    21 if loaded => { // MPV_EVENT_PLAYBACK_RESTART, after initial buffering or a seek.
+                    ffi::EVENT_PLAYBACK_RESTART if loaded => {
                         #[cfg(any(target_os = "linux", target_os = "windows"))]
                         mpv.update_renderer();
                         state.video_ready = true;
                     }
-                    8 if !load_failed => {
-                        if let Some(change) = &pending_quality {
-                            if mpv.string("path").as_deref() != Some(&change.replacement.proxy) {
-                                continue;
-                            }
-                        }
+                    ffi::EVENT_FILE_LOADED if !load_failed => {
                         if pending_quality.is_some() {
                             let position = recovery_position.unwrap_or(0.0);
                             if position > 0.0 && seek_exact(&mut mpv, &mut pending_seek, position).is_err() {
@@ -1392,11 +1386,11 @@ fn run_worker(
                         }
                         log::info!("Player file loaded into native view");
                     }
-                    7 if !load_failed => {
+                    ffi::EVENT_END_FILE if !load_failed => {
                         if !(*event).data.is_null() {
                             let end = &*((*event).data as *const ffi::EndFile);
-                            if let Some(change) = &pending_quality {
-                                if end.error < 0 && change.playlist_entry.is_none_or(|id| id == end.playlist_entry_id) {
+                            if pending_quality.is_some() {
+                                if end.error < 0 {
                                     let change = pending_quality.take().unwrap();
                                     Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, "open_input", Some(end.error));
                                     if let Some(report) = &mut diagnostic { report.retry(); }
@@ -1855,7 +1849,7 @@ mod timeline_target_tests {
             timeline_revision: 1, ..Snapshot::default()
         };
         let mut controls = Vec::new();
-        for action in ["seek", "seekForward", "seekBackward", "nextChapter", "previousChapter",
+        for action in ["seek", "seekRelative", "seekForward", "seekBackward", "nextChapter", "previousChapter",
             "audio", "subtitle", "subtitleSecondary"]
         {
             let mut control: Control = serde_json::from_value(json!({
