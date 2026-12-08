@@ -1,11 +1,13 @@
 import {beforeEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises,type DOMWrapper} from '@vue/test-utils'
 import {createPinia} from 'pinia'
-import {h,KeepAlive,ref} from 'vue'
+import {h,KeepAlive,nextTick,reactive,ref} from 'vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {useLibraryNavigation} from '@/stores/libraryNavigation'
 import {serverItemRoute} from '@/features/servers/itemRoute'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
+import ServerHomeShelfRows, { type ServerHomeRow } from '@/features/servers/ServerHomeShelfRows.vue'
+import HomeShelfViewport from '@/features/library/electron/HomeShelfViewport.vue'
 import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
 import {browseServer,collectEpisodeQueue,normalizeItem,type ServerItem,type ServerPage} from '@/features/servers/workspace'
 import {createServerHomeRequestQueue} from '@/features/servers/homeRequests'
@@ -1046,5 +1048,54 @@ it('cancels running and queued work for a replaced Home source within the shared
   controller.abort()
   expect((await outcomes).map(outcome=>outcome.status)).toEqual(Array(4).fill('rejected'))
   browse.mockReset()
+ }
+})
+
+
+it('updates a shelf reservation and its live content without rebuilding its neighbors', async () => {
+ const rows = reactive<ServerHomeRow[]>(['first', 'second'].map(key => ({
+  key, title: key, route: { kind: 'children', id: key, title: key },
+  items: [], loading: false, needsPreview: true,
+ })))
+ const first = rows[0]!
+ const snapshot = vi.fn(() => ({}))
+ const wrapper = mount(ServerHomeShelfRows, {
+  props: {
+   rows, homeKeys: ['first', 'second'], portrait: true, leadKind: 'resume',
+   display: {
+    snapshot,
+    row: row => ({ key: row.key, title: row.title, cards: [], error: row.error, more: vi.fn() }),
+    visibility: vi.fn(),
+   },
+  },
+  global: { stubs: { HomeShelfViewport: {
+   props: ['reserveHeight', 'landscape', 'snapshot'], template: '<div><slot/></div>',
+  } } },
+ })
+ try {
+  expect(snapshot.mock.calls).toHaveLength(2)
+  expect(wrapper.findAllComponents(HomeShelfViewport).map(viewport => viewport.props('reserveHeight')))
+   .toEqual([true, true])
+
+  snapshot.mockClear()
+  first.loading = true
+  await nextTick()
+  expect(wrapper.findAllComponents(UnifiedMediaRow)[0]!.props('retrying')).toBe(true)
+  expect(snapshot).not.toHaveBeenCalled()
+
+  first.needsPreview = false
+  first.loading = false
+  first.error = 'Preview failed'
+  await nextTick()
+  expect(wrapper.text()).toContain('Preview failed')
+  expect(wrapper.findAllComponents(HomeShelfViewport).map(viewport => viewport.props('reserveHeight')))
+   .toEqual([false, true])
+  expect(snapshot).toHaveBeenCalledExactlyOnceWith('first')
+
+  await wrapper.setProps({ homeKeys: ['second'], portrait: false })
+  expect(wrapper.findAllComponents(UnifiedMediaRow).map(row => row.props('row').key)).toEqual(['second'])
+  expect(wrapper.getComponent(HomeShelfViewport).props('landscape')).toBe(true)
+ } finally {
+  wrapper.unmount()
  }
 })
