@@ -71,7 +71,7 @@ it('applies the current source scope to resolved playlist episodes and playback'
     expect(row().cardAt?.(0).key).toBe('show_1_1_1')
     expect(otherReads).toBe(0)
     vi.useFakeTimers()
-    await wrapper.get('.media-card').trigger('click')
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
     await wrapper.setProps({ localOnly: true })
     vi.advanceTimersByTime(300)
     expect(open).not.toHaveBeenCalled()

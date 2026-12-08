@@ -107,15 +107,57 @@ const emit = defineEmits<{ reorder: [source: string, target: string] }>()
 const menuCard = ref<UnifiedLibraryCard>()
 const position = ref({ x: 0, y: 0 })
 let clickTimer: ReturnType<typeof setTimeout> | undefined
-function toggleWatched(card: UnifiedLibraryCard) { clearTimeout(clickTimer); card.posterMenu?.action('watched') }
-function clickCard(card: UnifiedLibraryCard) { if (!card.posterMenu) { card.action(); return } clearTimeout(clickTimer); clickTimer = setTimeout(() => { clickTimer = undefined; card.action() }, 300) }
-function dragStart(event: DragEvent, card: UnifiedLibraryCard) { event.dataTransfer?.setData('text/plain', card.key); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move' }
-function dropCard(event: DragEvent, card: UnifiedLibraryCard) { const source = event.dataTransfer?.getData('text/plain'); if (source && source !== card.key) emit('reorder', source, card.key) }
-function openMenu(event: MouseEvent, card: UnifiedLibraryCard) { if (card.contextMenu) { card.contextMenu(event); return }; if (!card.posterMenu) return; event.preventDefault(); clearTimeout(clickTimer); menuCard.value = card; position.value = { x: Math.max(8, Math.min(event.clientX, window.innerWidth - 205)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 350)) } }
-function closeMenu() { menuCard.value = undefined }
-function resetCardInteraction() {
+function cancelPendingClick() {
   clearTimeout(clickTimer)
   clickTimer = undefined
+}
+function activateCard(card: UnifiedLibraryCard) {
+  cancelPendingClick()
+  card.action()
+}
+function activateCardFromKey(event: KeyboardEvent, card: UnifiedLibraryCard) {
+  if (!props.reordering && !event.repeat) activateCard(card)
+}
+function clickCard(event: MouseEvent, card: UnifiedLibraryCard) {
+  if (props.reordering) return
+  // A keyboard-generated or assistive click cannot be a pointer double-click.
+  if (!card.posterMenu || event.detail === 0) {
+    activateCard(card)
+    return
+  }
+  cancelPendingClick()
+  const key = card.key
+  clickTimer = setTimeout(() => {
+    clickTimer = undefined
+    // A refresh can replace cards while retaining the same row key.
+    visibleCards.value.find(entry => entry.card.key === key)?.card.action()
+  }, 300)
+}
+function toggleWatched(card: UnifiedLibraryCard) {
+  cancelPendingClick()
+  card.posterMenu?.action('watched')
+}
+watch(() => props.reordering, cancelPendingClick)
+function dragStart(event: DragEvent, card: UnifiedLibraryCard) { event.dataTransfer?.setData('text/plain', card.key); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move' }
+function dropCard(event: DragEvent, card: UnifiedLibraryCard) { const source = event.dataTransfer?.getData('text/plain'); if (source && source !== card.key) emit('reorder', source, card.key) }
+function openMenu(event: MouseEvent, card: UnifiedLibraryCard) {
+  if (card.contextMenu) {
+    cancelPendingClick()
+    card.contextMenu(event)
+    return
+  }
+  if (!card.posterMenu) return
+  event.preventDefault()
+  cancelPendingClick()
+  menuCard.value = card
+  position.value = {
+    x: Math.max(8, Math.min(event.clientX, window.innerWidth - 205)),
+    y: Math.max(8, Math.min(event.clientY, window.innerHeight - 350)),
+  }
+}
+function closeMenu() { menuCard.value = undefined }
+function resetCardInteraction() {
+  cancelPendingClick()
   closeMenu()
 }
 function keyMenu(event: KeyboardEvent) { if (event.key === 'Escape') closeMenu() }
@@ -144,9 +186,27 @@ onUnmounted(() => { resetCardInteraction(); document.removeEventListener('click'
     <div v-else-if="!itemCount" role="status" class="shelf-status">{{ t('libraryBrowse.empty') }}</div>
     <div ref="cardsElement" class="horizontal-row">
       <div v-if="range.top" class="virtual-spacer" aria-hidden="true" :style="{ height: Math.max(0, range.top - geometry.gap) + 'px' }" />
-      <div v-for="{ card, image, index } in visibleCards" :data-card-index="index" :key="card.key" class="media-card" role="button" tabindex="0" :draggable="reordering" :class="{ landscape: row.landscape, grouped: row.grouped }" :style="row.grouped ? categoryBannerStyle(card.title) : undefined" @dragstart="dragStart($event, card)" @dragover="reordering && $event.preventDefault()" @drop.prevent="dropCard($event, card)" @keydown.enter.self.prevent="!reordering && clickCard(card)" @keydown.space.self.prevent="!reordering && clickCard(card)" @click="!reordering && clickCard(card)" @dblclick.stop="openMenu($event, card)" @contextmenu="openMenu($event, card)">
+      <div
+        v-for="{ card, image, index } in visibleCards"
+        :data-card-index="index"
+        :key="card.key"
+        class="media-card"
+        role="button"
+        tabindex="0"
+        :draggable="reordering"
+        :class="{ landscape: row.landscape, grouped: row.grouped }"
+        :style="row.grouped ? categoryBannerStyle(card.title) : undefined"
+        @dragstart="dragStart($event, card)"
+        @dragover="reordering && $event.preventDefault()"
+        @drop.prevent="dropCard($event, card)"
+        @keydown.enter.self.prevent="activateCardFromKey($event, card)"
+        @keydown.space.self.prevent="activateCardFromKey($event, card)"
+        @click="clickCard($event, card)"
+        @dblclick.stop="openMenu($event, card)"
+        @contextmenu="openMenu($event, card)"
+      >
         <div class="artwork">
-          <input v-if="selection" type="checkbox" :checked="selection.includes(card.key)" :aria-label="card.title" tabindex="-1" style="position:absolute;top:8px;left:8px;z-index:4" @click.stop="card.action()" />
+          <input v-if="selection" type="checkbox" :checked="selection.includes(card.key)" :aria-label="card.title" tabindex="-1" style="position:absolute;top:8px;left:8px;z-index:4" @click.stop="activateCard(card)" />
           <MediaPosterPlaceholder v-if="!row.grouped" :kind="row.key === 'resume' ? 'resume' : row.key === 'music' ? 'music' : row.key === 'books' ? 'book' : 'film'" />
           <ServerArtwork v-if="card.homeArtwork" :home-source="card.homeArtwork" :alt="card.title" defer-until-visible />
           <img v-else-if="image" :key="image" :src="image" :alt="card.title" loading="lazy" @error="failedImages.add(image)" />

@@ -133,13 +133,13 @@ it('drops pending poster activation when the library route or active page change
     }),
   })
   try {
-    await wrapper.get('.media-card').trigger('click')
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
     activeRow.value = posterRow('tv/all')
     await nextTick()
     await vi.advanceTimersByTimeAsync(300)
     expect(action).not.toHaveBeenCalled()
 
-    await wrapper.get('.media-card').trigger('click')
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
     shown.value = false
     await nextTick()
     await vi.advanceTimersByTimeAsync(300)
@@ -147,7 +147,7 @@ it('drops pending poster activation when the library route or active page change
 
     shown.value = true
     await nextTick()
-    await wrapper.get('.media-card').trigger('click')
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
     await vi.advanceTimersByTimeAsync(300)
     expect(action).toHaveBeenCalledExactlyOnceWith('tv/all')
 
@@ -156,6 +156,90 @@ it('drops pending poster activation when the library route or active page change
     activeRow.value = posterRow('tv/mini')
     await nextTick()
     expect(document.body.querySelector('.home-poster-popup')).toBeNull()
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
+function posters(...cards: { key: string; action: () => void }[]): UnifiedLibraryRow {
+  return {
+    key: 'server:movies', title: 'Movies', more: () => {},
+    cards: cards.map(card => ({
+      ...card, title: card.key,
+      posterMenu: { server: true, tv: false, watched: false, disabled: [], action: vi.fn() },
+    })),
+  }
+}
+
+it.each(['Enter', ' '])('activates a menu-enabled poster immediately and ignores held %j', async (key) => {
+  const action = vi.fn()
+  const wrapper = mount(UnifiedMediaRow, { props: { row: posters({ key: 'film', action }) } })
+  try {
+    const card = wrapper.get('.media-card')
+    await card.trigger('keydown', { key })
+    expect(action).toHaveBeenCalledOnce()
+    await card.trigger('keydown', { key, repeat: true })
+    expect(action).toHaveBeenCalledOnce()
+
+    await wrapper.setProps({ reordering: true })
+    await card.trigger('keydown', { key })
+    expect(action).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('replaces pending pointer activation with a newer keyboard or accessible click', async () => {
+  vi.useFakeTimers()
+  const pointer = vi.fn()
+  const accessible = vi.fn()
+  const wrapper = mount(UnifiedMediaRow, {
+    props: { row: posters({ key: 'pointer', action: pointer }, { key: 'accessible', action: accessible }) },
+  })
+  try {
+    const [first, second] = wrapper.findAll('.media-card')
+    await first!.trigger('click', { detail: 1 })
+    await second!.trigger('click', { detail: 0 })
+    expect(accessible).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(pointer).not.toHaveBeenCalled()
+
+    await first!.trigger('click', { detail: 1 })
+    await second!.trigger('keydown', { key: 'Enter' })
+    expect(accessible).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(350)
+    expect(pointer).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('resolves a waiting pointer activation against the current card after a same-shelf refresh', async () => {
+  vi.useFakeTimers()
+  const previous = vi.fn()
+  const current = vi.fn()
+  const unrelated = vi.fn()
+  const wrapper = mount(UnifiedMediaRow, { props: { row: posters({ key: 'film', action: previous }) } })
+  try {
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
+    await wrapper.setProps({ row: posters({ key: 'film', action: current }) })
+    await vi.advanceTimersByTimeAsync(350)
+    expect(previous).not.toHaveBeenCalled()
+    expect(current).toHaveBeenCalledOnce()
+
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
+    await wrapper.setProps({ row: posters({ key: 'other-film', action: unrelated }) })
+    await vi.advanceTimersByTimeAsync(350)
+    expect(current).toHaveBeenCalledOnce()
+    expect(unrelated).not.toHaveBeenCalled()
+
+    await wrapper.get('.media-card').trigger('click', { detail: 1 })
+    await wrapper.setProps({ reordering: true })
+    await wrapper.setProps({ reordering: false })
+    await vi.advanceTimersByTimeAsync(350)
+    expect(unrelated).not.toHaveBeenCalled()
   } finally {
     wrapper.unmount()
     vi.useRealTimers()
