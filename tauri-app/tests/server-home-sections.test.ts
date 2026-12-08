@@ -3,6 +3,8 @@ import {mount,flushPromises,type DOMWrapper} from '@vue/test-utils'
 import {createPinia} from 'pinia'
 import {h,KeepAlive,ref} from 'vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
+import {useLibraryNavigation} from '@/stores/libraryNavigation'
+import {serverItemRoute} from '@/features/servers/itemRoute'
 import ServerHomeSections from '@/features/servers/ServerHomeSections.vue'
 import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
 import {browseServer,collectEpisodeQueue,normalizeItem,type ServerItem,type ServerPage} from '@/features/servers/workspace'
@@ -12,6 +14,10 @@ import {serverArtwork} from '@/features/sources/serverMetadata'
 vi.mock('@/features/sources/serverMetadata',async original=>({
  ...await original<typeof import('@/features/sources/serverMetadata')>(),serverArtwork:vi.fn()
 }))
+vi.mock('@/features/servers/itemRoute',async original=>{
+ const routes = await original<typeof import('@/features/servers/itemRoute')>()
+ return {...routes,serverItemRoute:vi.fn(routes.serverItemRoute)}
+})
 vi.mock('@/features/servers/workspace',async original=>{
  const workspace=await original<typeof import('@/features/servers/workspace')>()
  return {...workspace,collectEpisodeQueue:vi.fn(workspace.collectEpisodeQueue),browseServer:vi.fn(async(_account,route)=>({items:route.kind==='root'?[{id:'lib',name:'Library',isDirectory:true}]:[{id:'movie',name:'Film',kind:'movie',year:'2026',genres:[],isDirectory:false,playable:true}]}))}
@@ -61,6 +67,46 @@ it('Home row management changes Home independently of category favorites',async(
  const label=wrapper.findAll('label').find(label=>label.text().includes('电影'))!;await label.get('input').setValue(true);await flushPromises()
  expect(readPreferences(account.id).home).toContain('movies');expect(readPreferences(account.id).favorites).toEqual([])
  expect(browseServer).toHaveBeenCalledWith(account,{kind:'root',title:'媒体库'},expect.objectContaining({limit:100}));wrapper.unmount()
+})
+it('projects each discovered Home library once while preserving sidebar route order', async () => {
+ const accounts = Array.from({ length: 12 }, (_, index) => ({...account, id: 'projection-' + index, name: 'Server ' + index}))
+ const home = Array.from({ length: 20 }, (_, index) => 'library:collection-' + index).reverse()
+ const browse = vi.mocked(browseServer)
+ for (const source of accounts) {
+  localStorage.setItem(preferenceKey(source.id), JSON.stringify({version:1, home, favorites:[]}))
+ }
+ const complete = new Map<string, (page: ServerPage) => void>()
+ const fallback = browse.getMockImplementation()!
+ browse.mockImplementation((source, route, options) => route.kind === 'root'
+  ? new Promise(resolve => complete.set(source.id, resolve))
+  : fallback(source, route, options))
+ const pinia = createPinia()
+ const wrapper = mount(ServerHomeSections, {
+  props:{accounts, hideFavorites:true},
+  global:{plugins:[pinia], stubs:{HomeShelfViewport:true}},
+ })
+ try {
+  const navigation = useLibraryNavigation(pinia)
+  for (const source of accounts) {
+   await flushPromises()
+   const resolve = complete.get(source.id)
+   expect(resolve).toBeTypeOf('function')
+   resolve!({items:home.slice().reverse().map(key => ({
+    ...media(key.slice('library:'.length), source.name + ' ' + key), isDirectory:true, kind:'folder', libraryType:'movies',
+   })), total:home.length})
+  }
+  await flushPromises()
+  expect(navigation.serverMenus.map(menu => menu.id))
+   .toEqual(accounts.flatMap(source => home.map(key => source.id + ':' + key)))
+  expect(navigation.serverMenus[0]?.route).toMatchObject({kind:'category', id:'collection-19', libraryId:'collection-19'})
+  expect(wrapper.emitted('items')?.at(-1)?.[0]).toEqual(expect.arrayContaining([
+   expect.objectContaining({id:accounts[11]!.id+':library:collection-19'}),
+  ]))
+  expect(serverItemRoute).toHaveBeenCalledTimes(240)
+ } finally {
+  wrapper.unmount()
+  browse.mockImplementation(fallback)
+ }
 })
 it('does not restart an unchanged account refresh and releases loading on the discovery deadline', async () => {
  vi.useFakeTimers()

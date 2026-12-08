@@ -166,23 +166,33 @@ interface HomeLoad {
  request: ReturnType<typeof createServerHomeRequestQueue>
 }
 let homeLoad: HomeLoad | undefined
-const standardChoices: HomeChoice[] = categories.map(category=>({
- key:category.id,title:category.title,route:{kind:'category',category:category.id,title:category.title}
-}))
-function choices(server: ServerHome): HomeChoice[] {
- return [...standardChoices,...server.libraries.map(library=>({
-  key:'library:'+library.id,title:library.name,route:serverItemRoute(library)
- }))]
+const standardChoices = new Map<string, HomeChoice>(categories.map(category => [
+ category.id, {key:category.id,title:category.title,route:{kind:'category',category:category.id,title:category.title}},
+]))
+const choiceIndexes = new WeakMap<ServerItem[], ReadonlyMap<string, HomeChoice>>()
+function choices(server: ServerHome): ReadonlyMap<string, HomeChoice> {
+ const libraries = server.libraries
+ const cached = choiceIndexes.get(libraries)
+ if (cached) return cached
+ const available = new Map(standardChoices)
+ for (const library of libraries) {
+  const key = 'library:' + library.id
+  if (!available.has(key)) available.set(key, {key,title:library.name,route:serverItemRoute(library)})
+ }
+ // Discovery replaces the library array. Shelves, management and navigation share its routes.
+ choiceIndexes.set(libraries, available)
+ return available
 }
 
 function selectedRows(server: ServerHome): HomeRow[] {
  if(props.manager||props.favoritesOnly)return []
  const available=choices(server)
+ const existing=new Map(server.rows.map(row=>[row.key,row]))
  const keys=new Set([...server.preferences.home,...(props.unifiedLead?['resume','latest']:[])])
  return [...keys].flatMap(key=>{
-  const choice=available.find(option=>option.key===key)
+  const choice=available.get(key)
   if(!choice)return []
-  const row=server.rows.find(previous=>previous.key===key)
+  const row=existing.get(key)
   return row ? Object.assign(row,choice) : {...choice,items:[],loading:false,needsPreview:key.startsWith('library:')}
  })
 }
@@ -287,8 +297,24 @@ async function load() {
 function save(server:ServerHome,value:ServerPreferences){try{writePreferences(server.account.id,value);server.preferences=value;window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed',{detail:server.account.id}))}catch(cause){server.error=(cause as Error).message}}
 function toggle(server:ServerHome,key:string,checked:boolean){save(server,{...server.preferences,home:checked?[...new Set([...server.preferences.home,key])]:server.preferences.home.filter(value=>value!==key)})}
 function move(server:ServerHome,key:string,offset:number){const keys=[...server.preferences.home],index=keys.indexOf(key),target=index+offset;if(index<0||target<0||target>=keys.length)return;[keys[index],keys[target]]=[keys[target]!,keys[index]!];save(server,{...server.preferences,home:keys})}
-const items=computed<HomeManagementItem[]>(()=>servers.value.flatMap(server=>choices(server).map(choice=>({id:server.account.id+':'+choice.key,title:choice.title,sourceId:server.account.id,sourceTitle:server.account.name,available:true,optIn:true}))))
-watch(items,value=>{emit('items',value);navigation.setServerMenus(servers.value.flatMap(server=>server.preferences.home.flatMap(key=>{const choice=choices(server).find(choice=>choice.key===key);return choice?[{accountId:server.account.id,id:server.account.id+':'+key,title:choice.title+' - '+server.account.name,route:choice.route}]:[]})))},{immediate:true})
+const items = computed<HomeManagementItem[]>(() => servers.value.flatMap(server =>
+ Array.from(choices(server).values(), choice => ({
+  id:server.account.id+':'+choice.key,title:choice.title,sourceId:server.account.id,
+  sourceTitle:server.account.name,available:true,optIn:true,
+ }))))
+watch(items, value => emit('items', value), {immediate:true})
+const serverMenus = computed(() => servers.value.flatMap(server => {
+ const available = choices(server)
+ return server.preferences.home.flatMap(key => {
+  const choice = available.get(key)
+  return choice ? [{
+   accountId:server.account.id,id:server.account.id+':'+key,
+   title:choice.title+' - '+server.account.name,route:choice.route,
+  }] : []
+ })
+}))
+watch(serverMenus, navigation.setServerMenus, {immediate:true})
+
 function canResume(item: ServerItem) {
  const progress = item.progress ?? 0
  return progress < 100 && (progress > 0 || !item.watched)
@@ -341,7 +367,7 @@ useErrorNotice(()=>error.value,{title:'服务器操作未完成'})
   <ServerPlaylistPicker v-if="playlistTarget" :key="JSON.stringify([playlistTarget.account.id, playlistTarget.item.id])" :account="playlistTarget.account" :item="playlistTarget.item" @close="playlistTarget=undefined" />
   <slot v-if="unifiedLead" name="lead" :kind="leadKind" :cards="leadCards" />
   <template v-for="server in orderedServers" :key="server.account.id">
-   <section v-if="manager" class="server-home-manager"><h3>{{server.account.name}}</h3><p v-if="server.error" role="alert">{{server.error}} <button :disabled="server.discovering" @click="retryDiscovery(server)">重试</button></p><label v-for="choice in choices(server)" :key="choice.key"><input type="checkbox" :checked="server.preferences.home.includes(choice.key)" @change="toggle(server,choice.key,($event.target as HTMLInputElement).checked)"/><span>{{choice.title}}</span><button aria-label="上移" @click.prevent="move(server,choice.key,-1)">↑</button><button aria-label="下移" @click.prevent="move(server,choice.key,1)">↓</button></label></section>
+   <section v-if="manager" class="server-home-manager"><h3>{{server.account.name}}</h3><p v-if="server.error" role="alert">{{server.error}} <button :disabled="server.discovering" @click="retryDiscovery(server)">重试</button></p><label v-for="choice in choices(server).values()" :key="choice.key"><input type="checkbox" :checked="server.preferences.home.includes(choice.key)" @change="toggle(server,choice.key,($event.target as HTMLInputElement).checked)"/><span>{{choice.title}}</span><button aria-label="上移" @click.prevent="move(server,choice.key,-1)">↑</button><button aria-label="下移" @click.prevent="move(server,choice.key,1)">↓</button></label></section>
    <template v-else>
     <section v-if="!hideFavorites" class="server-home-favorites"><header><h2>{{server.account.name}}</h2><button @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})">查看全部</button></header><div class="server-home-cards"><div role="button" tabindex="0" class="server-source-card" @contextmenu.prevent="sourceContext={id:server.account.id,x:$event.clientX,y:$event.clientY}" @click="emit('navigate',server.account.id,{kind:'root',title:'媒体库'})"><img v-if="sourceCover(server.account.id)" class="source-symbol source-cover-image" :src="sourceCover(server.account.id)" alt=""/><span v-else class="source-symbol">▣</span><strong>{{server.account.name}}</strong><span v-if="reordering"><button aria-label="前移来源" @click.stop="moveSource(server.account.id,-1)">↑</button><button aria-label="后移来源" @click.stop="moveSource(server.account.id,1)">↓</button><button @click.stop="reordering=false">完成</button></span></div><button v-for="favorite in server.preferences.favorites.filter(favorite=>favoritesOnly||!favorite.hiddenOnHome)" :key="favorite.key" @click="emit('navigate',server.account.id,favorite.route)" @contextmenu.prevent="openMenu($event,server,favorite.route,undefined,favorite)"><div class="favorite-art"><ServerArtwork v-if="favorite.cover" :account="server.account" :path="favorite.cover" :alt="favorite.title"/><span v-else>☆</span></div><strong>{{favorite.title}}</strong></button></div></section>
     <UnifiedMediaRow v-if="server.error && !server.rows.some(row => row.error)" :retrying="server.discovering"
