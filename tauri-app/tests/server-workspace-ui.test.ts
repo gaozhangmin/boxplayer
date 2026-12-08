@@ -127,6 +127,34 @@ it('shows built-in Home rows before discovering libraries and preserves their ca
   wrapper.unmount()
  }
 })
+it.each(['home tab', 'replacement endpoint'] as const)('reloads a visible Home shelf after a %s refresh', async trigger => {
+ const home = { kind: 'home', title: 'Home' } as const
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({ version: 1, home: ['latest'], favorites: [] }))
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => route.kind === 'root' ? { items: [library] } : { items: [film] })
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: home },
+  global: { stubs: { ...stubs, HomeShelfViewport: visibleHomeShelf }, plugins: [createPinia()] },
+ })
+ try {
+  await flushPromises()
+  expect(wrapper.get('.server-home .poster-meta h5').text()).toBe(film.name)
+  const replacement = { ...account, baseUrl: 'https://replacement.test', authOrigins: ['https://replacement.test'] }
+  const owner = trigger === 'home tab' ? account : replacement
+  browse.mockImplementation(async (_account, route) => route.kind === 'root'
+   ? { items: [library] } : { items: [{ ...film, name: 'Refreshed film' }] })
+
+  if (trigger === 'home tab') await button(wrapper, '主屏幕').trigger('click')
+  else await wrapper.setProps({ account: replacement })
+  await flushPromises()
+
+  const latest = browse.mock.calls.filter(([, route]) => route.category === 'latest')
+  expect(latest.map(([source]) => source.baseUrl)).toEqual([account.baseUrl, owner.baseUrl])
+  expect(wrapper.get('.server-home .poster-meta h5').text()).toBe('Refreshed film')
+ } finally {
+  wrapper.unmount()
+ }
+})
 it('retries Home directory discovery without replacing the ready built-in row', async () => {
  localStorage.setItem(preferenceKey(account.id), JSON.stringify({
   version: 1, home: ['latest'], favorites: [],

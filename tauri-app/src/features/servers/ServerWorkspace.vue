@@ -447,7 +447,8 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   <div v-if="route.kind === 'home'" class="server-home">
     <nav class="workspace-tabs"><button :class="{active:route.kind==='home'}" @click="navigate({kind:'home',title:account.name})">主屏幕</button><button @click="navigate({kind:'search',title:'搜索',query:''})">搜索</button><button @click="navigate({kind:'root',title:'媒体库'})">媒体库</button></nav>
     <section v-if="preferences.favorites.some(f => !f.hiddenOnHome)"><h2>收藏夹</h2><div class="category-grid"><article v-for="favorite in preferences.favorites.filter(f => !f.hiddenOnHome)" :key="favorite.key"><button @click="navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route)" @contextmenu.prevent="openMenu(favorite.route, undefined, favorite)"><span v-if="favorite.cover" class="favorite-art"><ServerArtwork :account="account" :path="favorite.cover" :alt="favorite.title" /></span>{{ favorite.title }}</button><button :aria-label="favorite.title + '菜单'" @click="openMenu(favorite.route, undefined, favorite)">⋯</button></article></div></section>
-    <HomeShelfViewport v-for="row in homeRows" :key="row.key"
+    <!-- A new Home load replaces the rows. Observe them again even if their keys and screen positions match. -->
+    <HomeShelfViewport v-for="row in homeRows" :key="generation + ':' + row.key"
       :snapshot="row.viewport" :landscape="!preferences.portrait || row.key === 'resume'"
       :reserve-height="!row.requested || (row.loading && !row.items.length)"
       report-viewport
