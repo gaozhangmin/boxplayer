@@ -38,6 +38,7 @@ interface ServerHome {
  libraries: ServerItem[]
  rows: HomeRow[]
  discovering: boolean
+ artworkRevision: number
  error?: string
 }
 const navigation=useLibraryNavigation(),sources=useFileSourcesStore(),sourceManager=ref(false),reordering=ref(false)
@@ -131,7 +132,7 @@ function rowProjection(server: ServerHome, row: HomeRow): HomeRowProjection {
    title: item.name,
    sortValues: { title:item.name, addedAt:item.sortValues?.[row.key==='resume'?'seriesDatePlayed':'addedAt'] },
    duration: item.duration,
-   homeArtwork: path ? { account:server.account, path, revision:generation, read:homeArtwork.read } : undefined,
+   homeArtwork: path ? { account:server.account, path, revision:server.artworkRevision, read:homeArtwork.read } : undefined,
    rating: item.rating,
    overview: item.overview,
    progress: item.progress,
@@ -186,24 +187,27 @@ function selectedRows(server: ServerHome): HomeRow[] {
  })
 }
 
+function ownsHomeLoad(server: ServerHome, load: HomeLoad) {
+ return !load.controller.signal.aborted && servers.value.includes(server)
+}
+
 async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interactive = false) {
- const {controller,request}=load,session=controller.signal
- if(row.loading||session.aborted||!servers.value.includes(server)||!server.rows.includes(row))return
+ if(row.loading||!ownsHomeLoad(server,load)||!server.rows.includes(row))return
  const isVisible=()=>visibleShelves.has(server.account.id+':'+row.key)
  const preview=row.needsPreview
  let leftViewport=false
  row.loading=true
  try{
-  const result=await request(server.account,row.route,24,()=>{
+  const result=await load.request(server.account,row.route,24,()=>{
    if(interactive||isVisible())return 'visible'
    return preview?'offscreen':'background'
   })
-  if(session.aborted||!server.rows.includes(row))return
+  if(!ownsHomeLoad(server,load)||!server.rows.includes(row))return
   row.items=result.items
   row.error=undefined
  }catch(cause){
   leftViewport=cause===homePreviewOutOfView
-  if(!leftViewport&&!session.aborted&&server.rows.includes(row))row.error=asAppError(cause).message
+  if(!leftViewport&&ownsHomeLoad(server,load)&&server.rows.includes(row))row.error=asAppError(cause).message
  }finally{
   row.needsPreview=leftViewport
   row.loading=false
@@ -212,18 +216,17 @@ async function loadRow(server: ServerHome, row: HomeRow, load: HomeLoad, interac
 }
 
 async function discover(server: ServerHome, sessionLoad: HomeLoad) {
- const session=sessionLoad.controller.signal
- if(server.discovering||session.aborted||!servers.value.includes(server))return
+ if(server.discovering||!ownsHomeLoad(server,sessionLoad))return
  server.discovering=true
  try{
   const result=await sessionLoad.request(server.account,{kind:'root',title:'媒体库'},100)
-  if(session.aborted)return
+  if(!ownsHomeLoad(server,sessionLoad))return
   server.libraries=result.items
   server.error=undefined
  }catch(cause){
-  if(!session.aborted)server.error=asAppError(cause).message
+  if(ownsHomeLoad(server,sessionLoad))server.error=asAppError(cause).message
  }finally{server.discovering=false}
- if(session.aborted)return
+ if(!ownsHomeLoad(server,sessionLoad))return
  server.rows=selectedRows(server)
  await Promise.all(server.rows.filter(row=>row.needsPreview && visibleShelves.has(server.account.id+':'+row.key))
   .map(row=>loadRow(server,row,sessionLoad)))
@@ -244,6 +247,25 @@ function retryDiscovery(server: ServerHome) {
  if(homeLoad)void discover(server,homeLoad)
 }
 
+function serverForLoad(account: Account, cached?: ServerHome): ServerHome {
+ const server: ServerHome = {
+  account,preferences:readPreferences(account.id),libraries:cached?.libraries??[],
+  rows:cached?.rows.map(row=>({...row,loading:false,needsPreview:row.key.startsWith('library:')}))??[],
+  discovering:false,error:cached?.error,artworkRevision:generation
+ }
+ server.rows=selectedRows(server)
+ return server
+}
+
+async function loadServer(server: ServerHome, load: HomeLoad) {
+ // Built-in categories already have their routes. Discovered library rows
+ // get their own timeout when their routes are available.
+ await Promise.all([
+  discover(server,load),
+  ...server.rows.filter(row=>!row.key.startsWith('library:')).map(row=>loadRow(server,row,load))
+ ])
+}
+
 async function load() {
  generation++
  homeLoad?.controller.abort()
@@ -257,22 +279,9 @@ async function load() {
  if(context.value&&!isCurrentConnection(context.value.server.account))context.value=undefined
  if(prompt.value&&!isCurrentConnection(prompt.value.server.account))prompt.value=undefined
  const previous=new Map(servers.value.map(server=>[connectionKey(server.account),server]))
- servers.value=props.accounts.filter(account=>['jellyfin','emby','plex'].includes(account.providerId)).map(account=>{
-  const cached=previous.get(connectionKey(account))
-  const server: ServerHome = {
-   account,preferences:readPreferences(account.id),libraries:cached?.libraries??[],
-   rows:cached?.rows.map(row=>({...row,loading:false,needsPreview:row.key.startsWith('library:')}))??[],
-   discovering:false,error:cached?.error
-  }
-  server.rows=selectedRows(server)
-  return server
- })
- // Built-in categories already have their routes. Discovered library rows
- // get their own timeout when their routes are available.
- await Promise.all(servers.value.flatMap(server=>[
-  discover(server,sessionLoad),
-  ...server.rows.filter(row=>!row.key.startsWith('library:')).map(row=>loadRow(server,row,sessionLoad))
- ]))
+ servers.value=props.accounts.filter(account=>['jellyfin','emby','plex'].includes(account.providerId))
+  .map(account=>serverForLoad(account,previous.get(connectionKey(account))))
+ await Promise.all(servers.value.map(server=>loadServer(server,sessionLoad)))
 }
 function save(server:ServerHome,value:ServerPreferences){try{writePreferences(server.account.id,value);server.preferences=value;window.dispatchEvent(new CustomEvent('boxplayer:server-home-changed',{detail:server.account.id}))}catch(cause){server.error=(cause as Error).message}}
 function toggle(server:ServerHome,key:string,checked:boolean){save(server,{...server.preferences,home:checked?[...new Set([...server.preferences.home,key])]:server.preferences.home.filter(value=>value!==key)})}
@@ -302,7 +311,26 @@ function shownRows(server: ServerHome) {
  })
 }
 watch([()=>JSON.stringify([...currentConnections.value]),()=>props.manager,()=>props.favoritesOnly,()=>props.unifiedLead],()=>void load(),{immediate:true})
-function refresh(event?:Event){if(event instanceof StorageEvent&&!event.key?.startsWith('boxplayer:server-workspace:'))return;void load()}
+function refresh(event: Event) {
+ const sessionLoad = homeLoad
+ let match: ((server: ServerHome) => boolean) | undefined
+ if (event instanceof StorageEvent) {
+  if (!event.key?.startsWith('boxplayer:server-workspace:')) return
+  match = server => preferenceKey(server.account.id) === event.key
+ } else if (event instanceof CustomEvent && typeof event.detail === 'string') {
+  const accountId = event.detail
+  match = server => server.account.id === accountId
+ }
+ if (!match) { void load(); return }
+ if (!sessionLoad) return
+ const index = servers.value.findIndex(match)
+ const current = servers.value[index]
+ if (!current || !isCurrentConnection(current.account)) return
+ generation++
+ servers.value[index] = serverForLoad(current.account, current)
+ sessionLoad.request.cancelAccount(current.account.id)
+ void loadServer(servers.value[index]!, sessionLoad)
+}
 onMounted(()=>{window.addEventListener('storage',refresh);window.addEventListener('boxplayer:server-home-changed',refresh)})
 onUnmounted(()=>{generation++;homeLoad?.controller.abort();window.removeEventListener('storage',refresh);window.removeEventListener('boxplayer:server-home-changed',refresh)})
 useErrorNotice(()=>error.value,{title:'服务器操作未完成'})

@@ -817,3 +817,94 @@ it('discards a late resume queue from a replaced connection', async () => {
   browse.mockReset()
  }
 })
+
+it('refreshes one changed Home source and keeps unrelated discovery in flight', async () => {
+ const accounts = Array.from({length: 12}, (_, i) => ({
+  ...account, id: `source-${i}`, name: `Source ${i}`,
+ }))
+ const browse = vi.mocked(browseServer)
+ let heldSignal: AbortSignal | undefined
+ let finishHeld!: (page: ServerPage) => void
+ let aborted = 0
+ browse.mockImplementation(async (source, route, options) => {
+  if (source.id === 'source-11' && !heldSignal && route.kind === 'root') {
+   heldSignal = options?.signal
+   return new Promise<ServerPage>((resolve, reject) => {
+    finishHeld = resolve
+    heldSignal?.addEventListener('abort', () => {
+     aborted++
+     reject(new Error('cancelled'))
+    }, {once: true})
+   })
+  }
+  return {items: []}
+ })
+ const wrapper = mount(ServerHomeSections, {
+  props: {accounts, manager: true},
+  global: {plugins: [createPinia()]},
+ })
+ try {
+  await flushPromises()
+  expect(browse.mock.calls.filter(([, route]) => route.kind === 'root')).toHaveLength(12)
+  expect(heldSignal?.aborted).toBe(false)
+  browse.mockClear()
+  const firstMovieOption = wrapper.findAll('label').find(label => label.text().includes('电影'))!
+  await firstMovieOption.get('input').setValue(true)
+  await flushPromises()
+  expect(readPreferences(accounts[0]!.id).home).toContain('movies')
+  const discoveryIDs = () => browse.mock.calls.filter(([, route]) => route.kind === 'root').map(([source]) => source.id)
+  expect(discoveryIDs()).toEqual(['source-0'])
+  expect(aborted).toBe(0)
+  expect(heldSignal?.aborted).toBe(false)
+  finishHeld({items:[normalizeItem({Id:'held',Name:'Slow source library',Type:'CollectionFolder',IsFolder:true},false,true)]})
+  await flushPromises()
+  expect(wrapper.emitted('items')?.at(-1)?.[0]).toEqual(expect.arrayContaining([
+   expect.objectContaining({id:'source-11:library:held',title:'Slow source library'}),
+  ]))
+
+  browse.mockClear()
+  const key = preferenceKey(accounts[1]!.id)
+  localStorage.setItem(key, JSON.stringify({version:1,home:['movies'],favorites:[]}))
+  window.dispatchEvent(new StorageEvent('storage', {key}))
+  await flushPromises()
+  expect(discoveryIDs()).toEqual(['source-1'])
+
+  browse.mockClear()
+  window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+  await flushPromises()
+  expect(discoveryIDs().sort()).toEqual(accounts.map(source=>source.id).sort())
+ } finally {
+  wrapper.unmount()
+  browse.mockReset()
+ }
+})
+
+it('cancels running and queued work for a replaced Home source within the shared limit', async () => {
+ const controller = new AbortController()
+ const request = createServerHomeRequestQueue(controller.signal)
+ const heldSignals = new Map<string, AbortSignal>()
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_source, route, options) => {
+  heldSignals.set(route.title, options!.signal!)
+  return new Promise<ServerPage>(() => {})
+ })
+ const other = {...account,id:'other'}
+ const active = request(account,{kind:'category',title:'active'},24)
+ const second = request(account,{kind:'category',title:'second'},24)
+ const pending = request(account,{kind:'category',title:'pending'},24)
+ const unrelated = request(other,{kind:'root',title:'unrelated'},100)
+ const outcomes = Promise.allSettled([active,second,pending,unrelated])
+ try {
+  expect([...heldSignals.keys()]).toEqual(['active','second','unrelated'])
+  request.cancelAccount(account.id)
+  await flushPromises()
+  expect(heldSignals.get('active')?.aborted).toBe(true)
+  expect(heldSignals.get('second')?.aborted).toBe(true)
+  expect(heldSignals.get('unrelated')?.aborted).toBe(false)
+  expect(heldSignals.has('pending')).toBe(false)
+ } finally {
+  controller.abort()
+  expect((await outcomes).map(outcome=>outcome.status)).toEqual(Array(4).fill('rejected'))
+  browse.mockReset()
+ }
+})
