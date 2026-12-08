@@ -98,6 +98,59 @@ it('renders a ready Home shelf while another is pending and aborts the old reads
   expect(browse.mock.calls.map(([,route])=>route.category)).toEqual([undefined,'nextup','latest','movies',undefined])
  }finally{wrapper.unmount()}
 })
+it('shows built-in Home rows before discovering libraries and preserves their cards', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({
+  version: 1, home: ['library:lib', 'latest'], favorites: [],
+ }))
+ let finishDirectory!: (page: ServerPage) => void
+ const directory = new Promise<ServerPage>(resolve => { finishDirectory = resolve })
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => route.kind === 'root'
+  ? directory : { items: [route.id === library.id ? { ...film, id: 'lib-film', name: 'Library film' } : film] })
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'home', title: 'Home' } },
+  global: { stubs: { ...stubs, HomeShelfViewport: visibleHomeShelf }, plugins: [createPinia()] },
+ })
+ try {
+  await flushPromises()
+  const ready = wrapper.get('.server-home .poster-tile')
+  expect(ready.text()).toContain(film.name)
+  expect(browse.mock.calls.map(([, route]) => route.kind)).toEqual(['root', 'category'])
+  finishDirectory({ items: [library] })
+  await flushPromises()
+  const cards = wrapper.findAll('.server-home .poster-tile')
+  expect(cards.map(card => card.get('.poster-meta h5').text())).toEqual(['Library film', film.name])
+  expect(cards[1]?.element).toBe(ready.element)
+  expect(browse.mock.calls.filter(([, route]) => route.category === 'latest')).toHaveLength(1)
+ } finally {
+  finishDirectory({ items: [] })
+  wrapper.unmount()
+ }
+})
+it('retries Home directory discovery without replacing the ready built-in row', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({
+  version: 1, home: ['latest'], favorites: [],
+ }))
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_account, route) => route.kind === 'root' ? { items: [library] } : { items: [film] })
+ browse.mockRejectedValueOnce(new Error('Directory unavailable'))
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'home', title: 'Home' } },
+  global: { stubs: { ...stubs, HomeShelfViewport: visibleHomeShelf }, plugins: [createPinia()] },
+ })
+ try {
+  await flushPromises()
+  expect(wrapper.get('.server-load-error').text()).toContain('Directory unavailable')
+  const ready = wrapper.get('.server-home .poster-tile').element
+  await wrapper.get('.server-load-retry').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('.server-load-error').exists()).toBe(false)
+  expect(wrapper.get('.server-home .poster-tile').element).toBe(ready)
+  expect(browse.mock.calls.map(([, route]) => route.kind)).toEqual(['root', 'category', 'root'])
+ } finally {
+  wrapper.unmount()
+ }
+})
 it('loads only server Home shelves that approach the viewport', async () => {
  const libraries = Array.from({ length: 12 }, (_, index) => normalizeItem({
   Id: `qa-${index}`, Name: `Library ${index}`, Type: 'CollectionFolder', CollectionType: 'movies',

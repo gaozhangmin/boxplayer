@@ -156,6 +156,48 @@ async function loadHomeRow(row: HomeRow, interactive = false) {
   }
   if (current === generation && leftViewport && visibleHomeRows.has(row)) void loadHomeRow(row)
 }
+function syncHomeRows() {
+  const available = new Map(choices.value.map(choice => [choice.key, choice]))
+  const existing = new Map(homeRows.value.map(row => [row.key, row]))
+  homeRows.value = preferences.value.home.flatMap(key => {
+    const choice = available.get(key)
+    return choice ? [existing.get(key) ?? { ...choice, items: [], viewport: {}, requested: false, loading: false }] : []
+  })
+}
+
+async function discoverHomeLibraries(
+  account: Account, current: number, request: ReturnType<typeof createServerHomeRequestQueue>, signal: AbortSignal,
+) {
+  try {
+    const root = await request(account, libraryRoot, 60)
+    if (current !== generation) return
+    libraries.value = root.items
+    syncHomeRows()
+    void serverHomeStatistics(account, root.items, signal).then(value => {
+      if (current === generation) homeStatistics.value = value
+    }).catch(() => {})
+  } catch (cause) {
+    if (current === generation) {
+      pageLoadFailed.value = true
+      error.value = message(cause)
+    }
+  }
+}
+
+async function retryPageLoad() {
+  if (route.value.kind !== 'home' || !homeLoad || !activeLoad) return load()
+  if (loading.value) return
+  const current = generation
+  loading.value = true
+  pageLoadFailed.value = false
+  error.value = ''
+  try {
+    await discoverHomeLibraries({ ...props.account }, current, homeLoad, activeLoad.signal)
+  } finally {
+    if (current === generation) loading.value = false
+  }
+}
+
 async function load(append = false) {
   if (append && (loading.value || nextOffset.value === undefined)) return
   // Appending keeps the same route and its in-flight actions.
@@ -183,15 +225,10 @@ async function load(append = false) {
     if (target.kind === 'home') {
       const request = createServerHomeRequestQueue(controller.signal)
       homeLoad = request
-      const root = await request(account, { kind: 'root', title: '媒体库' }, 60)
-      if (current !== generation) return
-      libraries.value = root.items
-      void serverHomeStatistics(account,root.items,controller.signal).then(value=>{if(current===generation)homeStatistics.value=value}).catch(()=>{if(current===generation)homeStatistics.value=undefined})
-      const available = new Map(choices.value.map(choice => [choice.key, choice]))
-      homeRows.value = preferences.value.home.flatMap(key => {
-        const choice = available.get(key)
-        return choice ? [{ ...choice, items: [], viewport: {}, requested: false, loading: false }] : []
-      })
+      // Built-in routes exist before their server has returned its library directory.
+      libraries.value = []
+      syncHomeRows()
+      await discoverHomeLibraries(account, current, request, controller.signal)
     } else if(target.kind==='search'&&!target.query?.trim()){const page=await browseServer(account,{kind:'category',category:'nextup',title:'推荐剧集'},{limit:20});if(current===generation){items.value=page.items;total.value=page.total}} else if (target.kind === 'detail') {
       const value = await serverDetail(account, target.id!); if (current !== generation) return; detail.value = value
       if (value.isDirectory) {
@@ -401,11 +438,11 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   <h1 v-if="!toolbarTarget && !detailActive">{{ title }}</h1>
   <div v-if="pageLoadFailed" class="server-load-error" role="alert">
     <span>{{ error }}</span>
-    <button type="button" class="server-load-retry" :disabled="loading" @click="load()">重试</button>
+    <button type="button" class="server-load-retry" :disabled="loading" @click="retryPageLoad()">重试</button>
   </div>
   <p v-else-if="error" role="alert">{{ error }} <button :disabled="loading" @click="load()">重试</button></p>
   <p v-if="status && route.kind !== 'detail'" role="status">{{ status }}</p>
-  <ContentLoading v-if="loading && !detailActive && nextOffset === undefined" class="server-load-indicator" />
+  <ContentLoading v-if="loading && !detailActive && nextOffset === undefined && (route.kind !== 'home' || !homeRows.length)" class="server-load-indicator" />
   <div v-if="route.kind === 'home'" class="server-home">
     <nav class="workspace-tabs"><button :class="{active:route.kind==='home'}" @click="navigate({kind:'home',title:account.name})">主屏幕</button><button @click="navigate({kind:'search',title:'搜索',query:''})">搜索</button><button @click="navigate({kind:'root',title:'媒体库'})">媒体库</button></nav>
     <section v-if="preferences.favorites.some(f => !f.hiddenOnHome)"><h2>收藏夹</h2><div class="category-grid"><article v-for="favorite in preferences.favorites.filter(f => !f.hiddenOnHome)" :key="favorite.key"><button @click="navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route)" @contextmenu.prevent="openMenu(favorite.route, undefined, favorite)"><span v-if="favorite.cover" class="favorite-art"><ServerArtwork :account="account" :path="favorite.cover" :alt="favorite.title" /></span>{{ favorite.title }}</button><button :aria-label="favorite.title + '菜单'" @click="openMenu(favorite.route, undefined, favorite)">⋯</button></article></div></section>
