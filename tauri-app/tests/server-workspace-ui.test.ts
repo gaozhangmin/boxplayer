@@ -16,7 +16,10 @@ vi.mock('@/platform/native', () => ({ nativeCall: vi.fn() }))
 vi.mock('@/features/sources/serverMetadata', () => ({ serverArtwork: vi.fn() }))
 vi.mock('@/features/sources/mediaServer', () => ({ serverFavorite: vi.fn() }))
 vi.mock('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('@/features/sources/playlists', () => ({ createServerPlaylist: vi.fn(), deleteServerPlaylist: vi.fn(), deleteServerMedia: vi.fn(), listServerPlaylists: vi.fn(), serverPlaylistMembership: vi.fn(), setServerPlaylistMembership: vi.fn() }))
+vi.mock('@/features/sources/playlists', async original => ({
+ ...await original<typeof import('@/features/sources/playlists')>(),
+ createServerPlaylist: vi.fn(), deleteServerPlaylist: vi.fn(), deleteServerMedia: vi.fn(), listServerPlaylists: vi.fn(), serverPlaylistMembership: vi.fn(), setServerPlaylistMembership: vi.fn(),
+}))
 vi.mock('@/features/servers/workspace', async original => ({ ...await original<typeof import('@/features/servers/workspace')>(), browseServer: vi.fn(), collectPlayable: vi.fn(), collectEpisodeQueue: vi.fn(), serverDetail: vi.fn(), serverExtras: vi.fn(), similarServerItems: vi.fn(), serverFacets: vi.fn(), setWatched: vi.fn() }))
 const account = { id: 'synthetic-a', providerId: 'jellyfin' as const, userId: 'u', name: 'Synthetic', baseUrl: 'https://synthetic.test', authOrigins: ['https://synthetic.test'] }
 const film = normalizeItem({ Id: 'film', Name: 'Film', Type: 'Movie' }, false), library = normalizeItem({ Id: 'lib', Name: 'Films', Type: 'CollectionFolder' }, false, true)
@@ -523,6 +526,66 @@ it('appends near the bottom and retries failed pages without resetting the list'
   expect(browse.mock.calls.at(-1)?.[2]).toMatchObject({offset:1})
   expect(wrapper.findAll('.library-card')).toHaveLength(2)
   expect(wrapper.find('.server-page-end').exists()).toBe(false)
+ } finally {
+  wrapper.unmount()
+  vi.unstubAllGlobals()
+ }
+})
+
+it('reuses Plex aggregate pages until the browsing query or connection changes', async () => {
+ const owner = { ...account, providerId: 'plex' as const }
+ const initialRoute = { kind: 'category', category: 'movies', title: 'Movies' } as const
+ const callbacks: IntersectionObserverCallback[] = []
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback) { callbacks.push(callback) }
+  observe() {}
+  disconnect() {}
+ })
+ const calls: URL[] = []
+ vi.mocked(nativeCall).mockImplementation(async (command, args) => {
+  if (command !== 'http_request') return true
+  const url = new URL((args?.request as { url: string }).url)
+  calls.push(url)
+  const offset = Number(url.searchParams.get('X-Plex-Container-Start'))
+  const metadata = Array.from({ length: Math.min(100, 130 - offset) }, (_, index) => {
+   const id = offset + index + 1
+   return { ratingKey: String(id), title: `Film ${id} ${url.hostname}`, type: 'movie' }
+  })
+  const MediaContainer = url.pathname.endsWith('/sections')
+   ? { Directory: [{ key: '1', title: 'Films', type: 'movie' }] }
+   : { Metadata: metadata, totalSize: 130 }
+  return { status: 200, finalUrl: url.href, headers: {}, body: [...new TextEncoder().encode(JSON.stringify({ MediaContainer }))] }
+ })
+ const wrapper = mount(ServerWorkspace, { props: { account: owner, initialRoute }, global: { stubs } })
+ const titles = () => wrapper.findAll('.library-card h4').map(card => card.text())
+ try {
+  await flushPromises()
+  expect(titles(), wrapper.text()).toHaveLength(60)
+  expect(calls).toHaveLength(3)
+  const next = callbacks.at(-1)!
+  next([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+  await flushPromises()
+  expect(titles()).toHaveLength(120)
+  expect(titles()[119]).toBe('Film 120 synthetic.test')
+  expect(calls).toHaveLength(3)
+
+  const workspace = wrapper.vm as unknown as { navigate: (route: typeof initialRoute & { facet: 'year'; value: string }) => void }
+  workspace.navigate({ ...initialRoute, facet: 'year', value: '2026' })
+  await flushPromises()
+  expect(titles()).toHaveLength(60)
+  expect(calls).toHaveLength(6)
+  expect(calls.at(-1)?.searchParams.get('year')).toBe('2026')
+
+  await wrapper.setProps({ account: { ...owner, baseUrl: 'https://backup.test/prefix', authOrigins: ['https://backup.test'] } })
+  await flushPromises()
+  expect(titles()[0]).toBe('Film 1 backup.test')
+  expect(calls.slice(-3).every(url => url.hostname === 'backup.test')).toBe(true)
+  expect(calls).toHaveLength(9)
+
+  await wrapper.setProps({ navigationRevision: 1 })
+  await flushPromises()
+  expect(titles()).toHaveLength(60)
+  expect(calls).toHaveLength(12)
  } finally {
   wrapper.unmount()
   vi.unstubAllGlobals()

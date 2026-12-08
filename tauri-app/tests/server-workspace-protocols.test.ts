@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { allServerItems, browseServer, collectPlayable, compareItems, normalizeItem, randomRank, serverFacets, similarServerItems, serverDetail, serverExtras, setWatched, sortFields } from '@/features/servers/workspace'
+import { allServerItems, browseServer, collectPlayable, compareItems, createPlexCatalogPager, normalizeItem, randomRank, serverFacets, similarServerItems, serverDetail, serverExtras, setWatched, sortFields } from '@/features/servers/workspace'
 import type { Account } from '@/features/sources/contracts'
 import { json, request } from '@/features/sources/transport'
 vi.mock('@/features/sources/transport', async original => ({ ...await original<typeof import('@/features/sources/transport')>(), json: vi.fn(), request: vi.fn() }))
@@ -50,6 +50,97 @@ it('library roots preserve returned libraries and Plex section IDs', async () =>
   { id: 'section:1', kind: 'folder', isDirectory: true }, { id: 'section:2', libraryType: 'artist' }
  ])
 })
+it('reuses a complete Plex merge within one reader and leaves new accounts and filters independent', async () => {
+ const owner = account('plex')
+ const route = { kind: 'category', category: 'movies', title: 'Films' } as const
+ const options = { year: '2026', sort: 'title', descending: true } as const
+ const read = vi.mocked(json)
+ read.mockImplementation(async (source, _method, href) => {
+  const url = new URL(href)
+  if (url.pathname.endsWith('/sections')) {
+   return { MediaContainer: { Directory: [
+    { key: '1', title: 'Films A', type: 'movie' },
+    { key: '2', title: 'Films B', type: 'movie' },
+    { key: '3', title: 'Shows', type: 'show' },
+   ] } }
+  }
+  const section = Number(url.pathname.split('/').at(-2))
+  const suffix = url.searchParams.get('year') + ' ' + source.userId
+  return { MediaContainer: { Metadata: [
+   { ratingKey: 'shared', title: 'Film 2 ' + suffix, type: 'movie', summary: 'Section ' + section },
+   { ratingKey: String(section), title: 'Film ' + (section === 1 ? 1 : 10) + ' ' + suffix, type: 'movie' },
+  ], totalSize: 2 } }
+ })
+ try {
+  const page = createPlexCatalogPager(owner, route, options)!
+  const first = await page({ limit: 1 })
+  expect(first).toMatchObject({ items: [{ id: '2' }], nextOffset: 1, total: 3 })
+  const next = await page({ offset: first.nextOffset, limit: 2 })
+  expect(next).toMatchObject({ items: [{ id: 'shared', overview: 'Section 2' }, { id: '1' }], total: 3 })
+  expect(next.nextOffset).toBeUndefined()
+  expect(read).toHaveBeenCalledTimes(3)
+  const controller = new AbortController()
+  controller.abort(new Error('Left category'))
+  await expect(page({ offset: 1, signal: controller.signal })).rejects.toThrow('Left category')
+  expect(read).toHaveBeenCalledTimes(3)
+
+  const other = createPlexCatalogPager({ ...owner, userId: 'other' }, route, { ...options, year: '2025' })!
+  expect((await other({ limit: 1 })).items[0]?.name).toBe('Film 10 2025 other')
+  expect((await page({ limit: 1 })).items[0]?.name).toBe('Film 10 2026 u/a')
+  expect(read).toHaveBeenCalledTimes(6)
+  expect(createPlexCatalogPager(owner, { ...route, category: 'latest' })).toBeUndefined()
+  expect(createPlexCatalogPager(owner, { ...route, id: 'section:1' })).toBeUndefined()
+ } finally { read.mockReset() }
+})
+
+it.each(['failure', 'cancellation'])('does not reuse a partial Plex merge after %s', async reason => {
+ const read = vi.mocked(json)
+ const controller = new AbortController()
+ const roots = { MediaContainer: { Directory: [
+  { key: '1', type: 'movie', title: 'Films A' }, { key: '2', type: 'movie', title: 'Films B' },
+ ] } }
+ const section = (id: string) => ({ MediaContainer: { Metadata: [{ ratingKey: id, type: 'movie', title: id }], totalSize: 1 } })
+ const pager = createPlexCatalogPager(account('plex'), { kind: 'category', category: 'movies', title: 'Films' })!
+ read.mockResolvedValueOnce(roots).mockResolvedValueOnce(section('partial'))
+  .mockImplementationOnce(async () => {
+   if (reason === 'failure') throw new Error(reason)
+   controller.abort(new Error(reason))
+   return section('cancelled')
+  })
+ await expect(pager({ signal: controller.signal })).rejects.toThrow(reason)
+ read.mockResolvedValueOnce(roots).mockResolvedValueOnce(section('fresh')).mockResolvedValueOnce(section('second'))
+ expect((await pager()).items.map(item => item.id)).toEqual(['fresh', 'second'])
+ expect(read).toHaveBeenCalledTimes(6)
+})
+
+it('reads each source page once when collecting an entire Plex aggregate', async () => {
+ const read = vi.mocked(json)
+ read.mockImplementation(async (_owner, _method, href) => {
+  const url = new URL(href)
+  if (url.pathname.endsWith('/sections')) {
+   return { MediaContainer: { Directory: [{ key: '1', type: 'movie', title: 'Films' }] } }
+  }
+  const offset = Number(url.searchParams.get('X-Plex-Container-Start'))
+  const rows = Array.from({ length: Math.min(100, 205 - offset) }, (_, i) => {
+   const id = String(offset + i + 1)
+   return { ratingKey: id, type: 'movie', title: 'Film ' + id }
+  })
+  return { MediaContainer: { Metadata: rows, totalSize: 205 } }
+ })
+ try {
+  const owner = account('plex')
+  const route = { kind: 'category', category: 'movies', title: 'Films' } as const
+  const expected = Array.from({ length: 205 }, (_, i) => String(i + 1))
+  const items = await allServerItems(owner, route)
+  expect(items.map(item => item.id)).toEqual(expected)
+  expect(read).toHaveBeenCalledTimes(4)
+  read.mockClear()
+  const queue = await collectPlayable(owner, route)
+  expect(queue.map(item => item.id)).toEqual(expected)
+  expect(read).toHaveBeenCalledTimes(4)
+ } finally { read.mockReset() }
+})
+
 it('reads only the newest prefixes of large Plex libraries for Recent', async () => {
  const read=vi.mocked(json)
  const size=6000

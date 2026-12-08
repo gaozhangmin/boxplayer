@@ -160,24 +160,61 @@ export function normalizeItem(row: Record<string, any>, plex: boolean, root = fa
       airOrder: plex ? row.parentIndex == null || row.index == null ? undefined : row.parentIndex * 100000 + row.index : row.ParentIndexNumber == null || row.IndexNumber == null ? undefined : row.ParentIndexNumber * 100000 + row.IndexNumber } }
 }
 export interface ServerPage { items: ServerItem[]; nextOffset?: number; total?: number }
-export async function browseServer(account: Account, route: BrowseRoute, options: BrowseOptions = {}): Promise<ServerPage> {
+type PageRequest = Pick<BrowseOptions, 'offset' | 'limit' | 'signal'>
+type PlexCatalogSnapshot = { items?: ServerItem[] }
+
+function isPlexAggregate(account: Account, route: BrowseRoute) {
+  return account.providerId === 'plex' && route.kind === 'category' && !route.id && !route.personId
+    && !['playlists', 'resume', 'nextup', 'favorites'].includes(route.category || '')
+}
+
+function usesPlexRecentPrefix(route: BrowseRoute, options: BrowseOptions) {
+  return route.category === 'latest' && (!options.sort || options.sort === 'addedAt') && options.descending !== false
+}
+
+/** A complete Plex merge belongs to one browsing session, with fixed connection, route and filters. */
+export function createPlexCatalogPager(account: Account, route: BrowseRoute, options: Omit<BrowseOptions, keyof PageRequest> = {}) {
+  if (!isPlexAggregate(account, route) || usesPlexRecentPrefix(route, options)) return
+  const owner = { ...account }
+  const target = { ...route }
+  const filters = { ...options }
+  const snapshot: PlexCatalogSnapshot = {}
+  return ({ offset, limit, signal }: PageRequest = {}) =>
+    readServerPage(owner, target, { ...filters, offset, limit, signal }, snapshot)
+}
+
+export function browseServer(account: Account, route: BrowseRoute, options: BrowseOptions = {}): Promise<ServerPage> {
+  return readServerPage(account, route, options)
+}
+
+async function readServerPage(account: Account, route: BrowseRoute, options: BrowseOptions, snapshot?: PlexCatalogSnapshot): Promise<ServerPage> {
   mediaServerAccount(account)
   const offset = options.offset ?? 0, limit = options.limit ?? 60
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('分页参数无效')
+  options.signal?.throwIfAborted()
   options = { ...options, ...(route.value ? route.facet === 'genre' ? { genre: route.value } : ['studio', 'network'].includes(route.facet || '') ? { studio: route.value } : route.facet === 'year' ? { year: route.value } : route.facet === 'certification' ? { certification: route.value } : route.facet === 'rating' ? { minRating: route.value, maxRating: String(Number(route.value) + 0.999) } : {} : {}) }
   const plex = account.providerId === 'plex', root = route.kind === 'root', category = route.category
   // Plex has section-scoped catalogs. Merge video sections instead of guessing /library/all.
-  if (plex && route.kind === 'category' && !route.id && !route.personId && !['playlists', 'resume', 'nextup', 'favorites'].includes(category || '')) {
+  if (isPlexAggregate(account, route)) {
+    if (snapshot?.items) return slicePlexCatalog(snapshot.items, offset, limit)
     const roots = await browseServer(account, { kind: 'root', title: '' }, { signal: options.signal })
+    options.signal?.throwIfAborted()
     const types = category === 'movies' ? ['movie'] : category === 'shows' ? ['show'] : ['movie', 'show', 'video']
     const selected = roots.items.filter(item => types.includes(item.libraryType || ''))
-    if (category === 'latest' && (!options.sort || options.sort === 'addedAt') && options.descending !== false) {
+    if (usesPlexRecentPrefix(route, options)) {
       return browsePlexRecent(account, route, selected, options, offset, limit)
     }
-    const merged: ServerItem[] = []
-    for (const library of selected) merged.push(...await allServerItems(account, { ...route, id: library.id }, options))
-    const unique = [...new Map(merged.map(item => [item.id, item])).values()].sort((a,b) => compareItems(a,b,options.sort || (category === 'latest' ? 'addedAt' : 'sortName'),options.descending ?? category === 'latest'))
-    return { items: unique.slice(offset, offset + limit), total: unique.length, nextOffset: offset + limit < unique.length ? offset + limit : undefined }
+    const merged = new Map<string, ServerItem>()
+    for (const library of selected) {
+      const items = await allServerItems(account, { ...route, id: library.id }, options)
+      options.signal?.throwIfAborted()
+      for (const item of items) merged.set(item.id, item)
+    }
+    const sort = options.sort || (category === 'latest' ? 'addedAt' : 'sortName')
+    const descending = options.descending ?? category === 'latest'
+    const ordered = [...merged.values()].sort((a, b) => compareItems(a, b, sort, descending))
+    if (snapshot) snapshot.items = ordered
+    return slicePlexCatalog(ordered, offset, limit)
   }
   const sort = sortFields[options.sort || (category === 'latest' ? 'addedAt' : 'sortName')]
   const descending = options.descending ?? category === 'latest'
@@ -248,6 +285,11 @@ export async function browseServer(account: Account, route: BrowseRoute, options
   // than walking the entire video library looking for matching groups.
   const nextPage = next && (!collectionIndex || items.length > 0)
   return { items, total: collectionIndex && items.length !== rows.length ? undefined : total, nextOffset: nextPage && rows.length && (typeof total === 'number' ? offset + rows.length < total : rows.length === limit) ? offset + rows.length : undefined }
+}
+
+function slicePlexCatalog(items: ServerItem[], offset: number, limit: number): ServerPage {
+  const end = offset + limit
+  return { items: items.slice(offset, end), total: items.length, nextOffset: end < items.length ? end : undefined }
 }
 
 function plexAddedAt(item: ServerItem) {
@@ -330,8 +372,11 @@ export async function setWatched(account: Account, id: string, watched: boolean)
 export async function collectPlayable(account: Account, route: BrowseRoute, options: BrowseOptions = {}, seen = new Set<string>()): Promise<ServerItem[]> {
   if (seen.size > 1000) throw new Error('目录过多，请缩小播放范围')
   const items: ServerItem[] = [], ids = new Set<string>(); let offset = 0
+  const aggregate = createPlexCatalogPager(account, route, options)
   for (let page = 0; page < 100; page++) {
-    const result = await browseServer(account, route, { ...options, offset })
+    const result = await (aggregate
+      ? aggregate({ offset, limit: options.limit, signal: options.signal })
+      : browseServer(account, route, { ...options, offset }))
     let added = 0
     for (const item of result.items) {
       if (ids.has(item.id)) continue
@@ -373,8 +418,11 @@ export function compareItems(a: ServerItem, b: ServerItem, sort: keyof typeof so
 /** Exhaust all pages before local ordering: never sort only the current Plex page. */
 export async function allServerItems(account: Account, route: BrowseRoute, options: BrowseOptions = {}): Promise<ServerItem[]> {
  const result = new Map<string, ServerItem>(); let offset = 0
+ const sortOptions: BrowseOptions = { ...options, sort: 'sortName' }
+ const aggregate = createPlexCatalogPager(account, route, sortOptions)
  for (let page = 0; page < 100; page++) {
-  const data = await browseServer(account, route, { ...options, sort: 'sortName', offset, limit: 100 }); let added = 0
+  const pageOptions = { offset, limit: 100, signal: options.signal }
+  const data = await (aggregate ? aggregate(pageOptions) : browseServer(account, route, { ...sortOptions, ...pageOptions })); let added = 0
   for (const item of data.items) if (!result.has(item.id)) { added++; result.set(item.id, item) }
   if (data.nextOffset === undefined) return [...result.values()]
   if (!added || data.nextOffset <= offset) throw new Error('服务器未推进分页')
