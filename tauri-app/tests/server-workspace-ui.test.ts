@@ -5,6 +5,7 @@ import { defineComponent } from 'vue'
 import { createPinia } from 'pinia'
 import ServerWorkspace from '@/features/servers/ServerWorkspace.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
+import ServerListing from '@/features/servers/electron/ServerListing.vue'
 import { browseServer, normalizeItem, collectPlayable, collectEpisodeQueue, serverDetail, serverExtras, similarServerItems, serverFacets, setWatched, type ServerPage } from '@/features/servers/workspace'
 import { serverArtwork } from '@/features/sources/serverMetadata'
 import { nativeCall } from '@/platform/native'
@@ -329,6 +330,36 @@ it('revokes replaced, stale and unmounted artwork blobs while preserving owning-
  const revoke = vi.fn(); vi.stubGlobal('URL', Object.assign(URL, { revokeObjectURL: revoke }))
  const wrapper = mount(ServerArtwork, { props: { account, path: 'Items/old/Images/Primary' } }); await wrapper.setProps({ path: 'Items/new/Images/Primary' }); await flushPromises(); resolve('blob:old'); await flushPromises()
  expect(revoke).toHaveBeenCalledWith('blob:old'); expect(wrapper.find('img').attributes('src')).toBe('blob:new'); expect(vi.mocked(serverArtwork).mock.calls[1]?.[0].id).toBe(account.id); wrapper.unmount(); expect(revoke).toHaveBeenCalledWith('blob:new')
+})
+
+it('only starts artwork for server listing cards that approach the viewport', async () => {
+ const load = vi.mocked(serverArtwork).mockResolvedValue('blob:listing-artwork')
+ let notify!: IntersectionObserverCallback
+ const targets: Element[] = []
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback) { notify = callback }
+  observe(element: Element) { targets.push(element) }
+  unobserve() {}
+  disconnect() {}
+ })
+ const items = [
+  { ...film, imagePath: 'Items/film/Images/Primary' },
+  { ...film, id: 'second', name: 'Second', imagePath: 'Items/second/Images/Primary' },
+ ]
+ const wrapper = mount(ServerListing, { props: { account, items, mode: 'grid' }, attachTo: document.body })
+ try {
+  await flushPromises()
+  expect(targets).toHaveLength(2)
+  expect(load).not.toHaveBeenCalled()
+  notify([{ target: targets[1]!, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+  await flushPromises()
+  expect(load).toHaveBeenCalledExactlyOnceWith(account, items[1]!.imagePath, expect.any(AbortSignal))
+  expect(wrapper.get('img').attributes('alt')).toBe('Second')
+ } finally {
+  wrapper.unmount()
+  load.mockReset()
+  vi.unstubAllGlobals()
+ }
 })
 
 it('reads shelf artwork on entry, cancels it on exit and keeps completed posters during scrolling', async () => {

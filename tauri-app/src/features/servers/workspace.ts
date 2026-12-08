@@ -360,13 +360,15 @@ export async function collectEpisodeQueue(account: Account, episode: ServerItem,
   return episodes
 }
 
+const compareServerText = new Intl.Collator(undefined, { numeric: true }).compare
+
 export function needsLocalSort(account: Account, sort?: keyof typeof sortFields) { return sort === 'random' || account.providerId === 'plex' && ['videoBitrate', 'airTime', 'artist', 'seriesTitle', 'airOrder'].includes(sort || '') }
 export function compareItems(a: ServerItem, b: ServerItem, sort: keyof typeof sortFields, descending = false, seed = 0): number {
  const value = (item: ServerItem) => sort === 'random' ? randomRank(item.id, seed) : item.sortValues?.[sort]
  const x = value(a), y = value(b), missingX = x == null || x === '', missingY = y == null || y === ''
  if (missingX !== missingY) return missingX ? 1 : -1
- const result = missingX ? 0 : typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })
- return result * (descending ? -1 : 1) || a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id)
+ const result = missingX ? 0 : typeof x === 'number' && typeof y === 'number' ? x - y : compareServerText(String(x), String(y))
+ return result * (descending ? -1 : 1) || compareServerText(a.name, b.name) || a.id.localeCompare(b.id)
 }
 /** Exhaust all pages before local ordering: never sort only the current Plex page. */
 export async function allServerItems(account: Account, route: BrowseRoute, options: BrowseOptions = {}): Promise<ServerItem[]> {

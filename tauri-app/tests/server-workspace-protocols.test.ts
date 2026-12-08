@@ -160,6 +160,22 @@ it('orders complete Plex fallback data, keeps missing fields last and random ord
  expect(randomRank('same', 123)).toBe(randomRank('same', 123)); expect(randomRank('same', 123)).not.toBe(randomRank('same', 124))
 })
 
+it('uses natural server ordering for strings and stable ties with missing values last', () => {
+ const make = (id: string, name: string, artist?: string) => ({
+  ...normalizeItem({ Id: id, Name: name, Type: 'Movie' }, false),
+  sortValues: { artist },
+ })
+ const items = [
+  make('missing', 'Film 1'), make('a', 'Film 10', 'Artist 2'),
+  make('c', 'Film 2', 'Artist 2'), make('b', 'Film 2', 'Artist 2'),
+  make('last-artist', 'Film 3', 'Artist 12'),
+ ]
+ const order = (descending: boolean) => [...items]
+  .sort((a, b) => compareItems(a, b, 'artist', descending)).map(item => item.id)
+ expect(order(false)).toEqual(['b', 'c', 'a', 'last-artist', 'missing'])
+ expect(order(true)).toEqual(['last-artist', 'b', 'c', 'a', 'missing'])
+})
+
 it('server facet indexes preserve library scope and video type; child routes filter that same scope', async () => {
  const owner = account(); vi.mocked(json).mockResolvedValueOnce({ Items: [{ Name: '科幻', ChildCount: 3 }], TotalRecordCount: 1 })
  expect(await serverFacets(owner, { kind: 'category', category: 'movies', id: 'library/a', title: '类型', facet: 'genre' })).toEqual([{ value: '科幻', label: '科幻', count: 3 }])

@@ -42,7 +42,7 @@ function getListingMetaItems(item:ServerItem){return [item.rating?'★ '+item.ra
                       'library-cover-list': currentListingBrowseMode === 'list' && !root
                     }"
                   >
-                    <ServerArtwork v-if="listingArtwork(item)" :account="account" :path="listingArtwork(item)" :alt="item.name" :folder-fallback="root" />
+                    <ServerArtwork v-if="listingArtwork(item)" defer-until-visible :account="account" :path="listingArtwork(item)" :alt="item.name" :folder-fallback="root" />
                     <div v-if="root && !listingArtwork(item)" class="root-library-fallback"><Folder :size="56" aria-hidden="true" /></div>
                     <div v-else class="media-card-placeholder media-image-placeholder"><MediaPosterPlaceholder /></div>
                     <div v-if="root && selection" class="root-library-check"><input type="checkbox" :checked="selection?.includes(item.id)" tabindex="-1" :aria-label="item.name" /></div>
