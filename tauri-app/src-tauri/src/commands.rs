@@ -2773,19 +2773,62 @@ pub async fn server_artwork(
     path: String,
     request_id: Option<String>,
 ) -> Result<String, AppError> {
- if path.len()>4096||path.contains('\\')||path.contains('\r')||path.contains('\n')||path.starts_with("//")||url::Url::parse(&path).is_ok(){return Err(AppError::new("ARTWORK_PATH","服务器封面路径无效",false))}
- let backend=app.state::<Backend>();let account=backend.accounts.list()?.into_iter().find(|a|a.id==account_id&&matches!(a.provider_id.as_str(),"plex"|"emby"|"jellyfin")).ok_or_else(||AppError::new("ACCOUNT_MISSING","服务器账号不存在",false))?;
- let url=format!("{}/{}",account.base_url.trim_end_matches('/'),path.trim_start_matches('/'));let parsed=url::Url::parse(&url).map_err(|_|AppError::new("ARTWORK_PATH","服务器封面路径无效",false))?;
- if parsed.query_pairs().any(|(key,_)|matches!(key.to_lowercase().as_str(),"token"|"api_key"|"access_token"|"x-plex-token"|"authorization")){return Err(AppError::new("ARTWORK_PATH","封面路径不能携带账号凭据",false))}
- let identity=format!("{}|{}|{}",account.base_url,account.user_id,url);let cache=app.state::<crate::artwork_cache::ArtworkCache>().account_cache(&account_id);
- let bytes=if let Some(bytes)=cache.read_private(&identity)?{bytes}else{
-  let response=backend.request(HttpRequest{request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),provider_id:account.provider_id,account_id:account_id.clone(),method:"GET".into(),url,headers:Default::default(),body:None,timeout_ms:Some(30000),proxy:None}).await?;
-  if response.status!=200||response.body.len()>8*1024*1024||crate::artwork_cache::mime(&response.body).is_none(){return Err(AppError::new("ARTWORK_FORMAT","服务器封面格式无效或过大",false))}
-  // A logout while HTTP is pending must not repopulate that account's cache.
-  if !backend.accounts.list()?.iter().any(|a|a.id==account_id){return Err(AppError::new("ACCOUNT_MISSING","服务器账号已退出",false))}
-  cache.store_private(&identity,&response.body)?;if !backend.accounts.list()?.iter().any(|a|a.id==account_id){app.state::<crate::artwork_cache::ArtworkCache>().remove_account(&account_id);return Err(AppError::new("ACCOUNT_MISSING","服务器账号已退出",false))}response.body
- };
- use base64::Engine;Ok(format!("data:{};base64,{}",crate::artwork_cache::mime(&bytes).unwrap_or("image/jpeg"),base64::engine::general_purpose::STANDARD.encode(bytes)))
+    if path.len() > 4096
+        || path.contains(['\\', '\r', '\n'])
+        || path.starts_with("//")
+        || url::Url::parse(&path).is_ok()
+    {
+        return Err(AppError::new("ARTWORK_PATH", "服务器封面路径无效", false));
+    }
+    let backend = app.state::<Backend>();
+    let account = backend.accounts.get(&account_id)?
+        .filter(|account| matches!(account.provider_id.as_str(), "plex" | "emby" | "jellyfin"))
+        .ok_or_else(|| AppError::new("ACCOUNT_MISSING", "服务器账号不存在", false))?;
+    let url = format!("{}/{}", account.base_url.trim_end_matches('/'), path.trim_start_matches('/'));
+    let parsed = url::Url::parse(&url)
+        .map_err(|_| AppError::new("ARTWORK_PATH", "服务器封面路径无效", false))?;
+    if parsed.query_pairs().any(|(key, _)| matches!(key.to_ascii_lowercase().as_str(),
+        "token" | "api_key" | "access_token" | "x-plex-token" | "authorization"))
+    {
+        return Err(AppError::new("ARTWORK_PATH", "封面路径不能携带账号凭据", false));
+    }
+    if !account.auth_origins.contains(&parsed.origin().ascii_serialization()) {
+        return Err(AppError::new("ACCOUNT_ORIGIN", "该账号未授权此请求目标", false));
+    }
+
+    let identity = format!("{}|{}|{}", account.base_url, account.user_id, url);
+    let cache = app.state::<crate::artwork_cache::ArtworkCache>().account_cache(&account_id);
+    let bytes = if let Some(bytes) = cache.read_private(&identity)? {
+        backend.accounts.with_server_artwork_source(&account, || Ok(bytes))?
+    } else {
+        let response = backend.request(HttpRequest {
+            request_id: request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            provider_id: account.provider_id.clone(),
+            account_id,
+            method: "GET".into(),
+            url,
+            headers: Default::default(),
+            body: None,
+            timeout_ms: Some(30000),
+            proxy: None,
+        }).await?;
+        if response.status != 200
+            || response.body.len() > 8 * 1024 * 1024
+            || crate::artwork_cache::mime(&response.body).is_none()
+        {
+            return Err(AppError::new("ARTWORK_FORMAT", "服务器封面格式无效或过大", false));
+        }
+        backend.accounts.with_server_artwork_source(&account, || {
+            cache.store_private(&identity, &response.body)
+        })?;
+        response.body
+    };
+    use base64::Engine;
+    Ok(format!(
+        "data:{};base64,{}",
+        crate::artwork_cache::mime(&bytes).unwrap_or("image/jpeg"),
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }
 
 // Provider artwork stays native: CSP need not admit arbitrary remote images or tokens.

@@ -245,6 +245,42 @@ impl Accounts {
         rows.map(|r| serde_json::from_str(&r.map_err(database)?).map_err(|_| invalid()))
             .collect()
     }
+    fn by_id(db: &Connection, id: &str) -> Result<Option<Account>, AppError> {
+        let metadata = db
+            .prepare_cached("SELECT metadata FROM accounts WHERE id=?1")
+            .map_err(database)?
+            .query_row([id], |row| row.get::<_, String>(0))
+            .optional()
+            .map_err(database)?;
+        metadata
+            .map(|value| serde_json::from_str(&value).map_err(|_| invalid()))
+            .transpose()
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Result<Option<Account>, AppError> {
+        let db = self.db.lock().map_err(|_| invalid())?;
+        Self::by_id(&db, id)
+    }
+
+    /// Bind cached server artwork to the connection that authorized its read.
+    pub(crate) fn with_server_artwork_source<T>(
+        &self,
+        expected: &Account,
+        action: impl FnOnce() -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
+        let db = self.db.lock().map_err(|_| invalid())?;
+        let current = Self::by_id(&db, &expected.id)?
+            .ok_or_else(|| AppError::new("ACCOUNT_MISSING", "服务器账号不存在", false))?;
+        if current.provider_id != expected.provider_id
+            || current.base_url != expected.base_url
+            || current.user_id != expected.user_id
+            || current.auth_origins != expected.auth_origins
+        {
+            return Err(AppError::new("ARTWORK_SOURCE_CHANGED", "服务器连接已变更", true));
+        }
+        action()
+    }
+
     /// Keep metadata stable while committing a source-owned local transaction.
     pub fn with_current<T>(&self,expected:&Account,work:impl FnOnce()->Result<T,AppError>)->Result<T,AppError>{
         let db=self.db.lock().map_err(|_|invalid())?;
@@ -660,6 +696,55 @@ pub(crate) mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn server_artwork_uses_the_selected_row_and_discards_replaced_connections() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let account = Account {
+            id: String::new(),
+            provider_id: "jellyfin".into(),
+            name: "Living room".into(),
+            base_url: "http://127.0.0.1:18401".into(),
+            user_id: "fixture".into(),
+            device_id: String::new(),
+            auth_origins: vec!["http://127.0.0.1:18401".into()],
+        };
+        let first = accounts.save(account.clone(), Credentials::default()).unwrap();
+        let second = accounts.save(account, Credentials::default()).unwrap();
+        assert_eq!(accounts.get(&second.id).unwrap().unwrap().id, second.id);
+
+        let mut renamed = first.clone();
+        renamed.name = "Film library".into();
+        accounts.save(renamed, Credentials::default()).unwrap();
+        assert!(accounts.with_server_artwork_source(&first, || Ok(())).is_ok());
+
+        let mut replaced = first.clone();
+        replaced.base_url = "http://127.0.0.1:18402".into();
+        replaced.auth_origins = vec![replaced.base_url.clone()];
+        let replaced = accounts.save(replaced, Credentials::default()).unwrap();
+        assert_eq!(
+            accounts.with_server_artwork_source::<()>(&first, || panic!("stale cache commit")).unwrap_err().code,
+            "ARTWORK_SOURCE_CHANGED"
+        );
+        assert!(accounts.with_server_artwork_source(&replaced, || Ok(())).is_ok());
+
+        let mut replaced_user = replaced.clone();
+        replaced_user.user_id = "another-user".into();
+        let replaced_user = accounts.save(replaced_user, Credentials::default()).unwrap();
+        assert_eq!(
+            accounts.with_server_artwork_source::<()>(&replaced, || panic!("previous user's artwork")).unwrap_err().code,
+            "ARTWORK_SOURCE_CHANGED"
+        );
+
+        accounts.remove(&first.id).unwrap();
+        assert!(accounts.get(&first.id).unwrap().is_none());
+        assert_eq!(
+            accounts.with_server_artwork_source::<()>(&replaced_user, || panic!("cache commit after logout")).unwrap_err().code,
+            "ACCOUNT_MISSING"
+        );
+        assert!(accounts.with_server_artwork_source(&second, || Ok(())).is_ok());
+    }
+
     #[test]
     fn staged_115_refresh_is_private_until_promoted_and_invalidated_on_relogin() {
         use std::sync::Arc;
