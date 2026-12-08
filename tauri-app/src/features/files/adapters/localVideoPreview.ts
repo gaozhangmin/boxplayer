@@ -1,5 +1,5 @@
 import {nativeCall} from '@/platform/native'
-import {serializePreview} from '../thumbnails'
+import {serializeLocalPreview} from '../thumbnails'
 export interface LocalVideoPreview {thumbnail:string;duration:number;height:number;width?:number;hdr?:boolean;dolbyVision?:boolean}
 const empty=():LocalVideoPreview=>({thumbnail:'',duration:0,height:0})
 const previews=new Map<string,LocalVideoPreview>()
@@ -9,7 +9,7 @@ export async function getLocalVideoPreview(path:string,active:()=>boolean=()=>tr
   const reference:unknown=JSON.parse(path)
   if(!Array.isArray(reference)||reference.length!==2||!reference.every(value=>typeof value==='string'))return empty()
   const [sourceId,relativePath]=reference as [string,string]
-  return await serializePreview(async()=>{
+  return await serializeLocalPreview(async()=>{
    if(!active())return empty();if(previews.has(path))return previews.get(path)!
    const value=await nativeCall<LocalVideoPreview>('local_video_preview',{sourceId,relativePath})
    if(!value||typeof value.thumbnail!=='string'||(value.thumbnail!==''&&!value.thumbnail.startsWith('data:image/png;base64,'))||value.thumbnail.length>1400000||![value.duration,value.height,value.width??0].every(n=>Number.isFinite(n)&&n>=0))return empty()

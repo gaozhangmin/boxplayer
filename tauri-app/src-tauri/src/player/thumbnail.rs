@@ -15,22 +15,32 @@ const TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_BYTES: u64 = 1_000_000;
 const RETRY_INTERVAL: Duration = Duration::from_millis(80);
 const MAX_CAPTURE_ATTEMPTS: u8 = 15;
-// Bound stuck native operations as well as normal concurrent requests. A timed-out
-// worker retains this slot until libmpv actually returns; no unbounded thread leak.
-static BUSY: AtomicBool = AtomicBool::new(false);
+// A stalled remote stream must not use the local decoder's slot. Each worker
+// retains its own slot after a timeout until libmpv actually returns.
+static LOCAL_BUSY: AtomicBool = AtomicBool::new(false);
+static REMOTE_BUSY: AtomicBool = AtomicBool::new(false);
 fn error(code: &'static str) -> AppError {
     AppError::new(code, "Local video thumbnail unavailable", true)
 }
-struct Slot;
-impl Drop for Slot {
-    fn drop(&mut self) {
-        BUSY.store(false, Ordering::Release);
+struct Slot(&'static AtomicBool);
+
+impl Slot {
+    fn acquire(remote: bool) -> Result<Self, AppError> {
+        let busy = if remote { &REMOTE_BUSY } else { &LOCAL_BUSY };
+        busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| error("THUMBNAIL_BUSY"))?;
+        Ok(Self(busy))
     }
 }
-/// Returns a real PNG (both dimensions <=320, strictly less than 1 MB).
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+/// A preview can include a PNG (both dimensions <=320, strictly less than 1 MB).
 /// Blocking API: call from a command's spawn_blocking, never the UI thread.
-/// The caller returns after 12s even if a native call stalls. Rust cannot safely
-/// kill native threads; a stalled worker keeps the single admission slot occupied.
+/// The caller returns after 12s even if a native call stalls.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
@@ -118,13 +128,7 @@ fn validate_proxy(proxy: &str) -> Result<(), AppError> {
 }
 
 fn dispatch(runtime: &Path, source: String, remote: bool) -> Result<Frame, AppError> {
-    if BUSY
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return Err(error("THUMBNAIL_BUSY"));
-    }
-    let slot = Slot;
+    let slot = Slot::acquire(remote)?;
     let runtime = runtime.to_owned();
     let (send, receive) = mpsc::sync_channel(1);
     let deadline = Instant::now() + TIMEOUT - Duration::from_millis(500);
@@ -374,6 +378,20 @@ mod tests {
       if let Ok(dv)=std::env::var("BOXPLAYER_PREVIEW_DV"){assert_eq!(result.dolby_vision,dv=="true")}
     }
     #[test]
+    fn bounds_local_and_remote_worker_admission_independently() {
+        let _guard = REAL_TEST.lock().unwrap();
+        let remote = Slot::acquire(true).unwrap();
+        assert_eq!(Slot::acquire(true).err().unwrap().code, "THUMBNAIL_BUSY");
+        let local = Slot::acquire(false).unwrap();
+        assert_eq!(Slot::acquire(false).err().unwrap().code, "THUMBNAIL_BUSY");
+        drop(remote);
+        assert!(Slot::acquire(true).is_ok());
+        assert_eq!(Slot::acquire(false).err().unwrap().code, "THUMBNAIL_BUSY");
+        drop(local);
+        assert!(Slot::acquire(false).is_ok());
+    }
+
+    #[test]
     fn rejects_fake_png_and_nonlocal_input() {
         assert!(validate_png(b"not a PNG").is_err());
         assert!(extract(Path::new("."), Path::new("https://example.com/a.mp4")).is_err());
@@ -412,12 +430,16 @@ mod tests {
         };
         let runtime = std::env::var_os("BOXPLAYER_THUMBNAIL_RUNTIME").expect("runtime");
         let video = std::env::var_os("BOXPLAYER_THUMBNAIL_VIDEO").expect("local fixture");
+        let local_video = Path::new(&video).canonicalize().expect("authorized local path");
+        let (requested, saw_request) = mpsc::sync_channel(1);
+        let (allow_response, wait_for_local) = mpsc::sync_channel(1);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let done = stop.clone();
         let server = std::thread::spawn(move || {
+            let mut requested = Some(requested);
             let until = Instant::now() + Duration::from_secs(15);
             while !done.load(Ordering::Acquire) && Instant::now() < until {
                 let (mut socket, _) = match listener.accept() {
@@ -442,6 +464,12 @@ mod tests {
                     }
                     request.push(byte[0]);
                 }
+                if let Some(signal) = requested.take() {
+                    // Hold the first HTTP response until the local caller has finished.
+                    if signal.send(()).is_err() || wait_for_local.recv_timeout(TIMEOUT).is_err() {
+                        break;
+                    }
+                }
                 let mut file = std::fs::File::open(&video).unwrap();
                 let size = file.metadata().unwrap().len();
                 let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
@@ -461,13 +489,24 @@ mod tests {
                 }
             }
         });
-        let result = extract_remote(
-            Path::new(&runtime),
-            &format!("http://{address}/fixture.mp4"),
-        );
+        let runtime = Path::new(&runtime);
+        let (local, remote) = std::thread::scope(|threads| {
+            let remote = threads.spawn(|| {
+                extract_remote(runtime, &format!("http://{address}/fixture.mp4"))
+            });
+            let local = saw_request.recv_timeout(TIMEOUT)
+                .map(|()| preview(runtime, &local_video));
+            let _ = allow_response.send(());
+            (local, remote.join())
+        });
         stop.store(true, Ordering::Release);
         server.join().unwrap();
-        let bytes = result.expect("real loopback HTTP extraction");
+        let local = local.expect("remote thumbnail requested the fixture")
+            .expect("local preview completed while remote HTTP was held");
+        assert!(local.thumbnail.starts_with("data:image/png;base64,"));
+        assert!(local.duration > 0.0 && local.width > 0 && local.height > 0);
+        eprintln!("local preview completed before remote HTTP response: {}x{}", local.width, local.height);
+        let bytes = remote.unwrap().expect("real loopback HTTP extraction");
         validate_png(&bytes).unwrap();
         assert!(bytes.len() > 1000);
         eprintln!("gateway PNG: {} bytes", bytes.len());

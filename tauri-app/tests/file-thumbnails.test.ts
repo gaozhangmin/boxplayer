@@ -21,22 +21,73 @@ it('releases the queue after errors and accepts only bounded native image data',
  const {localThumbnail}=await import('@/features/files/thumbnails');vi.mocked(nativeCall).mockRejectedValueOnce(new Error('THUMBNAIL_BUSY')).mockResolvedValueOnce('https://provider.example/image?token=private').mockResolvedValueOnce('data:image/png;base64,b2s=')
  expect(await localThumbnail('source','busy',()=>true)).toBeNull();expect(await localThumbnail('source','unexpected-url',()=>true)).toBeNull();expect(await localThumbnail('source','valid',()=>true)).toBe('data:image/png;base64,b2s=')
 })
-it('uses the same native slot for local and remote extraction',async()=>{
- const {localThumbnail,remoteThumbnail}=await import('@/features/files/thumbnails');let release!:(value:string)=>void
- vi.mocked(nativeCall).mockImplementationOnce(()=>new Promise<string>(done=>{release=done}) as never).mockResolvedValue('data:image/png;base64,cmVtb3Rl')
- const local=localThumbnail('local','movie',()=>true),remote=remoteThumbnail('account','file',()=>true);await Promise.resolve();expect(nativeCall).toHaveBeenCalledTimes(1);release('data:image/png;base64,bG9jYWw=');await local;await remote;expect(nativeCall).toHaveBeenLastCalledWith('source_thumbnail',{sourceId:'account',fileId:'file',local:false})
-})
-it('serializes real local metadata previews with remote extraction and drops obsolete queued rows',async()=>{
- const {getLocalVideoPreview}=await import('@/features/files/adapters/localVideoPreview')
- const {remoteThumbnail}=await import('@/features/files/thumbnails')
- let release!:(value:unknown)=>void,active=true
- vi.mocked(nativeCall).mockImplementationOnce(()=>new Promise(done=>{release=done}) as never).mockResolvedValue('data:image/png;base64,cmVtb3Rl')
- const preview=getLocalVideoPreview(JSON.stringify(['local','metadata.mp4']))
- const obsolete=getLocalVideoPreview(JSON.stringify(['local','obsolete.mp4']),()=>active)
- const remote=remoteThumbnail('account','remote.mp4',()=>true)
- await Promise.resolve();expect(nativeCall).toHaveBeenCalledTimes(1);active=false
- release({thumbnail:'data:image/png;base64,cHJldmlldw==',duration:60,width:3840,height:2160,hdr:true,dolbyVision:false})
- expect((await preview).width).toBe(3840);expect((await obsolete).thumbnail).toBe('');await remote
+it('serializes remote artwork and extraction and drops obsolete queued rows', async () => {
+ const {remoteThumbnail, sourceArtwork} = await import('@/features/files/thumbnails')
+ let release!: (value: string) => void
+ let active = true
+ vi.mocked(nativeCall)
+  .mockImplementationOnce(() => new Promise<string>(done => {release = done}) as never)
+  .mockResolvedValueOnce('data:image/png;base64,cmVtb3Rl')
+ const artwork = sourceArtwork('account', 'poster', '', () => true)
+ const obsolete = remoteThumbnail('account', 'obsolete', () => active)
+ const remote = remoteThumbnail('account', 'file', () => true)
+ await Promise.resolve()
+ expect(nativeCall).toHaveBeenCalledTimes(1)
+ active = false
+ release('data:image/png;base64,YXJ0')
+ await artwork
+ expect(await obsolete).toBeNull()
+ expect(await remote).toBe('data:image/png;base64,cmVtb3Rl')
  expect(nativeCall).toHaveBeenCalledTimes(2)
- expect(nativeCall).toHaveBeenLastCalledWith('source_thumbnail',{sourceId:'account',fileId:'remote.mp4',local:false})
+ expect(nativeCall).toHaveBeenLastCalledWith('source_thumbnail',{sourceId:'account',fileId:'file',local:false})
 })
+
+it('serializes legacy frame requests with local metadata previews', async () => {
+ const {getLocalVideoPreview} = await import('@/features/files/adapters/localVideoPreview')
+ const {localThumbnail} = await import('@/features/files/thumbnails')
+ const png = 'data:image/png;base64,cHJldmlldw=='
+ const metadata = {thumbnail:png,duration:60,width:3840,height:2160,hdr:true,dolbyVision:false}
+ let release!: (value: typeof metadata) => void
+ vi.mocked(nativeCall)
+  .mockImplementationOnce(() => new Promise(done => {release = done}) as never)
+  .mockResolvedValueOnce(png)
+ const preview = getLocalVideoPreview(JSON.stringify(['local','metadata.mp4']))
+ const thumbnail = localThumbnail('local','legacy.mp4',()=>true)
+ await Promise.resolve()
+ expect(nativeCall).toHaveBeenCalledTimes(1)
+ release(metadata)
+ expect(await preview).toEqual(metadata)
+ expect(await thumbnail).toBe(png)
+ expect(nativeCall).toHaveBeenLastCalledWith('local_thumbnail',{sourceId:'local',relativePath:'legacy.mp4'})
+})
+
+it.each(['source_artwork', 'source_thumbnail'] as const)(
+ 'completes local previews while %s is still waiting for the network',
+ async command => {
+  const {getLocalVideoPreview} = await import('@/features/files/adapters/localVideoPreview')
+  const {localThumbnail, remoteThumbnail, sourceArtwork} = await import('@/features/files/thumbnails')
+  const png = 'data:image/png;base64,cHJldmlldw=='
+  const metadata = {thumbnail:png,duration:60,width:3840,height:2160,hdr:true,dolbyVision:false}
+  let release!: (value: null) => void
+  const waiting = new Promise<null>(resolve => {release = resolve})
+  vi.mocked(nativeCall).mockImplementation((name) => {
+   if (name === command) return waiting as never
+   return Promise.resolve(name === 'local_video_preview' ? metadata : png) as never
+  })
+  const remote = command === 'source_artwork'
+   ? sourceArtwork('account','video','',()=>true)
+   : remoteThumbnail('account','video',()=>true)
+  const preview = getLocalVideoPreview(JSON.stringify(['local','metadata.mp4']))
+  const thumbnail = localThumbnail('local','legacy.mp4',()=>true)
+  const complete = vi.fn()
+  const local = Promise.all([preview, thumbnail]).then(complete)
+  try {
+   // The remote call remains unresolved during both real local entry points.
+   await vi.waitFor(() => expect(complete).toHaveBeenCalledWith([metadata, png]), {timeout:250})
+   expect(nativeCall).toHaveBeenNthCalledWith(1, command, expect.any(Object))
+  } finally {
+   release(null)
+   await Promise.all([remote, local])
+  }
+ },
+)

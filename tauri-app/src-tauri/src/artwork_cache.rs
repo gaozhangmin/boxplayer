@@ -3,6 +3,7 @@
 use crate::settings::AppError;
 use std::{
     collections::HashMap,
+    future::Future,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -18,6 +19,14 @@ const EVICTION_HEADROOM: u64 = 1024 * 1024;
 const MAX_HEADROOM_EVICTIONS: usize = 12;
 const USAGE_RECHECK: Duration = Duration::from_secs(60);
 const TTL:Duration=Duration::from_secs(7*24*3600);
+const PRIVATE_KEY_HOST: &str = "api.xbyvideohub.com";
+const IMAGE_PATH_PREFIX: &str = "/api/tmdb/image/";
+
+enum ExpiredImage {
+    Remove,
+    Retain,
+    Read,
+}
 fn err()->AppError{AppError::new("ARTWORK_CACHE","媒体图片暂不可用",true)}
 #[derive(Clone)]
 pub struct ArtworkCache {
@@ -64,7 +73,7 @@ impl ArtworkCache {
  pub fn store_private(&self,identity:&str,data:&[u8])->Result<(),AppError>{self.store(&Self::private_url(identity),data)}
 
     fn private_url(identity: &str) -> String {
-        format!("https://api.xbyvideohub.com/api/tmdb/image/{:x}", Sha256::digest(identity.as_bytes()))
+        format!("https://{PRIVATE_KEY_HOST}{IMAGE_PATH_PREFIX}{:x}", Sha256::digest(identity.as_bytes()))
     }
 
     fn legacy_import_name(key: &str) -> String {
@@ -159,6 +168,10 @@ impl ArtworkCache {
  }
  fn key(url:&str)->Result<String,AppError>{if url.contains(".."){return Err(err())}let u=url::Url::parse(url).map_err(|_|err())?;if !Self::is_public_artwork_url(&u){return Err(err())}Ok(format!("{:x}",Sha256::digest(url.as_bytes())))}
     fn read(&self, url: &str) -> Result<Option<Vec<u8>>, AppError> {
+        self.read_with_expiry(url, ExpiredImage::Remove)
+    }
+
+    fn read_with_expiry(&self, url: &str, expired: ExpiredImage) -> Result<Option<Vec<u8>>, AppError> {
         let key = Self::key(url)?;
         let mut usage = self.usage.lock().map_err(|_| err())?;
         let path = self.directory.join(key);
@@ -170,12 +183,17 @@ impl ArtworkCache {
             }
         }
         if let Ok(meta) = std::fs::symlink_metadata(&path) {
-            let fresh = meta.modified().ok().and_then(|time| time.elapsed().ok())
-                .is_some_and(|age| age < TTL);
-            if meta.is_file() && meta.len() <= MAX_IMAGE && fresh {
-                let data = std::fs::read(&path).map_err(|_| err())?;
-                if mime(&data).is_some() {
-                    return Ok(Some(data));
+            let age = meta.modified().ok().and_then(|time| time.elapsed().ok());
+            if meta.is_file() && meta.len() <= MAX_IMAGE {
+                let fresh = age.is_some_and(|age| age < TTL);
+                if fresh || (age.is_some() && matches!(expired, ExpiredImage::Read)) {
+                    let bytes = std::fs::read(&path).map_err(|_| err())?;
+                    if mime(&bytes).is_some() {
+                        return Ok(Some(bytes));
+                    }
+                } else if age.is_some() && matches!(expired, ExpiredImage::Retain) {
+                    // Keep the old entry available to the exact same public URL during revalidation.
+                    return Ok(None);
                 }
             }
             if std::fs::remove_file(path).is_ok() {
@@ -269,7 +287,61 @@ impl ArtworkCache {
         }
         Ok(total)
     }
- async fn image(&self,url:&str)->Result<Vec<u8>,AppError>{if let Some(bytes)=self.read(url)?{return Ok(bytes)}let parsed=url::Url::parse(url).map_err(|_|err())?;if !Self::is_public_artwork_url(&parsed){return Err(err())}let client=crate::network_proxy::builder().timeout(Duration::from_secs(30)).build().map_err(|_|err())?;let mut request=client.get(url);if matches!(parsed.host_str(),Some("y.qq.com"|"y.gtimg.cn")){request=request.header("Referer","https://y.qq.com/");}let mut response=request.send().await.map_err(|_|err())?;if !response.status().is_success()||response.content_length().is_some_and(|len|len>MAX_IMAGE){return Err(err())}let mut data=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|err())?{if data.len()+chunk.len()>MAX_IMAGE as usize{return Err(err())}data.extend_from_slice(&chunk)}self.store(url,&data)?;Ok(data)}
+    async fn image(&self, url: &str) -> Result<(Vec<u8>, bool), AppError> {
+        self.public_image(url, |parsed| async move {
+            let client = crate::network_proxy::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .map_err(|_| err())?;
+            let needs_referer = matches!(parsed.host_str(), Some("y.qq.com" | "y.gtimg.cn"));
+            let mut request = client.get(parsed);
+            if needs_referer {
+                request = request.header("Referer", "https://y.qq.com/");
+            }
+            request.send().await.map_err(|_| err())
+        }).await
+    }
+
+    // The second return value indicates a fallback that the WebView should revalidate.
+    async fn public_image<F>(
+        &self,
+        url: &str,
+        fetch: impl FnOnce(url::Url) -> F,
+    ) -> Result<(Vec<u8>, bool), AppError>
+    where
+        F: Future<Output = Result<reqwest::Response, AppError>>,
+    {
+        let parsed = url::Url::parse(url).map_err(|_| err())?;
+        let private_key = parsed.host_str() == Some(PRIVATE_KEY_HOST)
+            && parsed.path().strip_prefix(IMAGE_PATH_PREFIX).is_some_and(is_digest_name);
+        if self.account_scoped || private_key {
+            return Err(err());
+        }
+        if let Some(bytes) = self.read_with_expiry(url, ExpiredImage::Retain)? {
+            return Ok((bytes, false));
+        }
+
+        let mut response = fetch(parsed).await?;
+        if response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+            // Read after the response so a concurrent replacement or eviction is respected.
+            let bytes = self.read_with_expiry(url, ExpiredImage::Read)?.ok_or_else(err)?;
+            return Ok((bytes, true));
+        }
+        if !response.status().is_success()
+            || response.content_length().is_some_and(|len| len > MAX_IMAGE)
+        {
+            return Err(err());
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| err())? {
+            if data.len() + chunk.len() > MAX_IMAGE as usize {
+                return Err(err());
+            }
+            data.extend_from_slice(&chunk);
+        }
+        self.store(url, &data)?;
+        Ok((data, false))
+    }
 }
 
 impl AccountUsage {
@@ -520,14 +592,14 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
             let local_key = parsed.as_ref().filter(|url| url.path() == "/local-artwork")
                 .and_then(|_| query_value("key"));
             let result = if private {
-                crate::file_artwork::image(&app, &uri).await
+                crate::file_artwork::image(&app, &uri).await.map(|bytes| (bytes, false))
             } else if let Some(key) = local_key {
                 match app.try_state::<ArtworkCache>() {
                     Some(cache) => {
                         let cache = cache.inner().clone();
                         tauri::async_runtime::spawn_blocking(move || {
                             cache.read_local_artwork(&key).and_then(|image| image.ok_or_else(err))
-                        }).await.unwrap_or_else(|_| Err(err()))
+                        }).await.unwrap_or_else(|_| Err(err())).map(|bytes| (bytes, false))
                     }
                     None => Err(err()),
                 }
@@ -538,11 +610,11 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
                 }
             };
             let response = match result {
-                Ok(bytes) => {
+                Ok((bytes, stale)) => {
                     let response = tauri::http::Response::builder()
                         .status(200)
                         .header("Content-Type", mime(&bytes).unwrap_or("application/octet-stream"))
-                        .header("Cache-Control", if private { "no-store" } else { "max-age=86400" });
+                        .header("Cache-Control", if private || stale { "no-store" } else { "max-age=86400" });
                     let response = if private { response } else { response.header("Access-Control-Allow-Origin", "*") };
                     response.body(bytes).unwrap()
                 }
@@ -553,6 +625,91 @@ pub fn register(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wr
         });
     })
 }
+#[cfg(test)]
+mod public_revalidation_tests {
+    use super::*;
+
+    const URL: &str = "https://api.boxplayer.cc/api/tmdb/image/w500/cover.a.jpg";
+    const OTHER_URL: &str = "https://api.boxplayer.cc/api/tmdb/image/w500/cover.b.jpg";
+    const OLD: &[u8] = b"\x89PNG\r\n\x1a\nold";
+    const NEW: &[u8] = b"\x89PNG\r\n\x1a\nnew";
+
+    fn expire(path: &Path) {
+        std::fs::File::options().write(true).open(path).unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(SystemTime::UNIX_EPOCH))
+            .unwrap();
+    }
+
+    fn response(status: u16, body: &'static [u8]) -> Result<reqwest::Response, AppError> {
+        Ok(http::Response::builder().status(status).body(body).unwrap().into())
+    }
+
+    #[tokio::test]
+    async fn reuses_an_exact_verified_stale_public_image_on_503_without_rewriting_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(dir.path().into());
+        cache.store(URL, OLD).unwrap();
+        let path = dir.path().join(ArtworkCache::key(URL).unwrap());
+        expire(&path);
+
+        for _ in 0..2 {
+            let (bytes, stale) = cache.public_image(URL, |url| async move {
+                assert_eq!(url.as_str(), URL);
+                response(503, NEW)
+            }).await.unwrap();
+            assert_eq!(bytes, OLD);
+            assert!(stale);
+            assert_eq!(std::fs::read(&path).unwrap(), OLD);
+            assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), SystemTime::UNIX_EPOCH);
+        }
+        assert_eq!(cache.public_image(URL, |_| async { response(200, NEW) }).await.unwrap(), (NEW.to_vec(), false));
+        assert_eq!(cache.public_image(URL, |_| async { panic!("fresh image fetched again") }).await.unwrap(), (NEW.to_vec(), false));
+    }
+
+    #[tokio::test]
+    async fn rejects_other_urls_statuses_and_invalid_expired_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(dir.path().into());
+        cache.store(URL, OLD).unwrap();
+        let path = dir.path().join(ArtworkCache::key(URL).unwrap());
+        expire(&path);
+
+        assert!(cache.public_image(OTHER_URL, |_| async { response(503, NEW) }).await.is_err());
+        for status in [401, 403, 404, 500] {
+            assert!(cache.public_image(URL, |_| async move { response(status, OLD) }).await.is_err());
+        }
+        assert!(cache.public_image(URL, |_| async { response(200, b"<html>") }).await.is_err());
+
+        std::fs::write(&path, b"<html>").unwrap();
+        expire(&path);
+        assert!(cache.public_image(URL, |_| async { response(503, NEW) }).await.is_err());
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn preserves_strict_private_expiration_and_blocks_synthetic_keys_on_the_public_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtworkCache::new(dir.path().into());
+        let owner = cache.account_cache("owner");
+        let exact = r#"["server","user","drive","file","rev1"]"#;
+        let revision = r#"["server","user","drive","file","rev2"]"#;
+        owner.store_private(exact, OLD).unwrap();
+        let private_url = ArtworkCache::private_url(exact);
+        let name = ArtworkCache::key(&private_url).unwrap();
+        expire(&owner.directory.join(name));
+
+        assert!(cache.account_cache("other").read_private(exact).unwrap().is_none());
+        assert!(owner.read_private(revision).unwrap().is_none());
+        assert!(owner.read_private(exact).unwrap().is_none());
+        assert!(owner.public_image(URL, |_| async { panic!("public fetch for an account cache") }).await.is_err());
+
+        // Legacy imports used the same synthetic address format in the root.
+        cache.store_private(exact, OLD).unwrap();
+        assert!(cache.public_image(&private_url, |_| async { panic!("public fetch for a synthetic URL") }).await.is_err());
+        assert_eq!(cache.read_private(exact).unwrap().as_deref(), Some(OLD));
+    }
+}
+
 #[cfg(test)]mod tests{use super::*;#[test]fn public_url_scope_rejects_credentials_redirects_and_arbitrary_hosts(){for url in ["https://example.com/api/tmdb/image/x","https://api.boxplayer.cc/api/tmdb/image/a?token=secret","https://u:p@api.boxplayer.cc/api/tmdb/image/x","http://api.boxplayer.cc/api/tmdb/image/a","https://api.boxplayer.cc/account","https://y.qq.com/portal/profile.html","http://y.qq.com/music/photo_new/T002R600x600M000abc.jpg","https://imge.kugou.com/a.jpg?token=1","https://imge.kugou.com/","https://isabc-ssl.mzstatic.com/image/thumb/a.jpg","https://coverartarchive.org/release/../evil.jpg"]{assert!(ArtworkCache::key(url).is_err(),"expected reject for {url}");}for url in ["https://api.boxplayer.cc/api/tmdb/image/w500/a.jpg","https://y.qq.com/music/photo_new/T002R600x600M000001abc.jpg","https://y.gtimg.cn/music/photo_new/T002R600x600M000001abc.jpg","http://imge.kugou.com/stdmusic/600/2020/cover.jpg","https://imgessl.kugou.com/stdmusic/600/2020/cover.jpg","https://singerimg.kugou.com/uploadpic/softhead/400/singer.jpg","https://is1-ssl.mzstatic.com/image/thumb/Music/cover.jpg","https://coverartarchive.org/release/abc/front.jpg"]{assert!(ArtworkCache::key(url).is_ok(),"expected allow for {url}");}}
 #[test]fn cached_images_survive_reopen_and_corruption_is_invalidated(){let dir=tempfile::tempdir().unwrap();let url="https://api.boxplayer.cc/api/tmdb/image/w500/a.jpg";let bytes=b"\x89PNG\r\n\x1a\nfixture";let cache=ArtworkCache::new(dir.path().into());cache.store(url,bytes).unwrap();assert_eq!(ArtworkCache::new(dir.path().into()).read(url).unwrap().unwrap(),bytes);std::fs::write(dir.path().join(ArtworkCache::key(url).unwrap()),b"<html>error</html>").unwrap();assert!(cache.read(url).unwrap().is_none());assert!(cache.store(url,b"<svg>no scripts</svg>").is_err());}}
 #[cfg(test)]mod account_tests{use super::*;#[test]fn account_images_are_isolated_from_public_cache_and_removed_on_logout(){let dir=tempfile::tempdir().unwrap();let cache=ArtworkCache::new(dir.path().into());let a=cache.account_cache("a");let b=cache.account_cache("b");let bytes=b"\x89PNG\r\n\x1a\nfixture";a.store_private("server/user/item",bytes).unwrap();assert!(a.read_private("server/user/item").unwrap().is_some());assert!(b.read_private("server/user/item").unwrap().is_none());assert!(cache.read_private("server/user/item").unwrap().is_none());assert!(a.read_private("other-user/item").unwrap().is_none());cache.remove_account("a");assert!(a.read_private("server/user/item").unwrap().is_none());}}
