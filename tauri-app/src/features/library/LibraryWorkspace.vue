@@ -348,7 +348,6 @@ function filter(route:string,eligible?:VideoItem[],indexEligible?:()=>ReadonlyMa
   return resolveCollectionMembers(index, members)
  }
  if(root==='series'&&category)items=movieCollections(items).find(group=>group.id===decode(category))?.members||[]
- if(root==='recent'||category==='recent')return [...items].sort((a,b)=>b.addedAt.localeCompare(a.addedAt))
  if(root==='daily')return matchDailyLibraryRanking(items.filter(i=>['movie','movies'].includes(generalPreferences.dailyPicks)?i.type==='movie':generalPreferences.dailyPicks==='tv'?i.type==='tv':true),catalog.dailyRanking)
  return items
 }
@@ -454,7 +453,7 @@ const shelves=computed(()=>visibleHomeItems(withFixedHomeMenus(routes.value),hom
  if (route === 'music') return [{ route, title: home.titles[item.id] || item.title, grouped: false, groups: [] }]
  const grouped = isGroupIndex(route)
  const groups = grouped ? homeGroups(route).filter(group => !home.hidden.includes(libraryHomeId(group.route))) : []
- if (grouped ? !groups.length : !homeItemsFor(route).length) return []
+ if (grouped ? !groups.length : !homeShelfItems(route).length) return []
  return [{ route, title: home.titles[item.id] || item.title, grouped, groups }]
 }))
 const hiddenHomeItems = computed(() => new Set(home.hidden))
@@ -493,6 +492,10 @@ function homeItemsFor(route: string) {
 }
 const homeCoverItems=computed(()=>homeItemsFor('all'))
 const homeCoverItemsById=computed(()=>firstItemsById(homeCoverItems.value))
+const homeRecentItems = computed(() => homeItemsFor('recent'))
+function homeShelfItems(route: string) {
+ return route === 'recent' ? homeRecentItems.value : homeItemsFor(route)
+}
 function homeGroups(route:string) {
  if (route === 'playlist') return Object.keys(catalog.data.playlists)
    .map(title=>({route:'playlist/'+encodeURIComponent(title),title}))
@@ -670,7 +673,24 @@ const homeRows=computed<UnifiedLibraryRow[]>(()=>shelves.value.map(shelf=>{
   }))
   return { key: 'music', title: shelf.title, count: tracks.length, cards, more: () => navigateHome('music') }
  }
- if(shelf.grouped)return {key:libraryHomeId(shelf.route),title:shelf.title,grouped:true,landscape:true,count:shelf.groups.length,cards:shelf.groups.map(group=>({key:group.route,title:group.title,...cover(group.route),contextMenu:(event:MouseEvent)=>openContext(event,group.route),action:()=>emit('navigate',group.route)})),more:()=>navigateHome(shelf.route)};const grouped=videoGroups(homeItemsFor(shelf.route)).map(group=>originalItem(group.item,group.files));const row=localRow(grouped,{key:libraryHomeId(shelf.route),title:shelf.title,more:()=>navigateHome(shelf.route)});return {key:row.key,title:row.title,landscape:row.landscape,grouped:row.grouped,count:Math.min(row.count??row.cards.length,24),get cards(){return row.preview?row.preview():row.cards.slice(0,24)},more:row.more}}))
+ if (shelf.grouped) return {
+  key: libraryHomeId(shelf.route), title: shelf.title, grouped: true, landscape: true, count: shelf.groups.length,
+  cards: shelf.groups.map(group => ({
+   key: group.route, title: group.title, ...cover(group.route),
+   contextMenu: (event: MouseEvent) => openContext(event, group.route),
+   action: () => emit('navigate', group.route)
+  })),
+  more: () => navigateHome(shelf.route)
+ }
+ const grouped = videoGroups(homeShelfItems(shelf.route)).map(group => originalItem(group.item, group.files))
+ const row = localRow(grouped, { key: libraryHomeId(shelf.route), title: shelf.title, more: () => navigateHome(shelf.route) })
+ return {
+  key: row.key, title: row.title, landscape: row.landscape, grouped: row.grouped,
+  count: Math.min(row.count ?? row.cards.length, 24),
+  get cards() { return row.preview ? row.preview() : row.cards.slice(0, 24) },
+  more: row.more
+ }
+}))
 const homeResumeItems = computed(() => generalPreferences.recentlyPlayed
  ? homeItemsFor('continue').filter(item=>(item.progress??0)<100 && (!item.watched || item.continueAdded)) : [])
 type DirectVideoResume = {
@@ -715,7 +735,7 @@ function homeCardTimestamp(card: UnifiedLibraryCard) {
 }
 function homeLead(kind: 'resume'|'latest', remoteCards: UnifiedLibraryCard[]): UnifiedLibraryRow {
  const resume = kind === 'resume'
- const localItems = (resume ? homeResumeItems.value : homeItemsFor('recent')).slice(0,24)
+ const localItems = (resume ? homeResumeItems.value : homeRecentItems.value).slice(0,24)
  const cards = [...remoteCards, ...(resume ? directResumeCards.value : []), ...localItems.map(item=>({
   ...mediaCard(item,resume?'continue':'recent',resume),
   sortValues: { title:item.name, addedAt:resume?item.lastWatched:item.addedAt },
@@ -726,7 +746,7 @@ function homeLead(kind: 'resume'|'latest', remoteCards: UnifiedLibraryCard[]): U
  return { key:resume?'resume':'home-latest',title:resume?'继续观看':'最近添加',cards,landscape:resume,more:()=>navigateHome(resume?'continue':'recent') }
 }
 const homeLayout=computed(()=>orderedHomeItems(withFixedHomeMenus([{id:'sources',title:home.titles.sources||'收藏夹',sourceId:'local',available:true},...routes.value]),home.$state).filter(item=>isHomeItemEnabled(item,home.$state)).map(item=>({item:{...item,title:home.titles[item.id]||item.title},row:homeRows.value.find(row=>row.key===item.id)})).filter(entry=>entry.item.id==='sources'?homeFavoriteCards.value.length:!!(entry.row?.count??entry.row?.cards.length)))
-const homeIsEmpty=computed(()=>!homeServerContent.value&&!homeLayout.value.length&&!homeResumeItems.value.length&&!directResumeCards.value.length&&!homeItemsFor('recent').length)
+const homeIsEmpty=computed(()=>!homeServerContent.value&&!homeLayout.value.length&&!homeResumeItems.value.length&&!directResumeCards.value.length&&!homeRecentItems.value.length)
 const visibleHomeShelves=new Set<string>()
 function homeRowVisibility(id:string,visible:boolean){if(visible)visibleHomeShelves.add(id);else visibleHomeShelves.delete(id)}
 function openHomeMenu(id:string){if(id==='sources')navigateHome('favorites');else navigateHome(categoryRouteForHomeId(id))}

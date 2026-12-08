@@ -22,7 +22,8 @@ import type {IMusicTrack} from '@/features/media/electron/types/music'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {useLibraryNavigation} from '@/stores/libraryNavigation'
 import * as recommendations from '@/features/library/recommendations'
-vi.mock('@/features/servers/ServerHomeSections.vue',()=>({default:{name:'ServerHomeSections',props:{hideFavorites:Boolean,hasLocalResume:Boolean},setup:()=>({card:{key:'remote-film',title:'Remote film',duration:300,progress:20,action:()=>{}}}),template:`<div><slot name="lead" :kind="hasLocalResume ? 'resume' : 'latest'" :cards="[card]" /></div>`}}))
+const remoteLeadTitle = ref('Remote film')
+vi.mock('@/features/servers/ServerHomeSections.vue',()=>({default:{name:'ServerHomeSections',props:{hideFavorites:Boolean,hasLocalResume:Boolean},setup:()=>({remoteLeadTitle}),template:`<div><slot name="lead" :kind="hasLocalResume ? 'resume' : 'latest'" :cards="[{key:'remote-film',title:remoteLeadTitle,duration:300,progress:20,sortValues:{addedAt:'2026-06-01'},action:()=>{}}]" /></div>`}}))
 vi.mock('vue-sonner',()=>({toast:{error:vi.fn(),dismiss:vi.fn()}}))
 const fixture=vi.hoisted(()=>({catalog:null as any,native:vi.fn(),list:vi.fn(),browse:vi.fn(),share:vi.fn()}))
 vi.mock('@/platform/native', async original => ({
@@ -404,6 +405,32 @@ it('combines local and remote cards in the first shelf and shows resume times', 
  expect(firstRow().text()).toContain('1:00 / 4:00')
  expect(firstRow().text()).toContain('1:00 / 5:00')
  expect(firstRow().findAll('progress')).toHaveLength(2)
+})
+
+it('reuses the recent catalog order when a server lead changes and updates it when the catalog changes', async () => {
+ const old = item('Old')
+ const readAddedAt = vi.fn(() => '2025-01-01')
+ Object.defineProperty(old, 'addedAt', { get: readAddedAt })
+ fixture.catalog.data.items = [old, ...Array.from({ length: 25 }, (_, i) => item('Local ' + i))]
+ const wrapper = page('home')
+ const lead = () => wrapper.findAll('.unified-home .home-row')[0]!
+ await flushPromises()
+ expect(lead().text()).toContain('Local 0')
+ expect(lead().text()).not.toContain('Old')
+ readAddedAt.mockClear()
+
+ try {
+  remoteLeadTitle.value = 'Updated remote film'
+  await flushPromises()
+  expect(lead().text()).toContain('Updated remote film')
+  expect(readAddedAt).not.toHaveBeenCalled()
+
+  fixture.catalog.data.items = [{ ...old, addedAt: '2026-12-01' }, ...fixture.catalog.items.slice(1)]
+  await flushPromises()
+  expect(lead().text()).toContain('Old')
+ } finally {
+  remoteLeadTitle.value = 'Remote film'
+ }
 })
 
 it('preserves selected season when watched or favorite data for the same detail changes',async()=>{
