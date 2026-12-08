@@ -10,6 +10,7 @@ import {ListPlus,Ellipsis,ChevronDown,Eye,EyeOff,Star,Heart,Download,Play,UserRo
 import ServerArtwork from '../ServerArtwork.vue'
 import MediaPosterMenu from './MediaPosterMenu.vue'
 import MediaSourceRatings from '../../library/electron/MediaSourceRatings.vue'
+import MediaLoadingIndicator from '@/features/files/electron/MediaLoadingIndicator.vue'
 import ElectronTrigger from './ElectronTrigger.vue'
 import type {ServerItem,ServerPerson,StreamKind,StreamSelection,MediaInfoCard} from '../workspace'
 import {serverExtras} from '../workspace'
@@ -17,7 +18,7 @@ import {useI18n} from '@/lib/i18n'
 import type {Account} from '../../sources/contracts'
 import {setServerPlaybackSource,getServerPlaybackSource} from '../../sources/serverVersions'
 import {generalPreferences} from '../../library/displayPreferences'
-const props=defineProps<{item:ServerItem;account:Account;children:ServerItem[];episodes?:ServerItem[];selectedSeasonId?:string;similar:ServerItem[];busy?:boolean;menuEntries:{id:string;label:string;disabled?:boolean}[]}>()
+const props=defineProps<{item:ServerItem;account:Account;children:ServerItem[];episodes?:ServerItem[];selectedSeasonId?:string;seasonLoading?:boolean;seasonError?:string;similar:ServerItem[];busy?:boolean;menuEntries:{id:string;label:string;disabled?:boolean}[]}>()
 const emit=defineEmits<{back:[];play:[item:ServerItem,tracks?:StreamSelection];playExtra:[item:ServerItem];action:[action:string,item:ServerItem];select:[item:ServerItem];person:[person:ServerPerson];facet:[kind:'genre'|'studio',value:string];season:[item:ServerItem]}>()
 const mediaInfo=ref<import('../workspace').MediaInfoCard>()
 const selectedEpisode=ref<ServerItem>(),selectedVersion=ref('')
@@ -74,6 +75,8 @@ const detailEpisodeHeading = computed(() => {
 const detailTechnicalLine=computed(()=>[displayed.value.duration?Math.round(displayed.value.duration/60)+'分钟':'',displayed.value.year,displayed.value.height?displayed.value.height+'p':''].filter(Boolean).join(' · '))
 const detailMetaBadges=computed(()=>[displayed.value.sortValues?.officialRating].filter(Boolean))
 const detailGenreLine=computed(()=>displayed.value.genres.join(' / ')),currentOverviewText=computed(()=>displayed.value.overview)
+const seasons = computed(() => props.children.filter(item => item.kind === 'season'))
+const selectedSeason = computed(() => seasons.value.find(item => item.id === props.selectedSeasonId))
 const episodeItems=computed(()=>[...(props.episodes||props.children.filter(item=>item.kind==='episode'))]
   .sort((a,b)=>(a.episode??Infinity)-(b.episode??Infinity)))
 function primaryArtwork(id:string) {
@@ -90,7 +93,7 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
 
 <template>
   <MediaDetailPage class="server-media-detail" :item-key="item.id" :title="item.name" :play-label="detailPlayLabel"
-    :progress="detailPlayResume?.percent" :play-disabled="busy || !playable"
+    :progress="detailPlayResume?.percent" :play-disabled="busy || !playable || seasonLoading || !!seasonError"
     :has-version="versions.length > 1" @back="emit('back')" @play="playDetail">
     <template #header-actions>
       <button type="button" class="action-button" title="播放列表" @click="emit('action','playlist',displayed)">
@@ -188,10 +191,15 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
     </template>
 
     <section v-if="children.length||episodeItems.length" class="episodes-section">
-      <div class="season-tabs">
-        <button v-for="season in children.filter(item=>item.kind==='season')" :key="season.id" class="tag-item clickable" :aria-pressed="selectedSeasonId === season.id" @click="emit('season',season)">{{season.name}}</button>
+      <div v-if="seasons.length" class="season-tabs">
+        <button v-for="season in seasons" :key="season.id" type="button" class="tag-item clickable" :aria-pressed="selectedSeasonId === season.id" @click="emit('season',season)">{{season.name}}</button>
       </div>
-      <div class="episodes-grid">
+      <MediaLoadingIndicator v-if="seasonLoading" :size="24" />
+      <p v-else-if="seasonError" class="season-status" role="alert">
+        {{ seasonError }}
+        <button v-if="selectedSeason" type="button" class="tag-item clickable" @click="emit('season', selectedSeason)">{{ t('retry') }}</button>
+      </p>
+      <div v-if="episodeItems.length" class="episodes-grid">
         <div v-for="episode in episodeItems" :key="episode.id" class="episode-card" :class="{active:selectedEpisode?.id===episode.id}" role="button" tabindex="0" @click="selectedEpisode=episode" @keydown.enter="selectedEpisode=episode" @contextmenu.prevent="emit('action','menu',episode)">
           <div class="episode-thumbnail"><WatchedIndicator corner :watched="episode.watched"/>
             <ServerArtwork :account="account" :path="episode.backdropPath||episode.imagePath||primaryArtwork(episode.id)" :alt="episode.name"/>
@@ -307,4 +315,22 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
 }
 </style>
 
-<style scoped>.server-media-detail :deep(.action-buttons){grid-auto-columns:minmax(0,1fr)}.server-media-detail :deep(.detail-header-actions .action-button){width:40px;height:40px;flex:0 0 40px}.server-media-detail :deep(.detail-header-actions .electron-trigger .action-button){width:60px;gap:3px}</style>
+<style scoped>
+.server-media-detail :deep(.action-buttons){grid-auto-columns:minmax(0,1fr)}
+.server-media-detail :deep(.detail-header-actions .action-button){width:40px;height:40px;flex:0 0 40px}
+.server-media-detail :deep(.detail-header-actions .electron-trigger .action-button){width:60px;gap:3px}
+.season-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.season-tabs .tag-item[aria-pressed='true'] {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.season-status {
+  color: var(--scraped-detail-muted);
+  margin: 0 0 12px;
+}
+</style>
