@@ -94,9 +94,13 @@ const tree=createDriveTree(),settings=createDriveSettings()
 const root=ref<HTMLElement>(),error=ref(''),operationError=ref(''),dialog=ref<DriveDialog>()
 useErrorNotice(()=>[store.ListDataCount?error.value:'',operationError.value].filter(Boolean).join('\n'),{title:'文件操作未完成',retry:retryError})
 let relocationRetry:(()=>Promise<unknown>)|undefined
+let retryDirectory:(()=>Promise<void>)|undefined
 async function retryError(){
  try{if(relocationRetry)await relocationRetry();else await load(props.sourceId,'refresh',false)}
  catch(cause){operationError.value=asAppError(cause).message}
+}
+function retryListing(){
+ return retryDirectory ? retryDirectory() : retryError()
 }
 const folderPreview=ref<InstanceType<typeof FolderPreviewPopover>>()
 let sizeRefresh:ReturnType<typeof startAliDirectorySizeRefresh>|undefined
@@ -145,11 +149,15 @@ let rootPath=props.initialPath||''
 const sourceVideoRoot=(path:string)=>account.value?.providerId==='aliyun'&&['video','video.recentplay','video.compilation'].includes(path)
 async function load(_drive:string,path:string,push:boolean){
  folderPreview.value?.cancel()
- if(path==='refresh')sizeRefresh?.invalidate()
+ if(path==='refresh'){
+  sizeRefresh?.invalidate()
+  if(retryDirectory)return retryDirectory()
+ }
  const actualLocalPath=props.local?localDirectoryPath(path):undefined
  if(!props.local&&path==='search'){
   generation++
   directoryRequests.cancel()
+  retryDirectory=undefined
   cursor=undefined
   seenCursors.clear()
   error.value=''
@@ -165,6 +173,11 @@ async function load(_drive:string,path:string,push:boolean){
   const previous=history.pop();if(!previous)return
   target=previous.path;query=previous.query;title=previous.title
  }else if(push&&target!==currentPath){history.push({path:currentPath,query,title:crumbs.at(-1)?.title||props.name});query=''}
+ await readDirectory(target,title)
+}
+async function readDirectory(target:string,title:string){
+ // Keep refresh and retry on the resolved target without pushing another history entry.
+ retryDirectory=()=>readDirectory(target,title)
  const revision=++generation,signal=directoryRequests.start();error.value='';cursor=undefined;seenCursors.clear()
  store.mSaveDirFileLoading(props.sourceId,props.local?localDirectoryKey(target):query?'search:'+query:target||'backup_root',title)
  try{
@@ -198,6 +211,7 @@ async function load(_drive:string,path:string,push:boolean){
   const index=crumbs.findIndex(crumb=>crumb.path===target)
   if(index>=0)crumbs.splice(index+1);else crumbs.push({path:target,title})
   paths();store.mSaveDirFileLoadingFinish(props.sourceId,store.DirID,files)
+  retryDirectory=undefined
  }catch(cause){if(revision===generation){store.ListLoading=false;error.value=asAppError(cause).message}}
  finally{directoryRequests.finish(signal)}
 }
@@ -680,7 +694,7 @@ function keyboard(event:KeyboardEvent){
  }
 }
 </script>
-<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryError">重试</button></div></template><template #list-header><div v-if="$slots['list-header'] || local || supportsMountedPlaylists(account)" class="source-list-header"><SavedVideoPlaylists v-if="local" :source="{localSourceId:sourceId}" :rows="playlistRows" :folder="store.DirID" /><SavedVideoPlaylists v-else-if="supportsMountedPlaylists(account)" :source="account" :rows="playlistRows" :folder="store.DirID" /><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
+<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryListing">重试</button></div></template><template #list-header><div v-if="$slots['list-header'] || local || supportsMountedPlaylists(account)" class="source-list-header"><SavedVideoPlaylists v-if="local" :source="{localSourceId:sourceId}" :rows="playlistRows" :folder="store.DirID" /><SavedVideoPlaylists v-else-if="supportsMountedPlaylists(account)" :source="account" :rows="playlistRows" :folder="store.DirID" /><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
 <style scoped>
 .source-drive-manager{--listhoverbg:var(--secondary);--listselectbg:color-mix(in srgb,var(--primary) 18%,var(--background));flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;outline:none;padding:0 12px 12px}.drive-error{white-space:pre-line;color:var(--color-danger-6);font-size:12px;overflow-wrap:anywhere}.drive-error button{margin-left:8px}.drive-error-state{flex:1;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}.drive-error-state strong{color:var(--text);font-size:15px}.drive-error-state button{margin:0;padding:7px 18px}.source-drive-manager :deep(.toppanbtns){min-width:0;flex-wrap:wrap;height:auto!important;min-height:26px;gap:4px}.source-drive-manager :deep(.toppanlist){flex:1;min-height:0}.source-drive-manager :deep(.arco-input-search){max-width:180px}.source-drive-manager :deep(.rightmenu){max-width:min(94vw,480px)}
 .source-drive-manager :deep(.source-star.is-favorite svg){fill:currentColor}.source-drive-manager :deep(.toppanbtn){flex-wrap:wrap;margin-right:6px}

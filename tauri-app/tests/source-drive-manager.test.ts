@@ -28,6 +28,46 @@ beforeEach(()=>{
  ]})
 })
 describe('direct Electron PanRight in the Tauri source browser',()=>{
+ it('retries and refreshes the failed child directory without adding back history', async () => {
+  const source = { id: 'offline-folder', providerId: 'onedrive' as const, name: 'Fixture', baseUrl: '', authOrigins: [] }
+  const folder = { id: 'child', name: 'Child folder', isDirectory: true, size: 0, playable: false }
+  const video = { id: 'video', name: 'Recovered.mp4', isDirectory: false, size: 1, playable: true }
+  const list = vi.fn()
+    .mockResolvedValueOnce({ entries: [folder] })
+    .mockRejectedValueOnce(new Error('Connection lost'))
+    .mockRejectedValueOnce(new Error('Still offline'))
+    .mockResolvedValueOnce({ entries: [video] })
+    .mockResolvedValueOnce({ entries: [folder] })
+  useFileSourcesStore(global.plugins[0]).accounts = [source]
+  vi.mocked(driver).mockReturnValue({ list, resolve: vi.fn() })
+  const wrapper = mount(SourceDriveManager, { props: { sourceId: source.id, name: source.name }, global })
+  try {
+   await flushPromises()
+   const row = wrapper.get('.fileitem button.select')
+   await row.trigger('click')
+   await row.trigger('keydown', { key: 'Enter', code: 'Enter' })
+   await flushPromises()
+   expect(wrapper.get('[role=alert]').text()).toContain('Connection lost')
+
+   await wrapper.get('[role=alert] button').trigger('click')
+   await flushPromises()
+   expect(list.mock.calls.at(-1)?.[1]).toBe(folder.id)
+   expect(wrapper.get('[role=alert]').text()).toContain('Still offline')
+
+   await wrapper.trigger('keydown', { key: 'F5', code: 'F5' })
+   await flushPromises()
+   expect(list.mock.calls.at(-1)?.[1]).toBe(folder.id)
+   expect(wrapper.find('[role=alert]').exists()).toBe(false)
+   expect(wrapper.get('.fileitem').text()).toContain(video.name)
+   expect(getDrivePane().tree.selectDir.name).toBe(folder.name)
+
+   await wrapper.trigger('keydown', { key: 'Backspace', code: 'Backspace' })
+   await flushPromises()
+   expect(list.mock.calls.map(([, path]) => path)).toEqual(['', folder.id, folder.id, folder.id, ''])
+   expect(wrapper.get('.fileitem').text()).toContain(folder.name)
+  } finally { wrapper.unmount() }
+ })
+
  it('does not append a retiring directory page after opening the empty search view', async () => {
   const source = { id: 'search-race', providerId: 'onedrive' as const, name: 'Fixture', baseUrl: '', authOrigins: [] }
   const first = { id: 'one', name: 'First.mp4', isDirectory: false, size: 1, playable: true }
