@@ -157,7 +157,9 @@ async function loadHomeRow(row: HomeRow, interactive = false) {
 }
 async function load(append = false) {
   if (append && (loading.value || nextOffset.value === undefined)) return
-  const current = ++generation, account = { ...props.account }, target = { ...route.value }, offset = append ? nextOffset.value! : 0
+  // Appending keeps the same route and its in-flight actions.
+  const current = append ? generation : ++generation
+  const account = { ...props.account }, target = { ...route.value }, offset = append ? nextOffset.value! : 0
   activeLoad?.abort()
   const controller = activeLoad = new AbortController()
   homeLoad = undefined

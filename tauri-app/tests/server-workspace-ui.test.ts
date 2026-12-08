@@ -532,6 +532,49 @@ it('appends near the bottom and retries failed pages without resetting the list'
  }
 })
 
+it.each(['append', 'navigate'])('%s keeps playback bound to its original server listing', async action => {
+ const callbacks: IntersectionObserverCallback[] = []
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback) { callbacks.push(callback) }
+  observe() {}
+  disconnect() {}
+ })
+ let finishQueue!: (value: typeof film[]) => void
+ vi.mocked(collectPlayable).mockImplementationOnce(() => new Promise(resolve => { finishQueue = resolve }))
+ const folder = normalizeItem({ Id: 'folder', Name: 'Folder', Type: 'Folder' }, false)
+ vi.mocked(browseServer).mockResolvedValueOnce({ items: [folder], nextOffset: 1 }).mockResolvedValueOnce({ items: [film] })
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'children', id: 'section:1', title: 'Films' } },
+  global: { stubs, plugins: [createPinia()] },
+ })
+ try {
+  await flushPromises()
+  await wrapper.get('.library-card').trigger('contextmenu')
+  await button(wrapper, '播放').trigger('click')
+  expect(collectPlayable).toHaveBeenCalledOnce()
+  if (action === 'append') {
+   callbacks.at(-1)!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+   await flushPromises()
+   expect(wrapper.findAll('.library-card')).toHaveLength(2)
+  } else {
+   await wrapper.setProps({ initialRoute: { kind: 'children', id: 'section:2', title: 'Other films' } })
+   await flushPromises()
+   expect(wrapper.get('.library-card h4').text()).toBe(film.name)
+   expect(wrapper.findAll('.library-card')).toHaveLength(1)
+  }
+  finishQueue([film])
+  await flushPromises()
+  if (action === 'append') {
+   expect(playMany).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ sourceId: account.id, fileId: film.id })], 'play')
+  } else {
+   expect(playMany).not.toHaveBeenCalled()
+  }
+ } finally {
+  wrapper.unmount()
+  vi.unstubAllGlobals()
+ }
+})
+
 it('reuses Plex aggregate pages until the browsing query or connection changes', async () => {
  const owner = { ...account, providerId: 'plex' as const }
  const initialRoute = { kind: 'category', category: 'movies', title: 'Movies' } as const
