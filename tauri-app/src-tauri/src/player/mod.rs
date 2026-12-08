@@ -862,6 +862,60 @@ fn reconcile_queue(queue:&mut Vec<PlayItem>,remote_subtitles:&mut Vec<Subtitle>,
 const TRACK_LIST_OBSERVER: u64 = 1;
 const CHAPTER_LIST_OBSERVER: u64 = 2;
 
+struct PendingSeek {
+    position: f64,
+    issued_at: Instant,
+}
+
+impl PendingSeek {
+    fn new(position: f64) -> Self {
+        Self { position, issued_at: Instant::now() }
+    }
+
+    fn position(
+        pending: &mut Option<Self>,
+        now: Instant,
+        seeking: impl FnOnce() -> Option<bool>,
+    ) -> Option<f64> {
+        let seek = pending.as_ref()?;
+        // mpv can defer a precise seek for up to 300 ms after the previous
+        // seek starts. During that gap it can still report seeking=false or
+        // deliver a restart event for the previous target.
+        if now.duration_since(seek.issued_at) < Duration::from_millis(350)
+            || seeking() == Some(true)
+        {
+            Some(seek.position)
+        } else {
+            *pending = None;
+            None
+        }
+    }
+}
+
+fn seek_exact(
+    mpv: &mut ffi::Mpv,
+    pending: &mut Option<PendingSeek>,
+    position: f64,
+) -> Result<(), AppError> {
+    mpv.command(&["seek", &position.to_string(), "absolute+exact"])?;
+    *pending = Some(PendingSeek::new(position));
+    Ok(())
+}
+
+fn seek_step(
+    mpv: &mut ffi::Mpv,
+    pending: &mut Option<PendingSeek>,
+    preferences: &crate::settings::PlaybackPreferences,
+    forward: bool,
+    snapshot: &Snapshot,
+    duration: f64,
+) -> Result<(), AppError> {
+    let position = PendingSeek::position(pending, Instant::now(), || mpv.flag("seeking"))
+        .unwrap_or_else(|| mpv.number("time-pos").unwrap_or(snapshot.position));
+    let target = preferences::seek_target(preferences, forward, position, duration);
+    seek_exact(mpv, pending, target)
+}
+
 fn run_worker(
     owner: &Player,
     app: &tauri::AppHandle,
@@ -916,6 +970,7 @@ fn run_worker(
     let mut hls_recoveries = 0usize;
     let mut diagnostic: Option<Incident> = None;
     let mut recovery_position: Option<f64> = None;
+    let mut pending_seek: Option<PendingSeek> = None;
     let mut remote_subtitles: Vec<Subtitle> = Vec::new();
     let mut sidecars = Sidecars::default();
     let subtitle_queue = state.session_id.clone();
@@ -965,6 +1020,7 @@ fn run_worker(
             load_failed = false;
             hls_recoveries = 0;
             recovery_position = None;
+            pending_seek = None;
             recovery_tracks = None;
             last_tracks = None;
             remote_subtitles.clear();
@@ -1070,6 +1126,7 @@ fn run_worker(
                                 state.error = None;
                                 state.buffered_position = position;
                                 loaded = false;
+                                pending_seek = None;
                                 state.timeline_revision += 1;
                                 owner.publish(app, state.clone());
                             }
@@ -1081,7 +1138,9 @@ fn run_worker(
                     }
                 }
                 Message::Control(control) => {
-                    if !control.matches(&state) || (!loaded && control.targets_timeline()) {
+                    if !control.matches(&state)
+                        || (control.targets_timeline() && (!loaded || load_cancel.is_cancelled()))
+                    {
                         continue;
                     }
                     let value = control.value.unwrap_or(0.0);
@@ -1090,15 +1149,27 @@ fn run_worker(
                             want_paused = value != 0.0;
                             mpv.set("pause", if want_paused { "yes" } else { "no" })
                         }
-                        "seek" => mpv.command(&[
-                            "seek",
-                            &value.clamp(0.0, state.duration.max(0.0)).to_string(),
-                            "absolute+exact",
-                        ]),
-                        "seekForward" | "seekBackward" => preferences::current(app).and_then(|latest| {
-                            let target=preferences::seek_target(&latest,control.action=="seekForward",state.position,state.duration);
-                            mpv.command(&["seek",&target.to_string(),"absolute+exact"])
-                        }),
+                        "seek" | "seekForward" | "seekBackward" => {
+                            let duration = if state.duration > 0.0 {
+                                state.duration
+                            } else {
+                                mpv.number("duration").unwrap_or(0.0).max(0.0)
+                            };
+                            let result = if control.action == "seek" {
+                                seek_exact(&mut mpv, &mut pending_seek, value.clamp(0.0, duration))
+                            } else {
+                                preferences::current(app).and_then(|latest| {
+                                    seek_step(
+                                        &mut mpv, &mut pending_seek, &latest,
+                                        control.action == "seekForward", &state, duration,
+                                    )
+                                })
+                            };
+                            if result.is_ok() {
+                                intro_pending = false;
+                            }
+                            result
+                        }
                         "volume" => mpv.set("volume", &value.clamp(0.0, 100.0).to_string()),
                         "speed" => mpv.set("speed", &value.clamp(0.25, 4.0).to_string()),
                         "zoom" => mpv.set("video-zoom", &value.clamp(-4.0, 2.0).to_string()),
@@ -1149,7 +1220,11 @@ fn run_worker(
                                 if target == current {
                                     Ok(())
                                 } else {
-                                    mpv.set("chapter", &target.to_string())
+                                    let position = mpv.number(&format!("chapter-list/{target}/time"));
+                                    mpv.set("chapter", &target.to_string()).map(|()| {
+                                        pending_seek = position.map(PendingSeek::new);
+                                        intro_pending = false;
+                                    })
                                 }
                             }
                         }
@@ -1212,7 +1287,7 @@ fn run_worker(
                         }
                         if pending_quality.is_some() {
                             let position = recovery_position.unwrap_or(0.0);
-                            if position > 0.0 && mpv.command(&["seek", &position.to_string(), "absolute+exact"]).is_err() {
+                            if position > 0.0 && seek_exact(&mut mpv, &mut pending_seek, position).is_err() {
                                 let change = pending_quality.take().unwrap();
                                 let _ = change.reply.send(Err(quality_unavailable()));
                                 reload_hls_session(&mut mpv, &proxies.urls[0])?;
@@ -1239,7 +1314,7 @@ fn run_worker(
                         chapters_changed = true;
                         if let Some(position) = recovery_position.take() {
                             intro_pending=false; // Recovery restores the session, not per-file start defaults.
-                            mpv.command(&["seek", &position.to_string(), "absolute+exact"])?;
+                            seek_exact(&mut mpv, &mut pending_seek, position)?;
                         } else { intro_pending=completed_quality.is_none(); }
                         let fresh = gateway.take_subtitles(&queue[index].media);
                         if !fresh.is_empty() {
@@ -1364,6 +1439,7 @@ fn run_worker(
                                     );
                                     sidecars.cancel_pending(&mut mpv);
                                     loaded = false;
+                                    pending_seek = None;
                                     reload_hls_session(&mut mpv, &url)?;
                                     state.timeline_revision += 1;
                                     state.video_ready = false;
@@ -1396,6 +1472,7 @@ fn run_worker(
                                         }
                                     }
                                     loaded = false;
+                                    pending_seek = None;
                                     state.video_ready = false;
                                     state.state = "error".into();
                                     state.queue_recoverable = state.queue_length > 1;
@@ -1418,6 +1495,7 @@ fn run_worker(
             }
         }
         if loaded && published.elapsed() >= Duration::from_millis(250) {
+            let _ = PendingSeek::position(&mut pending_seek, Instant::now(), || mpv.flag("seeking"));
             if let Some(v) = mpv.number("time-pos") {
                 state.position = v.max(0.0)
             }
@@ -1428,7 +1506,7 @@ fn run_worker(
                 if let Some(target)=preferences::loaded_start_position(&playback_defaults,state.position,state.duration) {
                     intro_pending=false;
                     if (target-state.position).abs()>0.05 {
-                        mpv.command(&["seek",&target.to_string(),"absolute+exact"])?;
+                        seek_exact(&mut mpv, &mut pending_seek, target)?;
                         state.position=target;
                     }
                 }
@@ -1469,7 +1547,7 @@ fn run_worker(
                 // Use the existing ended/queue path and persisted completion semantics.
                 // Do not overwrite a user's paused state or skip very short clips in full.
                 mpv.set("pause","yes")?;
-                mpv.command(&["seek",&state.duration.to_string(),"absolute+exact"])?;
+                seek_exact(&mut mpv, &mut pending_seek, state.duration)?;
                 state.position=state.duration;state.state="ended".into();
             }
             state.buffering = state.state == "playing" && mpv.flag("paused-for-cache") == Some(true);
@@ -1733,8 +1811,20 @@ mod playback_appearance_defaults_tests {
 
 #[cfg(test)]
 mod timeline_target_tests {
-    use super::{panel, Control, ControlTarget, PlaybackTarget, Player, Snapshot};
+    use super::{panel, Control, ControlTarget, Duration, Instant, PendingSeek, PlaybackTarget, Player, Snapshot};
     use serde_json::json;
+
+    #[test]
+    fn defers_observing_an_idle_engine_until_a_queued_seek_can_start() {
+        let now = Instant::now();
+        let mut pending = Some(PendingSeek { position: 15.0, issued_at: now });
+        assert_eq!(PendingSeek::position(&mut pending, now + Duration::from_millis(299), || {
+            panic!("the engine can still report the previous seek as completed");
+        }), Some(15.0));
+        assert_eq!(PendingSeek::position(&mut pending, now + Duration::from_secs(2), || Some(true)), Some(15.0));
+        assert_eq!(PendingSeek::position(&mut pending, now + Duration::from_secs(3), || Some(false)), None);
+        assert!(pending.is_none());
+    }
 
     #[test]
     fn deferred_attachments_keep_the_timeline_that_started_them() {

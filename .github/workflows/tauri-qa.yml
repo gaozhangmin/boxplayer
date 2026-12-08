@@ -445,6 +445,7 @@ jobs:
         shell: bash
         working-directory: tauri-app
         run: |
+          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_applies_every_step_in_a_seek_burst -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::mpv_notifies_when_chapters_and_subtitle_tracks_change -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_uses_server_resume_then_preserves_local_history -- --ignored --nocapture
           cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_sidecars_allow_playback_and_respect_selection_and_replacement -- --ignored --nocapture

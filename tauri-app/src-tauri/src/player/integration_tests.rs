@@ -75,6 +75,58 @@ fn test_mpv_runtime() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos")
 }
 
+#[test]
+#[ignore = "Requires prepared libmpv runtime and ffmpeg"]
+fn libmpv_applies_every_step_in_a_seek_burst() {
+    let temp = tempfile::tempdir().unwrap();
+    let video = temp.path().join("seek.mp4");
+    let output = std::process::Command::new(
+        std::env::var_os("BOXPLAYER_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+    )
+    .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x54:rate=24:duration=30", "-c:v", "mpeg4"])
+    .arg(&video)
+    .output()
+    .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    assert!(mpv.flag("pause").unwrap_or(true));
+    mpv.load_media(video.to_str().unwrap(), false).unwrap();
+
+    let wait_position = |mpv: &mut ffi::Mpv, target: f64| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            mpv.wait(0.02);
+            let position = mpv.number("time-pos");
+            if mpv.flag("seeking") == Some(false)
+                && position.is_some_and(|value| (value - target).abs() < 0.1)
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "expected {target}s, got {position:?}");
+        }
+    };
+    wait_position(&mut mpv, 0.0);
+    let defaults = crate::settings::PlaybackPreferences::default();
+    let duration = mpv.number("duration").unwrap();
+
+    for (start, steps, expected) in [
+        (1.0, [true, true, true], 16.0),
+        (1.0, [false, false, true], 5.0),
+        (29.0, [true, true, false], 25.0),
+    ] {
+        let mut pending = None;
+        let snapshot = Snapshot { position: start, duration, ..Snapshot::default() };
+        // Model a drag release immediately followed by keyboard input before publication.
+        seek_exact(&mut mpv, &mut pending, start).unwrap();
+        let started = Instant::now();
+        for forward in steps {
+            seek_step(&mut mpv, &mut pending, &defaults, forward, &snapshot, duration).unwrap();
+        }
+        wait_position(&mut mpv, expected);
+        println!("seek burst from {start:.2}s to {expected:.2}s settled in {:?}", started.elapsed());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "Requires prepared libmpv runtime; verifies delayed and cancelled subtitles"]
 async fn libmpv_sidecars_allow_playback_and_respect_selection_and_replacement() {

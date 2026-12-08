@@ -218,6 +218,33 @@ async function verifyPlayerTimeline(sessionId, platform) {
   const first = await waitForPlayback(sessionId, 'The first timeline episode did not load',
     s => s.queueIndex === 0 && s.videoReady && (state.queueIndex === 0 || s.sessionId !== state.sessionId))
   await control(first, 'pause', 1)
+  const burstCases = [
+    { start: 1, actions: ['seekForward', 'seekForward', 'seekForward'], target: 16 },
+    { start: 1, actions: ['seekBackward', 'seekBackward', 'seekForward'], target: 5 },
+    { start: first.duration - 1, actions: ['seekForward', 'seekForward', 'seekBackward'], target: first.duration - 5 },
+  ]
+  const seekBursts = []
+  for (const { start, actions, target } of burstCases) {
+    const sentAt = performance.now()
+    const result = await wdReq('POST', `/session/${sessionId}/execute/async`, {
+      script: `
+        const [sessionId, start, actions, done] = arguments
+        const send = (action, value) => window.__TAURI_INTERNALS__.invoke('player_control', {
+          control: { sessionId, action, value },
+        })
+        ;(async () => {
+          await send('seek', start)
+          for (const action of actions) await send(action)
+        })().then(() => done({ ok: true }), error => done({ error: String(error?.message || error) }))
+      `,
+      args: [first.sessionId, start, actions],
+    })
+    if (!result?.ok) throw new Error(`Could not send the seek burst: ${JSON.stringify(result)}`)
+    const seeked = await waitForPlayback(sessionId, `The seek burst did not reach ${target}s`,
+      s => s.sessionId === first.sessionId && s.state === 'paused' && Math.abs(s.position - target) < 0.2)
+    seekBursts.push({ start, actions, target, position: seeked.position, toPositionMs: Math.round(performance.now() - sentAt) })
+  }
+  await waitForFrameColor(platform, 'green', 'magenta')
   await control(first, 'seek', 0.5)
   const paused = await waitForPlayback(sessionId, 'The first video did not pause near the start',
     s => s.sessionId === first.sessionId && s.queueIndex === 0 && s.state === 'paused'
@@ -295,6 +322,7 @@ async function verifyPlayerTimeline(sessionId, platform) {
     const nextColor = await waitForFrameColor(platform, 'magenta', 'green')
     return {
       before: paused.position, target: seeked.position, releaseToPositionMs, releaseToColorMs,
+      seekBursts,
       beforeColor, afterColor, nextColor, newEpisodeBeforeRelease: nextPaused.position,
       newEpisodeAfterRelease: afterRelease.position,
     }
