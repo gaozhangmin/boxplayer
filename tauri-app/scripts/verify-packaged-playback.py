@@ -7,6 +7,7 @@ import gzip
 import os
 from pathlib import Path
 import platform
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ RENDERER_SYMBOLS = (
     "soia_utils_uses_render_context",
 )
 ARCHITECTURES = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
+ELF_MACHINES = {62: "x64", 183: "arm64"}
 BLURAY_FIXTURE = Path(__file__).parent.parent / "tests/fixtures/bluray-color-bars.iso.gz"
 
 
@@ -134,6 +136,25 @@ def software_output(mpv, context, check):
         free(renderer)
 
 
+def verify_linux_libraries(directory, expected_architecture):
+    # Loader fallback can hide an invalid packaged dependency or an unused alias.
+    for path in sorted(directory.iterdir()):
+        if not (path.name.endswith(".so") or ".so." in path.name):
+            continue
+        if not path.is_file() or path.resolve().parent != directory:
+            raise RuntimeError(f"Missing or invalid packaged runtime file: {path}")
+        with path.open("rb") as library:
+            header = library.read(64)
+        if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01":
+            raise RuntimeError(f"{path}: expected a 64-bit little-endian ELF library")
+        kind, machine = struct.unpack_from("<HH", header, 16)
+        if kind != 3:  # ET_DYN
+            raise RuntimeError(f"{path}: expected an ELF shared object")
+        actual = ELF_MACHINES.get(machine, f"machine {machine}")
+        if actual != expected_architecture:
+            raise RuntimeError(f"{path}: expected {expected_architecture} ELF library, found {actual}")
+
+
 def verify(directory, expected_architecture, staged=None, macos_headless=False):
     architecture = ARCHITECTURES.get(platform.machine().lower())
     if architecture != expected_architecture:
@@ -145,6 +166,8 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
         missing = sorted(name for name in dependencies if not (directory / name).is_file() or not (directory / name).stat().st_size)
         if missing:
             raise RuntimeError(f"{directory} omitted staged dependencies: {', '.join(missing)}")
+    if sys.platform == "linux":
+        verify_linux_libraries(directory, expected_architecture)
     mpv_name, renderer_name = RUNTIMES[sys.platform]
     patterns = {"linux": "libbluray.so.2", "win32": "libbluray-*.dll", "darwin": "libbluray.*.dylib"}
     bluray_path = next(iter(sorted(directory.glob(patterns[sys.platform]))), None)
