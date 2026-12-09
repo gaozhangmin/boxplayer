@@ -4,12 +4,13 @@ import { Copy, Check, Lock, Calendar, ExternalLink, Download } from 'lucide-vue-
 import message from '../utils/message'
 import { modalDaoRuShareLink } from '../utils/modal'
 import { canImportShareLink } from '../utils/shareLinkDetection'
+import GlobalSearchResultWindow from './GlobalSearchResultWindow.vue'
 
 export interface PanHubLink { url: string; password: string; note: string; datetime: string; source?: string }
 
 interface MergedLinks { [platform: string]: PanHubLink[] }
 
-const props = defineProps<{ merged: MergedLinks; platformInfo: Record<string,{name:string;color:string}>; filterPlatform: string; sortType: string; initialVisible?: number }>()
+const props = defineProps<{ merged: MergedLinks; platformInfo: Record<string,{name:string;color:string}>; filterPlatform: string; sortType: string }>()
 const emit = defineEmits<{ copy: [url: string]; magnet: [url: string, title: string] }>()
 const copiedUrl = ref('')
 let copyTimer: ReturnType<typeof setTimeout>|null = null
@@ -24,7 +25,7 @@ function formatDate(d: string): string { if(!d)return'';const dt=new Date(d);if(
 function sortItems(items: PanHubLink[]): PanHubLink[]{ const s=[...items];if(props.sortType==='date-desc')s.sort((a,b)=>new Date(b.datetime||'').getTime()-new Date(a.datetime||'').getTime());else if(props.sortType==='date-asc')s.sort((a,b)=>new Date(a.datetime||'').getTime()-new Date(b.datetime||'').getTime());else if(props.sortType==='name-asc')s.sort((a,b)=>(a.note||'').localeCompare(b.note||''));else if(props.sortType==='name-desc')s.sort((a,b)=>(b.note||'').localeCompare(a.note||''));return s }
 function getHost(url: string): string { if(isMagnet(url))return'磁力下载';try { return new URL(url.startsWith('http') ? url : `https://${url}`).host.replace(/^www\./, '') } catch { return url.split('/')[0] || '分享链接' } }
 
-const grouped = computed(()=>{const g:{key:string;name:string;color:string;items:PanHubLink[];total:number}[]=[];for(const[k,info]of Object.entries(props.platformInfo)){const items=props.merged[k];if(!items||!items.length)continue;if(props.filterPlatform!=='all'&&k!==props.filterPlatform)continue;g.push({key:k,name:info.name,color:info.color,items:sortItems(items),total:items.length})}return g})
+const grouped = computed(()=>{const g:{key:string;name:string;color:string;items:PanHubLink[];total:number}[]=[];for(const[k,info]of Object.entries(props.platformInfo)){const items=props.merged[k];if(!items||!items.length)continue;if(props.filterPlatform!=='all'&&k!==props.filterPlatform)continue;g.push({key:k,name:info.name,color:info.color,items:props.sortType==='default'?items:sortItems(items),total:items.length})}return g})
 </script>
 
 <template>
@@ -36,8 +37,8 @@ const grouped = computed(()=>{const g:{key:string;name:string;color:string;items
       </div>
       <span class="ph-group-count">{{ group.total }} 个资源</span>
     </div>
-    <div class="ph-group-grid">
-      <article v-for="(item, idx) in group.items" :key="idx" class="ph-card" :style="{ '--platform-color': group.color }">
+    <GlobalSearchResultWindow class="ph-group-grid" layout="links" :count="group.total" v-slot="{ start, end }">
+      <article v-for="item in group.items.slice(start, end)" :key="item.url" class="ph-card" :style="{ '--platform-color': group.color }">
         <a class="ph-card-link" :href="isMagnet(item.url) ? undefined : item.url" :target="isMagnet(item.url) ? undefined : '_blank'" rel="noopener noreferrer nofollow" :title="isMagnet(item.url) ? '添加到下载队列' : item.url" @click="handleLinkClick($event,item)">
           <span class="ph-card-kicker">{{ getHost(item.url) }}</span>
           <span class="ph-card-title">{{ item.note || item.url }}</span>
@@ -58,7 +59,7 @@ const grouped = computed(()=>{const g:{key:string;name:string;color:string;items
           </div>
         </div>
       </article>
-    </div>
+    </GlobalSearchResultWindow>
   </div>
 </template>
 
@@ -69,8 +70,8 @@ const grouped = computed(()=>{const g:{key:string;name:string;color:string;items
 .ph-group-mark{width:10px;height:22px;border-radius:999px;box-shadow:0 0 18px rgba(0,0,0,.16)}
 .ph-group-name{font-size:15px;font-weight:800;color:var(--color-text-1);line-height:22px}
 .ph-group-count{flex-shrink:0;padding:4px 9px;font-size:12px;font-weight:700;color:var(--color-text-3);background:var(--color-fill-1);border:1px solid var(--color-border-2);border-radius:999px}
-.ph-group-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px}
-.ph-card{position:relative;display:flex;flex-direction:column;min-height:146px;padding:16px;background:linear-gradient(145deg,var(--color-bg-2),var(--color-fill-1));border:1px solid var(--color-border-2);border-radius:8px;overflow:hidden;transition:transform .16s,border-color .16s,box-shadow .16s,background .16s}
+.ph-group-grid{--gs-grid-min:260px;--gs-link-height:176px;gap:14px}
+.ph-card{box-sizing:border-box;position:relative;display:flex;flex-direction:column;min-height:0;padding:16px;background:linear-gradient(145deg,var(--color-bg-2),var(--color-fill-1));border:1px solid var(--color-border-2);border-radius:8px;overflow:hidden;transition:transform .16s,border-color .16s,box-shadow .16s,background .16s}
 .ph-card::before{content:'';position:absolute;inset:0 0 auto;height:3px;background:var(--platform-color);opacity:.95}
 .ph-card:hover{transform:translateY(-2px);border-color:var(--platform-color);box-shadow:0 16px 38px rgba(0,0,0,.14)}
 .ph-card-link{position:relative;display:flex;flex:1;flex-direction:column;gap:8px;min-width:0;color:inherit;text-decoration:none}
@@ -89,8 +90,7 @@ const grouped = computed(()=>{const g:{key:string;name:string;color:string;items
 .ph-save-btn{color:var(--platform-color)}
 
 @media (max-width:720px){
-  .ph-group-grid{grid-template-columns:1fr}
-  .ph-card{min-height:132px}
+  .ph-group-grid{--gs-grid-min:720px}
 }
 
 :global(body[arco-theme='dark']) .ph-group-name{color:rgba(255,255,255,.92)}

@@ -2,6 +2,7 @@
 import SortMenuButton from '@/features/files/SortMenuButton.vue'
 import {useLocale as useSortLocale} from '@/features/files/electron/i18n'
 import {fileLabels} from '@/features/files/fileLabels'
+import {useFileSourcesStore} from '@/stores/fileSources'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {intelligenceFetch as fetch} from '@/features/intelligence/streamFetch'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
@@ -33,6 +34,7 @@ const searchMode = ref<'local' | 'panhub'>('local')
 const keyword = ref('')
 const searchBox = ref<InstanceType<typeof PanHubSearchBox>>()
 const resultsElement = ref<HTMLElement>()
+const scrollElement = ref<HTMLElement>()
 const results = shallowRef<GlobalSearchResult[]>([])
 const searching = ref(false)
 const searchFinished = ref(false)
@@ -169,7 +171,9 @@ const isLocalMode = () => searchMode.value === 'local'
 const isPanHubMode = () => searchMode.value === 'panhub'
 
 const phLoading = ref(false); const phSearched = ref(false)
-const phTotal = ref(0); const phMerged = ref<PanHubMergedLinks>({})
+const phSearchPending = ref(false)
+const showPublicDiscovery = computed(() => !phSearched.value && !phSearchPending.value)
+const phTotal = ref(0); const phMerged = shallowRef<PanHubMergedLinks>({})
 const phError = ref(''); const phFilterPlatform = ref('all')
 const phSortType = ref<'default'|'date-desc'|'date-asc'|'name-asc'|'name-desc'>('default')
 const sortLocale=useSortLocale()
@@ -184,7 +188,7 @@ const phTmdbError = ref('')
 const acquisitionStates = ref<MediaAcquisitionState[]>([])
 const acquisitionRequest = ref<MediaAcquisitionRequest | null>(null)
 const acquisitionVisible = ref(false)
-let acquisitionStateTimer: ReturnType<typeof setInterval> | undefined
+let acquisitionStateRequest: Promise<void> | undefined
 
 const PH_PLATFORM_INFO: Record<string,{name:string;color:string}> = {
   aliyun:{name:'阿里云盘',color:'#7c3aed'},quark:{name:'夸克网盘',color:'#6366f1'},
@@ -222,13 +226,20 @@ function phAcquire(request: MediaAcquisitionRequest) {
   acquisitionVisible.value = true
 }
 
-async function refreshAcquisitionStates() {
-  try {
-    acquisitionStates.value = await listMediaAcquisitionStates()
-  } catch {
-    // The search page remains usable when the desktop IPC service is unavailable.
-  }
+function refreshAcquisitionStates() {
+  acquisitionStateRequest ??= listMediaAcquisitionStates()
+    .then(states => { acquisitionStates.value = states })
+    .catch(() => { /* Search can run without acquisition state. */ })
+    .finally(() => { acquisitionStateRequest = undefined })
+  return acquisitionStateRequest
 }
+
+watch(searchMode, (mode, _previous, onCleanup) => {
+  if (mode !== 'panhub') return
+  void refreshAcquisitionStates()
+  const timer = setInterval(refreshAcquisitionStates, 2000)
+  onCleanup(() => clearInterval(timer))
+})
 
 function onAcquisitionVisibleChange(visible: boolean) {
   acquisitionVisible.value = visible
@@ -240,6 +251,7 @@ function onAcquisitionCreated() {
 }
 
 async function phDoSearch(){
+  phSearchPending.value = false
   const kw=keyword.value.trim()
   if(kw.length<2){phMerged.value={};phSearched.value=false;return}
   const usage = checkAndIncrement('panHubSearch')
@@ -284,10 +296,24 @@ function onSearchBoxSubmit() {
 }
 
 let searchController: AbortController | undefined
+let completedLocalSearch: { query: string; sources: string; scroll?: number[] } | undefined
+
+function resultScrollers() {
+  return [
+    scrollElement.value,
+    resultsElement.value?.querySelector<HTMLElement>('.gs-split-left'),
+    resultsElement.value?.querySelector<HTMLElement>('.gs-split-right'),
+  ]
+}
+
+function localSourceIdentity() {
+  return JSON.stringify(useFileSourcesStore().accounts)
+}
 
 function pauseSearch() {
   if (searchTimer.value) clearTimeout(searchTimer.value)
   if (isPanHubMode()) {
+    phSearchPending.value = false
     phController?.abort()
     phController = null
     phLoading.value = false
@@ -307,12 +333,14 @@ function doSearch(preserveResults = false) {
     selectedKey.value = undefined
     return
   }
+  if (searchController && !searchController.signal.aborted) return
   addToHistory(q)
+  const sources = localSourceIdentity()
+  completedLocalSearch = undefined
   const id = ++searchId.value
   searching.value = true
   searchFinished.value = false
   searchIssues.value = []
-  searchController?.abort()
   searchController = new AbortController()
   if (!preserveResults) results.value = []
   const publish = (items: GlobalSearchResult[]) => {
@@ -320,8 +348,16 @@ function doSearch(preserveResults = false) {
     if (items.length === results.value.length && items.every((item, index) => item === results.value[index])) return
     results.value = items
   }
-  searchAllDrives(q, { signal: searchController.signal, onUpdate: publish }).then(publish).catch(error => {if(id===searchId.value&&error?.name!=='AbortError'){searchIssues.value=error instanceof GlobalSearchError?error.issues:[{accountId:'',name:'',reason:'failed'}]}}).finally(() => {
+  searchAllDrives(q, { signal: searchController.signal, onUpdate: publish }).then(items => {
+    if (id !== searchId.value) return
+    publish(items)
+    completedLocalSearch = { query: q, sources }
+  }).catch(error => {
+    if (id !== searchId.value || error?.name === 'AbortError') return
+    searchIssues.value = error instanceof GlobalSearchError ? error.issues : [{accountId:'',name:'',reason:'failed'}]
+  }).finally(() => {
     if (id === searchId.value) {
+      searchController = undefined
       searching.value = false
       searchFinished.value = true
     }
@@ -330,6 +366,8 @@ function doSearch(preserveResults = false) {
 
 watch(keyword, () => {
   searchId.value++
+  completedLocalSearch = undefined
+  phSearchPending.value = false
   searchFinished.value = false
   searchIssues.value = []
   searchController?.abort()
@@ -338,19 +376,46 @@ watch(keyword, () => {
   if (searchTimer.value) clearTimeout(searchTimer.value)
   selectedKey.value = undefined; keyboardSelection = false
   if (keyword.value.trim().length < 2) { searching.value = false; return }
-  if (searchMode.value === 'panhub') { searchTimer.value = setTimeout(doSearch, 300); return }
+  if (searchMode.value === 'panhub') { phSearchPending.value = true; searchTimer.value = setTimeout(doSearch, 300); return }
   searching.value = true; searchTimer.value = setTimeout(doSearch, 300)
 })
 
-watch(searchMode, () => {
+watch(searchMode, async mode => {
   searchController?.abort()
   if (searchTimer.value) clearTimeout(searchTimer.value)
-  if (searchMode.value === 'local') {
-    phController?.abort(); phController = null; phLoading.value = false; phTmdbLoading.value = false
-  } else {
-    searchId.value++; searching.value = false
+  const query = keyword.value.trim()
+  if (mode === 'panhub') {
+    if (completedLocalSearch) completedLocalSearch.scroll = resultScrollers().map(element => element?.scrollTop ?? 0)
+    searchId.value++
+    searching.value = false
+    if (query.length >= 2) {
+      phSearchPending.value = true
+      searchTimer.value = setTimeout(doSearch, 0)
+    }
+    return
   }
-  if (keyword.value.trim().length >= 2) searchTimer.value = setTimeout(doSearch, 0)
+
+  phController?.abort()
+  phController = null
+  phSearchPending.value = false
+  phLoading.value = false
+  phTmdbLoading.value = false
+  if (query.length < 2) return
+  const completed = completedLocalSearch
+  if (completed?.query === query && completed.sources === localSourceIdentity()) {
+    await nextTick()
+    if (searchMode.value !== mode || completed !== completedLocalSearch) return
+    resultScrollers().forEach((element, index) => {
+      if (element) element.scrollTop = completed.scroll?.[index] ?? 0
+    })
+    return
+  }
+
+  results.value = []
+  searchIssues.value = []
+  searchFinished.value = false
+  searching.value = true
+  searchTimer.value = setTimeout(doSearch, 0)
 })
 
 async function handleClick(result:GlobalSearchResult){window.dispatchEvent(new CustomEvent('boxplayer:search-open-result',{detail:result}))}
@@ -432,8 +497,6 @@ function consumePendingPanHubSearch() {
 
 onMounted(() => {
   loadHistory()
-  void refreshAcquisitionStates()
-  acquisitionStateTimer = setInterval(() => void refreshAcquisitionStates(), 2000)
   window.addEventListener('boxplayer:open-panhub-search', handleOpenPanHubSearch)
   consumePendingPanHubSearch()
   nextTick(() => {
@@ -445,7 +508,6 @@ onUnmounted(() => {
   searchId.value++
   searchIssues.value = []
   searchController?.abort()
-  if (acquisitionStateTimer) clearInterval(acquisitionStateTimer)
   if (searchTimer.value) clearTimeout(searchTimer.value)
   phController?.abort()
   window.removeEventListener('boxplayer:open-panhub-search', handleOpenPanHubSearch)
@@ -499,7 +561,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
       </div>
     </div>
 
-    <div class="gs-page-body" :class="{ 'gs-page-body-split': isLocalMode() && hasBoth }">
+    <div ref="scrollElement" class="gs-page-body" :class="{ 'gs-page-body-split': isLocalMode() && hasBoth }">
       <template v-if="isLocalMode()">
       <div v-if="searchIssues.length && hasInput" class="gs-search-notice" role="status" aria-live="polite">
         <span>{{ t(results.length > 0 ? 'search.partialFailure' : 'search.unavailable') }}</span>
@@ -540,7 +602,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
                   v-if="!collapsedGroups.has(group.key)"
                   :ref="instance => setResultWindow(group.key, instance)"
                   :count="group.items.length"
-                  :posters="section.key === 'ms'"
+                  :layout="section.key === 'ms' ? 'posters' : 'files'"
                   :split="hasBoth"
                   :class="{ 'gs-ms-grid': section.key === 'ms' }"
                   v-slot="{ start, end }"
@@ -585,7 +647,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
       </div>
       </template>
       <template v-else-if="isPanHubMode()">
-    <div v-if="!phSearched" class="ph-hero-row">
+    <div v-if="showPublicDiscovery" class="ph-hero-row">
           <header class="ph-hero"><div class="ph-hero-badge">{{ t('search.panHubBadge') }}</div><h1 class="ph-hero-title"><span class="ph-hero-title-line">{{ t('search.panHubTitle1') }}</span><span class="ph-hero-title-line ph-hero-title-accent">{{ t('search.panHubTitle2') }}</span></h1><p class="ph-hero-desc">{{ t('search.panHubDesc') }}</p><ul class="ph-hero-features"><li class="ph-hero-feature">{{ t('search.featureAggregate') }}</li><li class="ph-hero-feature">{{ t('search.featureAgent') }}</li><li class="ph-hero-feature">{{ t('search.featureFollow') }}</li><li class="ph-hero-feature">{{ t('search.featureMissing') }}</li></ul></header>
 <aside class="ph-hero-aside"><PanHubHotSearches :api-base="PANHUB_API_BASE" @select="phHotSelect" /></aside>
         </div>
@@ -600,7 +662,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
         <PanHubMediaResults v-if="phSearched" :keyword="keyword" :items="phTmdbItems" :loading="phTmdbLoading" :error="phTmdbError" :states="acquisitionStates" @acquire="phAcquire" />
         <section v-if="phHasResults" class="ph-results-section"><div class="ph-results-grid"><PanHubResultGroup :merged="phMerged" :platform-info="PH_PLATFORM_INFO" :filter-platform="phFilterPlatform" :sort-type="phSortType" @copy="phCopy" @magnet="phConfirmMagnetDownload" /></div></section>
         <section v-else-if="phSearched&&!phLoading&&!phHasResults" class="ph-empty-section"><div class="ph-empty-card"><div class="ph-empty-icon">🔍</div><h3>{{ t('search.noPanHubTitle') }}</h3><p>{{ t('search.noPanHubDesc') }}</p></div></section>
-      <section v-if="!phSearched" class="ph-douban-section">
+      <section v-if="showPublicDiscovery" class="ph-douban-section">
         <PanHubTrending :api-base="PANHUB_API_BASE" :states="acquisitionStates" @select="phHotSelect" @acquire="phAcquire" />
       </section>
       </template>
@@ -848,7 +910,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 }
 
 .gs-split-right .gs-ms-grid {
-  --gs-poster-min: 130px;
+  --gs-grid-min: 130px;
   gap: 12px;
 }
 
@@ -1030,7 +1092,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 
 .gs-ms-grid {
   display: grid;
-  --gs-poster-min: 140px;
+  --gs-grid-min: 140px;
   gap: 14px;
   margin-top: 4px;
 }
@@ -1277,7 +1339,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   }
 
   .gs-ms-grid {
-    --gs-poster-min: 110px;
+    --gs-grid-min: 110px;
     gap: 10px;
   }
   .ph-hero-row { flex-direction: column; margin: 0 16px; }

@@ -1,10 +1,14 @@
 import {beforeEach,afterEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
-const state=vi.hoisted(()=>({search:vi.fn(),toast:vi.fn(),panSearch:vi.fn(),fetch:vi.fn()}))
+const state = vi.hoisted(() => ({
+ search: vi.fn(), toast: vi.fn(), panSearch: vi.fn(), fetch: vi.fn(), listStates: vi.fn(),
+ accounts: [] as { id: string; baseUrl: string }[],
+}))
 vi.mock('@/features/media/electron/store',()=>({useAppStore:()=>({}),useSettingStore:()=>({})}))
 vi.mock('@/features/media/electron/utils/globalSearch',async original=>({...await original<any>(),searchAllDrives:state.search}))
 vi.mock('@/features/media/electron/utils/message',()=>({default:{error:state.toast}}))
-vi.mock('@/features/media/electron/services/mediaAcquisition/client',()=>({listMediaAcquisitionStates:async()=>[]}))
+vi.mock('@/features/media/electron/services/mediaAcquisition/client', () => ({ listMediaAcquisitionStates: state.listStates }))
+vi.mock('@/stores/fileSources', () => ({ useFileSourcesStore: () => ({ accounts: state.accounts }) }))
 vi.mock('@/features/media/electron/i18n',()=>({t:(key:string)=>key}))
 vi.mock('@/features/media/electron/config',()=>({default:{BOXPLAYER_API_URL:'https://fixture.invalid'}}))
 vi.mock('@/features/media/electron/utils/usageLimit',()=>({checkAndIncrement:()=>({allowed:true})}))
@@ -13,6 +17,10 @@ vi.mock('@/features/intelligence/streamFetch',()=>({intelligenceFetch:state.fetc
 import Page from '@/features/media/electron/layout/PageGlobalSearch.vue'
 import {GlobalSearchError} from '@/features/media/electron/utils/globalSearch'
 beforeEach(()=>{vi.useFakeTimers();for(const name of ['localStorage','sessionStorage']){const data=new Map<string,string>();vi.stubGlobal(name,{getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value),removeItem:(key:string)=>data.delete(key)})}vi.clearAllMocks()})
+beforeEach(() => {
+ state.accounts = [{ id: 'fixture', baseUrl: 'http://initial.invalid' }]
+ state.listStates.mockReset().mockResolvedValue([])
+})
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
 it('shows failure inside results, suppresses no-results and retries without a toast',async()=>{
  state.search.mockRejectedValueOnce(new GlobalSearchError([{accountId:'a',name:'Drive',reason:'failed'}],[])).mockResolvedValueOnce([])
@@ -196,4 +204,125 @@ it('aborts TMDB lookup when the query changes after public links finish', async 
  await flushPromises()
  expect(wrapper.findComponent({ name: 'PanHubMediaResults' }).exists()).toBe(false)
  wrapper.unmount()
+})
+
+it('reuses completed local results across tabs until their source changes', async () => {
+ state.search.mockResolvedValueOnce([searchFixture(1)]).mockResolvedValueOnce([searchFixture(2)])
+ state.panSearch.mockResolvedValue({ merged: {}, total: 0, successfulSources: 1, failedSources: 0 })
+ state.fetch.mockResolvedValue({ ok: true, json: async () => ({ results: [] }) })
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ const local = wrapper.get('.gs-page-tabs button:nth-child(1)')
+ const publicTab = wrapper.get('.gs-page-tabs button:nth-child(2)')
+ try {
+  wrapper.vm.setQuery('fixture')
+  await vi.advanceTimersByTimeAsync(310)
+  expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 1')
+  const scroller = wrapper.get<HTMLElement>('.gs-page-body').element
+  scroller.scrollTop = 80
+
+  await publicTab.trigger('click')
+  scroller.scrollTop = 20
+  expect(wrapper.findComponent({ name: 'PanHubTrending' }).exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(10)
+  await local.trigger('click')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(state.search).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 1')
+  expect(scroller.scrollTop).toBe(80)
+
+  await publicTab.trigger('click')
+  await vi.advanceTimersByTimeAsync(10)
+  state.accounts = [{ id: 'fixture', baseUrl: 'http://replacement.invalid' }]
+  await local.trigger('click')
+  expect(wrapper.find('.gs-cloud-item').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(10)
+  expect(state.search).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 2')
+ } finally {
+  wrapper.unmount()
+ }
+})
+
+it('does not restart an active local query on repeat submit and restarts it after an interrupted tab visit', async () => {
+ state.search.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce([searchFixture(1)])
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ try {
+  wrapper.vm.setQuery('fixture')
+  await vi.advanceTimersByTimeAsync(310)
+  const signal = state.search.mock.calls[0]?.[1].signal
+  wrapper.getComponent({ name: 'PanHubSearchBox' }).vm.$emit('search')
+  expect(state.search).toHaveBeenCalledTimes(1)
+  expect(signal.aborted).toBe(false)
+
+  await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
+  expect(signal.aborted).toBe(true)
+  await wrapper.get('.gs-page-tabs button:nth-child(1)').trigger('click')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(state.search).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 1')
+ } finally {
+  wrapper.unmount()
+ }
+})
+
+it('polls acquisition states only in the public tab and keeps at most one read in flight', async () => {
+ let finish!: (states: unknown[]) => void
+ state.listStates.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ try {
+  await vi.advanceTimersByTimeAsync(4100)
+  expect(state.listStates).not.toHaveBeenCalled()
+
+  await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
+  await vi.advanceTimersByTimeAsync(4100)
+  expect(state.listStates).toHaveBeenCalledTimes(1)
+  finish([])
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(state.listStates).toHaveBeenCalledTimes(2)
+
+  await wrapper.get('.gs-page-tabs button:nth-child(1)').trigger('click')
+  await vi.advanceTimersByTimeAsync(4100)
+  expect(state.listStates).toHaveBeenCalledTimes(2)
+ } finally {
+  wrapper.unmount()
+ }
+})
+
+it('windows 6000 public links and keeps the last link reachable', async () => {
+ const links = Array.from({ length: 6000 }, (_, index) => ({
+  url: `https://pan.quark.cn/s/fixture-${index}`, note: `Result ${index}`, password: '', datetime: '',
+ }))
+ state.panSearch.mockResolvedValueOnce({ merged: { quark: links }, total: links.length, successfulSources: 1, failedSources: 0 })
+ state.fetch.mockResolvedValue({ ok: true, json: async () => ({ results: [] }) })
+ const wrapper = mount(Page, { attachTo: document.body, global: { stubs: { ...searchStubs, PanHubResultGroup: false } } })
+ try {
+  await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
+  wrapper.vm.setQuery('fixture')
+  await vi.advanceTimersByTimeAsync(310)
+  expect(wrapper.get('.ph-group-count').text()).toContain('6000')
+  expect(wrapper.findAll('.ph-card').length).toBeLessThan(100)
+  expect(wrapper.get('.ph-card-title').text()).toBe('Result 0')
+
+  const scroller = wrapper.get<HTMLElement>('.gs-page-body')
+  const grid = wrapper.get<HTMLElement>('.ph-group-grid').element
+  grid.style.setProperty('--gs-grid-min', '260px')
+  grid.style.setProperty('--gs-link-height', '176px')
+  grid.style.rowGap = '14px'
+  Object.defineProperties(scroller.element, {
+   clientHeight: { value: 600 },
+   getBoundingClientRect: { value: () => ({ top: 0, bottom: 600 }) },
+  })
+  Object.defineProperties(grid, {
+   clientWidth: { value: 820 },
+   getBoundingClientRect: { value: () => ({ top: 40 - scroller.element.scrollTop }) },
+  })
+  scroller.element.scrollTop = (6000 / 3) * 190 - 560
+  await scroller.trigger('scroll')
+  await vi.advanceTimersByTimeAsync(20)
+  expect(wrapper.findAll('.ph-card').length).toBeLessThan(100)
+  expect(wrapper.findAll('.ph-card-title').at(-1)?.text()).toBe('Result 5999')
+  expect(wrapper.findAll('.ph-card-link').at(-1)?.attributes('href')).toBe(links.at(-1)?.url)
+ } finally {
+  wrapper.unmount()
+ }
 })
