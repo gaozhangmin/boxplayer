@@ -164,47 +164,64 @@ it('sends play controls with the current session and rejects an older event', as
   wrapper.unmount()
 })
 
-it('only mounts nearby playback queue rows and navigates by absolute index', async () => {
-  const items = Array.from({ length: 5000 }, (_, index) => ({ itemId: String(index), title: `Episode ${index}` }))
-  const playing = { ...initial, queue: items, queueIndex: 2500, queueLength: items.length, queueRevision: 'big' }
-  vi.mocked(native.playerState).mockResolvedValue(playing)
+it.each([500, 5000])('keeps navigation stable in a %i-item playback queue', async count => {
+  const items = Array.from({ length: count }, (_, index) => ({ itemId: String(index), title: `Episode ${index}` }))
+  const middle = count / 2
+  const playing = { ...initial, itemId: items[middle].itemId, queue: items, queueIndex: middle, queueLength: count, queueRevision: 'big', sequence: 2 }
+  let finishRead!: (value: PlayerSnapshot) => void
+  vi.mocked(native.playerState).mockReturnValueOnce(new Promise(resolve => { finishRead = resolve }))
   const wrapper = mount(Player, { attachTo: document.body, global: { plugins: [createPinia()] } })
   try {
+    await flushPromises()
+    listener({ payload: playing })
     await flushPromises()
     const toggle = wrapper.get('.electron-queue-toggle')
     await toggle.trigger('click')
     const list = wrapper.get<HTMLElement>('[role="listbox"]')
     const active = () => list.get(`[id="${list.attributes('aria-activedescendant')}"]`)
     expect(list.findAll('[role="option"]').length).toBeLessThan(20)
-    expect(active().text()).toBe('Episode 2500')
+    expect(active().text()).toBe(`Episode ${middle}`)
     expect(active().attributes('aria-selected')).toBe('true')
 
     list.element.focus()
     await list.trigger('keydown', { key: 'End', code: 'End' })
-    expect(active().text()).toBe('Episode 4999')
-    expect(active().attributes('aria-posinset')).toBe('5000')
-    expect(active().attributes('aria-setsize')).toBe('5000')
+    expect(active().text()).toBe(`Episode ${count - 1}`)
+    expect(active().attributes('aria-posinset')).toBe(String(count))
+    expect(active().attributes('aria-setsize')).toBe(String(count))
     expect(active().attributes('aria-selected')).toBe('false')
+    const lastRow = active().element
+    const lastScrollTop = list.element.scrollTop
+
+    // The first read started before the event supplied the queue and includes it again.
+    finishRead({ ...playing, queue: items.map(item => ({ ...item })), sequence: 3, position: 4 })
+    await flushPromises()
+    expect(wrapper.get('.electron-playback-progress').text()).toContain('−00:06')
+    expect(list.element.scrollTop).toBe(lastScrollTop)
+    expect(active().element).toBe(lastRow)
+
     await list.trigger('keydown', { key: 'ArrowUp', code: 'ArrowUp' })
-    expect(active().text()).toBe('Episode 4998')
+    expect(active().text()).toBe(`Episode ${count - 2}`)
     expect(native.playerControl).not.toHaveBeenCalled()
     await list.trigger('keydown', { key: ' ', code: 'Space' })
-    expect(native.playerControl).toHaveBeenCalledExactlyOnceWith(playing.sessionId, 'queue', 4998, undefined)
+    expect(native.playerControl).toHaveBeenCalledExactlyOnceWith(playing.sessionId, 'queue', count - 2, undefined)
 
-    listener({ payload: { ...playing, queue: undefined, queueIndex: 4998, sequence: 2 } })
+    const selected = { ...playing, sessionId: 'selected-episode', itemId: items[count - 2].itemId, queue: undefined, queueIndex: count - 2, sequence: 4 }
+    listener({ payload: selected })
+    listener({ payload: { ...playing, state: 'error', error: 'Late error from the previous episode' } })
     await flushPromises()
     expect(active().attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.soia-playback-error').exists()).toBe(false)
     await list.trigger('keydown', { key: 'Escape', code: 'Escape' })
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
     expect(document.activeElement).toBe(toggle.element)
     await toggle.trigger('click')
-    expect(wrapper.get('.electron-queue-option[aria-current="true"]').text()).toBe('Episode 4998')
+    expect(wrapper.get('.electron-queue-option[aria-current="true"]').text()).toBe(`Episode ${count - 2}`)
 
     const reopened = wrapper.get<HTMLElement>('[role="listbox"]')
     reopened.element.scrollTop = 0
     await reopened.trigger('scroll')
     await reopened.get('[aria-posinset="1"]').trigger('click')
-    expect(native.playerControl).toHaveBeenLastCalledWith(playing.sessionId, 'queue', 0, undefined)
+    expect(native.playerControl).toHaveBeenLastCalledWith(selected.sessionId, 'queue', 0, undefined)
   } finally {
     wrapper.unmount()
   }

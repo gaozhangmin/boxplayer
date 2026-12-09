@@ -24,7 +24,8 @@ export function usePlayer() {
       }
       return
     }
-    snapshot.value = sameQueue && next.queue === undefined ? { ...next, queue: current.queue } : next
+    // A read started before the queue arrived can return another copy of its rows.
+    snapshot.value = sameQueue && current.queue !== undefined ? { ...next, queue: current.queue } : next
   }
 
   async function refresh() {
