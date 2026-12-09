@@ -41,6 +41,7 @@ import { generalPreferences } from '../library/displayPreferences'
 import { preferenceKey } from './preferences'
 import { serverContainerRoute, serverItemRoute } from './itemRoute'
 import { createServerHomeRequestQueue, homePreviewOutOfView } from './homeRequests'
+import { createHomeArtwork } from './homeArtwork'
 const props = defineProps<{ account: Account; searchQuery?: string; searchRevision?: number; toolbarTarget?: string; initialRoute?: BrowseRoute; navigationRevision?: number }>()
 const toolbarReady=ref(!props.toolbarTarget)
 onMounted(()=>{toolbarReady.value=true})
@@ -65,6 +66,7 @@ interface HomeRow {
   error?: string
 }
 const homeRows = ref<HomeRow[]>([])
+const homeArtwork = createHomeArtwork()
 const nearbyHomeRows = new WeakSet<HomeRow>()
 const viewportHomeRows = new WeakSet<HomeRow>()
 let activeLoad: AbortController | undefined
@@ -486,12 +488,12 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
       @in-viewport="visible => setHomeRowVisibility(row, visible, viewportHomeRows)"
     >
       <ServerResumeRow v-if="row.key === 'resume' && row.requested && !row.loading && !row.error"
-        :title="row.title" :account="account" :items="row.items"
+        :title="row.title" :account="account" :items="row.items" :read-artwork="homeArtwork.read"
         @play="item => play(itemRoute(item), 'play', item)"
         @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
       />
       <ServerPosterRow v-else fit-to-card :title="row.title" :items="row.items" :account="account"
-        :landscape="!preferences.portrait || row.key === 'resume'" :error="row.error" :loading="row.loading" more
+        :landscape="!preferences.portrait || row.key === 'resume'" :error="row.error" :loading="row.loading" :read-artwork="homeArtwork.read" more
         @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row, true)"
         @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
       />

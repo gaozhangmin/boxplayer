@@ -27,7 +27,7 @@ import type { Account } from '../sources/contracts'
 import { isLocalCoverData } from './cover'
 import { serverArtwork, type ArtworkDimensions } from '../sources/serverMetadata'
 import type { HomeArtworkSource } from './homeArtwork'
-const props = defineProps<{ account?: Account; path?: string; alt?: string; folderFallback?: boolean; deferUntilVisible?: boolean; fitToCard?: boolean; homeSource?: HomeArtworkSource }>()
+const props = defineProps<{ account?: Account; path?: string; alt?: string; folderFallback?: boolean; deferUntilVisible?: boolean; fitToCard?: boolean; homeSource?: HomeArtworkSource; readArtwork?: HomeArtworkSource['read'] }>()
 const artwork = useTemplateRef<HTMLElement>('artwork')
 const slots = defineSlots<{ fallback?: () => unknown }>()
 const active = ref(true)
@@ -71,7 +71,7 @@ onDeactivated(() => {
 })
 
 const identity = computed((previous?: readonly unknown[]) => {
-  const { account = props.account, path = props.path, read } = props.homeSource ?? {}
+  const { account = props.account, path = props.path, read = props.readArtwork } = props.homeSource ?? {}
   const source = [account?.id, account?.baseUrl, account?.userId, account?.providerId, path, read]
   return previous && source.every((part, index) => part === previous[index]) ? previous : source
 })
@@ -81,7 +81,7 @@ watch([identity, canRead, active, () => props.homeSource?.revision], async ([sou
   if (!shown || url.value) return
   const account = props.homeSource?.account ?? props.account
   const path = props.homeSource?.path ?? props.path
-  const read = props.homeSource?.read
+  const read = props.homeSource?.read ?? props.readArtwork
   if (!account || (path && isLocalCoverData(path))) {
     url.value = path || ''
     return

@@ -4,7 +4,8 @@ import MediaPosterPlaceholder from '../../library/electron/MediaPosterPlaceholde
 import PosterRatingBadge from '../../library/electron/PosterRatingBadge.vue'
 import type {Account} from '../../sources/contracts'
 import type {ServerItem} from '../workspace'
-defineProps<{account:Account;items:ServerItem[];title?:string}>()
+import type {HomeArtworkSource} from '../homeArtwork'
+defineProps<{account:Account;items:ServerItem[];title?:string;readArtwork?:HomeArtworkSource['read']}>()
 const emit=defineEmits<{play:[item:ServerItem];context:[event:MouseEvent,item:ServerItem]}>()
 function t(key:string,params?:{percent:number}){return key==='mediaServer.watchedPercent'?'已观看 '+params?.percent+'%':'继续观看'}
 </script>
@@ -13,7 +14,7 @@ function t(key:string,params?:{percent:number}){return key==='mediaServer.watche
           @click="emit('play',item)" @contextmenu.prevent="emit('context',$event,item)"
         >
           <div class="resume-card-poster media-image-frame" :class="{ 'has-image': !!item.backdropPath||item.imagePath }">
-            <ServerArtwork defer-until-visible fit-to-card :account="account" :path="item.backdropPath||item.imagePath" :alt="item.name"/>
+            <ServerArtwork defer-until-visible fit-to-card :read-artwork="readArtwork" :account="account" :path="item.backdropPath||item.imagePath" :alt="item.name"/>
             <div class="media-card-placeholder media-image-placeholder"><MediaPosterPlaceholder kind="resume" /></div>
             <PosterRatingBadge :rating="item.rating" :is-movie="item.kind === 'movie'" />
             <div class="resume-overlay">

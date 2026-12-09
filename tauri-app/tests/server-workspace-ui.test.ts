@@ -738,6 +738,89 @@ it('only starts artwork for server listing cards that approach the viewport', as
  }
 })
 
+it('shares single-server Home poster URLs and releases the old user’s artwork on switch', async () => {
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({
+  version: 1, home: ['latest', 'resume'], favorites: [], portrait: false,
+ }))
+ const ready = { ...film, imagePath: 'Items/film/Images/Primary?maxWidth=400' }
+ const pending = { ...film, id: 'pending', name: 'Pending', imagePath: 'Items/pending/Images/Primary?maxWidth=400' }
+ const browse = vi.mocked(browseServer)
+ browse.mockImplementation(async (_owner, route) => ({
+  items: route.kind === 'root' ? [library] : [ready, pending],
+ }))
+ const replacement = { ...account, userId: 'replacement-user' }
+ let finishOld!: (url: string) => void
+ let nextUrl = 0
+ const load = vi.mocked(serverArtwork).mockImplementation(async (owner, path) => {
+  if (owner.userId === replacement.userId) return 'blob:new-' + path.split('/')[1] + '-' + ++nextUrl
+  if (path === ready.imagePath) return 'blob:old-film-' + ++nextUrl
+  return new Promise(resolve => { finishOld = resolve })
+ })
+ const revoke = vi.spyOn(URL, 'revokeObjectURL')
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(private callback: IntersectionObserverCallback) {}
+  observe(target: Element) {
+   const boundingClientRect = new DOMRectReadOnly(0, 0, 320, 180)
+   this.callback([{ target, isIntersecting: true, boundingClientRect } as IntersectionObserverEntry], {} as IntersectionObserver)
+  }
+  unobserve() {}
+  disconnect() {}
+ })
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'home', title: 'Home' } },
+  global: {
+   stubs: { ...stubs, ServerArtwork: false, HomeShelfViewport: visibleHomeShelf },
+   plugins: [createPinia()],
+  },
+ })
+ const urls = (title: string) => wrapper.findAll(`.server-home img[alt="${title}"]`).map(img => img.attributes('src'))
+ try {
+  await flushPromises()
+  expect(load.mock.calls.map(([, path]) => path).sort()).toEqual([ready.imagePath, pending.imagePath].sort())
+  expect(load.mock.calls.map(([, , , rendition]) => rendition)).toEqual([
+   { width: 320, height: 192 }, { width: 320, height: 192 },
+  ])
+  const oldUrl = urls(ready.name)[0]
+  expect(oldUrl).toMatch(/^blob:old-film-/)
+  expect(urls(ready.name)).toEqual([oldUrl, oldUrl])
+  expect(wrapper.get('.resume-strip img').attributes('src')).toBe(oldUrl)
+  const oldSignal = load.mock.calls.find(([, path]) => path === pending.imagePath)?.[2]
+  expect(oldSignal?.aborted).toBe(false)
+
+  await wrapper.get(`.server-home img[alt="${ready.name}"]`).trigger('error')
+  expect(urls(ready.name)).toEqual([oldUrl])
+  expect(revoke).not.toHaveBeenCalled()
+
+  await wrapper.setProps({ account: replacement })
+  await flushPromises()
+  expect(oldSignal?.aborted).toBe(true)
+  expect(revoke.mock.calls).toEqual([[oldUrl]])
+  const newFilm = urls(ready.name)[0]
+  const newPending = urls(pending.name)[0]
+  expect(newFilm).toMatch(/^blob:new-film-/)
+  expect(newPending).toMatch(/^blob:new-pending-/)
+  expect(urls(ready.name)).toEqual([newFilm, newFilm])
+  expect(urls(pending.name)).toEqual([newPending, newPending])
+  expect(load.mock.calls.slice(2).map(([owner]) => owner.userId)).toEqual([replacement.userId, replacement.userId])
+
+  finishOld('blob:old-pending')
+  await flushPromises()
+  expect(urls(pending.name)).toEqual([newPending, newPending])
+  expect(revoke.mock.calls).toEqual([[oldUrl], ['blob:old-pending']])
+
+  await button(wrapper, '媒体库').trigger('click')
+  await flushPromises()
+  expect(revoke.mock.calls.flat().sort()).toEqual([oldUrl, 'blob:old-pending', newFilm, newPending].sort())
+ } finally {
+  wrapper.unmount()
+  finishOld?.('blob:old-pending')
+  revoke.mockRestore()
+  load.mockReset()
+  browse.mockReset()
+  vi.unstubAllGlobals()
+ }
+})
+
 it('reads shelf artwork on entry, cancels it on exit and keeps completed posters during scrolling', async () => {
  const load = vi.mocked(serverArtwork)
  let notify!: IntersectionObserverCallback
