@@ -161,6 +161,44 @@ it('shares observers across shelves, isolates scroll roots and releases their ta
   expect(resizes.every(observer => observer.targets.size === 0)).toBe(true)
 })
 
+it.each(['exit first', 'enter first'])('keeps a returning shelf mounted throughout a scroll batch (%s)', async order => {
+  const { intersections, resizes } = mockObservers()
+  const wrappers = Array.from({ length: 3 }, () => mount(HomeShelfViewport, {
+    props: { snapshot: { height: 280 } },
+    slots: { default: '<div class="horizontal-row">Shelf</div>' },
+  }))
+  const [returning, retained, leaving] = wrappers.map(wrapper => wrapper.element)
+  const entry = (target: Element, isIntersecting: boolean) => ({ target, isIntersecting } as IntersectionObserverEntry)
+  const observer = intersections[0]!
+  try {
+    observer.notify([entry(returning!, true), entry(retained!, true), entry(leaving!, true)])
+    await nextTick()
+    observer.notify([entry(returning!, false), entry(retained!, false)])
+    await nextTick()
+
+    const row = wrappers[0]!.get<HTMLElement>('.horizontal-row').element
+    row.scrollLeft = 85
+    const measure = vi.spyOn(returning!, 'getBoundingClientRect')
+    const unobserve = vi.spyOn(resizes[0]!, 'unobserve')
+    const observe = vi.spyOn(resizes[0]!, 'observe')
+    const entries = [entry(leaving!, false), entry(returning!, true)]
+    observer.notify(order === 'exit first' ? entries : entries.reverse())
+    await nextTick()
+
+    expect({
+      measurements: measure.mock.calls.length,
+      resizeUnobserves: unobserve.mock.calls.length,
+      resizeObserves: observe.mock.calls.length,
+    }).toEqual({ measurements: 0, resizeUnobserves: 0, resizeObserves: 0 })
+    expect(wrappers[0]!.get('.horizontal-row').element).toBe(row)
+    expect(row.scrollLeft).toBe(85)
+    expect(wrappers.every(wrapper => wrapper.find('.horizontal-row').exists())).toBe(true)
+  } finally {
+    wrappers.forEach(wrapper => wrapper.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('releases both visibility observers when a server Home shelf unmounts', () => {
   const { intersections } = mockObservers()
   const inViewport = vi.fn()

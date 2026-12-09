@@ -2,6 +2,14 @@
 const retainedOffscreenShelves = new Set<() => void>()
 const offscreenShelfLimit = 2
 
+function evictExcessOffscreenShelves() {
+  while (retainedOffscreenShelves.size > offscreenShelfLimit) {
+    const oldest = retainedOffscreenShelves.values().next().value!
+    retainedOffscreenShelves.delete(oldest)
+    oldest()
+  }
+}
+
 type VisibilityHandler = (visible: boolean) => void
 type VisibilityGroups = Map<Element | null, {
   observer: IntersectionObserver
@@ -18,6 +26,8 @@ function observeShelfVisibility(element: Element, handler: VisibilityHandler, vi
     const targets = new Map<Element, VisibilityHandler>()
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) targets.get(entry.target)?.(entry.isIntersecting)
+      // A retained shelf may reenter later in the same scroll batch.
+      if (!viewportOnly) evictExcessOffscreenShelves()
     }, { root, rootMargin: viewportOnly ? '0px' : '700px 0px' })
     group = { observer, targets }
     groups.set(root, group)
@@ -98,15 +108,14 @@ function keepMounted() {
 function retainOffscreen() {
   if (visible || !mounted.value || !host.value || host.value.contains(document.activeElement)) return
   retainedOffscreenShelves.add(evict)
-  if (retainedOffscreenShelves.size <= offscreenShelfLimit) return
-  const oldest = retainedOffscreenShelves.values().next().value!
-  retainedOffscreenShelves.delete(oldest)
-  oldest()
 }
 
 function onFocusOut(event: FocusEvent) {
   if (event.relatedTarget instanceof Node && host.value?.contains(event.relatedTarget)) return
-  void nextTick(retainOffscreen)
+  void nextTick(() => {
+    retainOffscreen()
+    evictExcessOffscreenShelves()
+  })
 }
 
 onMounted(() => {

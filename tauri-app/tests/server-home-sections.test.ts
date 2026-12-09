@@ -1142,6 +1142,12 @@ it('updates a shelf reservation and its live content without rebuilding its neig
    .toEqual([false, true])
   expect(snapshot).toHaveBeenCalledExactlyOnceWith('first')
 
+  const [firstShelf, secondShelf] = wrapper.findAllComponents(HomeShelfViewport).map(viewport => viewport.element)
+  await wrapper.setProps({ rows: [rows[1]!, first] })
+  const reordered = wrapper.findAllComponents(HomeShelfViewport)
+  expect(reordered[0]!.element).toBe(secondShelf)
+  expect(reordered[1]!.element).toBe(firstShelf)
+
   await wrapper.setProps({ homeKeys: ['second'], portrait: false })
   expect(wrapper.findAllComponents(UnifiedMediaRow).map(row => row.props('row').key)).toEqual(['second'])
   expect(wrapper.getComponent(HomeShelfViewport).props('landscape')).toBe(true)
