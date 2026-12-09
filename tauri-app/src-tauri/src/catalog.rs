@@ -45,20 +45,37 @@ pub fn load_snapshot(
     known_revision: Option<u64>,
 ) -> Result<Option<Catalog>, AppError> {
     let db = connect(library)?;
-    // Check the revision and read the body from the same SQLite snapshot.
-    let row: Option<Option<String>> = db
+    read_snapshot(&db, known_revision)
+}
+
+fn read_snapshot(
+    db: &rusqlite::Connection,
+    known_revision: Option<u64>,
+) -> Result<Option<Catalog>, AppError> {
+    // Keep the revision match distinct from a damaged NULL body.
+    let row = db
         .query_row(
-            "SELECT CASE WHEN revision = ?1 THEN NULL ELSE body END FROM video_catalog WHERE id=1",
+            "SELECT CASE WHEN revision = ?1 THEN NULL ELSE body END,
+                    COALESCE(revision = ?1, 0)
+             FROM video_catalog WHERE id=1",
             [known_revision],
-            |row| row.get(0),
+            |row| {
+                if row.get::<_, bool>(1)? {
+                    return Ok(Ok(None));
+                }
+                let value = row.get_ref(0)?;
+                let body = value.as_str().map_err(|cause| {
+                    rusqlite::Error::FromSqlConversionFailure(0, value.data_type(), Box::new(cause))
+                })?;
+                // Deserialize while SQLite still owns the text buffer.
+                Ok(serde_json::from_str(body).map(Some))
+            },
         )
         .optional()
         .map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库"))?;
     match row {
         None => Ok(Some(Catalog::default())),
-        Some(None) => Ok(None),
-        Some(Some(body)) => serde_json::from_str(&body)
-            .map(Some)
+        Some(catalog) => catalog
             .map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据")),
     }
 }
@@ -163,9 +180,8 @@ fn save_inner(
     }
     crate::local_journal::ensure_catalog_writable(&tx)?;
     // A matching revision alone must never authorize overwriting corrupt data.
-    let previous: Option<String> = tx.query_row("SELECT body FROM video_catalog WHERE id=1", [], |row| row.get(0)).optional().map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库"))?;
-    if let Some(body) = previous {
-        serde_json::from_str::<Catalog>(&body).map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据"))?;
+    if read_snapshot(&tx, None)?.is_some_and(|stored| stored.schema_version != 1) {
+        return Err(error("CATALOG_INVALID", "媒体库格式无效"));
     }
     tx.execute("INSERT INTO video_catalog(id,revision,body) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",params![catalog.revision,body]).map_err(|_|error("CATALOG_STORAGE","无法保存媒体库"))?;
     let music_revision = if let Some(restore) = restored {
@@ -226,15 +242,7 @@ fn save_batch_inner(
         return Err(error("CATALOG_CONFLICT", "媒体库已更新，请刷新后重试"));
     }
     crate::local_journal::ensure_catalog_writable(&tx)?;
-    let previous: Option<String> = tx
-        .query_row("SELECT body FROM video_catalog WHERE id=1", [], |row| row.get(0))
-        .optional()
-        .map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库"))?;
-    let mut catalog = match previous {
-        Some(body) => serde_json::from_str::<Catalog>(&body)
-            .map_err(|_| error("CATALOG_CORRUPT", "媒体库数据损坏，未覆盖原数据"))?,
-        None => Catalog::default(),
-    };
+    let mut catalog = read_snapshot(&tx, None)?.unwrap_or_default();
     let mut index = std::collections::HashMap::with_capacity(catalog.items.len());
     for (pos, existing) in catalog.items.iter().enumerate() {
         if let Some(id) = existing["id"].as_str() {
@@ -432,6 +440,65 @@ mod tests {
     use super::*;
 
     #[test]
+    fn null_catalog_body_is_not_a_revision_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = Library::open(directory.path()).unwrap();
+        let db = library.connect().unwrap();
+        db.execute_batch(
+            "CREATE TABLE video_catalog(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL, body TEXT);
+             INSERT INTO video_catalog VALUES(1, 7, NULL);",
+        )
+        .unwrap();
+
+        assert!(load_snapshot(&library, Some(7)).unwrap().is_none());
+        assert_eq!(load_snapshot(&library, Some(6)).unwrap_err().code, "CATALOG_STORAGE");
+        assert_eq!(
+            save(&library, 7, Catalog::default()).unwrap_err().code,
+            "CATALOG_STORAGE"
+        );
+        assert_eq!(
+            save_batch_inner(&library, 7, vec![], None, &Default::default())
+                .unwrap_err()
+                .code,
+            "CATALOG_STORAGE"
+        );
+        let stored: (u64, Option<String>) = db
+            .query_row("SELECT revision, body FROM video_catalog", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(stored, (7, None));
+    }
+
+    #[test]
+    fn saving_catalog_preserves_a_future_schema_even_with_known_fields() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = Library::open(directory.path()).unwrap();
+        let db = connect(&library).unwrap();
+        let future = Catalog { schema_version: 2, revision: 7, ..Catalog::default() };
+        let body = serde_json::to_string(&future).unwrap();
+        db.execute("INSERT INTO video_catalog VALUES(1, 7, ?1)", [&body]).unwrap();
+
+        assert_eq!(load(&library).unwrap().schema_version, 2);
+        assert_eq!(
+            save(&library, 7, Catalog::default()).unwrap_err().code,
+            "CATALOG_INVALID"
+        );
+        assert_eq!(
+            save_batch_inner(&library, 7, vec![], None, &Default::default())
+                .unwrap_err()
+                .code,
+            "CATALOG_INVALID"
+        );
+        let stored: (u64, String) = db
+            .query_row("SELECT revision, body FROM video_catalog", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(stored, (7, body));
+    }
+
+    #[test]
     fn conditional_load_distinguishes_unchanged_updated_and_missing_catalogs() {
         let directory = tempfile::tempdir().unwrap();
         let library = Library::open(directory.path()).unwrap();
@@ -447,9 +514,37 @@ mod tests {
         assert_eq!(current.revision, first.revision + 1);
         assert_eq!(current.items[0]["id"], "changed");
 
+        let updated_item = serde_json::json!({"id": "changed", "title": "Updated in a batch"});
+        let batch = save_batch_inner(
+            &library,
+            current.revision,
+            vec![updated_item.clone()],
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(load(&library).unwrap().items, [updated_item]);
+
         connect(&library).unwrap().execute("UPDATE video_catalog SET body='broken'", []).unwrap();
         assert_eq!(load_snapshot(&library, Some(first.revision)).unwrap_err().code, "CATALOG_CORRUPT");
         assert_eq!(load(&library).unwrap_err().code, "CATALOG_CORRUPT");
+        assert_eq!(
+            save(&library, batch.revision, current).unwrap_err().code,
+            "CATALOG_CORRUPT"
+        );
+        assert_eq!(
+            save_batch_inner(&library, batch.revision, vec![], None, &Default::default())
+                .unwrap_err()
+                .code,
+            "CATALOG_CORRUPT"
+        );
+        let db = connect(&library).unwrap();
+        let body: String = db
+            .query_row("SELECT body FROM video_catalog WHERE id=1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(body, "broken");
+        db.execute("UPDATE video_catalog SET body=CAST(x'ff' AS TEXT)", []).unwrap();
+        assert_eq!(load(&library).unwrap_err().code, "CATALOG_STORAGE");
     }
 
     #[test]

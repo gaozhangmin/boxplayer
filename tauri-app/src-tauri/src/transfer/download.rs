@@ -96,7 +96,7 @@ impl Downloads {
                 "传输数据库来自较新版本，未修改原文件",
             ));
         }
-        database.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS transfer_tasks (id TEXT PRIMARY KEY, record TEXT NOT NULL); CREATE TABLE IF NOT EXISTS transfer_chunks (task_id TEXT NOT NULL, part_index INTEGER NOT NULL, start_byte INTEGER NOT NULL, length INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(task_id,part_index)); CREATE TABLE IF NOT EXISTS transfer_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT OR IGNORE INTO transfer_meta VALUES ('sequence','0'); PRAGMA user_version=1;").map_err(disk)?;
+        database.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS transfer_tasks (id TEXT PRIMARY KEY, record TEXT NOT NULL); CREATE TABLE IF NOT EXISTS transfer_chunks (task_id TEXT NOT NULL, part_index INTEGER NOT NULL, start_byte INTEGER NOT NULL, length INTEGER NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(task_id,part_index)); CREATE TABLE IF NOT EXISTS transfer_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT OR IGNORE INTO transfer_meta VALUES ('sequence','0');").map_err(disk)?;
         let has_kind: i64 = database
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('transfer_tasks') WHERE name='kind'",
@@ -106,7 +106,7 @@ impl Downloads {
             .map_err(disk)?;
         if has_kind == 0 {
             database.execute_batch("BEGIN IMMEDIATE; ALTER TABLE transfer_tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'download'; PRAGMA user_version=2; COMMIT;").map_err(disk)?;
-        } else {
+        } else if schema < 2 {
             database
                 .pragma_update(None, "user_version", 2)
                 .map_err(disk)?;

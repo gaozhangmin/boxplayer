@@ -423,15 +423,89 @@ async fn committing_record_recovers_after_publication_before_database_update() {
 }
 
 #[test]
+fn reopening_current_schema_without_interrupted_downloads_does_not_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Downloads::open(dir.path()).unwrap();
+    let db = store.database.lock().unwrap();
+    let data_version = || {
+        db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let before = data_version();
+
+    let reopened = Downloads::open(dir.path()).unwrap();
+    assert!(reopened.list().unwrap().is_empty());
+    assert_eq!(data_version(), before);
+}
+
+#[test]
 fn future_schema_is_preserved() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Connection::open(dir.path().join("transfers.sqlite3")).unwrap();
+    let path = dir.path().join("transfers.sqlite3");
+    let db = Connection::open(&path).unwrap();
     db.execute_batch("PRAGMA user_version=99; CREATE TABLE future_data(value TEXT); INSERT INTO future_data VALUES ('keep');").unwrap();
-    assert!(Downloads::open(dir.path()).is_err());
-    let version: i64 = db
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
+    drop(db);
+    let before = fs::read(&path).unwrap();
+
+    assert_eq!(Downloads::open(dir.path()).err().unwrap().code, "TRANSFER_SCHEMA");
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert!(!dir.path().join("transfers.sqlite3-wal").exists());
+    assert!(!dir.path().join("download-parts").exists());
+}
+
+#[test]
+fn resumes_schema_upgrade_with_or_without_the_kind_column() {
+    for (version, has_kind) in [(0, false), (1, false), (1, true), (2, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Downloads::open(dir.path()).unwrap();
+        let task = enqueue(&store, dir.path());
+        let state = store.part(&task.id);
+        fs::write(&state, b"abc").unwrap();
+        {
+            let db = store.database.lock().unwrap();
+            if !has_kind {
+                db.execute_batch("ALTER TABLE transfer_tasks DROP COLUMN kind").unwrap();
+            }
+            db.pragma_update(None, "user_version", version).unwrap();
+        }
+        drop(store);
+
+        let reopened = Downloads::open(dir.path()).unwrap();
+        let restored = reopened.get(&task.id).unwrap();
+        assert_eq!(restored.status, Status::Queued);
+        assert_eq!(restored.destination, task.destination);
+        assert_eq!(fs::read(&state).unwrap(), b"abc");
+        let db = reopened.database.lock().unwrap();
+        let migrated: (i64, String) = db.query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version), kind FROM transfer_tasks WHERE id=?1",
+            [&task.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(migrated, (2, "download".into()));
+    }
+}
+
+#[test]
+fn corrupt_download_record_prevents_partial_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Downloads::open(dir.path()).unwrap();
+    let running = partial(&store, enqueue(&store, dir.path()));
+    let db = store.database.lock().unwrap();
+    db.execute("INSERT INTO transfer_tasks (id, record) VALUES ('broken', '{')", [])
         .unwrap();
-    assert_eq!(version, 99);
+    let data_version = || {
+        db.query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let before = data_version();
+
+    assert_eq!(Downloads::open(dir.path()).err().unwrap().code, "TRANSFER_STORAGE");
+    assert_eq!(data_version(), before);
+    let mut query = db.prepare("SELECT record FROM transfer_tasks ORDER BY rowid").unwrap();
+    let records = query.query_map([], |row| row.get::<_, String>(0)).unwrap()
+        .collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(records, [serde_json::to_string(&running).unwrap(), "{".into()]);
+    assert_eq!(fs::read(store.part(&running.id)).unwrap(), b"abc");
 }
 #[tokio::test]
 async fn empty_file_finishes_without_an_http_request() {
