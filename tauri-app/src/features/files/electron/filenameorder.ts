@@ -50,63 +50,96 @@ export function OrderFile(orderby: string, order: string, list: IAliGetFileModel
 }
 
 
-function OrderByTimeAsc(list: { time: number; name: string }[]) {
-  let t = 0
-  return list.sort(function(a, b) {
-    t = a.time - b.time
-    if (t == 0) return _OrderName(a.name, b.name)
-    else return t
+interface SortableNameKey {
+  normalized: string
+  asciiLead: boolean
+}
+
+const hanNumberReg = /[零一Ⅰ壹二Ⅱ贰三Ⅲ叁四Ⅳ肆五Ⅴ伍六Ⅵ陆七Ⅶ柒八Ⅷ捌九Ⅸ玖十Ⅹ拾百佰千仟万]/
+
+function isAsciiLetter(value: string): boolean {
+  if (!value) return false
+  const code = value.charCodeAt(0)
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+}
+
+export function buildFileNameSortKey(name: string): SortableNameKey {
+  const normalized = replaceHanNumber(name)
+  return { normalized, asciiLead: isAsciiLetter(normalized) }
+}
+
+export function compareFileNameSortKeys(a: SortableNameKey, b: SortableNameKey): number {
+  if (a.asciiLead || b.asciiLead) return intlen.compare(a.normalized, b.normalized)
+  return intlcn.compare(a.normalized, b.normalized)
+}
+
+function sortByPrimaryAndName<T extends { name: string }>(
+  list: T[],
+  primary: (a: T, b: T) => number,
+  descendingName: boolean,
+): T[] {
+  if (list.length <= 1) return list
+  const cache = new Map<string, SortableNameKey>()
+  const keyOf = (name: string): SortableNameKey => {
+    let key = cache.get(name)
+    if (!key) {
+      key = buildFileNameSortKey(name)
+      cache.set(name, key)
+    }
+    return key
+  }
+  return list.sort((a, b) => {
+    const diff = primary(a, b)
+    if (diff !== 0) return diff
+    return descendingName
+      ? compareFileNameSortKeys(keyOf(b.name), keyOf(a.name))
+      : compareFileNameSortKeys(keyOf(a.name), keyOf(b.name))
   })
+}
+
+function sortByNameInPlace<T extends { name: string }>(list: T[], descending: boolean): T[] {
+  if (list.length <= 1) return list
+  const indexed = list.map((item) => ({ item, key: buildFileNameSortKey(item.name) }))
+  indexed.sort(
+    descending
+      ? (b, a) => compareFileNameSortKeys(a.key, b.key)
+      : (a, b) => compareFileNameSortKeys(a.key, b.key),
+  )
+  for (let i = 0; i < indexed.length; i++) {
+    list[i] = indexed[i]!.item
+  }
+  return list
+}
+
+function OrderByTimeAsc(list: { time: number; name: string }[]) {
+  return sortByPrimaryAndName(list, (a, b) => a.time - b.time, false)
 }
 
 function OrderByTimeDesc(list: { time: number; name: string }[]) {
-  return list.sort(function(b, a) {
-    const t = a.time - b.time
-    if (t == 0) return _OrderName(a.name, b.name)
-    else return t
-  })
+  return sortByPrimaryAndName(list, (a, b) => b.time - a.time, true)
 }
 
 function OrderBySizeAsc(list: { size: number; name: string }[]) {
-  return list.sort(function(a, b) {
-    const t = a.size - b.size
-    if (t == 0) return _OrderName(a.name, b.name)
-    else return t
-  })
+  return sortByPrimaryAndName(list, (a, b) => a.size - b.size, false)
 }
 
 function OrderBySizeDesc(list: { size: number; name: string }[]) {
-  return list.sort(function(b, a) {
-    const t = a.size - b.size
-    if (t == 0) return _OrderName(a.name, b.name)
-    else return t
-  })
+  return sortByPrimaryAndName(list, (a, b) => b.size - a.size, true)
 }
 
 function OrderByNameAsc(list: { name: string }[]) {
-  return list.sort(function(a, b) {
-    return _OrderName(a.name, b.name)
-  })
+  return sortByNameInPlace(list, false)
 }
 
 function OrderByNameDesc(list: { name: string }[]) {
-  return list.sort(function(b, a) {
-    return _OrderName(a.name, b.name)
-  })
+  return sortByNameInPlace(list, true)
 }
 
 const intlcn = new Intl.Collator(['zh-CN-u-co-pinyin', 'jp', 'en'], { numeric: true })
 const intlen = new Intl.Collator(['en', 'zh-CN-u-co-pinyin', 'jp'], { numeric: true })
-const azreg = new RegExp('[a-zA-Z]')
-
-function _OrderName(a: string, b: string) {
-  a = replaceHanNumber(a)
-  b = replaceHanNumber(b)
-  if (azreg.test(a.charAt(0)) || azreg.test(b.charAt(0))) return intlen.compare(a, b)
-  return intlcn.compare(a, b)
-}
 
 function replaceHanNumber(a: string): string {
+  if (!hanNumberReg.test(a)) return a
   let b = ''
   let c = ''
 

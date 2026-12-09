@@ -103,17 +103,18 @@ const selectedMembers = computed(() => {
   if (root.value === 'daily') return props.localOnly ? props.dailyItems.filter(hasLocalMedia) : props.dailyItems
   return filtered.value
 })
+const facetPage = computed(() => ['genres', 'ratings', 'years', 'resolution', 'certification', 'networks'].includes(category.value) && parts.value.length === 2)
+const facetGroups = computed(() => facetPage.value ? libraryCategoryGroups(filtered.value, category.value) : [])
 const tiles = computed(() => {
   if (props.route === 'library') return LIBRARY_CATEGORY_IDS.filter(id=>!['music','books'].includes(id)).map(id => ({ key: id, title: label(id) }))
   if (props.route === 'movies' || props.route === 'tv') return (root.value === 'movies' ? MOVIE_CATEGORY_IDS : TV_CATEGORY_IDS).map(id => ({ key: root.value + '/' + id, title: label(root.value + '/' + id) }))
-  if (['genres', 'ratings', 'years', 'resolution', 'certification', 'networks'].includes(category.value) && parts.value.length === 2) return libraryCategoryGroups(filtered.value, category.value).map(group => ({ key: libraryGroupRoute(props.route, group.name), title: group.name }))
+  if (facetPage.value) return facetGroups.value.map(group => ({ key: libraryGroupRoute(props.route, group.name), title: group.name }))
   return []
 })
-const tilePage = computed(() => ['library', 'movies', 'tv'].includes(props.route) || (['genres', 'ratings', 'years', 'resolution', 'certification', 'networks'].includes(category.value) && parts.value.length === 2))
-const facetPage = computed(() => ['genres', 'ratings', 'years', 'resolution', 'certification', 'networks'].includes(category.value) && parts.value.length === 2)
+const tilePage = computed(() => ['library', 'movies', 'tv'].includes(props.route) || facetPage.value)
 const groupCards = computed<UnifiedLibraryCard[]>(() => {
   void coverRevision.value
-  if (facetPage.value) return libraryCategoryGroups(filtered.value, category.value).map(group => ({ key: libraryGroupRoute(props.route, group.name), title: group.name, image: libraryObjectCover(libraryGroupRoute(props.route, group.name), group.members), subtitle: t('customSeries.memberCount', { count: group.members.length }), contextMenu: event => openMenu(event, libraryGroupRoute(props.route, group.name)), action: () => emit('navigate', libraryGroupRoute(props.route, group.name)) }))
+  if (facetPage.value) return facetGroups.value.map(group => ({ key: libraryGroupRoute(props.route, group.name), title: group.name, image: libraryObjectCover(libraryGroupRoute(props.route, group.name), group.members), subtitle: t('customSeries.memberCount', { count: group.members.length }), contextMenu: event => openMenu(event, libraryGroupRoute(props.route, group.name)), action: () => emit('navigate', libraryGroupRoute(props.route, group.name)) }))
   if (props.route === 'playlist') return playlists.value.map(group => ({ key: 'playlist/' + encodeURIComponent(group.name), title: group.name, image: libraryObjectCover('playlist/' + encodeURIComponent(group.name), group.members), subtitle: t('customSeries.memberCount', { count: group.members.length }), contextMenu: event => openMenu(event, 'playlist/' + encodeURIComponent(group.name)), action: () => emit('navigate', 'playlist/' + encodeURIComponent(group.name)) }))
   if (props.route === 'series') return [
     ...series.value.map(group => ({ key: 'series/' + group.id, title: group.title, image: group.members[0]?.posterUrl, subtitle: t('customSeries.memberCount', { count: group.members.length }), contextMenu: (event: MouseEvent) => openMenu(event, 'series/' + group.id), action: () => openCollection(group.id, group.members) })),

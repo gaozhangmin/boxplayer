@@ -83,20 +83,84 @@ pub struct DirectVideoResume {
     pub updated_at: u64,
 }
 
+const MIN_FREELIST_RECLAIM_BYTES: u64 = 2 * 1024 * 1024;
+
+pub(crate) fn enable_incremental_auto_vacuum_for_new_db(db: &Connection) {
+    let page_count: i64 = db
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .unwrap_or(1);
+    let auto_vacuum: i64 = db
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+        .unwrap_or(0);
+    if page_count == 0 && auto_vacuum == 0 {
+        let _ = db.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;");
+    }
+}
+
+/// Best-effort SQLite freelist compaction called only *after* a write transaction has committed.
+/// Upgrades legacy `auto_vacuum=NONE` databases once when reclaimed savings are substantial,
+/// and uses lightweight `incremental_vacuum` thereafter. Transient lock contention is ignored.
+pub(crate) fn reclaim_sqlite_freelist(db: &Connection) {
+    let Ok(page_size) = db.query_row("PRAGMA page_size", [], |row| row.get::<_, i64>(0)) else {
+        return;
+    };
+    let Ok(page_count) = db.query_row("PRAGMA page_count", [], |row| row.get::<_, i64>(0)) else {
+        return;
+    };
+    let Ok(freelist_count) = db.query_row("PRAGMA freelist_count", [], |row| row.get::<_, i64>(0)) else {
+        return;
+    };
+    if page_size <= 0 || page_count <= 0 || freelist_count <= 0 {
+        return;
+    }
+    let freelist_bytes = (freelist_count as u64).saturating_mul(page_size as u64);
+    if freelist_bytes < MIN_FREELIST_RECLAIM_BYTES
+        || (freelist_count as u64).saturating_mul(2) < (page_count as u64)
+    {
+        return;
+    }
+    let auto_vacuum: i64 = db
+        .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+        .unwrap_or(0);
+    let compacted = match auto_vacuum {
+        2 => db
+            .prepare("PRAGMA incremental_vacuum(0)")
+            .and_then(|mut stmt| {
+                let mut rows = stmt.query([])?;
+                while rows.next()?.is_some() {}
+                Ok(())
+            })
+            .is_ok(),
+        0 => db
+            .execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")
+            .is_ok(),
+        _ => false,
+    };
+    if compacted {
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
+}
+
 impl Library {
     pub fn open(directory: &Path) -> Result<Self, AppError> {
         fs::create_dir_all(directory).map_err(AppError::io)?;
         let lib = Self {
             path: directory.join("library.sqlite3"),
         };
-        lib.connect()?.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS positions(key TEXT PRIMARY KEY, position REAL NOT NULL, duration REAL NOT NULL); CREATE TABLE IF NOT EXISTS imports(sha256 TEXT PRIMARY KEY);") .map_err(db_error)?;
-        lib.connect()?.execute_batch(
-            "CREATE TABLE IF NOT EXISTS direct_video_resume(
+        let db = lib.connect()?;
+        enable_incremental_auto_vacuum_for_new_db(&db);
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE IF NOT EXISTS sources(id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE);
+             CREATE TABLE IF NOT EXISTS positions(key TEXT PRIMARY KEY, position REAL NOT NULL, duration REAL NOT NULL);
+             CREATE TABLE IF NOT EXISTS imports(sha256 TEXT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS direct_video_resume(
                 source_id TEXT NOT NULL, file_id TEXT NOT NULL, title TEXT NOT NULL,
                 position REAL NOT NULL, duration REAL NOT NULL, updated_at INTEGER NOT NULL,
                 PRIMARY KEY(source_id, file_id)
-            );"
-        ).map_err(db_error)?;
+             );",
+        )
+        .map_err(db_error)?;
         Ok(lib)
     }
     pub fn connect(&self) -> Result<Connection, AppError> {
@@ -193,21 +257,35 @@ impl Library {
         let mut entries = Vec::new();
         for entry in fs::read_dir(&current).map_err(AppError::io)? {
             let Ok(entry) = entry else { continue };
-            let path = entry.path();
-            let Ok(canonical) = path.canonicalize() else {
-                continue;
-            };
-            if !canonical.starts_with(&root) {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() && !meta.is_dir() {
-                continue;
-            }
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
                 continue;
             }
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            let (canonical, meta) = if file_type.is_symlink() {
+                let Ok(canonical) = path.canonicalize() else {
+                    continue;
+                };
+                if !canonical.starts_with(&root) {
+                    continue;
+                }
+                let Ok(meta) = fs::metadata(&canonical) else {
+                    continue;
+                };
+                if !meta.is_file() && !meta.is_dir() {
+                    continue;
+                }
+                (canonical, meta)
+            } else {
+                if !file_type.is_file() && !file_type.is_dir() {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else { continue };
+                (path.clone(), meta)
+            };
             entries.push(LocalEntry {
                 id: identity(&canonical.to_string_lossy()),
                 name,
@@ -227,11 +305,7 @@ impl Library {
                 playable: is_video(&path),
             });
         }
-        entries.sort_by(|a, b| {
-            b.is_directory
-                .cmp(&a.is_directory)
-                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        });
+        entries.sort_by_cached_key(|entry| (!entry.is_directory, entry.name.to_lowercase()));
         let parent_path = if normalized.is_empty() {
             None
         } else {
@@ -608,6 +682,41 @@ mod tests {
         assert!(library.resolve(&source.id, "escape.mp4").is_err());
         assert!(library.list(&source.id, "").unwrap().entries.is_empty());
     }
+    #[cfg(unix)]
+    #[test]
+    fn list_keeps_canonical_ids_allows_in_root_symlinks_and_skips_hidden_files() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("source");
+        let sub = root.join("SubDir");
+        fs::create_dir_all(&sub).unwrap();
+        let video = root.join("Bravo.mp4");
+        let alpha = root.join("alpha.mp4");
+        fs::write(&video, b"bravo").unwrap();
+        fs::write(&alpha, b"alpha").unwrap();
+        fs::write(root.join(".hidden.mp4"), b"hidden").unwrap();
+        std::os::unix::fs::symlink(&video, sub.join("alias.mp4")).unwrap();
+
+        let library = Library::open(&d.path().join("data")).unwrap();
+        let source = library.add_source(&root).unwrap();
+        let listing = library.list(&source.id, "").unwrap();
+        assert_eq!(
+            listing.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+            vec!["SubDir", "alpha.mp4", "Bravo.mp4"]
+        );
+        assert_eq!(
+            listing.entries[1].id,
+            identity(&alpha.canonicalize().unwrap().to_string_lossy())
+        );
+
+        let sub_listing = library.list(&source.id, "SubDir").unwrap();
+        assert_eq!(sub_listing.entries.len(), 1);
+        assert_eq!(sub_listing.entries[0].name, "alias.mp4");
+        assert_eq!(
+            sub_listing.entries[0].id,
+            identity(&video.canonicalize().unwrap().to_string_lossy())
+        );
+    }
+
     #[test]
     fn rejects_non_finite_positions() {
         let d = tempfile::tempdir().unwrap();

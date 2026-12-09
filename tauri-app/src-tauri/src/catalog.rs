@@ -197,6 +197,7 @@ fn save_inner(
     };
     tx.commit()
         .map_err(|_| error("CATALOG_STORAGE", "无法提交媒体库"))?;
+    crate::storage::reclaim_sqlite_freelist(&db);
     Ok((catalog, music_revision))
 }
 
@@ -295,8 +296,7 @@ pub fn remove_local_source(library:&Library,source:&str)->Result<Catalog,AppErro
 fn remove_source_transaction(library:&Library,source:&str,local:bool)->Result<Catalog,AppError>{
  let mut db=connect(library)?;let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|_|error("CATALOG_STORAGE","无法清理来源"))?;
  crate::local_journal::ensure_catalog_writable(&tx)?;
- let body:Option<String>=tx.query_row("SELECT body FROM video_catalog WHERE id=1",[],|row|row.get(0)).optional().map_err(|_|error("CATALOG_STORAGE","无法读取来源关联"))?;
- let mut catalog=match body{Some(body)=>serde_json::from_str::<Catalog>(&body).map_err(|_|error("CATALOG_CORRUPT","媒体库损坏，未移除来源"))?,None=>Catalog::default()};validate(&catalog)?;
+ let mut catalog=read_snapshot(&tx,None)?.unwrap_or_default();validate(&catalog)?;
  let removed:std::collections::HashSet<String>=catalog.items.iter().filter(|item|item["sourceId"].as_str()==Some(source)).filter_map(|item|item["id"].as_str().map(str::to_owned)).collect();
  catalog.items.retain(|item|item["sourceId"].as_str()!=Some(source));
  for groups in [&mut catalog.playlists,&mut catalog.series]{for members in groups.as_object_mut().unwrap().values_mut(){members.as_array_mut().unwrap().retain(|id|!id.as_str().is_some_and(|id|removed.contains(id)));}}
@@ -305,7 +305,9 @@ fn remove_source_transaction(library:&Library,source:&str,local:bool)->Result<Ca
  if local{tx.execute("DELETE FROM sources WHERE id=?1",[source]).map_err(|_|error("CATALOG_STORAGE","无法移除本地来源"))?;}
  let body=serde_json::to_string(&catalog).map_err(|_|error("CATALOG_INVALID","媒体库格式无效"))?;
  tx.execute("INSERT INTO video_catalog(id,revision,body) VALUES(1,?1,?2) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,body=excluded.body",params![catalog.revision,body]).map_err(|_|error("CATALOG_STORAGE","无法保存来源清理"))?;
- tx.commit().map_err(|_|error("CATALOG_STORAGE","无法提交来源清理"))?;Ok(catalog)
+ tx.commit().map_err(|_|error("CATALOG_STORAGE","无法提交来源清理"))?;
+ crate::storage::reclaim_sqlite_freelist(&db);
+ Ok(catalog)
 }
 
 // Process-local scan leases. No credentials enter a lease or its receipts.
@@ -640,6 +642,56 @@ mod tests {
         assert!(save(&library, 1, Catalog::default()).is_err());
         let body: String = db.query_row("SELECT body FROM video_catalog", [], |row| row.get(0)).unwrap();
         assert_eq!(body, "broken");
+    }
+
+    #[test]
+    fn reclaims_freelist_when_large_catalog_shrinks_for_new_and_legacy_databases() {
+        for legacy_auto_vacuum in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let library = Library::open(directory.path()).unwrap();
+            if legacy_auto_vacuum {
+                let db = connect(&library).unwrap();
+                db.execute_batch("PRAGMA auto_vacuum = NONE; VACUUM;").unwrap();
+            }
+            let mut large = Catalog::default();
+            large.items = (0..12_000)
+                .map(|i| {
+                    serde_json::json!({
+                        "id": format!("item-{i:05}"),
+                        "sourceId": "bulk-source",
+                        "name": format!("Synthetic Movie Title {i:05}"),
+                        "overview": "Synthetic overview payload to create a multi-megabyte SQLite catalog snapshot for freelist compaction testing."
+                    })
+                })
+                .collect();
+            let saved = save(&library, 0, large).unwrap();
+            let _ = connect(&library)
+                .unwrap()
+                .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+            let peak_bytes = std::fs::metadata(&library.path).unwrap().len();
+            assert!(
+                peak_bytes >= 2_500_000,
+                "expected large catalog main file >= 2.5MB, got {peak_bytes}"
+            );
+
+            let shrunk = remove_source(&library, "bulk-source").unwrap();
+            assert_eq!(shrunk.revision, saved.revision + 1);
+            assert!(shrunk.items.is_empty());
+
+            let after_bytes = std::fs::metadata(&library.path).unwrap().len();
+            assert!(
+                after_bytes < 512 * 1024,
+                "expected reclaimed main file < 512KB (legacy={legacy_auto_vacuum}), peak={peak_bytes}, after={after_bytes}"
+            );
+            let auto_vacuum: i64 = connect(&library)
+                .unwrap()
+                .query_row("PRAGMA auto_vacuum", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(auto_vacuum, 2, "database should use INCREMENTAL auto_vacuum");
+            let reloaded = load(&library).unwrap();
+            assert_eq!(reloaded.revision, shrunk.revision);
+            assert!(reloaded.items.is_empty());
+        }
     }
 }
 #[cfg(test)]mod cleanup_tests{use super::*;#[test]fn empty_source_removal_invalidates_inflight_scans_and_local_deletion_is_atomic(){let dir=tempfile::tempdir().unwrap();let library=Library::open(dir.path()).unwrap();library.connect().unwrap().execute("INSERT INTO sources VALUES('s','Synthetic','/synthetic')",[]).unwrap();let old=load(&library).unwrap();remove_local_source(&library,"s").unwrap();assert!(library.sources().unwrap().is_empty());assert!(save(&library,old.revision,old).is_err());let db=library.connect().unwrap();db.execute("INSERT INTO sources VALUES('x','Synthetic','/synthetic')",[]).unwrap();db.execute_batch("CREATE TRIGGER fail_catalog BEFORE UPDATE ON video_catalog BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();assert!(remove_local_source(&library,"x").is_err());assert_eq!(library.sources().unwrap().len(),1);}}

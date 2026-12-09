@@ -1,4 +1,4 @@
-import { computed, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import { sortMediaBrowseItems, type MediaBrowseSort, type MediaBrowseSortValues } from './mediaBrowseSort'
 import type { MediaBrowseOrderMessage } from './mediaBrowseOrder.worker'
 
@@ -21,34 +21,53 @@ export function useMediaBrowseOrder<T>(
   const background = computed(() => !input.value.preserve && input.value.items.length >= workerThreshold
     && !workerFailed.value && typeof Worker === 'function')
 
+  let worker: Worker | undefined
+  let inFlight = false
+
+  function disposeWorker() {
+    inFlight = false
+    if (!worker) return
+    worker.onmessage = null
+    worker.onerror = null
+    worker.onmessageerror = null
+    worker.terminate()
+    worker = undefined
+  }
+
+  onScopeDispose(disposeWorker)
+
   watch([input, background], ([current, useWorker], _, onCleanup) => {
     if (!useWorker) {
+      disposeWorker()
       ready.value = undefined
       return
     }
-    let worker: Worker | undefined
     let active = true
     onCleanup(() => {
       active = false
-      worker?.terminate()
+      // Preempt a running sort immediately; keep an idle worker warm for the next sort toggle.
+      if (inFlight) disposeWorker()
     })
     function fail() {
       if (!active || input.value !== current) return
-      worker?.terminate()
+      disposeWorker()
       workerFailed.value = true
     }
     try {
-      worker = new Worker(new URL('./mediaBrowseOrder.worker.ts', import.meta.url), { type: 'module' })
+      if (!worker) {
+        worker = new Worker(new URL('./mediaBrowseOrder.worker.ts', import.meta.url), { type: 'module' })
+      }
       worker.onerror = fail
       worker.onmessageerror = fail
       worker.onmessage = ({ data }: MessageEvent<Uint32Array>) => {
         if (!active || input.value !== current) return
-        worker?.terminate()
+        inFlight = false
         ready.value = { request: current, items: Array.from(data, index => current.items[index]!) }
       }
       const message: MediaBrowseOrderMessage = {
         keys: current.items.map(item => keys(item, current.sort)), sort: current.sort, descending: current.descending,
       }
+      inFlight = true
       worker.postMessage(message)
     } catch {
       fail()

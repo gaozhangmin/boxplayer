@@ -218,6 +218,7 @@ impl AgentLedger {
             path: directory.join("agent_ledger.db"),
         };
         let db = ledger.connect()?;
+        crate::storage::enable_incremental_auto_vacuum_for_new_db(&db);
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;

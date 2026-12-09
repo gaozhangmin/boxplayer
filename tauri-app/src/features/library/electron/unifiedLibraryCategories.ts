@@ -68,6 +68,66 @@ export function libraryResolution(item: MediaLibraryItem): string[] {
   return [...new Set(heights.map(height => height >= 2160 ? '4K' : height >= 1080 ? '1080p' : height >= 720 ? '720p' : height > 0 ? 'SD' : ''))].filter(Boolean)
 }
 
+const compareLocale = new Intl.Collator().compare
+const compareGroupName = new Intl.Collator(undefined, { numeric: true }).compare
+
+function parseAddedTimestamp(value: string | number | Date | undefined): number {
+  if (value === undefined || value === '') return Number.NEGATIVE_INFINITY
+  const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : value.getTime()
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY
+}
+
+function selectTopN<T>(items: readonly T[], limit: number, compare: (a: T, b: T) => number): T[] {
+  if (items.length <= limit) return [...items].sort(compare)
+  const top: T[] = []
+  for (const item of items) {
+    if (top.length < limit) {
+      top.push(item)
+      let pos = top.length - 1
+      while (pos > 0 && compare(top[pos]!, top[pos - 1]!) < 0) {
+        ;[top[pos - 1], top[pos]] = [top[pos]!, top[pos - 1]!]
+        pos--
+      }
+    } else if (compare(item, top[limit - 1]!) < 0) {
+      let pos = limit - 1
+      while (pos > 0 && compare(item, top[pos - 1]!) < 0) {
+        top[pos] = top[pos - 1]!
+        pos--
+      }
+      top[pos] = item
+    }
+  }
+  return top
+}
+
+function topRatedItems(items: readonly MediaLibraryItem[], limit: number): MediaLibraryItem[] {
+  const rated: { item: MediaLibraryItem; rating: number }[] = []
+  for (const item of items) {
+    if ((item.rating ?? 0) > 0) rated.push({ item, rating: item.rating! })
+  }
+  return selectTopN(rated, limit, (a, b) => b.rating - a.rating).map(entry => entry.item)
+}
+
+function newestYearItems(items: readonly MediaLibraryItem[], limit: number): MediaLibraryItem[] {
+  const dated: { item: MediaLibraryItem; key: string }[] = []
+  for (const item of items) {
+    if (item.year) dated.push({ item, key: String(item.releaseDate || item.year) })
+  }
+  return selectTopN(dated, limit, (a, b) => compareLocale(b.key, a.key)).map(entry => entry.item)
+}
+
+function sortByRecentAdded(items: readonly MediaLibraryItem[]): MediaLibraryItem[] {
+  const dated: { item: MediaLibraryItem; time: number }[] = []
+  const undated: MediaLibraryItem[] = []
+  for (const item of items) {
+    const time = parseAddedTimestamp(item.addedAt)
+    if (Number.isFinite(time)) dated.push({ item, time })
+    else undated.push(item)
+  }
+  dated.sort((a, b) => b.time - a.time)
+  return dated.map(entry => entry.item).concat(undated)
+}
+
 export function filterLibraryCategory(items: MediaLibraryItem[], route: string, watched: (item: MediaLibraryItem) => boolean): MediaLibraryItem[] {
   const [root, category = 'all', rawValue = ''] = categoryRoute(route).split('/')
   const value = libraryGroupLabel(category, categoryGroupValue(category, decodeURIComponent(rawValue)))
@@ -85,12 +145,12 @@ export function filterLibraryCategory(items: MediaLibraryItem[], route: string, 
   if (root === 'unwatched' || category === 'unwatched') result = result.filter(item => !watched(item))
   if (category === 'genres' && value) result = result.filter(item => item.genres.includes(value))
   if (category === 'ratings' && value) {
-    if (value === t('aggregation.top30')) return [...result].filter(item => (item.rating ?? 0) > 0).sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 30)
+    if (value === t('aggregation.top30')) return topRatedItems(result, 30)
     const normalizedValue = /^\d+$/.test(value) ? libraryRatingGroup(Number(value)) : value
     result = result.filter(item => item.rating !== undefined && item.rating > 0 && item.rating <= 10 && libraryRatingGroup(item.rating) === normalizedValue)
   }
   if (category === 'years' && value) {
-    if (value === t('aggregation.newest')) return [...result].filter(item => item.year).sort((a, b) => String(b.releaseDate || b.year).localeCompare(String(a.releaseDate || a.year))).slice(0, 30)
+    if (value === t('aggregation.newest')) return newestYearItems(result, 30)
     result = result.filter(item => item.year === value || libraryYearGroup(item.year || '') === value)
   }
   if (category === 'resolution' && value) result = result.filter(item => libraryResolution(item).includes(value))
@@ -101,7 +161,7 @@ export function filterLibraryCategory(items: MediaLibraryItem[], route: string, 
   if (category === 'concerts') result = result.filter(item => item.mediaSubtype === 'concert')
   if (category === 'shorts') result = result.filter(item => item.mediaSubtype === 'short')
   if (category === 'movies') result = result.filter(item => !item.mediaSubtype || item.mediaSubtype === 'movie')
-  if (root === 'recent' || category === 'recent') result = [...result].sort((a, b) => new Date(b.addedAt).getTime() - new Date(a.addedAt).getTime())
+  if (root === 'recent' || category === 'recent') result = sortByRecentAdded(result)
   return result
 }
 
@@ -109,7 +169,7 @@ export function libraryCategoryGroups(items: MediaLibraryItem[], category: strin
   if (category === 'ratings') {
     const rated = items.filter(item => item.rating !== undefined && item.rating > 0 && item.rating <= 10)
     const groups = new Map<string, MediaLibraryItem[]>([
-      [t('aggregation.top30'), [...rated].sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0)).slice(0, 30)],
+      [t('aggregation.top30'), topRatedItems(rated, 30)],
       [t('aggregation.rating8To10'), []], [t('home.ratingStars', { count: 7 }), []],
       [t('home.ratingStars', { count: 6 }), []], [t('home.ratingStars', { count: 5 }), []],
       [t('aggregation.rating1To4'), []]
@@ -120,7 +180,7 @@ export function libraryCategoryGroups(items: MediaLibraryItem[], category: strin
   if (category === 'years') {
     const dated = items.filter(item => item.year && Number(item.year) > 0)
     const names = ['2020+', '2010s', '2000s', '1990s', '1980s', '1970s', '1960s', '1950s', '1940s', t('aggregation.earlier')]
-    const groups = new Map<string, MediaLibraryItem[]>([[t('aggregation.newest'), [...dated].sort((a, b) => String(b.releaseDate || b.year).localeCompare(String(a.releaseDate || a.year))).slice(0, 30)], ...names.map(name => [name, [] as MediaLibraryItem[]] as [string, MediaLibraryItem[]])])
+    const groups = new Map<string, MediaLibraryItem[]>([[t('aggregation.newest'), newestYearItems(dated, 30)], ...names.map(name => [name, [] as MediaLibraryItem[]] as [string, MediaLibraryItem[]])])
     for (const item of dated) groups.get(libraryYearGroup(item.year!))!.push(item)
     return [...groups].filter(([, members]) => members.length).map(([name, members]) => ({ name, members }))
   }
@@ -139,30 +199,35 @@ export function libraryCategoryGroups(items: MediaLibraryItem[], category: strin
       const other = t('unified.other')
       if ((a.name === other) !== (b.name === other)) return a.name === other ? 1 : -1
     }
-    return a.name.localeCompare(b.name, undefined, { numeric: true })
+    return compareGroupName(a.name, b.name)
   })
 }
 
 export function libraryMovieSeries(items: MediaLibraryItem[]) {
   if (!seriesPreferences.useTMDB) return []
-  const groups = new Map<string, { id: string; title: string; members: MediaLibraryItem[] }>()
-  for (const item of items.filter(item => item.type === 'movie' && item.collectionId)) {
+  const groups = new Map<string, { id: string; title: string; members: MediaLibraryItem[]; seen: Set<string> }>()
+  for (const item of items) {
+    if (item.type !== 'movie' || !item.collectionId) continue
     const id = String(item.collectionId)
-    const group = groups.get(id) || { id, title: item.collectionName || item.name, members: [] }
+    let group = groups.get(id)
+    if (!group) {
+      group = { id, title: item.collectionName || item.name, members: [], seen: new Set<string>() }
+      groups.set(id, group)
+    }
     // A collection may already be stored as one aggregate item with its movies nested.
     const members = item.collectionMovies?.length ? item.collectionMovies : [item]
     for (const member of members) {
-      const normalized: MediaLibraryItem = {
+      if (group.seen.has(member.id)) continue
+      group.seen.add(member.id)
+      group.members.push({
         ...member,
         collectionId: item.collectionId,
         collectionName: item.collectionName,
         collectionMovies: undefined,
-      }
-      if (!group.members.some(existing => existing.id === normalized.id)) group.members.push(normalized)
+      })
     }
-    groups.set(id, group)
   }
-  return [...groups.values()]
+  return Array.from(groups.values(), ({ id, title, members }) => ({ id, title, members }))
 }
 
 export function createLibraryMemberLookup(items: readonly MediaLibraryItem[]) {
