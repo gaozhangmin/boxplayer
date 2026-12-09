@@ -11,6 +11,7 @@ import { formatTime } from './formatTime'
 import { sameTimeline, targetsTimeline, timelineArgument } from './timelineTarget'
 import PlaybackSettings from './ElectronPlaybackSettings.vue'
 import PlaybackQueue from './PlaybackQueue.vue'
+import type { QueueAction } from './usePlayer'
 import SkipDialog from './PlaybackSkipDialog.vue'
 import { aspectRatios, defaultSubtitleStyle, defaultTuning, playbackSpeeds, type DanmakuPresentation, type PlaybackPanelRequest, type PlaybackTab, type PlaybackTuning, type SubtitleStyle, type VideoFilter } from './electronPlaybackModel'
 import './electronPlayback.css'
@@ -35,6 +36,7 @@ const props = defineProps<{
   loopOne?: boolean
 }>()
 const emit = defineEmits<{
+  navigateQueue: [action: QueueAction, value: number | undefined, origin: PlayerSnapshot]
   error: [message: string]
   activity: []
   pinned: [value: boolean]
@@ -402,15 +404,15 @@ function closeLayer(event: KeyboardEvent) {
             </div>
           </div>
           <div class="electron-transport">
-            <button class="electron-icon" title="上一个" aria-label="上一个" type="button" :disabled="snapshot.queueIndex <= 0" @click="act('previous')"><SkipBack :size="21" fill="currentColor" /></button>
+            <button class="electron-icon" title="上一个" aria-label="上一个" type="button" :disabled="snapshot.queueIndex <= 0" @click="emit('navigateQueue', 'previous', undefined, snapshot)"><SkipBack :size="21" fill="currentColor" /></button>
             <button class="electron-icon" title="后退 10 秒" aria-label="后退 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="act('seekRelative', -10)"><RotateCcw :size="23" /></button>
             <button class="electron-icon" :title="playing ? '暂停' : '播放'" :aria-label="playing ? '暂停' : '播放'" type="button" @click="act('pause', playing ? 1 : 0)"><Pause v-if="playing" :size="22" fill="currentColor" /><Play v-else :size="22" fill="currentColor" /></button>
             <button class="electron-icon" title="快进 10 秒" aria-label="快进 10 秒" type="button" :disabled="snapshot.duration <= 0" @click="act('seekRelative', 10)"><RotateCw :size="23" /></button>
-            <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="act('next')"><SkipForward :size="21" fill="currentColor" /></button>
+            <button class="electron-icon" title="下一个" aria-label="下一个" type="button" :disabled="snapshot.queueIndex + 1 >= snapshot.queueLength" @click="emit('navigateQueue', 'next', undefined, snapshot)"><SkipForward :size="21" fill="currentColor" /></button>
           </div>
           <div class="electron-window-actions">
             <button v-if="hasQueue" ref="queueToggle" class="electron-icon electron-queue-toggle" title="播放列表" aria-label="播放列表" type="button" aria-haspopup="listbox" :aria-expanded="menu === 'queue'" @click="toggleMenu('queue')"><ListEnd :size="21" /></button>
-            <PlaybackQueue v-if="menu === 'queue'" :items="snapshot.queue" :current-index="snapshot.queueIndex" @select="act('queue', $event)" />
+            <PlaybackQueue v-if="menu === 'queue'" :items="snapshot.queue" :current-index="snapshot.queueIndex" @select="emit('navigateQueue', 'queue', $event, snapshot)" />
             <button class="electron-icon" title="画质" aria-label="画质" type="button" :aria-expanded="menu === 'quality'" @click="toggleMenu('quality')"><Monitor :size="21" /></button>
             <button class="electron-icon" title="字幕轨道" aria-label="字幕轨道" type="button" :aria-expanded="menu === 'subtitles'" @click="toggleMenu('subtitles')"><Captions :size="21" /></button>
             <button class="electron-icon" title="播放选项" aria-label="播放选项" type="button" :aria-expanded="menu === 'more' || menu === 'speed' || menu === 'aspect'" @click="toggleMenu('more')"><Settings :size="21" /></button>

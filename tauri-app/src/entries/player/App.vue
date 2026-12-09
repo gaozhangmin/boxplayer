@@ -27,7 +27,7 @@ import '@/vendor/soia/styles/app-theme.css'
 import '@/vendor/soia/styles/app-shell.css'
 import '@/vendor/soia/styles/player.css'
 const { t } = useI18n()
-const { snapshot, error, control } = usePlayer()
+const { snapshot, error, control, navigateQueue } = usePlayer()
 const settings = useSettingsStore()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
 const serverSegments = ref<ServerSegment[]>([])
@@ -359,8 +359,8 @@ function key(event: KeyboardEvent) {
       showOsd('已停止')
       break
     }
-    case 'nextVideo': void control('next'); break
-    case 'previousVideo': void control('previous'); break
+    case 'nextVideo': navigateQueue('next'); break
+    case 'previousVideo': navigateQueue('previous'); break
     case 'seekForward':
     case 'seekBackward':
       void control(action); break
@@ -399,7 +399,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
       <div v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-failure">
         <p class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
         <PlaybackQueue v-if="snapshot.queueRecoverable && snapshot.queue?.length" :items="snapshot.queue"
-          :current-index="snapshot.queueIndex" @select="control('queue', $event)" />
+          :current-index="snapshot.queueIndex" @select="navigateQueue('queue', $event, snapshot)" />
       </div>
       <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
       <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
@@ -412,7 +412,7 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
         :default-subtitle-delay="adjustments.subDelay" :default-subtitle-position="subAppearance.position"
         :default-subtitle-size="subAppearance.size" :default-subtitle-font="subAppearance.font"
         :default-subtitle-color="subAppearance.color" :skip-intro="playbackPreferences.skipIntroSeconds"
-        :skip-outro="playbackPreferences.skipOutroSeconds" @activity="wake" @error="error = $event"
+        :skip-outro="playbackPreferences.skipOutroSeconds" @activity="wake" @error="error = $event" @navigate-queue="navigateQueue"
         @pinned="playbackPinned = $event; wake()" :settings-request="settingsRequest" :loop-one="loopOne"
         @toggle-loop="toggleLoop" @toggle-mute="toggleMute" @preference-edited="applyLocalAdjustment"
         @fullscreen="toggleFullscreen" @mini="toggleMiniMode" @add-subtitle="chooseSubtitle"

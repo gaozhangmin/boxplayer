@@ -164,6 +164,82 @@ it('sends play controls with the current session and rejects an older event', as
   wrapper.unmount()
 })
 
+it.each([true, false])('keeps mixed episode inputs in order across session changes (state event: %s)', async sendFirstEvent => {
+  const queue = Array.from({ length: 5 }, (_, index) => ({ itemId: `episode-${index}`, title: `Episode ${index}` }))
+  let host = { ...initial, queue, queueRevision: 'season', queueLength: queue.length, itemId: queue[0].itemId }
+  const accepted: [string, number][] = []
+  let releaseFirst!: () => void
+  const firstReceipt = new Promise<void>(resolve => { releaseFirst = resolve })
+  vi.mocked(native.playerState).mockImplementation(async () => host)
+  vi.mocked(native.playerControl).mockImplementation(async (session, action, value) => {
+    await firstReceipt
+    if (session !== host.sessionId) throw { code: 'SESSION_STALE', message: 'Player session changed', retryable: true }
+    const queueIndex = action === 'queue' ? value! : host.queueIndex + (action === 'next' ? 1 : -1)
+    accepted.push([action, queueIndex])
+    host = { ...host, queueIndex, itemId: queue[queueIndex].itemId, title: queue[queueIndex].title,
+      sessionId: `episode-session-${host.sequence + 1}`, sequence: host.sequence + 1 }
+    if (accepted.length > 1 || sendFirstEvent) listener({ payload: host })
+  })
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await wrapper.get('button[aria-label="播放列表"]').trigger('click')
+    await wrapper.get('[role="option"][title="Episode 1"]').trigger('click')
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', shiftKey: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', shiftKey: true, repeat: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', shiftKey: true }))
+    releaseFirst()
+    await flushPromises()
+    expect(accepted).toEqual([['queue', 1], ['next', 2], ['next', 3], ['previous', 2]])
+    expect(wrapper.get('[role="option"][aria-current="true"]').text()).toBe('Episode 2')
+    expect(wrapper.find('.soia-notice').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it.each([false, true])('discards pending episode inputs when replacing the queue (reopen: %s)', async reopen => {
+  const queue = [{ itemId: 'video-a', title: 'Episode 0' }, { itemId: 'video-b', title: 'Episode 1' }]
+  const old = { ...initial, queue, queueRevision: 'old-queue', queueLength: queue.length }
+  const replacement = { ...old, sessionId: 'new-session', queueRevision: 'new-queue', sequence: 3 }
+  let rejectOld!: (reason: unknown) => void
+  vi.mocked(native.playerState).mockResolvedValue(old)
+  vi.mocked(native.playerControl).mockResolvedValue(undefined)
+  vi.mocked(native.playerControl).mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectOld = reject }))
+  const mountPlayer = () => mount(Player, { global: { plugins: [createPinia()] } })
+  const next = () => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', shiftKey: true }))
+  let wrapper = mountPlayer()
+  try {
+    await flushPromises()
+    next()
+    next()
+    await flushPromises()
+    if (reopen) {
+      wrapper.unmount()
+      vi.mocked(native.playerState).mockResolvedValue({ ...old, state: 'idle', sequence: 2 })
+      wrapper = mountPlayer()
+      await flushPromises()
+    } else {
+      listener({ payload: { ...old, state: 'idle', sequence: 2 } })
+    }
+    next() // The native idle snapshot still carries the old queue and episode IDs.
+    vi.mocked(native.playerState).mockResolvedValue(replacement)
+    listener({ payload: replacement })
+    await flushPromises()
+    await wrapper.get('button[aria-label="下一个"]').trigger('click')
+    await flushPromises()
+    expect(native.playerControl).toHaveBeenCalledWith(replacement.sessionId, 'next', undefined, undefined)
+
+    rejectOld({ code: 'SESSION_STALE', message: 'old queue rejected', retryable: true })
+    await flushPromises()
+    expect(vi.mocked(native.playerControl).mock.calls.map(([session, action]) => [session, action]))
+      .toEqual([[old.sessionId, 'next'], [replacement.sessionId, 'next']])
+    expect(wrapper.find('.soia-notice').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it.each([500, 5000])('keeps navigation stable in a %i-item playback queue', async count => {
   const items = Array.from({ length: count }, (_, index) => ({ itemId: String(index), title: `Episode ${index}` }))
   const middle = count / 2
