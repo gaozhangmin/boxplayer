@@ -1,5 +1,5 @@
 import type { Account } from '../sources/contracts'
-import { browseServer, serverHomeStatistics, type BrowseRoute, type ServerItem } from './workspace'
+import { browseServer, isPlexAggregate, serverHomeStatistics, type BrowseRoute, type ServerItem, type ServerPage } from './workspace'
 
 const maxRequests = 6
 const maxDirectoryRequests = 4
@@ -8,6 +8,8 @@ const requestTimeoutMs = 12_000
 
 export const homePreviewOutOfView = Symbol('Home preview left the viewport')
 const homeStatisticsYielded = Symbol('Home statistics yielded to a visible shelf')
+const homeSourceRefreshed = new DOMException('Home source refreshed', 'AbortError')
+const libraryRoot: BrowseRoute = { kind: 'root', title: '媒体库' }
 type HomeRequestPriority = 'visible' | 'background' | 'prefetch' | 'idle' | 'offscreen'
 type EligibleJob = { index: number; lastStarted: number }
 
@@ -40,6 +42,7 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   const running = new Set<Job>()
   const activeByAccount = new Map<string, number>()
   const lastStartedByAccount = new Map<string, number>()
+  const plexDirectories = new Map<string, { accountId: string; page: Promise<ServerPage> }>()
   let startOrder = 0
   let active = 0, activeDirectories = 0
   let preferVisible = true
@@ -47,6 +50,7 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   let releasingJob: Job | undefined
 
   session.addEventListener('abort', () => {
+    plexDirectories.clear()
     for (const job of pending.splice(0)) job.cancel(session.reason)
     for (const job of running) job.cancel(session.reason)
   }, { once: true })
@@ -161,7 +165,36 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   }
 
   function request(account: Account, route: BrowseRoute, limit: number, priority: () => HomeRequestPriority = () => 'background') {
-    return enqueue(account.id, route.kind === 'root', priority, signal => browseServer(account, route, { limit, signal }))
+    if (session.aborted) return Promise.reject(session.reason)
+    const root = route.kind === 'root'
+    if ((root && account.providerId === 'plex') || isPlexAggregate(account, route)) {
+      return requestPlexHome(account, route, limit, priority)
+    }
+    return enqueue(account.id, root, priority, signal => browseServer(account, route, { limit, signal }))
+  }
+
+  function requestPlexHome(account: Account, route: BrowseRoute, limit: number, priority: () => HomeRequestPriority) {
+    const owner = { ...account }
+    const root = route.kind === 'root'
+    const key = JSON.stringify([owner.id, owner.baseUrl, owner.userId])
+    let directory = plexDirectories.get(key)
+    if (!directory) {
+      const page = enqueue(owner.id, true, root ? priority : () => 'background',
+        signal => browseServer(owner, root ? route : libraryRoot, { limit: root ? limit : 60, signal }))
+      const started = { accountId: owner.id, page }
+      plexDirectories.set(key, started)
+      void page.catch(() => {
+        if (plexDirectories.get(key) === started) plexDirectories.delete(key)
+      })
+      directory = started
+    }
+    // A dependent shelf waits outside the queue so it leaves slots free for discovery.
+    return directory.page.then(page => {
+      session.throwIfAborted()
+      if (plexDirectories.get(key) !== directory) throw homeSourceRefreshed
+      if (root) return page
+      return enqueue(owner.id, false, priority, signal => browseServer(owner, route, { limit, signal }, page.items))
+    })
   }
 
   async function statistics(account: Account, libraries: ServerItem[]) {
@@ -175,12 +208,14 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   }
 
   function cancelAccount(accountId: string) {
-    const reason = new DOMException('Home source refreshed', 'AbortError')
+    for (const [key, directory] of plexDirectories) {
+      if (directory.accountId === accountId) plexDirectories.delete(key)
+    }
     for (let i = pending.length - 1; i >= 0; i--) {
-      if (pending[i]?.accountId === accountId) pending.splice(i, 1)[0]!.cancel(reason)
+      if (pending[i]?.accountId === accountId) pending.splice(i, 1)[0]!.cancel(homeSourceRefreshed)
     }
     for (const job of running) {
-      if (job.accountId === accountId) job.cancel(reason)
+      if (job.accountId === accountId) job.cancel(homeSourceRefreshed)
     }
     dispatch()
   }

@@ -163,7 +163,7 @@ export interface ServerPage { items: ServerItem[]; nextOffset?: number; total?: 
 type PageRequest = Pick<BrowseOptions, 'offset' | 'limit' | 'signal'>
 type PlexCatalogSnapshot = { items?: ServerItem[] }
 
-function isPlexAggregate(account: Account, route: BrowseRoute) {
+export function isPlexAggregate(account: Account, route: BrowseRoute) {
   return account.providerId === 'plex' && route.kind === 'category' && !route.id && !route.personId
     && !['playlists', 'resume', 'nextup', 'favorites'].includes(route.category || '')
 }
@@ -183,11 +183,11 @@ export function createPlexCatalogPager(account: Account, route: BrowseRoute, opt
     readServerPage(owner, target, { ...filters, offset, limit, signal }, snapshot)
 }
 
-export function browseServer(account: Account, route: BrowseRoute, options: BrowseOptions = {}): Promise<ServerPage> {
-  return readServerPage(account, route, options)
+export function browseServer(account: Account, route: BrowseRoute, options: BrowseOptions = {}, plexLibraries?: readonly ServerItem[]): Promise<ServerPage> {
+  return readServerPage(account, route, options, undefined, plexLibraries)
 }
 
-async function readServerPage(account: Account, route: BrowseRoute, options: BrowseOptions, snapshot?: PlexCatalogSnapshot): Promise<ServerPage> {
+async function readServerPage(account: Account, route: BrowseRoute, options: BrowseOptions, snapshot?: PlexCatalogSnapshot, plexLibraries?: readonly ServerItem[]): Promise<ServerPage> {
   mediaServerAccount(account)
   const offset = options.offset ?? 0, limit = options.limit ?? 60
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('分页参数无效')
@@ -197,10 +197,10 @@ async function readServerPage(account: Account, route: BrowseRoute, options: Bro
   // Plex has section-scoped catalogs. Merge video sections instead of guessing /library/all.
   if (isPlexAggregate(account, route)) {
     if (snapshot?.items) return slicePlexCatalog(snapshot.items, offset, limit)
-    const roots = await browseServer(account, { kind: 'root', title: '' }, { signal: options.signal })
+    const libraries = plexLibraries ?? (await browseServer(account, { kind: 'root', title: '' }, { signal: options.signal })).items
     options.signal?.throwIfAborted()
     const types = category === 'movies' ? ['movie'] : category === 'shows' ? ['show'] : ['movie', 'show', 'video']
-    const selected = roots.items.filter(item => types.includes(item.libraryType || ''))
+    const selected = libraries.filter(item => types.includes(item.libraryType || ''))
     if (usesPlexRecentPrefix(route, options)) {
       return browsePlexRecent(account, route, selected, options, offset, limit)
     }
