@@ -214,6 +214,70 @@ it('loads only server Home shelves that approach the viewport', async () => {
   wrapper.unmount()
  }
 })
+it('only updates the affected single-server Home shelf when its preview starts and finishes', async () => {
+ const libraries = Array.from({ length: 60 }, (_, index) => normalizeItem({
+  Id: `preview-${index}`, Name: `Library ${index}`, Type: 'CollectionFolder', CollectionType: 'movies',
+ }, false, true))
+ localStorage.setItem(preferenceKey(account.id), JSON.stringify({
+  version: 1, home: libraries.map(item => `library:${item.id}`), favorites: [],
+ }))
+ let finishPreview!: (page: ServerPage) => void
+ const preview = new Promise<ServerPage>(resolve => { finishPreview = resolve })
+ vi.mocked(browseServer).mockImplementation(async (_owner, route) => {
+  if (route.kind === 'root') return { items: libraries }
+  return route.libraryId === libraries[1]!.id ? preview : { items: [film] }
+ })
+ let notifyNearby!: IntersectionObserverCallback
+ vi.stubGlobal('IntersectionObserver', class {
+  constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+   if (options?.rootMargin === '700px 0px') notifyNearby = callback
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+ })
+ const shelfUpdates: Element[] = []
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'home', title: 'Home' } },
+  global: {
+   stubs, plugins: [createPinia()],
+   mixins: [{ updated() {
+    if (this.$el?.classList?.contains('home-shelf-viewport')) shelfUpdates.push(this.$el)
+   } }],
+  },
+ })
+ const enter = (target: Element) => notifyNearby(
+  [{ target, isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver,
+ )
+ try {
+  await flushPromises()
+  const shelves = wrapper.findAll<HTMLElement>('.home-shelf-viewport')
+  expect(shelves).toHaveLength(60)
+  const [ready, pending] = [shelves[0]!, shelves[1]!]
+  enter(ready.element)
+  await flushPromises()
+  const readyCard = ready.get('.poster-tile').element
+
+  shelfUpdates.length = 0
+  enter(pending.element)
+  await flushPromises()
+  expect(pending.element.style.minHeight).toBe('340px')
+  const startUpdates = shelfUpdates.slice()
+
+  shelfUpdates.length = 0
+  finishPreview({ items: [{ ...film, id: 'new-film', name: 'New film' }] })
+  await flushPromises()
+  expect(pending.get('.poster-meta h5').text()).toBe('New film')
+  expect(pending.element.style.minHeight).toBe('')
+  expect(ready.get('.poster-tile').element).toBe(readyCard)
+  const unrelated = (updates: Element[]) => updates.filter(element => element !== pending.element).length
+  expect([unrelated(startUpdates), unrelated(shelfUpdates)]).toEqual([0, 0])
+ } finally {
+  wrapper.unmount()
+  finishPreview({ items: [] })
+  vi.unstubAllGlobals()
+ }
+})
 it('reopens a preview that left the single-server viewport before admission', async () => {
  const keys = ['one','two','away','current']
  const libraries = keys.map(key => normalizeItem({Id:key,Name:key,Type:'CollectionFolder',CollectionType:'movies'},false,true))

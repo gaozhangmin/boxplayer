@@ -4,13 +4,12 @@ const serverRootCache = new Map<string, ServerItem[]>()
 
 <script setup lang="ts">
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
-import HomeShelfViewport from '@/features/library/electron/HomeShelfViewport.vue'
 import {Grid2X2,List,ArrowUp,ArrowDown,MoreHorizontal,ChevronDown,Check,SquareCheck,ListFilter,Play,Repeat,Shuffle,Star} from 'lucide-vue-next'
 import ServerPlaylistPicker from './ServerPlaylistPicker.vue'
 import ElectronModal from '@/components/dialog/ElectronModal.vue'
 import ServerHomeManager from './electron/ServerHomeManager.vue'
 import ServerStatsRow from './electron/ServerStatsRow.vue'
-import ServerResumeRow from './electron/ServerResumeRow.vue'
+import ServerWorkspaceHomeShelf, { type ServerWorkspaceHomeRow as HomeRow } from './ServerWorkspaceHomeShelf.vue'
 import ServerSwitcher from './ServerSwitcher.vue'
 import ServerPosterRow from './electron/ServerPosterRow.vue'
 import ServerPersonPage from './electron/ServerPerson.vue'
@@ -55,16 +54,6 @@ const libraryRoot: BrowseRoute = { kind: 'root', title: '媒体库' }
 interface BrowseHistoryEntry { route: BrowseRoute; options: BrowseOptions; seed: number }
 const route = ref<BrowseRoute>({ ...libraryRoot }), history = ref<BrowseHistoryEntry[]>([])
 const preferences = ref(readPreferences(props.account.id)), items = ref<ServerItem[]>([]), libraries = ref<ServerItem[]>([])
-interface HomeRow {
-  key: string
-  title: string
-  route: BrowseRoute
-  items: ServerItem[]
-  viewport: { height?: number; scrollLeft?: number }
-  requested: boolean
-  loading: boolean
-  error?: string
-}
 const homeRows = ref<HomeRow[]>([])
 const homeArtwork = createHomeArtwork()
 const nearbyHomeRows = new WeakSet<HomeRow>()
@@ -479,25 +468,15 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   <div v-if="route.kind === 'home'" class="server-home">
     <nav class="workspace-tabs"><button :class="{active:route.kind==='home'}" @click="navigate({kind:'home',title:account.name})">主屏幕</button><button @click="navigate({kind:'search',title:'搜索',query:''})">搜索</button><button @click="navigate({kind:'root',title:'媒体库'})">媒体库</button></nav>
     <section v-if="preferences.favorites.some(f => !f.hiddenOnHome)"><h2>收藏夹</h2><div class="category-grid"><article v-for="favorite in preferences.favorites.filter(f => !f.hiddenOnHome)" :key="favorite.key"><button @click="navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route)" @contextmenu.prevent="openMenu(favorite.route, undefined, favorite)"><span v-if="favorite.cover" class="favorite-art"><ServerArtwork :account="account" :path="favorite.cover" :alt="favorite.title" /></span>{{ favorite.title }}</button><button :aria-label="favorite.title + '菜单'" @click="openMenu(favorite.route, undefined, favorite)">⋯</button></article></div></section>
-    <!-- A new Home load replaces the rows. Observe them again even if their keys and screen positions match. -->
-    <HomeShelfViewport v-for="row in homeRows" :key="generation + ':' + row.key"
-      :snapshot="row.viewport" :landscape="!preferences.portrait || row.key === 'resume'"
-      :reserve-height="!row.requested || (row.loading && !row.items.length)"
-      report-viewport
+    <!-- Keep preview state in each shelf. A new Home load still re-observes the replacement rows. -->
+    <ServerWorkspaceHomeShelf v-for="row in homeRows" :key="generation + ':' + row.key"
+      :row="row" :account="account" :portrait="preferences.portrait" :read-artwork="homeArtwork.read"
       @visible="visible => setHomeRowVisibility(row, visible, nearbyHomeRows)"
       @in-viewport="visible => setHomeRowVisibility(row, visible, viewportHomeRows)"
-    >
-      <ServerResumeRow v-if="row.key === 'resume' && row.requested && !row.loading && !row.error"
-        :title="row.title" :account="account" :items="row.items" :read-artwork="homeArtwork.read"
-        @play="item => play(itemRoute(item), 'play', item)"
-        @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
-      />
-      <ServerPosterRow v-else fit-to-card :title="row.title" :items="row.items" :account="account"
-        :landscape="!preferences.portrait || row.key === 'resume'" :error="row.error" :loading="row.loading" :read-artwork="homeArtwork.read" more
-        @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row, true)"
-        @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
-      />
-    </HomeShelfViewport>
+      @play="item => play(itemRoute(item), 'play', item)"
+      @select="select" @more="navigate(row.route)" @retry="loadHomeRow(row, true)"
+      @context="(event, item) => { captureMenu(event); openMenu(itemRoute(item), item) }"
+    />
     <ServerStatsRow v-if="homeStatistics" :statistics="homeStatistics"/>
   </div>
   <ServerDetail v-else-if="route.kind === 'detail' && detail"
