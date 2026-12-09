@@ -252,6 +252,7 @@ function onAcquisitionCreated() {
 
 async function phDoSearch(){
   phSearchPending.value = false
+  if (phLoading.value) return
   const kw=keyword.value.trim()
   if(kw.length<2){phMerged.value={};phSearched.value=false;return}
   const usage = checkAndIncrement('panHubSearch')
@@ -364,6 +365,7 @@ function doSearch(preserveResults = false) {
   })
 }
 
+// Process input before an explicit submit in the same Vue tick.
 watch(keyword, () => {
   searchId.value++
   completedLocalSearch = undefined
@@ -378,7 +380,7 @@ watch(keyword, () => {
   if (keyword.value.trim().length < 2) { searching.value = false; return }
   if (searchMode.value === 'panhub') { phSearchPending.value = true; searchTimer.value = setTimeout(doSearch, 300); return }
   searching.value = true; searchTimer.value = setTimeout(doSearch, 300)
-})
+}, { flush: 'sync' })
 
 watch(searchMode, async mode => {
   searchController?.abort()

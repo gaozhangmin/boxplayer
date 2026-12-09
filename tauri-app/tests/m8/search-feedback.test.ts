@@ -1,7 +1,7 @@
 import {beforeEach,afterEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 const state = vi.hoisted(() => ({
- search: vi.fn(), toast: vi.fn(), panSearch: vi.fn(), fetch: vi.fn(), listStates: vi.fn(),
+ search: vi.fn(), toast: vi.fn(), panSearch: vi.fn(), fetch: vi.fn(), listStates: vi.fn(), usage: vi.fn(),
  accounts: [] as { id: string; baseUrl: string }[],
 }))
 vi.mock('@/features/media/electron/store',()=>({useAppStore:()=>({}),useSettingStore:()=>({})}))
@@ -11,7 +11,7 @@ vi.mock('@/features/media/electron/services/mediaAcquisition/client', () => ({ l
 vi.mock('@/stores/fileSources', () => ({ useFileSourcesStore: () => ({ accounts: state.accounts }) }))
 vi.mock('@/features/media/electron/i18n',()=>({t:(key:string)=>key}))
 vi.mock('@/features/media/electron/config',()=>({default:{BOXPLAYER_API_URL:'https://fixture.invalid'}}))
-vi.mock('@/features/media/electron/utils/usageLimit',()=>({checkAndIncrement:()=>({allowed:true})}))
+vi.mock('@/features/media/electron/utils/usageLimit',()=>({checkAndIncrement:state.usage}))
 vi.mock('@/features/media/electron/utils/panHubSearch',()=>({createPanHubFetch:()=>state.fetch,searchPanHubStream:state.panSearch}))
 vi.mock('@/features/intelligence/streamFetch',()=>({intelligenceFetch:state.fetch}))
 import Page from '@/features/media/electron/layout/PageGlobalSearch.vue'
@@ -19,7 +19,11 @@ import {GlobalSearchError} from '@/features/media/electron/utils/globalSearch'
 beforeEach(()=>{vi.useFakeTimers();for(const name of ['localStorage','sessionStorage']){const data=new Map<string,string>();vi.stubGlobal(name,{getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value),removeItem:(key:string)=>data.delete(key)})}vi.clearAllMocks()})
 beforeEach(() => {
  state.accounts = [{ id: 'fixture', baseUrl: 'http://initial.invalid' }]
+ state.search.mockReset()
+ state.panSearch.mockReset()
+ state.fetch.mockReset()
  state.listStates.mockReset().mockResolvedValue([])
+ state.usage.mockReset().mockReturnValue({ allowed: true })
 })
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
 it('shows failure inside results, suppresses no-results and retries without a toast',async()=>{
@@ -260,6 +264,123 @@ it('does not restart an active local query on repeat submit and restarts it afte
   await vi.advanceTimersByTimeAsync(10)
   expect(state.search).toHaveBeenCalledTimes(2)
   expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 1')
+ } finally {
+  wrapper.unmount()
+ }
+})
+
+it.each([false, true])('submits a freshly typed term without waiting for debounce (previous query active: %s)', async previousActive => {
+ state.search.mockImplementation(() => new Promise(() => {}))
+ const wrapper = mount(Page, { global: { stubs: { ...searchStubs, PanHubSearchBox: false } } })
+ try {
+  if (previousActive) {
+   wrapper.vm.setQuery('previous')
+   await flushPromises()
+   await vi.advanceTimersByTimeAsync(300)
+  }
+  const previousSignal = state.search.mock.calls[0]?.[1].signal
+  state.search.mockResolvedValueOnce([searchFixture(2)])
+  const input = wrapper.get<HTMLInputElement>('.ph-box-input')
+  input.element.value = 'new term'
+  input.element.dispatchEvent(new Event('input'))
+  await input.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+
+  expect(previousSignal?.aborted).toBe(previousActive ? true : undefined)
+  expect(state.search.mock.calls.map(([query]) => query)).toEqual(previousActive ? ['previous', 'new term'] : ['new term'])
+  expect(state.search.mock.calls.at(-1)?.[1].signal.aborted).toBe(false)
+  expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 2')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(state.search).toHaveBeenCalledTimes(previousActive ? 2 : 1)
+ } finally {
+  wrapper.unmount()
+ }
+})
+
+it('discards a prior round when its next page arrives after a tab refresh', async () => {
+ type Items = ReturnType<typeof searchFixture>[]
+ let publishOld!: (items: Items) => void
+ let finishOld!: (items: Items) => void
+ let publishNew!: (items: Items) => void
+ let finishNew!: (items: Items) => void
+ state.search
+  .mockImplementationOnce((_query, options) => {
+   publishOld = options.onUpdate
+   return new Promise(resolve => { finishOld = resolve })
+  })
+  .mockImplementationOnce((_query, options) => {
+   publishNew = options.onUpdate
+   return new Promise(resolve => { finishNew = resolve })
+  })
+ state.panSearch.mockResolvedValue({ merged: {}, total: 0, successfulSources: 1, failedSources: 0 })
+ state.fetch.mockResolvedValue({ ok: true, json: async () => ({ results: [] }) })
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ try {
+  wrapper.vm.setQuery('fixture')
+  await flushPromises()
+  await vi.advanceTimersByTimeAsync(300)
+  const oldSignal = state.search.mock.calls[0]?.[1].signal
+  publishOld([searchFixture(1)])
+  await flushPromises()
+  expect(wrapper.get('.gs-cloud-item').text()).toContain('Result 1')
+
+  await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
+  expect(oldSignal.aborted).toBe(true)
+  state.accounts = [{ id: 'fixture', baseUrl: 'http://replacement.invalid' }]
+  await wrapper.get('.gs-page-tabs button:nth-child(1)').trigger('click')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(state.search.mock.calls.map(([query]) => query)).toEqual(['fixture', 'fixture'])
+  const currentSignal = state.search.mock.calls[1]?.[1].signal
+  const box = wrapper.getComponent({ name: 'PanHubSearchBox' })
+  publishNew([searchFixture(3)])
+  await flushPromises()
+  publishOld([searchFixture(1), searchFixture(2)])
+  finishOld([searchFixture(1), searchFixture(2)])
+  await flushPromises()
+  expect(currentSignal.aborted).toBe(false)
+  expect(box.props('loading')).toBe(true)
+  expect(wrapper.findAll('.gs-page-result-name').map(node => node.text())).toEqual(['Result 3'])
+
+  finishNew([searchFixture(3), searchFixture(4)])
+  await flushPromises()
+  expect(box.props('loading')).toBe(false)
+  expect(wrapper.findAll('.gs-page-result-name').map(node => node.text())).toEqual(['Result 3', 'Result 4'])
+ } finally {
+  wrapper.unmount()
+ }
+})
+
+it('counts one usage and one set of public requests during repeat submit', async () => {
+ const completed = { merged: {}, total: 0, successfulSources: 1, failedSources: 0 }
+ let finish!: (result: typeof completed) => void
+ state.panSearch.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+ state.fetch.mockResolvedValue({ ok: true, json: async () => ({ results: [] }) })
+ const wrapper = mount(Page, { global: { stubs: searchStubs } })
+ try {
+  await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
+  wrapper.vm.setQuery('public query')
+  const box = wrapper.getComponent({ name: 'PanHubSearchBox' })
+  await flushPromises()
+  box.vm.$emit('search')
+  const firstSignal = state.panSearch.mock.calls[0]?.[0].signal
+  box.vm.$emit('search')
+  await vi.advanceTimersByTimeAsync(300)
+
+  expect({
+   aborted: firstSignal.aborted,
+   usage: state.usage.mock.calls,
+   streams: state.panSearch.mock.calls.length,
+   hotSearches: state.fetch.mock.calls.filter(([url]) => url.endsWith('/hot-searches')).length,
+   tmdb: state.fetch.mock.calls.filter(([url]) => url.includes('/tmdb/proxy/search/multi')).length,
+  }).toEqual({ aborted: false, usage: [['panHubSearch']], streams: 1, hotSearches: 1, tmdb: 1 })
+
+  finish(completed)
+  await flushPromises()
+  box.vm.$emit('search')
+  expect(state.usage).toHaveBeenCalledTimes(2)
+  expect(state.panSearch).toHaveBeenCalledTimes(2)
+  finish(completed)
+  await flushPromises()
  } finally {
   wrapper.unmount()
  }
