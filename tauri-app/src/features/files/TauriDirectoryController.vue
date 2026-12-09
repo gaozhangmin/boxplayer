@@ -221,7 +221,7 @@ const localHistory=ref<{listing:LocalListing;stale?:boolean}[]>([])
 const remoteQuery=ref('')
 const cursor=ref<string>()
 const directoryPage = ref<{ error?: string }>()
-const showDirectoryPager = computed(() => !gridView.value && !canBrowse.value && !props.searchQuery && !!cursor.value)
+const showDirectoryPager = computed(() => !canBrowse.value && !props.searchQuery && !!cursor.value)
 function loadNextDirectoryPage() {
  if (showDirectoryPager.value && !loading.value && cursor.value) {
   void browseRemote(remotePath.value, cursor.value)

@@ -191,6 +191,40 @@ try {
   await area.locator('.poster-selection-bar button').click()
   console.log('remote pagination', { count, requests: remoteRequests.length, retried: true })
   await exerciseDirectory('remote')
+
+  await page.reload()
+  const beforeGrid = remoteRequests.length
+  await page.locator('#remote').click()
+  await waitForCount(pageSize)
+  await page.locator('.electron-files-toolbar .round-button:not(.more-button)').click()
+  await area.locator('.folder-browser:not(.folder-browser-list)').waitFor()
+
+  async function chooseDirectoryOption(label, option) {
+    const submenu = page.locator('.arco-dropdown-option').filter({ hasText: label })
+    await page.locator('#toolbar').click({ position: { x: 1000, y: 10 } })
+    await submenu.waitFor({ state: 'hidden', timeout: 5_000 })
+    await page.locator('.electron-files-toolbar .more-button').click()
+    await submenu.hover({ timeout: 5_000 })
+    await page.locator(option).click({ timeout: 5_000 })
+  }
+
+  const filterLabel = /^(文件类型|檔案類型|File type) · /
+  await chooseDirectoryOption(filterLabel, '[data-file-filter="image"]')
+  await waitForCount(1) // Folders stay visible even when no files match.
+  await load.click({ timeout: 5_000 })
+  await page.waitForFunction(() => document.querySelector('.directory-pagination')?.getAttribute('aria-busy') === 'false')
+  await chooseDirectoryOption(filterLabel, '[data-file-filter="document"]')
+  await waitForCount(pageSize * 2)
+
+  await chooseDirectoryOption(/^(排序方式|Sort by) · /, '[data-file-sort="name"]')
+  await jump(false)
+  await row(1).getByRole('button', { name: fileName(pageSize * 2 - 2), exact: true }).waitFor()
+  await load.click()
+  await waitForCount(pageSize * 3)
+  await jump(false)
+  await row(1).getByRole('button', { name: fileName(pageSize * 3 - 2), exact: true }).waitFor()
+  assert.deepEqual(remoteRequests.slice(beforeGrid), [0, pageSize, pageSize * 2].map(offset => ({ offset, child: false })))
+  console.log('remote grid', { sourceEntries: count, loaded: pageSize * 3, filterWithoutMatches: true, descendingAfterAppend: true })
 } finally {
   await browser?.close()
   if (server?.listening) await new Promise(resolve => server.close(resolve))

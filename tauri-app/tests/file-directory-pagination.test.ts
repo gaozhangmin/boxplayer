@@ -1,7 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, disposePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import Directory from '@/features/files/TauriDirectoryController.vue'
+import FilesFolderToolbar from '@/features/files/electron/FilesFolderToolbar.vue'
+import MediaPanRight from '@/features/files/electron/MediaPanRight.vue'
 import type { Account, SourceEntry, SourcePage } from '@/features/sources/contracts'
 import { useFileSourcesStore } from '@/stores/fileSources'
 
@@ -12,17 +14,19 @@ vi.mock('@/features/sources/drivers', async original => ({
   driver: () => ({ list }),
 }))
 
-it('keeps loaded rows during pagination, retries the same cursor and restores the parent snapshot', async () => {
+const account: Account = {
+  id: 'fixture', name: 'Fixture', providerId: 'box', baseUrl: 'https://fixture.test',
+  userId: 'viewer', authOrigins: [],
+}
+const source = { id: account.id, sourceId: account.id, title: account.name, kind: 'drive' } as const
+const file = (id: string, isDirectory = false): SourceEntry => ({
+  id, name: id, isDirectory, size: 1, playable: false,
+})
+
+it.each(['success', 'failure'])('keeps loaded rows, retries and ignores obsolete page %s after entering a child', async (outcome) => {
   vi.stubGlobal('localStorage', { getItem: () => 'list' })
-  const account: Account = {
-    id: 'fixture', name: 'Fixture', providerId: 'box', baseUrl: 'https://fixture.test',
-    userId: 'viewer', authOrigins: [],
-  }
-  const file = (id: string, isDirectory = false): SourceEntry => ({
-    id, name: id, isDirectory, size: 1, playable: false,
-  })
   let rejectPage: ((reason: Error) => void) | undefined
-  let resolveObsoletePage: ((page: SourcePage) => void) | undefined
+  let finishObsoletePage: (() => void) | undefined
   list.mockImplementation(async (_account, parent, cursor) => {
     if (parent) return { entries: [file('Nested.txt')] }
     if (!cursor) return { entries: [file('Child', true), file('First.txt')], nextCursor: 'second' }
@@ -30,14 +34,18 @@ it('keeps loaded rows during pagination, retries the same cursor and restores th
       if (!rejectPage) return new Promise((_resolve, reject) => { rejectPage = reject })
       return { entries: [file('Second.txt')], nextCursor: 'third' }
     }
-    if (!resolveObsoletePage) return new Promise(resolve => { resolveObsoletePage = resolve })
+    if (!finishObsoletePage) return new Promise((resolve, reject) => {
+      finishObsoletePage = outcome === 'success'
+        ? () => resolve({ entries: [file('Obsolete.txt')], nextCursor: 'obsolete' })
+        : () => reject(new Error('Obsolete page failure'))
+    })
     return { entries: [file('Third.txt')] }
   })
 
   const pinia = createPinia()
   useFileSourcesStore(pinia).accounts = [account]
   const wrapper = mount(Directory, {
-    props: { source: { id: account.id, sourceId: account.id, title: account.name, kind: 'drive' } },
+    props: { source },
     global: { plugins: [pinia] },
   })
   const next = () => wrapper.get<HTMLButtonElement>('.directory-pagination button')
@@ -66,10 +74,12 @@ it('keeps loaded rows during pagination, retries the same cursor and restores th
     await wrapper.get('[aria-label="Child"]').trigger('click')
     await flushPromises()
     expect(obsolete?.aborted).toBe(true)
-    resolveObsoletePage!({ entries: [file('Obsolete.txt')] })
+    finishObsoletePage!()
     await flushPromises()
     expect(wrapper.find('[aria-label="Nested.txt"]').exists()).toBe(true)
     expect(wrapper.find('[aria-label="Obsolete.txt"]').exists()).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('.directory-pagination').exists()).toBe(false)
 
     wrapper.vm.goBack()
     await flushPromises()
@@ -82,6 +92,67 @@ it('keeps loaded rows during pagination, retries the same cursor and restores th
     expect(wrapper.find('.directory-pagination').exists()).toBe(false)
   } finally {
     wrapper.unmount()
+    disposePinia(pinia)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('continues a filtered grid through an empty page and re-sorts loaded pages across view changes', async () => {
+  const firstPage = Array.from({ length: 200 }, (_, index) => file(`Document ${index + 1}.txt`))
+  let resolvePageTwo!: (page: SourcePage) => void
+  list
+    .mockResolvedValueOnce({ entries: firstPage, nextCursor: 'second' })
+    .mockImplementationOnce(() => new Promise(resolve => { resolvePageTwo = resolve }))
+    .mockResolvedValueOnce({ entries: [file('Clip 10.mp4'), file('Clip 3.mp4')] })
+
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => { storage.set(key, value) },
+  })
+  const pinia = createPinia()
+  const sources = useFileSourcesStore(pinia)
+  sources.accounts = [account]
+  const wrapper = mount(Directory, { props: { source }, global: { plugins: [pinia] } })
+  const toolbar = wrapper.getComponent(FilesFolderToolbar)
+  const browser = () => wrapper.getComponent(MediaPanRight)
+  const names = () => browser().props('files').map(entry => entry.name)
+  const next = () => wrapper.get<HTMLButtonElement>('.directory-pagination button')
+  const switchView = () => toolbar.get('.round-button:not(.more-button)').trigger('click')
+
+  try {
+    await flushPromises()
+    expect(browser().props('browseMode')).toBe('grid')
+    expect(names()).toHaveLength(200)
+    toolbar.vm.$emit('filter', 'video')
+    await flushPromises()
+    expect(wrapper.findComponent(MediaPanRight).exists()).toBe(false)
+    await next().trigger('click')
+    expect(next().attributes('aria-disabled')).toBe('true')
+    expect(wrapper.find('.media-empty-folder').exists()).toBe(false)
+
+    toolbar.vm.$emit('direction')
+    await switchView()
+    resolvePageTwo({ entries: [file('Clip 2.mp4'), file('Clip 20.mp4'), file('Subfolder', true)], nextCursor: 'third' })
+    await flushPromises()
+    expect(browser().props('browseMode')).toBe('list')
+    expect(names()).toEqual(['Subfolder', 'Clip 20.mp4', 'Clip 2.mp4'])
+
+    await switchView()
+    expect(browser().props('browseMode')).toBe('grid')
+    await next().trigger('click')
+    await flushPromises()
+    expect(names()).toEqual(['Subfolder', 'Clip 20.mp4', 'Clip 10.mp4', 'Clip 3.mp4', 'Clip 2.mp4'])
+    expect(wrapper.find('.directory-pagination').exists()).toBe(false)
+
+    toolbar.vm.$emit('filter', 'all')
+    await flushPromises()
+    expect(names()).toHaveLength(205)
+    expect(names().slice(0, 3)).toEqual(['Subfolder', 'Document 200.txt', 'Document 199.txt'])
+    expect(list.mock.calls.map(([, parent, cursor]) => [parent, cursor])).toEqual([['', undefined], ['', 'second'], ['', 'third']])
+  } finally {
+    wrapper.unmount()
+    disposePinia(pinia)
     vi.unstubAllGlobals()
   }
 })
