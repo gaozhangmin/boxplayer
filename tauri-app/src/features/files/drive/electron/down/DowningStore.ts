@@ -1,5 +1,6 @@
 import fuzzysort from 'fuzzysort'
 import { defineStore } from 'pinia'
+import { toRaw } from 'vue'
 import type {IStateDownFile} from './downloadTaskModels'
 import {downloadingActions} from '../../downloadingActions'
 import { GetFocusNext, GetSelectedList, KeyboardSelectOne, MouseSelectOne, SelectAll } from '@/features/files/electron/selecthelper'
@@ -84,16 +85,22 @@ const useDowningStore = defineStore('source-drive-downloading', {
   actions: {
 
     aLoadListData(list: Item[]) {
-      this.ListDataRaw = this.mGetOrder(this.ListOrderKey, list)
-      let oldSelected = this.ListSelected
-      let newSelected = new Set<string>()
-      let key = ''
-      for (let i = 0, maxi = list.length; i < maxi; i++) {
-        key = list[i][KEY]
-        if (oldSelected.has(key)) newSelected.add(key)
+      const ordered = this.mGetOrder(this.ListOrderKey, list)
+      const previous = this.ListDataRaw
+      // Keep the virtual list and its filtered rows stable while only progress changes.
+      if (ordered.length === previous.length && ordered.every((row, index) =>
+        row.DownID === previous[index].DownID && toRaw(row.Info) === toRaw(previous[index].Info))) {
+        ordered.forEach((row, index) => {
+          if (toRaw(row.Down) !== toRaw(previous[index].Down)) previous[index].Down = row.Down
+        })
+        return
       }
-      this.$patch({ ListSelected: newSelected, ListFocusKey: '', ListSelectKey: '', ListSearchKey: '' })
+
+      this.ListDataRaw = ordered.map(row => ({ ...row }))
       this.mRefreshListDataShow(true)
+      const visibleIds = new Set(this.ListDataShow.map(row => row[KEY]))
+      if (!visibleIds.has(this.ListFocusKey)) this.ListFocusKey = ''
+      if (!visibleIds.has(this.ListSelectKey)) this.ListSelectKey = ''
     },
 
     mSearchListData(value: string) {
