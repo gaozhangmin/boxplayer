@@ -274,19 +274,24 @@ const controlledHomeShelf = defineComponent({
  name: 'HomeShelfViewport', emits: ['visible', 'inViewport'], template: '<div><slot/></div>',
 })
 
-async function mockHomeTransport() {
+type TestEndpoints = { primary: string; backupAddresses: Record<string, string>; selectedLineName: string }
+
+async function mockHomeTransport(endpointFixture?: (args: Record<string, unknown>) => unknown) {
  const workspace = await vi.importActual<typeof import('@/features/servers/workspace')>('@/features/servers/workspace')
  vi.mocked(browseServer).mockImplementation(workspace.browseServer)
- const reads: { accountId: string; requestId: string; path: string; respond: (data: unknown, status?: number) => void }[] = []
+ const reads: { accountId: string; requestId: string; path: string; url: string; respond: (data: unknown, status?: number) => void }[] = []
  const selections: { accountId: string; finish: (source: typeof account) => void; fail: (error: Error) => void }[] = []
  const active = new Set<string>()
  const cancelled: string[] = []
  let peak = 0
  vi.mocked(nativeCall).mockImplementation(async (command, args) => {
   if (command === 'server_endpoints') {
+   if (endpointFixture) return endpointFixture(args!)
    if (args?.action === 'get') return { endpoints: { backupAddresses: {}, selectedLineName: '' } }
    return new Promise((resolve, reject) => selections.push({
-    accountId: String(args?.accountId), finish: source => resolve({ account: source }), fail: reject,
+    accountId: String(args?.accountId),
+    finish: source => resolve({ account: source, endpoints: { primary: source.baseUrl, backupAddresses: {}, selectedLineName: '' } }),
+    fail: reject,
    }))
   }
   if (command === 'http_cancel') {
@@ -329,9 +334,92 @@ function mountHomeSwitcher(accounts: (typeof account)[]) {
     selectedId.value = id
    },
   }),
- }, { global: { plugins: [pinia], stubs: { ...stubs, HomeShelfViewport: visibleHomeShelf } } })
+ }, { global: { plugins: [pinia], stubs: { ...stubs, Teleport: false, HomeShelfViewport: visibleHomeShelf } } })
  return { wrapper, switched, selectedId }
 }
+
+it.each(['备用地址', '主地址'])('keeps Home and the saved line on the last same-account click (%s)', async last => {
+ const first = last === '主地址' ? '备用地址' : '主地址'
+ const firstName = first === '主地址' ? '' : first
+ const lastName = last === '主地址' ? '' : last
+ const endpoints: TestEndpoints = {
+  primary: account.baseUrl,
+  backupAddresses: { 备用地址: 'https://backup.synthetic.test' },
+  selectedLineName: firstName,
+ }
+ const urlFor = (name: string) => endpoints.backupAddresses[name] ?? endpoints.primary
+ const selectRequests = new Map<string, () => void>()
+ const { reads } = await mockHomeTransport(args => {
+  const result = () => ({ account: { ...account, baseUrl: urlFor(endpoints.selectedLineName) }, endpoints: { ...endpoints } })
+  if (args.action === 'get') return result()
+  const name = String(args.name)
+  return new Promise(resolve => selectRequests.set(name, () => {
+   endpoints.selectedLineName = name
+   resolve(result())
+  }))
+ })
+ const { wrapper, switched } = mountHomeSwitcher([{ ...account, baseUrl: urlFor(firstName) }])
+ try {
+  await flushPromises()
+  await wrapper.get('.server-switch-trigger').trigger('click')
+  await flushPromises()
+  await wrapper.get('[role=menuitem][aria-expanded]').trigger('click')
+  await button(wrapper, first).trigger('click')
+  await button(wrapper, last).trigger('click')
+
+  // Complete the second write first if both crossed IPC. Delaying just the reply
+  // would only test the existing revision guard, after the disk order was set.
+  const overtakingWrite = selectRequests.get(lastName)
+  overtakingWrite?.()
+  if (overtakingWrite) await flushPromises()
+  selectRequests.get(firstName)!()
+  await flushPromises()
+  if (!overtakingWrite) selectRequests.get(lastName)!()
+  await flushPromises()
+
+  const homeRead = reads.at(-1)!
+  expect(switched).toEqual([account.id])
+  expect(new URL(homeRead.url).origin).toBe(urlFor(lastName))
+  expect(endpoints.selectedLineName).toBe(lastName)
+  expect(wrapper.get('.server-switch-trigger').text()).toContain(last)
+ } finally {
+  wrapper.unmount()
+  for (const read of reads) read.respond({ Items: [] })
+  await flushPromises()
+ }
+})
+
+it('continues queued writes after a failure without navigating or closing a reopened menu', async () => {
+ const { reads, selections } = await mockHomeTransport()
+ const { wrapper, switched } = mountHomeSwitcher([account])
+ const trigger = () => wrapper.get('.server-switch-trigger').trigger('click')
+ try {
+  await flushPromises()
+  await trigger()
+  await flushPromises()
+  await button(wrapper, account.name).trigger('click')
+  await button(wrapper, account.name).trigger('click')
+  expect(selections).toHaveLength(1)
+
+  await trigger()
+  expect(wrapper.find('[aria-label="服务器"]').exists()).toBe(false)
+  await trigger()
+  selections[0]!.fail(new Error('Dismissed selection failed'))
+  await flushPromises()
+  expect(selections).toHaveLength(2)
+  selections[1]!.finish(account)
+  await flushPromises()
+
+  expect(switched).toEqual([])
+  expect(wrapper.find('[aria-label="服务器"]').exists()).toBe(true)
+  expect(wrapper.text()).not.toContain('Dismissed selection failed')
+ } finally {
+  wrapper.unmount()
+  for (const selection of selections) selection.fail(new Error('Fixture torn down'))
+  for (const read of reads) read.respond({ Items: [] })
+  await flushPromises()
+ }
+})
 
 it('keeps the last Home switch when 12 selections complete out of order and an older selection fails', async () => {
  const accounts = Array.from({ length: 12 }, (_, i) => ({ ...account, id: `rapid-${i}`, name: `Room ${i}` }))

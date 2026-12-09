@@ -1,3 +1,8 @@
+<script lang="ts">
+// A switch can outlive its Home component. Keep the write order across remounts.
+const pendingSelections = new Map<string, Promise<unknown>>()
+</script>
+
 <script setup lang="ts">
 import {ref,computed,onBeforeUnmount} from 'vue'
 import {ChevronDown,Check} from 'lucide-vue-next'
@@ -27,6 +32,8 @@ async function show(event: MouseEvent) {
   const current = ++menuRevision
   const selection = selectionRevision
   await Promise.all(servers.value.map(async account => {
+    await pendingSelections.get(account.id)?.catch(() => {})
+    if (current !== menuRevision) return
     try {
       const result = await nativeCall<{ endpoints: typeof lines.value[string] }>('server_endpoints', { accountId: account.id, action: 'get' })
       if (current === menuRevision && result?.endpoints) lines.value[account.id] = result.endpoints
@@ -39,16 +46,23 @@ async function show(event: MouseEvent) {
 async function select(account: Account, name = '') {
   const current = ++selectionRevision
   error.value = ''
+  const previous = pendingSelections.get(account.id)
+  const write = () => nativeCall<{ account: Account; endpoints: typeof lines.value[string] }>('server_endpoints', { accountId: account.id, action: 'select', name })
+  const request = previous ? previous.then(write, write) : write()
+  pendingSelections.set(account.id, request)
   try {
-    const result = await nativeCall<{ account: Account }>('server_endpoints', { accountId: account.id, action: 'select', name })
+    const result = await request
     if (current !== selectionRevision) return
     const index = sources.accounts.findIndex(source => source.id === account.id)
     if (index < 0) return
     sources.accounts[index] = result.account
+    lines.value[account.id] = result.endpoints
     close()
     emit('select', account.id)
   } catch (cause) {
     if (current === selectionRevision) error.value = (cause as Error).message
+  } finally {
+    if (pendingSelections.get(account.id) === request) pendingSelections.delete(account.id)
   }
 }
 </script>
