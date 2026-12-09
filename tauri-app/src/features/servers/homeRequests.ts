@@ -9,6 +9,7 @@ const requestTimeoutMs = 12_000
 export const homePreviewOutOfView = Symbol('Home preview left the viewport')
 const homeStatisticsYielded = Symbol('Home statistics yielded to a visible shelf')
 type HomeRequestPriority = 'visible' | 'background' | 'prefetch' | 'idle' | 'offscreen'
+type EligibleJob = { index: number; lastStarted: number }
 
 async function readHome<T>(read: (signal: AbortSignal) => Promise<T>, session: AbortSignal) {
   const request = new AbortController()
@@ -38,6 +39,8 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
   const pending: Job[] = []
   const running = new Set<Job>()
   const activeByAccount = new Map<string, number>()
+  const lastStartedByAccount = new Map<string, number>()
+  let startOrder = 0
   let active = 0, activeDirectories = 0
   let preferVisible = true
   let checkingViewport = false
@@ -89,7 +92,7 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
 
   function dispatch() {
     while (!session.aborted && active < maxRequests) {
-      let visibleIndex = -1, backgroundIndex = -1, prefetchIndex = -1, idleIndex = -1
+      const eligible: Partial<Record<Exclude<HomeRequestPriority, 'offscreen'>, EligibleJob>> = {}
       for (let i = 0; i < pending.length; i++) {
         const job = pending[i]!
         const priority = job.priority()
@@ -98,25 +101,29 @@ export function createServerHomeRequestQueue(session: AbortSignal) {
           job.cancel(homePreviewOutOfView)
           continue
         }
-        if ((activeByAccount.get(job.accountId) ?? 0) >= maxRequestsPerAccount ||
+        const accountActive = activeByAccount.get(job.accountId) ?? 0
+        if (accountActive >= maxRequestsPerAccount ||
             (job.directory && activeDirectories >= maxDirectoryRequests)) continue
-        if (priority === 'visible' && visibleIndex < 0) visibleIndex = i
-        if (priority === 'background' && backgroundIndex < 0) backgroundIndex = i
-        if (priority === 'prefetch' && prefetchIndex < 0) prefetchIndex = i
-        if (priority === 'idle' && idleIndex < 0) idleIndex = i
-        if (visibleIndex >= 0 && backgroundIndex >= 0) break
+        // During discovery, leave the final slot available for a first read
+        // from another account or a preview with viewport demand.
+        if (active === maxRequests - 1 && activeDirectories > 0 &&
+            accountActive > 0 && !job.directory && priority === 'background') continue
+        // Within each priority, give the next slot to the account that waited
+        // longest since its last start. Keep FIFO within the same account.
+        const lastStarted = lastStartedByAccount.get(job.accountId) ?? 0
+        const current = eligible[priority]
+        if (!current || lastStarted < current.lastStarted) eligible[priority] = { index: i, lastStarted }
       }
-      const useVisible = visibleIndex >= 0 && (preferVisible || backgroundIndex < 0)
-      const index = useVisible ? visibleIndex
-        : backgroundIndex >= 0 ? backgroundIndex
-        : prefetchIndex >= 0 ? prefetchIndex : idleIndex
-      if (index < 0) return
-      const job = pending.splice(index, 1)[0]!
+      const useVisible = !!eligible.visible && (preferVisible || !eligible.background)
+      const next = useVisible ? eligible.visible : eligible.background ?? eligible.prefetch ?? eligible.idle
+      if (!next) return
+      const job = pending.splice(next.index, 1)[0]!
       preferVisible = !useVisible
       running.add(job)
       active++
       if (job.directory) activeDirectories++
       activeByAccount.set(job.accountId, (activeByAccount.get(job.accountId) ?? 0) + 1)
+      lastStartedByAccount.set(job.accountId, ++startOrder)
       void job.run().finally(() => {
         running.delete(job)
         active--

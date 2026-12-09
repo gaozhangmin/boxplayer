@@ -365,6 +365,95 @@ it('alternates eligible visible previews and background discovery under sustaine
  }
 })
 
+it('starts healthy discovery before stalled sources can fill every Home slot with built-in shelves', async () => {
+ const accounts=Array.from({length:12},(_,index)=>({...account,id:`mixed-${index}`,name:`Room ${index}`}))
+ const stalled=new Set(accounts.slice(0,3).map(source=>source.id))
+ const failed=accounts[4]!
+ const browse=vi.mocked(browseServer)
+ const library=normalizeItem({Id:'healthy-library',Name:'Healthy library',Type:'CollectionFolder',IsFolder:true},false,true)
+ for(const source of accounts){
+  const home=stalled.has(source.id)?['resume']:['library:healthy-library']
+  localStorage.setItem(preferenceKey(source.id),JSON.stringify({version:1,home,favorites:[]}))
+ }
+ let active=0, directories=0, peak=0, directoryPeak=0, sourcePeak=0
+ const activeBySource=new Map<string,number>()
+ vi.useFakeTimers()
+ browse.mockImplementation(async (source,route,options)=>{
+  const root=route.kind==='root'
+  const sourceActive=(activeBySource.get(source.id)??0)+1
+  activeBySource.set(source.id,sourceActive)
+  peak=Math.max(peak,++active)
+  if(root)directoryPeak=Math.max(directoryPeak,++directories)
+  sourcePeak=Math.max(sourcePeak,sourceActive)
+  try{
+   if(stalled.has(source.id)){
+    const signal=options!.signal!
+    await new Promise<never>((_,reject)=>{
+     signal.addEventListener('abort',()=>reject(signal.reason),{once:true})
+    })
+   }
+   await new Promise(resolve=>setTimeout(resolve,20))
+   if(source.id===failed.id)throw new Error('Fixture HTTP 503')
+   return {items:root?[library]:[media(source.id,`Healthy film from ${source.name}`)]}
+  }finally{
+   active--
+   if(root)directories--
+   activeBySource.set(source.id,(activeBySource.get(source.id)??0)-1)
+  }
+ })
+ const wrapper=mount(ServerHomeSections,{props:{accounts,hideFavorites:true},global:{
+  plugins:[createPinia()],stubs:{HomeShelfViewport:viewportStub}
+ }})
+ try{
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(wrapper.text()).toContain('Healthy film from Room 3')
+  expect(wrapper.text()).toContain('Healthy film from Room 11')
+  expect(wrapper.text()).toContain('Fixture HTTP 503')
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([true])
+  expect(browse.mock.calls.filter(([source,route])=>stalled.has(source.id)&&route.kind==='category')).toHaveLength(2)
+  await vi.advanceTimersByTimeAsync(12000)
+  expect(wrapper.text()).toContain('服务器请求超时')
+  expect(wrapper.text()).toContain('Healthy film from Room 11')
+  // The deferred third built-in shelf gets its own 12 seconds after admission.
+  expect(browse.mock.calls.filter(([source,route])=>stalled.has(source.id)&&route.kind==='category')).toHaveLength(3)
+  await vi.advanceTimersByTimeAsync(12000)
+  expect(wrapper.emitted('loading')?.at(-1)).toEqual([false])
+  expect(browse).toHaveBeenCalledTimes(23)
+  expect({peak,directoryPeak,sourcePeak,active}).toEqual({peak:6,directoryPeak:4,sourcePeak:2,active:0})
+ }finally{wrapper.unmount();browse.mockReset();vi.useRealTimers()}
+})
+
+it.each(['visible','background'] as const)('rotates eligible %s shelves across accounts before running more from the same account',async priority=>{
+ const controller=new AbortController()
+ const request=createServerHomeRequestQueue(controller.signal)
+ const outstanding=new Map<string,(page:ServerPage)=>void>()
+ const started:string[]=[]
+ const browse=vi.mocked(browseServer)
+ browse.mockImplementation((_source,route)=>{
+  started.push(route.title)
+  return new Promise(resolve=>outstanding.set(route.title,resolve))
+ })
+ const read=(id:string,title:string)=>request({...account,id},{kind:'category',title},24,()=>priority)
+ const initial=Array.from({length:6},(_,index)=>`active-${index}`)
+ const tasks=Promise.allSettled([
+  ...initial.map(id=>read(id,id)),
+  read('a','a-1'),read('a','a-2'),read('a','a-3'),
+  read('b','b-1'),read('b','b-2'),read('c','c-1'),
+ ])
+ try{
+  expect(started).toEqual(initial)
+  for(const id of initial.slice(0,4)){
+   outstanding.get(id)!({items:[]})
+   await flushPromises()
+  }
+  expect(started.slice(initial.length)).toEqual(['a-1','b-1','c-1','a-2'])
+ }finally{
+  controller.abort()
+  await tasks
+  browse.mockReset()
+ }
+})
+
 it('reads selected library shelves on viewport demand and refreshes only the visible ones', async () => {
  const libraries=['first','second','third'].map(id=>normalizeItem({Id:id,Name:id,Type:'CollectionFolder',IsFolder:true},false,true))
  localStorage.setItem(preferenceKey(account.id),JSON.stringify({version:1,home:libraries.map(library=>`library:${library.id}`),favorites:[]}))
