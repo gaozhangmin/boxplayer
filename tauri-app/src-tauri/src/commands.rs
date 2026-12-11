@@ -604,6 +604,115 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
         subtitle_discovery: None,
     })
 }
+async fn resolve_custom_player_target(
+    gateway: &Arc<crate::gateway::Gateway>,
+    item: &PlayItem,
+) -> Result<(String, bool), AppError> {
+    let canonical = gateway.canonical_media(&item.media)?;
+    if canonical.url.starts_with("file://") {
+        let local_path = url::Url::parse(&canonical.url)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+            .ok_or_else(|| AppError::new("LOCAL_URL", "Invalid local playback URL", false))?;
+        return Ok((local_path.to_string_lossy().into_owned(), false));
+    }
+    let media = if canonical.url == "boxplayer-queue:" {
+        gateway.resolve_queue_item(canonical).await?
+    } else {
+        canonical
+    };
+    if !media.headers.is_empty() {
+        let proxied = gateway.register(media).await?;
+        return Ok((proxied, true));
+    }
+    Ok((media.url, false))
+}
+
+fn custom_player_command(player_path: &str, target: &str) -> Result<std::process::Command, AppError> {
+    let cleaned = crate::settings::normalize_custom_player_path(player_path);
+    if cleaned.is_empty() {
+        return Err(AppError::new(
+            "CUSTOM_PLAYER_MISSING",
+            "请先在播放设置中配置自定义播放器路径",
+            false,
+        ));
+    }
+    let path = Path::new(&cleaned);
+    if !path.exists() {
+        return Err(AppError::new(
+            "CUSTOM_PLAYER_MISSING",
+            &format!("自定义播放器路径不存在: {cleaned}"),
+            false,
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+        {
+            let mut command = std::process::Command::new("open");
+            command.arg("-a").arg(path).arg(target);
+            return Ok(command);
+        }
+    }
+    let mut command = std::process::Command::new(path);
+    command.arg(target);
+    Ok(command)
+}
+
+static CUSTOM_PLAYER_GATEWAY_URLS: std::sync::OnceLock<
+    tokio::sync::Mutex<std::collections::VecDeque<String>>,
+> = std::sync::OnceLock::new();
+
+async fn track_custom_player_gateway_url(gateway: &Arc<crate::gateway::Gateway>, url: String) {
+    let cache = CUSTOM_PLAYER_GATEWAY_URLS
+        .get_or_init(|| tokio::sync::Mutex::new(std::collections::VecDeque::new()));
+    let expired = {
+        let mut guard = cache.lock().await;
+        guard.push_back(url);
+        let mut popped = Vec::new();
+        while guard.len() > 8 {
+            if let Some(old) = guard.pop_front() {
+                popped.push(old);
+            }
+        }
+        popped
+    };
+    for old in expired {
+        gateway.revoke(&old).await;
+    }
+}
+
+async fn launch_custom_player(
+    app: &tauri::AppHandle,
+    gateway: &Arc<crate::gateway::Gateway>,
+    player_path: &str,
+    item: &PlayItem,
+) -> Result<(), AppError> {
+    let (target, is_gateway_proxy) = resolve_custom_player_target(gateway, item).await?;
+    let mut command = custom_player_command(player_path, &target)?;
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Err(err) = command.spawn() {
+        if is_gateway_proxy {
+            gateway.revoke(&target).await;
+        }
+        return Err(AppError::new(
+            "CUSTOM_PLAYER_LAUNCH",
+            &format!("无法启动外部播放器: {err}"),
+            true,
+        ));
+    }
+    if is_gateway_proxy {
+        track_custom_player_gateway_url(gateway, target).await;
+    }
+    let _ = app;
+    Ok(())
+}
+
 async fn start(
     app: tauri::AppHandle,
     queue: Vec<PlayItem>,
@@ -618,6 +727,17 @@ async fn start(
             "Application is closing",
             false,
         ));
+    }
+    let playback_prefs = {
+        let shell = app.state::<crate::ShellState>();
+        let store = shell.store.lock().map_err(|_| crate::poisoned())?;
+        store.current.playback_preferences.clone()
+    };
+    if playback_prefs.player_engine == "custom" {
+        let item = queue.get(index).ok_or_else(|| {
+            AppError::new("QUEUE_INVALID", "播放索引超出队列范围", false)
+        })?;
+        return launch_custom_player(&app, &backend.gateway, &playback_prefs.custom_player_path, item).await;
     }
     crate::window_open(app.clone(), "player".into(), None)?;
     let window = app
@@ -2106,10 +2226,15 @@ pub async fn quark_begin(
 }
 #[tauri::command]
 pub async fn quark_poll(
+    app: tauri::AppHandle,
     state: State<'_, Backend>,
     session_id: String,
 ) -> Result<crate::quark::QrStatus, AppError> {
-    state.quark_sessions.poll(&state, &session_id).await
+    let status = state.quark_sessions.poll(&state, &session_id).await?;
+    if status.account.is_some() {
+        let _ = app.emit("library:changed", ());
+    }
+    Ok(status)
 }
 #[tauri::command]
 pub fn quark_cancel(state: State<'_, Backend>, session_id: String) -> bool {
@@ -3088,4 +3213,123 @@ mod preview_artwork_tests{
   for value in ["http://lh3.googleusercontent.com/image","https://googleusercontent.com.evil.test/image","https://127.0.0.1/image","https://user:secret@lh3.googleusercontent.com/image","https://lh3.googleusercontent.com:444/image"]{assert!(artwork_url("google",value).is_err())}
   assert!(artwork_url("dropbox","https://lh3.googleusercontent.com/image").is_err());
  }
+}
+
+#[cfg(test)]
+mod custom_player_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    fn sample_play_item(url: &str, direct_file: bool, headers: BTreeMap<String, String>) -> PlayItem {
+        PlayItem {
+            direct_file,
+            media: ResolvedMedia {
+                schema_version: 1,
+                source_id: "src-1".into(),
+                account_id: "acc-1".into(),
+                file_id: "file-1".into(),
+                url: url.into(),
+                headers,
+                expires_at: None,
+            },
+            title: "Demo.mkv".into(),
+            subtitles: Vec::new(),
+            tracks: None,
+            server_resume: None,
+            subtitle_discovery: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn resolves_local_direct_and_authenticated_targets_for_custom_player() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("my video.mkv");
+        std::fs::write(&file_path, b"video").unwrap();
+        let file_url = url::Url::from_file_path(&file_path).unwrap().to_string();
+
+        let gateway = crate::gateway::Gateway::new(Arc::new(|mut media| {
+            Box::pin(async move {
+                media.url = "https://cdn.example.invalid/stream.mkv".into();
+                media.headers.insert("Referer".into(), "https://www.aliyundrive.com/".into());
+                Ok(media)
+            })
+        }))
+        .unwrap();
+
+        // Both direct_file=false and direct_file=true with file:// must resolve to local OS path.
+        for direct_file in [false, true] {
+            let (target, proxied) = resolve_custom_player_target(
+                &gateway,
+                &sample_play_item(&file_url, direct_file, BTreeMap::new()),
+            )
+            .await
+            .unwrap();
+            assert_eq!(target, file_path.to_string_lossy());
+            assert!(!proxied);
+        }
+
+        // Direct remote URL without custom headers passes through directly.
+        let (direct_url, direct_proxied) = resolve_custom_player_target(
+            &gateway,
+            &sample_play_item("https://emby.example.invalid/stream.mp4?api_key=1", true, BTreeMap::new()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(direct_url, "https://emby.example.invalid/stream.mp4?api_key=1");
+        assert!(!direct_proxied);
+
+        // Queue placeholders & header-bearing streams register a local proxy URL on gateway.
+        let (queued_url, queued_proxied) = resolve_custom_player_target(
+            &gateway,
+            &sample_play_item("boxplayer-queue:", true, BTreeMap::new()),
+        )
+        .await
+        .unwrap();
+        assert!(queued_url.starts_with("http://127.0.0.1:"));
+        assert!(queued_proxied);
+        gateway.revoke(&queued_url).await;
+    }
+
+    #[test]
+    fn custom_player_command_validates_quotes_and_builds_launch_args() {
+        assert_eq!(
+            custom_player_command("   ", "D:\\Movies\\a.mkv").unwrap_err().code,
+            "CUSTOM_PLAYER_MISSING"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("PotPlayerMini64.exe");
+        assert_eq!(
+            custom_player_command(&missing.to_string_lossy(), "https://example.invalid/v.mp4")
+                .unwrap_err()
+                .code,
+            "CUSTOM_PLAYER_MISSING"
+        );
+
+        let exe = dir.path().join("player-bin");
+        std::fs::write(&exe, b"bin").unwrap();
+        let quoted = format!("  \"{}\"  ", exe.display());
+        let cmd = custom_player_command(&quoted, "https://example.invalid/v.mp4").unwrap();
+        assert_eq!(cmd.get_program(), exe.as_os_str());
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("https://example.invalid/v.mp4")]
+        );
+
+        #[cfg(target_os = "macos")]
+        {
+            let bundle = dir.path().join("PotPlayer.app");
+            std::fs::create_dir_all(&bundle).unwrap();
+            let app_cmd = custom_player_command(&bundle.to_string_lossy(), "/tmp/demo.mkv").unwrap();
+            assert_eq!(app_cmd.get_program(), std::ffi::OsStr::new("open"));
+            assert_eq!(
+                app_cmd.get_args().collect::<Vec<_>>(),
+                vec![
+                    std::ffi::OsStr::new("-a"),
+                    bundle.as_os_str(),
+                    std::ffi::OsStr::new("/tmp/demo.mkv"),
+                ]
+            );
+        }
+    }
 }

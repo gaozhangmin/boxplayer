@@ -10,7 +10,7 @@ vi.mock('@/features/sources/alipan',()=>({alipan:{list:vi.fn()}}))
 const {pane}=vi.hoisted(()=>({pane:{sourceId:'source',context:0,file:vi.fn()}}))
 vi.mock('@/features/files/drive/ports',()=>({getDrivePane:()=>pane}))
 const account={id:'source',providerId:'aliyun' as const,name:'Fixture',baseUrl:'',authOrigins:[]},id=(driveId:string,fileId:string)=>JSON.stringify({driveId,fileId}),file={file_id:id('resource','movie'),drive_id:'source',name:'Movie.mkv',isDir:false,parent_file_id:id('resource','root')} as IAliGetFileModel
-const response=(data:unknown)=>({status:200,headers:{},body:Array.from(new TextEncoder().encode(JSON.stringify(data))),finalUrl:''}),batch=(body:unknown={},status=204)=>({responses:[{id:'movie',status,body}]}),row={file_id:'movie',drive_id:'resource',parent_file_id:'root',name:'Movie.mkv',type:'file',size:2}
+const response=(data:unknown,status=200)=>({status,headers:{},body:Array.from(new TextEncoder().encode(JSON.stringify(data))),finalUrl:''}),batch=(body:unknown={},status=204)=>({responses:[{id:'movie',status,body}]}),row={file_id:'movie',drive_id:'resource',parent_file_id:'root',name:'Movie.mkv',type:'file',size:2}
 beforeEach(()=>{vi.resetAllMocks();setActivePinia(createPinia());useFileSourcesStore().accounts=[account];pane.sourceId='source';pane.context++;pane.file.mockReturnValue(file);vi.mocked(alipan.list).mockResolvedValue({entries:['resource','backup'].map(drive=>({id:id(drive,'root'),name:drive,isDirectory:true,size:0,playable:false}))})})
 afterEach(()=>vi.useRealTimers())
 describe('Ali original recycle list and file commands',()=>{
@@ -47,4 +47,28 @@ describe('Ali original recycle list and file commands',()=>{
 it('stops web batch completion after a same-ID account identity replacement',async()=>{
  vi.mocked(request).mockImplementationOnce(async()=>{useFileSourcesStore().accounts=[{...account,userId:'other-user'}];return response(batch())})
  expect((await mutateTrash(account,[file],'trash',()=>true)).success).toEqual([]);expect(request).toHaveBeenCalledTimes(1)
+})
+it('falls back from ALIYUN_WEB trash error to paired OpenAPI trash and surfaces AppError messages',async()=>{
+ const {acknowledgeOpenAliTrash}=await import('@/features/files/drive/aliOpenTrash')
+ vi.mocked(request)
+  .mockRejectedValueOnce({code:'ALIYUN_WEB',message:'阿里网页认证失败',retryable:true})
+  .mockResolvedValueOnce(response({drive_id:'resource',file_id:'movie',parent_file_id:'root',name:'Movie.mkv',type:'file'}))
+  .mockResolvedValueOnce(response({}))
+  .mockResolvedValueOnce(response({code:'FileIdNotFound'},404))
+ expect(await mutateTrash(account,[file],'trash',()=>true)).toEqual({success:[file.file_id],failures:[]})
+ acknowledgeOpenAliTrash(account,file.file_id)
+ expect(vi.mocked(request).mock.calls.slice(1).map(call=>call[2])).toEqual([
+  'https://openapi.alipan.com/adrive/v1.0/openFile/get',
+  'https://openapi.alipan.com/adrive/v1.0/openFile/recyclebin/trash',
+  'https://openapi.alipan.com/adrive/v1.0/openFile/get',
+ ])
+
+ // When unpaired (ALIYUN_OPEN_AUTH), surfaces the underlying AppError message rather than generic "操作失败".
+ vi.mocked(request)
+  .mockRejectedValueOnce({code:'ALIYUN_WEB',message:'阿里网页认证失败，请重新扫码',retryable:true})
+  .mockRejectedValueOnce({code:'ALIYUN_OPEN_AUTH',message:'未完成开放授权',retryable:false})
+ expect(await mutateTrash(account,[file],'trash',()=>true)).toEqual({
+  success:[],
+  failures:['Movie.mkv：阿里网页认证失败，请重新扫码'],
+ })
 })

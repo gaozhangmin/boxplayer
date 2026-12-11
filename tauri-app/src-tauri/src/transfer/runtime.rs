@@ -794,24 +794,13 @@ impl Service {
         } else {
             command
         };
-        if command == "start"
-            && selected
-                .iter()
-                .any(|job| job.error_code.as_deref() == Some("UPLOAD_UNKNOWN"))
-        {
-            return Err(error(
-                "UPLOAD_UNKNOWN",
-                "有上传请求结果未确认，请先核对网盘",
-            ));
-        }
         if command == "start" {
             for job in &selected {
-                if job.provider_id == "123" && job.has_state && job.status != Status::Completed {
-                    let state = self.uploads.state(job)?;
-                    let message = state["info"]["failedMessage"].as_str().unwrap_or("");
-                    if super::upload::cloud123_completion_unconfirmed(&job.provider_id, message) {
-                        return Err(error("UPLOAD_UNKNOWN", "123 上传完成结果未确认，请先检查网盘，未重复提交"));
-                    }
+                if self.uploads.has_blocked_123_completion(job)? {
+                    return Err(error(
+                        "UPLOAD_UNKNOWN",
+                        "123 上传完成结果未确认，请先检查网盘，未重复提交",
+                    ));
                 }
             }
         }
@@ -835,6 +824,7 @@ impl Service {
                 }
                 "start" if !matches!(job.status, Status::Completed | Status::Cancelled) => {
                     self.uploads.restart_expired(&mut job)?;
+                    self.uploads.clear_recoverable_unknown(&mut job)?;
                     job.status = Status::Queued;
                     self.uploads.save(&job)?;
                 }

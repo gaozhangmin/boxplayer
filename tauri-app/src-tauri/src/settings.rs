@@ -74,6 +74,8 @@ pub struct PlaybackPreferences {
     pub compact_mode_enabled: bool,
     pub audio_language: String,
     pub subtitle_language: String,
+    pub player_engine: String,
+    pub custom_player_path: String,
 }
 impl Default for PlaybackPreferences {
     fn default() -> Self { Self {
@@ -96,10 +98,24 @@ impl Default for PlaybackPreferences {
         compact_mode_enabled: true,
         audio_language: String::new(),
         subtitle_language: String::new(),
+        player_engine: "embedded".into(),
+        custom_player_path: String::new(),
     } }
+}
+pub(crate) fn normalize_custom_player_path(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].trim().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
 }
 impl PlaybackPreferences {
     pub fn validate(&self) -> Result<(), AppError> {
+        let custom_path = normalize_custom_player_path(&self.custom_player_path);
         if !(1..=600).contains(&self.seek_forward_seconds) || !(1..=600).contains(&self.seek_backward_seconds)
             || self.resume_offset_seconds > 600 || self.skip_intro_seconds > 600 || self.skip_outro_seconds > 600
             || !(8..=120).contains(&self.subtitle_size) || self.subtitle_position > 100
@@ -109,6 +125,9 @@ impl PlaybackPreferences {
             || !self.auto_hide_seconds.is_finite() || !(0.0..=60.0).contains(&self.auto_hide_seconds)
             || !["Show","Editable","Hidden"].contains(&self.playback_title_mode.as_str())
             || !valid_track_language(&self.audio_language) || !valid_track_language(&self.subtitle_language)
+            || !["embedded", "custom"].contains(&self.player_engine.as_str())
+            || custom_path.len() > 1024
+            || custom_path.chars().any(char::is_control)
             || !self.audio_delay.is_finite() || !(-30.0..=30.0).contains(&self.audio_delay)
             || !self.subtitle_delay.is_finite() || !(-120.0..=120.0).contains(&self.subtitle_delay) {
             return Err(AppError::new("PLAYBACK_PREFERENCES", "播放默认设置超出允许范围", false));
@@ -139,6 +158,8 @@ pub struct PlaybackPreferencesPatch {
     pub compact_mode_enabled: Option<bool>,
     pub audio_language: Option<String>,
     pub subtitle_language: Option<String>,
+    pub player_engine: Option<String>,
+    pub custom_player_path: Option<String>,
 }
 impl PlaybackPreferencesPatch {
     fn apply(self, target: &mut PlaybackPreferences) -> Result<(), AppError> {
@@ -161,6 +182,8 @@ impl PlaybackPreferencesPatch {
         if let Some(value)=self.compact_mode_enabled { target.compact_mode_enabled=value; }
         if let Some(value)=self.audio_language { target.audio_language=value; }
         if let Some(value)=self.subtitle_language { target.subtitle_language=value; }
+        if let Some(value)=self.player_engine { target.player_engine=value; }
+        if let Some(value)=self.custom_player_path { target.custom_player_path=normalize_custom_player_path(&value); }
         target.validate()
     }
 }
@@ -816,5 +839,48 @@ mod common_player_language_tests {
         store.commit(next).unwrap();
         let reloaded=SettingsStore::open(dir.path()).unwrap();
         assert!(reloaded.current.nfo_scraping_enabled);
+    }
+    #[test]
+    fn custom_player_preferences_default_persist_and_validate() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(Settings::default().playback_preferences.player_engine, "embedded");
+        assert!(Settings::default().playback_preferences.custom_player_path.is_empty());
+        old["playbackPreferences"].as_object_mut().unwrap().remove("playerEngine");
+        old["playbackPreferences"].as_object_mut().unwrap().remove("customPlayerPath");
+        std::fs::write(dir.path().join("settings.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+
+        let mut store = SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(store.current.playback_preferences.player_engine, "embedded");
+        assert_eq!(store.current.playback_preferences.custom_player_path, "");
+
+        let patch: SettingsPatch = serde_json::from_value(serde_json::json!({
+            "playbackPreferences": {
+                "playerEngine": "custom",
+                "customPlayerPath": "  \"C:\\Program Files\\PotPlayer\\PotPlayerMini64.exe\"  "
+            }
+        }))
+        .unwrap();
+        let next = store.prepare(0, patch).unwrap();
+        store.commit(next).unwrap();
+
+        let reloaded = SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(reloaded.current.playback_preferences.player_engine, "custom");
+        assert_eq!(
+            reloaded.current.playback_preferences.custom_player_path,
+            "C:\\Program Files\\PotPlayer\\PotPlayerMini64.exe"
+        );
+
+        let invalid_engine: SettingsPatch = serde_json::from_value(serde_json::json!({
+            "playbackPreferences": { "playerEngine": "vlc" }
+        }))
+        .unwrap();
+        assert_eq!(store.prepare(1, invalid_engine).unwrap_err().code, "PLAYBACK_PREFERENCES");
+
+        let invalid_path: SettingsPatch = serde_json::from_value(serde_json::json!({
+            "playbackPreferences": { "customPlayerPath": "PotPlayer\n--evil" }
+        }))
+        .unwrap();
+        assert_eq!(store.prepare(1, invalid_path).unwrap_err().code, "PLAYBACK_PREFERENCES");
     }
 }

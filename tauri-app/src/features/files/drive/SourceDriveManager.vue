@@ -346,6 +346,7 @@ async function action(name:string,args:unknown[]):Promise<any>{
     await catalog.update(draft=>{if((guardedSource||guardedClear||guardedOpen)&&!stillCurrent())throw Error('来源已关闭或切换');purgeDeletedCatalog(draft,source.id,confirmed)},guardedSource||guardedClear||guardedOpen?stillCurrent:undefined)
     if(guardedSource){if(!stillCurrent())throw Error('来源已关闭或切换');for(const row of confirmed)(provider==='189'?acknowledgeCloud189Trash:provider==='139'?acknowledgeCloud139Trash:acknowledgeBaiduTrash)(source.id,row.file_id)}
     if(guardedOpen){if(!stillCurrent())throw Error('来源已关闭或切换');for(const row of confirmed){acknowledgeOpenAliTrash(source,row.file_id);rawEntries.delete(row.file_id);commandRows.delete(row.file_id)}}
+    else if(source.providerId==='aliyun'){for(const row of confirmed)acknowledgeOpenAliTrash(source,row.file_id)}
    }catch(cause){if(guardedOpen)result.success.length=0;result.failures.push('远端操作已完成，但媒体库同步失败：'+asAppError(cause).message)}
    if(result.failures.length&&stillCurrent())operationError.value=result.failures.join('\n')
    if((guardedSource||guardedClear||guardedOpen)&&!stillCurrent())return []

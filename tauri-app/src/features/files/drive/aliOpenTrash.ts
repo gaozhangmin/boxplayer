@@ -8,9 +8,10 @@ type Receipt={operation:string;owner:string;known:IAliGetFileModel;submitted:boo
 const receipts=new Map<string,Receipt>()
 const key=(account:Account,id:string)=>JSON.stringify([account.id,id])
 export function acknowledgeOpenAliTrash(account:Account,id:string){const receipt=receipts.get(key(account,id));if(receipt?.owner===JSON.stringify(account)&&receipt.done)receipts.delete(key(account,id))}
-export async function openAliTrashBatch(account:Account,rows:string[],share:string){
+export async function openAliTrashBatch(account:Account,rows:string[],share:string,pairedFallback=false){
+ const expectedProvider=pairedFallback?'aliyun':'alipan-open'
  const pane=getDrivePane(),epoch=pane.context,owner=JSON.stringify(account)
- const check=()=>{checkAliTrashContext(account.id);if(account.providerId!=='alipan-open'||getDrivePane()!==pane||pane.context!==epoch||pane.sourceId!==account.id||JSON.stringify(aliFolderAccount(account.id))!==owner)throw Error('阿里开放回收站来源或账号已变化')}
+ const check=()=>{checkAliTrashContext(account.id);if(account.providerId!==expectedProvider||getDrivePane()!==pane||pane.context!==epoch||pane.sourceId!==account.id||JSON.stringify(aliFolderAccount(account.id))!==owner)throw Error('阿里开放回收站来源或账号已变化')}
  check();if(share)throw Error('回收站不接受分享令牌')
  const seen=new Set<string>(),prepared=rows.map(raw=>{
   const row=JSON.parse(raw),body=row?.body
@@ -48,7 +49,7 @@ export async function openAliTrashBatch(account:Account,rows:string[],share:stri
    }
    if(!entry.accepted)throw Error('阿里开放回收站受理状态未知，请刷新确认，勿重复提交')
    if(entry.task){let complete=false
-    for(let attempt=0;attempt<60;attempt++){const task=await call('async_task/get',{async_task_id:entry.task});if(task.status!==200||task.data.code)throw Error('阿里开放回收站任务尚未确认');if(task.data.state==='Succeed'){complete=true;break}if(task.data.state!=='Running')throw Error('阿里开放回收站任务未成功');if(attempt<59){await new Promise(resolve=>setTimeout(resolve,1000));check()}}
+    for(let attempt=0;attempt<60;attempt++){const task=await call('async_task/get',{async_task_id:entry.task});if(task.status!==200||task.data.code)throw Error('阿里开放回收站任务尚未确认');const state=String(task.data.state??task.data.status??'').toLowerCase();if(['succeed','succeeded','done'].includes(state)){complete=true;break}if(!['running','pending'].includes(state))throw Error('阿里开放回收站任务未成功');if(attempt<59){await new Promise(resolve=>setTimeout(resolve,1000));check()}}
     if(!complete)throw Error('阿里开放回收站任务仍在执行；重试只确认原任务')
    }
    const after=await call('get',{drive_id:input.body.drive_id,file_id:input.row.id})

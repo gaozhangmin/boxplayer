@@ -89,6 +89,9 @@ impl Uploads {
                 job.status = Status::Paused;
                 store.save(&job)?;
             }
+            if job.status != Status::Completed {
+                let _ = store.clear_recoverable_unknown(&mut job);
+            }
         }
         Ok(store)
     }
@@ -633,22 +636,53 @@ impl Uploads {
     }
     fn mutating(method: &str, url: &str) -> bool {
         let lower = url.to_lowercase();
+        let path = url::Url::parse(&lower)
+            .map(|parsed| parsed.path().to_owned())
+            .unwrap_or_else(|_| lower.clone());
         if [
             "get_upload_url",
             "getuploadurl",
             "list_uploaded_parts",
+            "listuploadedparts",
+            "list_parts",
+            "listparts",
             "check_can_flash_upload",
             "get_info_by_task_id",
             "file/upload/auth",
+            "async_task/get",
+            "getdriveinfo",
+            "get_download_url",
+            "getdownloadurl",
         ]
         .iter()
-        .any(|path| lower.contains(path))
+        .any(|needle| lower.contains(needle))
+            || path.ends_with("/file/get")
+            || path.ends_with("/openfile/get")
+            || path.ends_with("/user/get")
         {
             return false;
         }
         matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
             || lower.contains("initmultiupload")
             || lower.contains("commitmultiupload")
+    }
+    fn is_pre_http_upload_error(code: &str) -> bool {
+        matches!(
+            code,
+            "ALIYUN_WEB"
+                | "ALIYUN_OPEN_AUTH"
+                | "AUTH_EXPIRED"
+                | "ACCOUNT_MISSING"
+                | "ACCOUNT_ORIGIN"
+                | "ACCOUNT_LOCKED"
+                | "PROXY_CONFIG"
+                | "PROXY_CONNECT"
+                | "REQUEST_INVALID"
+                | "REQUEST_DUPLICATE"
+                | "METHOD_INVALID"
+                | "UPLOAD_URL"
+                | "HOST_HEADER"
+        ) || code.starts_with("OAUTH_")
     }
     pub fn restart_expired(&self, job: &mut Job) -> Result<(), AppError> {
         if job.error_code.as_deref() != Some("UPLOAD_SESSION_EXPIRED") {
@@ -660,6 +694,46 @@ impl Uploads {
         job.offset = 0;
         job.error_code = None;
         self.save(job)
+    }
+    pub(super) fn has_blocked_123_completion(&self, job: &Job) -> Result<bool, AppError> {
+        if job.provider_id != "123" || !job.has_state || job.status == Status::Completed {
+            return Ok(false);
+        }
+        let state = match self.state(job) {
+            Ok(value) => value,
+            Err(_) => return Ok(false),
+        };
+        let message = state["info"]["failedMessage"].as_str().unwrap_or("");
+        Ok(cloud123_completion_unconfirmed(&job.provider_id, message))
+    }
+    pub fn clear_recoverable_unknown(&self, job: &mut Job) -> Result<(), AppError> {
+        if job.status == Status::Completed || self.has_blocked_123_completion(job)? {
+            return Ok(());
+        }
+        let mut state = match self.state(job) {
+            Ok(value) => value,
+            Err(_) => {
+                if job.error_code.as_deref() == Some("UPLOAD_UNKNOWN") {
+                    job.has_state = false;
+                    job.offset = 0;
+                    job.error_code = None;
+                    return self.save(job);
+                }
+                return Ok(());
+            }
+        };
+        if let Some(journal) = state.get_mut("journal").and_then(Value::as_object_mut) {
+            let before = journal.len();
+            journal.retain(|_, entry| entry["phase"] != "pending");
+            if journal.len() != before {
+                self.write_state(job, &state)?;
+            }
+        }
+        if job.error_code.as_deref() == Some("UPLOAD_UNKNOWN") {
+            job.error_code = None;
+            self.save(job)?;
+        }
+        Ok(())
     }
     pub async fn run(
         self: &Arc<Self>,
@@ -1045,11 +1119,23 @@ impl Uploads {
                 state["journal"][&key] = json!({"phase":"pending"});
                 self.write_state(job, &state)?;
                 *uncertain = true;
-                let mut response = backend
-                    .request(request)
-                    .await
-                    .map_err(|_| failure("UPLOAD_UNKNOWN", "创建文件夹结果未确认"))?;
-                *uncertain = false;
+                let response = backend.request(request).await;
+                let mut response = match response {
+                    Ok(response) => {
+                        *uncertain = false;
+                        response
+                    }
+                    Err(error) if Self::is_pre_http_upload_error(error.code) => {
+                        *uncertain = false;
+                        if let Some(journal) = state.get_mut("journal").and_then(Value::as_object_mut)
+                        {
+                            journal.remove(&key);
+                        }
+                        self.write_state(job, &state)?;
+                        return Err(error);
+                    }
+                    Err(_) => return Err(failure("UPLOAD_UNKNOWN", "创建文件夹结果未确认")),
+                };
                 crate::commands::preserve_cloud189_file_ids(&mut response.body);
                 let value: Value = serde_json::from_slice(&response.body).map_err(disk)?;
                 if (200..300).contains(&response.status) {
@@ -1196,11 +1282,21 @@ impl Uploads {
                         response
                     }
                     Err(error) => {
+                        if mutating && Self::is_pre_http_upload_error(error.code) {
+                            *uncertain = false;
+                            if let Some(journal) =
+                                state.get_mut("journal").and_then(Value::as_object_mut)
+                            {
+                                journal.remove(&key);
+                            }
+                            self.write_state(job, &state)?;
+                            return Err(error);
+                        }
                         return Err(if *uncertain {
                             failure("UPLOAD_UNKNOWN", "上传请求结果未确认，请先检查网盘")
                         } else {
                             error
-                        })
+                        });
                     }
                 };
                 preserve_upload_file_ids(&mut response.body);
@@ -1836,5 +1932,90 @@ mod tests {
             .remove(0);
         assert!(next.task_id > first.task_id);
         assert_ne!(next.group_id, first.group_id);
+    }
+
+    #[test]
+    fn read_only_upload_posts_and_pre_http_errors_never_poison_journal() {
+        for url in [
+            "https://openapi.alipan.com/adrive/v1.0/openFile/get",
+            "https://api.aliyundrive.com/v2/file/get",
+            "https://openapi.alipan.com/adrive/v1.0/openFile/listUploadedParts",
+            "https://openapi.alipan.com/adrive/v1.0/openFile/getUploadUrl",
+            "https://api.aliyundrive.com/v2/async_task/get",
+            "https://openapi.alipan.com/adrive/v1.0/user/getDriveInfo",
+        ] {
+            assert!(!Uploads::mutating("POST", url), "expected read-only: {url}");
+        }
+        for url in [
+            "https://openapi.alipan.com/adrive/v1.0/openFile/create",
+            "https://api.aliyundrive.com/adrive/v2/file/createWithFolders",
+            "https://openapi.alipan.com/adrive/v1.0/openFile/complete",
+        ] {
+            assert!(Uploads::mutating("POST", url), "expected mutating: {url}");
+        }
+        for code in ["ALIYUN_WEB", "ALIYUN_OPEN_AUTH", "AUTH_EXPIRED", "ACCOUNT_ORIGIN", "OAUTH_CANCELLED"] {
+            assert!(Uploads::is_pre_http_upload_error(code));
+        }
+        assert!(!Uploads::is_pre_http_upload_error("UPLOAD_HTTP"));
+        assert!(!Uploads::is_pre_http_upload_error("HTTP_ERROR"));
+    }
+
+    #[test]
+    fn clear_recoverable_unknown_clears_pending_journal_and_preserves_confirmed_state_and_123_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Downloads::open(&dir.path().join("state")).unwrap());
+        let vault = Arc::new(MemoryVault::default());
+        let uploads = Uploads::with_vault(store.clone(), vault.clone()).unwrap();
+        let file = dir.path().join("movie.mkv");
+        std::fs::write(&file, b"video").unwrap();
+        uploads.grant(file.clone());
+
+        let mut aliyun_account = account();
+        aliyun_account.provider_id = "aliyun".into();
+        let mut ali_job = uploads
+            .create(&aliyun_account, "root", vec![file.clone()], "refuse")
+            .unwrap()
+            .remove(0);
+        let state = json!({
+            "info": {"uploadSize": 128},
+            "file": {},
+            "journal": {
+                "stuck": {"phase": "pending"},
+                "ok": {"phase": "confirmed", "response": {"status": 200, "headers": {}, "base64": ""}}
+            }
+        });
+        uploads.write_state(&mut ali_job, &state).unwrap();
+        ali_job.status = Status::Failed;
+        ali_job.error_code = Some("UPLOAD_UNKNOWN".into());
+        uploads.save(&ali_job).unwrap();
+
+        // Startup reopen heals non-123 stuck pending journal & UPLOAD_UNKNOWN cleanly.
+        let reopened = Uploads::with_vault(store, vault).unwrap();
+        let healed = reopened.get(&ali_job.id).unwrap();
+        assert!(healed.error_code.is_none());
+        let healed_state = reopened.state(&healed).unwrap();
+        assert!(healed_state["journal"].get("stuck").is_none());
+        assert_eq!(healed_state["journal"]["ok"]["phase"], "confirmed");
+        assert_eq!(healed_state["info"]["uploadSize"], 128);
+
+        // 123 completion ambiguity stays strictly guarded.
+        reopened.grant(file.clone());
+        let mut pan123 = account();
+        pan123.provider_id = "123".into();
+        let mut job123 = reopened
+            .create(&pan123, "root", vec![file], "refuse")
+            .unwrap()
+            .remove(0);
+        reopened
+            .checkpoint(
+                &mut job123,
+                json!({"info": {"failedMessage": "上传完成确认超时"}, "file": {}}),
+            )
+            .unwrap();
+        job123.status = Status::Failed;
+        job123.error_code = Some("UPLOAD_UNKNOWN".into());
+        reopened.save(&job123).unwrap();
+        reopened.clear_recoverable_unknown(&mut job123).unwrap();
+        assert_eq!(job123.error_code.as_deref(), Some("UPLOAD_UNKNOWN"));
     }
 }

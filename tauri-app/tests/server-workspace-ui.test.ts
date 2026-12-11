@@ -484,6 +484,68 @@ it('series and seasons open detail synopses and episode panels, then expose exac
  await wrapper.get('.cast-card').trigger('click');await flushPromises();expect(vi.mocked(browseServer).mock.calls.at(-1)?.[1]).toMatchObject({personId:'actor',id:'library',category:'all'})
  ;(wrapper.vm as unknown as {navigate:(route:unknown)=>void}).navigate({kind:'detail',id:'season',title:'Season 1',libraryId:'library'});await flushPromises();expect(wrapper.getComponent(MediaDetailPage).get('.hero-title').text()).toBe('Season 1');expect(wrapper.text()).toContain('Episode synopsis');expect(wrapper.text()).toContain('Episode 1');expect(wrapper.get('[title="评分"]').attributes('disabled')).toBeUndefined();wrapper.unmount()
 })
+it('keeps episode rows and errors tied to the latest season request', async () => {
+ const show = normalizeItem({ Id: 'show', Name: 'Show', Type: 'Series' }, false)
+ const seasons = [1, 2].map(number => normalizeItem({
+  Id: `season-${number}`, Name: `Season ${number}`, Type: 'Season',
+ }, false))
+ const episodePage = (name: string) => ({ items: [normalizeItem({
+  Id: name, Name: name, Type: 'Episode', IndexNumber: 1,
+ }, false)] })
+ let resolveOld!: (page: ServerPage) => void
+ let resolveCurrent!: (page: ServerPage) => void
+ let rejectOld!: (cause: Error) => void
+ let rejectCurrent!: (cause: Error) => void
+ const browse = vi.mocked(browseServer)
+ browse.mockResolvedValueOnce({ items: seasons })
+  .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+  .mockResolvedValueOnce(episodePage('Second season'))
+  .mockImplementationOnce(() => new Promise(resolve => { resolveCurrent = resolve }))
+  .mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject }))
+  .mockResolvedValueOnce(episodePage('First season again'))
+  .mockImplementationOnce(() => new Promise((_, reject) => { rejectCurrent = reject }))
+  .mockResolvedValueOnce(episodePage('Retried second season'))
+ vi.mocked(serverDetail).mockResolvedValueOnce(show)
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'detail', id: show.id, title: show.name } },
+  global: { stubs },
+ })
+ const episode = () => wrapper.find('.episodes-section .episode-title')
+ try {
+  await flushPromises()
+  expect(wrapper.findAll('.season-tabs button').map(b => b.text())).toEqual(['Season 1', 'Season 2'])
+  const firstSignal = browse.mock.lastCall?.[2]?.signal
+  await button(wrapper, 'Season 2').trigger('click')
+  await flushPromises()
+  expect(firstSignal?.aborted).toBe(true)
+  expect(episode().text()).toContain('Second season')
+  await button(wrapper, 'Season 1').trigger('click')
+  expect(episode().exists()).toBe(false)
+  expect(wrapper.get('.play-button').attributes('disabled')).toBeDefined()
+  resolveCurrent(episodePage('Current first season'))
+  await flushPromises()
+  resolveOld(episodePage('Stale first season'))
+  await flushPromises()
+  expect(episode().text()).toContain('Current first season')
+
+  await button(wrapper, 'Season 2').trigger('click')
+  await button(wrapper, 'Season 1').trigger('click')
+  rejectOld(new Error('Stale failure'))
+  await flushPromises()
+  expect(episode().text()).toContain('First season again')
+  expect(wrapper.find('[role=alert]').exists()).toBe(false)
+
+  await button(wrapper, 'Season 2').trigger('click')
+  rejectCurrent(new Error('Current failure'))
+  await flushPromises()
+  expect(wrapper.get('[role=alert]').text()).toContain('Current failure')
+  await wrapper.get('[role=alert] button').trigger('click')
+  await flushPromises()
+  expect(browse.mock.lastCall?.[1]).toMatchObject({ kind: 'children', id: 'season-2' })
+  expect(wrapper.find('[role=alert]').exists()).toBe(false)
+  expect(episode().text()).toContain('Retried second season')
+ } finally { wrapper.unmount() }
+})
 it('server facet index opens exact child route within the same library', async () => {
  vi.mocked(serverFacets).mockResolvedValue([{value:'科幻',label:'科幻',count:3}])
  const wrapper=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'category',category:'movies',id:'library',libraryId:'library',facet:'genre',title:'类型'}},global:{stubs}});await flushPromises()

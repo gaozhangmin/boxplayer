@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-vue-next'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { useSettingsStore } from '@/stores/settings'
 import { useFileSourcesStore } from '@/stores/fileSources'
-import { asAppError, isNative } from '@/platform/native'
+import { asAppError, isNative, openFile } from '@/platform/native'
 import { defaultPlaybackPreferences, type PlaybackPreferences } from '@/platform/contracts'
 import ServerPlaybackSettings from '@/features/sources/ServerPlaybackSettings.vue'
 import SystemFontPicker from './SystemFontPicker.vue'
@@ -97,6 +97,33 @@ async function fontChange(value: string) {
   }
   await save('subtitleFont', trimmed)
 }
+async function customPlayerPathChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const raw = input.value.trim()
+  const unwrapped =
+    raw.length >= 2 && ((raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'")))
+      ? raw.slice(1, -1).trim()
+      : raw
+  if (new TextEncoder().encode(unwrapped).length > 1024 || /\p{Cc}/u.test(unwrapped)) {
+    error.value = text('播放器路径无效', 'Invalid player path')
+    status.value = ''
+    restore(input, 'customPlayerPath')
+    return
+  }
+  await save('customPlayerPath', unwrapped, input)
+}
+async function browseCustomPlayer() {
+  if (disabled.value || !isNative()) return
+  error.value = ''; status.value = ''
+  try {
+    const selected = await openFile()
+    if (selected && selected.trim()) {
+      await save('customPlayerPath', selected.trim())
+    }
+  } catch (cause) {
+    error.value = asAppError(cause).message
+  }
+}
 let sourcesLoaded = false, sourcesLoading = false
 async function loadSources() {
   if (sourcesLoaded || sourcesLoading || !isNative()) return
@@ -188,6 +215,50 @@ watch(() => props.mode, mode => {
           </label>
         </div>
         <p class="settings-card-note" v-if="preferences.playbackTitleMode === 'Editable'">{{ text('已保存的可编辑标题模式保持不变；选择显示或隐藏后才会更改。', 'Your saved editable-title mode is retained. It changes only when you choose Show or Hidden.') }}</p>
+      </section>
+
+      <section class="settings-section">
+        <h2>{{ text('播放引擎', 'Player engine') }}</h2>
+        <div class="settings-card">
+          <label class="setting-row">
+            <span>{{ text('播放器类型', 'Playback engine') }}</span>
+            <span class="settings-select">
+              <select
+                :value="preferences.playerEngine"
+                :disabled="disabled"
+                data-testid="playback-playerEngine"
+                @change="save('playerEngine', ($event.target as HTMLSelectElement).value as PlaybackPreferences['playerEngine'], $event.target as HTMLSelectElement)"
+              >
+                <option value="embedded">{{ text('内置播放器 (libmpv)', 'Built-in player (libmpv)') }}</option>
+                <option value="custom">{{ text('自定义外部播放器（PotPlayer 等）', 'Custom external player (PotPlayer, etc.)') }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+          <div v-if="preferences.playerEngine === 'custom'" class="setting-row custom-player-row">
+            <span>{{ text('播放器路径', 'Player executable path') }}</span>
+            <span class="custom-player-controls">
+              <input
+                type="text"
+                data-testid="playback-customPlayerPath"
+                :disabled="disabled"
+                :value="preferences.customPlayerPath"
+                :placeholder="text('例如 PotPlayerMini64.exe 或 /Applications/IINA.app', 'e.g. PotPlayerMini64.exe or /Applications/IINA.app')"
+                @change="customPlayerPathChange($event)"
+              />
+              <button
+                type="button"
+                class="playback-server-open"
+                data-testid="playback-browseCustomPlayer"
+                :disabled="disabled"
+                @click="browseCustomPlayer"
+              >
+                {{ text('浏览…', 'Browse…') }}
+              </button>
+            </span>
+          </div>
+        </div>
+        <p class="settings-card-note">{{ text('切换为自定义外部播放器后，播放本地、网盘或媒体库视频将直接调起外部应用（内置进度与字幕面板不适用）。', 'When using a custom external player, videos open directly in the configured app without the built-in overlay or progress sync.') }}</p>
       </section>
 
       <section class="settings-section">
@@ -363,6 +434,8 @@ watch(() => props.mode, mode => {
 .mac-playback-preferences input:not([type=color]){padding:6px 8px;border:1px solid var(--control-border,var(--border));border-radius:6px;background:var(--background);color:var(--foreground);min-width:0;max-width:100%}
 .mac-playback-preferences input[type=color]{width:38px;height:28px;padding:2px;border:1px solid var(--control-border,var(--border));border-radius:6px;background:transparent;cursor:pointer}
 .playback-server-open{padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--secondary);color:inherit;white-space:nowrap;cursor:pointer}
+.custom-player-controls{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:65%}
+.custom-player-controls input{width:260px}
 .mac-playback-preferences [role=alert]{color:#c33;font-size:12px}
 .mac-playback-preferences [role=status]{color:var(--primary);font-size:12px}
 </style>
