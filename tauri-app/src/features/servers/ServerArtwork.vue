@@ -112,7 +112,7 @@ watch([identity, canRead, active, () => props.homeSource?.revision], async ([sou
 onBeforeUnmount(clear)
 </script>
 <template>
-  <img v-if="url" ref="artwork" :src="url" :alt="alt || ''" loading="lazy" @error="clear" />
+  <img v-if="url" ref="artwork" :src="url" :alt="alt || ''" loading="lazy" decoding="async" @error="clear" />
   <span v-else-if="homeSource" ref="artwork" hidden />
   <span v-else-if="!$slots.fallback" ref="artwork" class="server-art-fallback" role="img" :aria-label="alt || '暂无封面'"><Folder v-if="folderFallback" :size="56" aria-hidden="true"/><MediaPosterPlaceholder v-else/></span>
   <slot v-else name="fallback" />

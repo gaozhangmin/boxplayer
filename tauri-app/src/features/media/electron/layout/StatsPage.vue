@@ -229,9 +229,9 @@ const maxBarVal = computed(() => Math.max(...last30Days.value.map(d => d.minutes
   overflow-y: auto;
   z-index: 10;
   box-sizing: border-box;
-  padding: 40px 60px 60px 60px;
-  background: var(--color-bg-1);
-  color: var(--color-text-1);
+  padding: 24px var(--bp-space-page-x, 28px) 48px;
+  background: var(--bp-surface-canvas, var(--color-bg-1));
+  color: var(--bp-text-primary, var(--color-text-1));
 }
 
 .stats-close-btn {
@@ -263,7 +263,7 @@ const maxBarVal = computed(() => Math.max(...last30Days.value.map(d => d.minutes
   gap: 20px;
   margin-bottom: 40px;
 }
-@media (max-width: 900px) { .stats-cards { grid-template-columns: repeat(2, 1fr); } .stats-page { padding: 40px 20px 60px 20px; } }
+@media (max-width: 900px) { .stats-cards { grid-template-columns: repeat(2, 1fr); } .stats-page { padding: 24px 20px 48px; } }
 
 .stats-card {
   border-radius: 16px;
@@ -271,10 +271,11 @@ const maxBarVal = computed(() => Math.max(...last30Days.value.map(d => d.minutes
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: var(--color-bg-2);
+  background: var(--bp-surface-elevated, var(--color-bg-2));
+  border: 1px solid var(--bp-border-subtle);
 }
-.stats-card-icon { margin-bottom: 4px; color: var(--color-text-1); }
-.stats-card-value { font-size: 25px; font-weight: 700; line-height: 1.1; }
+.stats-card-icon { margin-bottom: 4px; color: var(--bp-text-primary, var(--color-text-1)); }
+.stats-card-value { font-size: 25px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .stats-card-label { font-size: 13px; opacity: 0.6; font-weight: 500; color: var(--color-text-3); }
 
 /* Section */
@@ -294,7 +295,7 @@ const maxBarVal = computed(() => Math.max(...last30Days.value.map(d => d.minutes
 .stats-chart { width: 100%; }
 .stats-chart-xaxis {
   display: flex; justify-content: space-between;
-  padding: 0 8px; font-size: 10px; opacity: 0.4; margin-top: 4px;
+  padding: 0 8px; font-size: 11px; opacity: 0.6; margin-top: 4px;
   color: var(--color-text-3);
 }
 

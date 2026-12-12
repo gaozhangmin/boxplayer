@@ -33,8 +33,9 @@ const protocol = computed(() => props.protocolName || sourceProviderOptions.find
 <style scoped>
 .source-form { display: grid; gap: 8px; align-content: start; max-width: 520px; width: 100%; align-self: center; margin-inline: auto; padding: 56px 28px 32px; }
 .source-form :deep(label) { display: grid; grid-template-columns: 100px minmax(0,1fr); min-height: 40px; align-items: center; gap: 16px; font-size: 14px; text-align: right; }
-.source-form :deep(input) { min-width: 0; width: 100%; border: 0; border-radius: 4px; padding: 8px 4px; background: transparent; color: inherit; outline-offset: 3px; font: inherit; }
-.source-form :deep(select) { padding: 6px; border: 0; border-radius: 7px; background: var(--secondary); color: inherit; }
+.source-form :deep(input:not([type=checkbox])) { min-width: 0; width: 100%; height: var(--bp-input-height, 36px); border: 1px solid var(--bp-border-strong); border-radius: var(--bp-radius-sm, 8px); padding: 6px 10px; background: var(--bp-surface-subtle); color: inherit; outline-offset: 2px; font: inherit; transition: border-color .15s; }
+.source-form :deep(input:not([type=checkbox]):focus) { border-color: var(--bp-border-focus); outline: none; }
+.source-form :deep(select) { padding: 6px 10px; height: var(--bp-input-height, 36px); border: 1px solid var(--bp-border-strong); border-radius: var(--bp-radius-sm, 8px); background: var(--bp-surface-subtle); color: inherit; }
 .protocol-name { text-align: left; color: var(--muted-text); }
 .source-form :deep(> img) { justify-self: center; }
 .source-form :deep(.advanced-toggle) { justify-self: center; border: 0; border-radius: 20px; padding: 5px 12px; background: var(--secondary); color: var(--muted-text); font-size: 12px; cursor: pointer; }

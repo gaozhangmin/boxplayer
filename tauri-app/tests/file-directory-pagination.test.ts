@@ -7,11 +7,14 @@ import MediaPanRight from '@/features/files/electron/MediaPanRight.vue'
 import type { Account, SourceEntry, SourcePage } from '@/features/sources/contracts'
 import { useFileSourcesStore } from '@/stores/fileSources'
 
-const list = vi.hoisted(() => vi.fn<(account: Account, parent: string, cursor?: string, signal?: AbortSignal) => Promise<SourcePage>>())
+const { list, search } = vi.hoisted(() => ({
+  list: vi.fn<(account: Account, parent: string, cursor?: string, signal?: AbortSignal) => Promise<SourcePage>>(),
+  search: vi.fn<(account: Account, query: string, cursor?: string, signal?: AbortSignal) => Promise<SourcePage>>(),
+}))
 
 vi.mock('@/features/sources/drivers', async original => ({
   ...await original<typeof import('@/features/sources/drivers')>(),
-  driver: () => ({ list }),
+  driver: () => ({ list, search }),
 }))
 
 const account: Account = {
@@ -154,5 +157,41 @@ it('continues a filtered grid through an empty page and re-sorts loaded pages ac
     wrapper.unmount()
     disposePinia(pinia)
     vi.unstubAllGlobals()
+  }
+})
+
+it('paginates remote search results with deduplication and rejects stalled cursors', async () => {
+  search.mockReset()
+  search
+    .mockResolvedValueOnce({ entries: [file('Hit 1.mkv')], nextCursor: 'search-2' })
+    .mockRejectedValueOnce(new Error('Search page 2 dropped'))
+    .mockResolvedValueOnce({ entries: [file('Hit 1.mkv'), file('Hit 2.mkv')], nextCursor: 'search-3' })
+    .mockResolvedValueOnce({ entries: [file('Hit 3.mkv')], nextCursor: 'search-3' })
+  const pinia = createPinia()
+  useFileSourcesStore(pinia).accounts = [account]
+  const wrapper = mount(Directory, {
+    props: { source, searchQuery: 'Hit', searchRevision: 1 },
+    global: { plugins: [pinia] },
+  })
+  try {
+    await flushPromises()
+    const pager = () => wrapper.get<HTMLButtonElement>('.directory-pagination button')
+    await pager().trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.directory-pagination [role="alert"]').text()).toContain('Search page 2 dropped')
+    await pager().trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('[aria-label="Hit 1.mkv"]')).toHaveLength(1)
+    expect(wrapper.find('[aria-label="Hit 2.mkv"]').exists()).toBe(true)
+    await pager().trigger('click')
+    await flushPromises()
+    expect(search.mock.calls.map(([, query, cursor]) => [query, cursor])).toEqual([
+      ['Hit', undefined], ['Hit', 'search-2'], ['Hit', 'search-2'], ['Hit', 'search-3'],
+    ])
+    expect(wrapper.get('.directory-pagination [role="alert"]').text()).toContain('来源分页游标未推进')
+    expect(wrapper.find('[aria-label="Hit 3.mkv"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    disposePinia(pinia)
   }
 })

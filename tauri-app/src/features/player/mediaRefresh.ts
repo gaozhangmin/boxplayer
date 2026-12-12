@@ -5,6 +5,14 @@ import type { Account } from '@/features/sources/contracts'
 import { driver } from '@/features/sources/drivers'
 import { mediaRefreshController } from '@/features/sources/transport'
 
+function refreshErrorMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.message.trim()) return cause.message.trim()
+  if (cause && typeof cause === 'object' && 'message' in cause && typeof cause.message === 'string' && cause.message.trim()) {
+    return cause.message.trim()
+  }
+  return typeof cause === 'string' && cause.trim() ? cause.trim() : '来源媒体解析失败'
+}
+
 export async function listenForMediaRefresh(sources: { accounts: Account[]; refresh(): Promise<void> }) {
   const pending = new Map<string, AbortController>()
   const stopCancellation = await listen<string>('media:refresh-cancelled', ({ payload: id }) => {
@@ -20,6 +28,7 @@ export async function listenForMediaRefresh(sources: { accounts: Account[]; refr
     pending.set(requestId, controller)
     const { signal } = controller
     let media = null
+    let refreshError: string | null = null
     let active = false
     try {
       active = await nativeCall<boolean>('media_refresh_pending', { requestId })
@@ -35,12 +44,14 @@ export async function listenForMediaRefresh(sources: { accounts: Account[]; refr
       if (account) media = await driver(account).resolve(account, {
         id: fileId, name: '', isDirectory: false, size: 0, playable: true,
       }, signal)
-    } catch {
-      // The native requester decides how to handle an unavailable source.
+    } catch (cause) {
+      if (!signal.aborted) {
+        refreshError = refreshErrorMessage(cause)
+      }
     } finally {
       pending.delete(requestId)
       if (active && !signal.aborted) {
-        await nativeCall('media_refresh_complete', { requestId, media }).catch(() => {})
+        await nativeCall('media_refresh_complete', refreshError ? { requestId, media, error: refreshError } : { requestId, media }).catch(() => {})
       }
     }
   }

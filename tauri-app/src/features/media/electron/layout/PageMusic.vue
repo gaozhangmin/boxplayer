@@ -29,7 +29,7 @@ import { fetchMusicMetadata, findActiveLineIndex, parseLrc, type LyricLine, type
 import { bindAudio, effectSettings, freqs, ensureInit as initAudioEngine } from '../module/audioplayer/index'
 import { shouldHandleMusicPlayerDblClick } from '../utils/pageMusicEvents'
 import { MUSIC_TRACK_LIST_CHANGED, loadMusicTrackList, musicTrackKey, saveMusicTrackList } from '../utils/musicPlayerStorage'
-import { RotateCcw } from 'lucide-vue-next'
+import { RotateCcw, X } from 'lucide-vue-next'
 import MusicImmersiveStage from './music/MusicImmersiveStage.vue'
 import MusicFlowingLyrics from './music/MusicFlowingLyrics.vue'
 import { provideMusicDownloads } from '../utils/useMusicDownloads'
@@ -2315,7 +2315,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
       <div class="visual-guide-card">
         <div class="visual-guide-head">
           <span>VISUAL GUIDE · {{ String(visualGuideIndex + 1).padStart(2, '0') }}/{{ String(visualGuideItems.length).padStart(2, '0') }}</span>
-          <button type="button" @click="showVisualGuide = false">×</button>
+          <button type="button" @click="showVisualGuide = false"><X :size="16" :stroke-width="1.75" /></button>
         </div>
         <div class="visual-guide-list staged">
           <div class="visual-guide-item active">
@@ -2339,7 +2339,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
       <div ref="hotkeyPanel" class="hotkey-modal original-hotkey-dialog" role="dialog" aria-modal="true" :aria-label="t('music.hotkeys')">
         <div class="hotkey-modal-head">
           <div><strong>{{t('music.hotkeys')}}</strong><p>{{t('music.hotkeyDefaultInfo')}}</p></div>
-          <button type="button" :aria-label="t('common.close')" @click="showHotkeyModal = false">×</button>
+          <button type="button" :aria-label="t('common.close')" @click="showHotkeyModal = false"><X :size="16" :stroke-width="1.75" /></button>
         </div>
         <div class="hotkey-toolbar">
           <div class="hotkey-tabs" role="tablist" :aria-label="t('music.hotkeys')">
@@ -2373,7 +2373,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
             <span>COLLECT TO PLAYLIST</span>
             <small>{{ collectTargetTitle }}</small>
           </div>
-          <button type="button" @click="showCollectModal = false">×</button>
+          <button type="button" @click="showCollectModal = false"><X :size="16" :stroke-width="1.75" /></button>
         </div>
         <div class="collect-new-row">
           <input v-model="collectNewPlaylistName" :placeholder="t('music.playlistNamePlaceholder')" @keydown.enter="collectCurrentToNewPlaylist" />
@@ -2465,7 +2465,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   width: calc(100% - 22px);
   bottom: 10px;
   padding: 8px 10px 10px;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
 }
 .mineradio-player.side-panel :deep(.controls) {
   grid-template-columns: 1fr;
@@ -2535,7 +2535,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   align-items: center;
   padding: 13px 16px 13px 20px;
   border: 1px solid rgba(255,255,255,.08);
-  border-radius: 22px;
+  border-radius: var(--bp-radius-sheet);
   color: rgba(255,255,255,.92);
   background:
     radial-gradient(circle at 0 0, rgba(0,245,212,.12), transparent 36%),
@@ -2916,7 +2916,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
 .music-fx-action {
   height: 34px;
   border: 1px solid rgba(255,255,255,.11);
-  border-radius: 11px;
+  border-radius: var(--bp-radius-md);
   color: var(--music-stage-muted);
   background: rgba(255,255,255,.045);
   font-size: 12px;
@@ -3147,7 +3147,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
 .collect-modal {
   width: min(460px, calc(100vw - 42px));
   border: 1px solid rgba(0,245,212,.18);
-  border-radius: 22px;
+  border-radius: var(--bp-radius-sheet);
   background: radial-gradient(ellipse at 10% 0%, rgba(101,58,51,.28), transparent 65%), linear-gradient(135deg,rgba(27,23,27,.96),rgba(7,8,9,.98));
   --music-stage-text: #eee;
   --music-stage-muted: rgba(255,255,255,.62);
@@ -3206,7 +3206,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid rgba(255,255,255,.08);
-  border-radius: 13px;
+  border-radius: var(--bp-radius-md);
   background: rgba(255,255,255,.04);
 }
 .hotkey-row.conflict {
@@ -3220,12 +3220,12 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   justify-content: center;
   padding: 0 9px;
   border: 1px solid rgba(0,245,212,.20);
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   color: rgba(0,245,212,.88);
   background: rgba(0,245,212,.065);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--bp-font-mono);
   font-size: 11px;
-  font-weight: 860;
+  font-weight: 700;
 }
 .hotkey-capture {
   display: inline-flex;
@@ -3234,12 +3234,12 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   justify-content: center;
   padding: 0 9px;
   border: 1px solid rgba(0,245,212,.20);
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   color: rgba(0,245,212,.88);
   background: rgba(0,245,212,.065);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--bp-font-mono);
   font-size: 11px;
-  font-weight: 860;
+  font-weight: 700;
   cursor: pointer;
 }
 .hotkey-capture:focus {
@@ -3396,7 +3396,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
 .collect-empty {
   padding: 14px;
   border: 1px dashed rgba(255,255,255,.12);
-  border-radius: 14px;
+  border-radius: var(--bp-radius-md);
   color: rgba(255,255,255,.42);
   text-align: center;
   font-size: 12px;
@@ -3448,7 +3448,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   gap: 12px;
   padding: 12px;
   border: 1px solid rgba(255,255,255,.08);
-  border-radius: 15px;
+  border-radius: var(--bp-radius-md);
   background: rgba(255,255,255,.04);
 }
 .visual-guide-item b {
@@ -3503,7 +3503,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   margin: 8px 0;
   padding: 4px;
   border: 1px solid rgba(255,255,255,.075);
-  border-radius: 14px;
+  border-radius: var(--bp-radius-md);
   background: rgba(255,255,255,.035);
 }
 .music-fx-seg button {
@@ -3531,7 +3531,7 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
   margin: 8px 0 10px;
   padding: 4px;
   border: 1px solid rgba(255,255,255,.075);
-  border-radius: 14px;
+  border-radius: var(--bp-radius-md);
   background: rgba(255,255,255,.035);
 }
 .music-fx-stepper span {
@@ -3657,10 +3657,10 @@ defineExpose({ togglePlay, playPrev, playNext, seekRel, snapshotPlayback, suspen
 <style scoped>.hotkey-save-error{color:#ffb8ad;font-size:12px}.hotkey-capture-hint{color:var(--music-stage-muted);font-size:11px;margin:8px 0 12px}</style>
 
 <style scoped>
-.original-hotkey-dialog.hotkey-modal{width:min(760px,calc(100vw - 36px));max-height:min(720px,calc(100vh - 44px));box-sizing:border-box;overflow:auto;padding:18px;border-radius:18px;border:1px solid #ffffff1f;background:linear-gradient(180deg,rgba(14,15,20,.96),rgba(5,6,8,.96));box-shadow:0 32px 110px #0009,inset 0 1px 0 #ffffff14;color:#fff}
+.original-hotkey-dialog.hotkey-modal{width:min(760px,calc(100vw - 36px));max-height:min(720px,calc(100vh - 44px));box-sizing:border-box;overflow:auto;padding:18px;border-radius:var(--bp-radius-lg);border:1px solid #ffffff1f;background:linear-gradient(180deg,rgba(14,15,20,.96),rgba(5,6,8,.96));box-shadow:0 32px 110px #0009,inset 0 1px 0 #ffffff14;color:#fff}
 .original-hotkey-dialog .hotkey-modal-head{align-items:flex-start;gap:16px;padding:0 0 14px;letter-spacing:normal}.original-hotkey-dialog .hotkey-modal-head strong{font-size:16px;font-weight:800;letter-spacing:.04em}.original-hotkey-dialog .hotkey-modal-head p{margin:5px 0 0;font-size:11.5px;line-height:1.5;font-weight:400;color:#ffffff7a}.original-hotkey-dialog .hotkey-modal-head>button{flex:none;width:30px;height:30px;border-radius:10px;font-size:18px}
 .original-hotkey-dialog .hotkey-toolbar{justify-content:space-between;gap:12px;margin:14px 0}.hotkey-tabs{display:flex;gap:8px;flex:none}.hotkey-tabs button,.hotkey-global-state button{height:30px;border-radius:10px;border:1px solid #ffffff1a;background:#ffffff04;color:#ffffff8c;padding:0 12px;font-family:inherit;font-size:11.5px;font-weight:700;line-height:1;cursor:pointer}.hotkey-tabs button[aria-selected=true]{color:#fff;background:#ffffff1a;border-color:#ffffff40;box-shadow:inset 0 0 1px #fff5}.original-hotkey-dialog .hotkey-toolbar>span{font-size:10.5px;color:#ffffff70}.hotkey-global-state{display:flex;align-items:center;gap:12px;font-size:11px;color:#ffffff8c;margin:10px 0}.hotkey-global-state button[aria-pressed=true]{border-color:#ffffff50;color:#fff}
 .original-hotkey-dialog .hotkey-list{display:block;padding:0}.hotkey-group h3{font-size:11.5px;font-weight:800;letter-spacing:.02em;margin:14px 0 7px;color:#ffffffa6}.original-hotkey-dialog .hotkey-row{display:grid;grid-template-columns:minmax(112px,1fr) 180px 86px minmax(126px,1.15fr);gap:9px;align-items:center;min-height:46px;box-sizing:border-box;margin:6px 0;padding:9px;border-radius:12px;border:1px solid #ffffff11;background:#ffffff07}.original-hotkey-dialog .hotkey-name{min-width:0;font-size:12.5px;font-weight:760;color:#ffffffe0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.original-hotkey-dialog .hotkey-capture,.original-hotkey-dialog .hotkey-reset{display:block;min-height:0;height:30px;min-width:0;border-radius:9px;padding:0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:inherit;font-size:11.5px;font-weight:760;cursor:pointer}.original-hotkey-dialog .hotkey-capture{border:1px solid #ffffff1c;background:#0004;color:#fff}.original-hotkey-dialog .hotkey-capture[aria-pressed=true],.original-hotkey-dialog .hotkey-capture:hover{border-color:#ffffff6b;background:#ffffff1a}.original-hotkey-dialog .hotkey-reset{border:1px solid #ffffff14;background:#ffffff09;color:#ffffff8c;font-size:11px}.original-hotkey-dialog .hotkey-status{font-size:11px;min-width:0;color:#ffffff75;white-space:normal;line-height:1.5}.original-hotkey-dialog .hotkey-status.ok{color:#7ee2a8c7}.original-hotkey-dialog .hotkey-status.conflict{color:#ffce70db}.original-hotkey-dialog button:focus-visible{outline:2px solid #b7d7e9;outline-offset:2px}.original-hotkey-dialog button:disabled{opacity:.4;cursor:default}
+.original-hotkey-dialog .hotkey-capture,.original-hotkey-dialog .hotkey-reset{display:block;min-height:0;height:30px;min-width:0;border-radius:var(--bp-radius-sm);padding:0 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-family:inherit;font-size:11.5px;font-weight:760;cursor:pointer}.original-hotkey-dialog .hotkey-capture{border:1px solid #ffffff1c;background:#0004;color:#fff}.original-hotkey-dialog .hotkey-capture[aria-pressed=true],.original-hotkey-dialog .hotkey-capture:hover{border-color:#ffffff6b;background:#ffffff1a}.original-hotkey-dialog .hotkey-reset{border:1px solid #ffffff14;background:#ffffff09;color:#ffffff8c;font-size:11px}.original-hotkey-dialog .hotkey-status{font-size:11px;min-width:0;color:#ffffff75;white-space:normal;line-height:1.5}.original-hotkey-dialog .hotkey-status.ok{color:#7ee2a8c7}.original-hotkey-dialog .hotkey-status.conflict{color:#ffce70db}.original-hotkey-dialog button:focus-visible{outline:2px solid #b7d7e9;outline-offset:2px}.original-hotkey-dialog button:disabled{opacity:.4;cursor:default}
 @media(max-width:760px){.original-hotkey-dialog .hotkey-row{grid-template-columns:minmax(80px,1fr) minmax(110px,1fr) 60px}.original-hotkey-dialog .hotkey-status{grid-column:2 / -1}.original-hotkey-dialog .hotkey-toolbar{align-items:flex-start;flex-direction:column}}
 </style>

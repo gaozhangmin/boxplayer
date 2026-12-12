@@ -5,7 +5,12 @@ import type { AppError, PlayerSnapshot, RuntimeInfo, Settings, SettingsPatch } f
 export const isNative = () => isTauri()
 export function asAppError(error: unknown): AppError {
   if (error && typeof error === 'object' && 'code' in error && 'message' in error) return error as AppError
-  return { code: 'NATIVE_ERROR', message: error instanceof Error ? error.message : String(error), retryable: false }
+  if (error instanceof Error && error.message) return { code: 'NATIVE_ERROR', message: error.message, retryable: false }
+  if (error && typeof error === 'object' && 'message' in error && typeof (error as { message?: unknown }).message === 'string' && (error as { message: string }).message) {
+    return { code: 'NATIVE_ERROR', message: (error as { message: string }).message, retryable: false }
+  }
+  const raw = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error)
+  return { code: 'NATIVE_ERROR', message: raw && raw !== '[object Object]' ? raw : '操作失败，请稍后重试', retryable: false }
 }
 export async function nativeCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isNative()) throw { code: 'NATIVE_UNAVAILABLE', message: '浏览器预览：原生功能不可用，请运行 pnpm tauri dev。', retryable: false } satisfies AppError
@@ -15,7 +20,7 @@ export const getSettings = () => nativeCall<Settings>('settings_get')
 export const updateSettings = (expectedRevision: number, patch: SettingsPatch) => nativeCall<Settings>('settings_update', { expectedRevision, patch })
 export const listSystemFonts = () => nativeCall<string[]>('system_fonts')
 export const runtimeInfo = () => nativeCall<RuntimeInfo>('runtime_info')
-export const openWindow = (kind: 'settings' | 'player' | 'sources', view?:'shares'|'transfers'|'providers'|'add-provider'|'ai'|'general') => nativeCall<void>('window_open', { kind, ...(view?{view}:{}) })
+export const openWindow = (kind: 'settings' | 'player' | 'sources', view?:'shares'|'transfers'|'providers'|'add-provider'|'ai'|'general'|'account') => nativeCall<void>('window_open', { kind, ...(view?{view}:{}) })
 export const openFile = () => nativeCall<string | null>('choose_file')
 export const revealData = () => nativeCall<void>('reveal_data_directory')
 export const checkAppUpdate = () => nativeCall<import('./contracts').AppUpdateInfo>('app_check_update')
@@ -24,7 +29,7 @@ export async function onAppUpdateProgress(callback: (progress: import('./contrac
   if (!isNative()) return () => {}
   return listen<import('./contracts').AppUpdateProgress>('app-update:progress', event => callback(event.payload))
 }
-export const openWebsite = (target: 'help' | 'feedback' | 'download' | 'releases' | 'github' | 'website' | 'changelog' | 'changelog-en') => nativeCall<void>('open_website', { target })
+export const openWebsite = (target: 'help' | 'feedback' | 'download' | 'releases' | 'github' | 'website' | 'changelog' | 'changelog-en' | 'desktop-pro' | 'pro') => nativeCall<void>('open_website', { target })
 export const showContextMenu = (x: number, y: number) => nativeCall<void>('show_context_menu', { x, y })
 export async function onSettingsChanged(callback: (settings: Settings) => void): Promise<UnlistenFn> {
   if (!isNative()) return () => {}

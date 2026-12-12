@@ -50,7 +50,7 @@ const emit = defineEmits<{
         <span class="mini-queue-idx">{{ index + 1 }}</span>
         <span class="mini-queue-name">{{ track.file_name }}</span>
         <MusicDownloadBadge :track="track" />
-        <button class="mini-queue-rm" @click.stop="emit('remove', index)" :title="tt('music.remove')">×</button>
+        <button class="mini-queue-rm" @click.stop="emit('remove', index)" :title="tt('music.remove')"><X :size="14" :stroke-width="1.75" /></button>
       </div>
       <div v-if="!tracks.length" class="mini-queue-empty">{{ tt('music.queueEmpty') }}</div>
     </div>
@@ -66,9 +66,9 @@ const emit = defineEmits<{
   width: min(400px, calc(100vw - 32px));
   max-height: 360px;
   padding: 12px;
-  border-radius: 14px;
-  border: 1px solid rgba(0,245,212,.14);
-  background: linear-gradient(145deg, rgba(18,18,23,.88), rgba(8,8,12,.94));
+  border-radius: var(--bp-radius-md);
+  border: 1px solid color-mix(in srgb, var(--bp-brand-primary, #f3903f) 24%, rgba(255,255,255,.12));
+  background: var(--bp-surface-player, linear-gradient(145deg, rgba(18,18,23,.92), rgba(10,10,14,.96)));
   backdrop-filter: blur(28px) saturate(1.1);
   box-shadow: 0 22px 64px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.06);
   opacity: 0;
@@ -81,11 +81,11 @@ const emit = defineEmits<{
 .mini-queue-head {
   display: flex; align-items: center; gap: 10px; margin-bottom: 8px;
 }
-.mini-queue-title { font-size: 12px; font-weight: 700; color: rgba(255,255,255,.9); }
-.mini-queue-count { font-size: 10.5px; color: rgba(255,255,255,.4); flex: 1; }
+.mini-queue-title { font-size: 12px; font-weight: 700; color: rgba(255,255,255,.92); }
+.mini-queue-count { font-size: 11px; color: rgba(255,255,255,.45); flex: 1; font-variant-numeric: tabular-nums; }
 .mini-queue-close {
   width: 24px; height: 24px; border: 1px solid rgba(255,255,255,.1); border-radius: 6px;
-  background: rgba(255,255,255,.04); color: rgba(255,255,255,.5); cursor: pointer;
+  background: rgba(255,255,255,.04); color: rgba(255,255,255,.55); cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
 .mini-queue-close:hover { background: rgba(255,255,255,.1); color: #fff; }
@@ -95,13 +95,13 @@ const emit = defineEmits<{
   border: 1px solid rgba(255,255,255,.04); background: rgba(255,255,255,.025); cursor: pointer;
   transition: all .15s;
 }
-.mini-queue-row:hover { background: rgba(0,245,212,.07); border-color: rgba(0,245,212,.18); }
-.mini-queue-row.now { border-color: rgba(0,245,212,.32); background: rgba(0,245,212,.075); }
-.mini-queue-idx { font-size: 10.5px; color: rgba(255,255,255,.34); width: 20px; text-align: right; }
-.mini-queue-name { flex: 1; font-size: 11.5px; color: rgba(255,255,255,.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mini-queue-rm { width: 22px; height: 22px; border: none; border-radius: 5px; background: rgba(255,255,255,.06); color: rgba(255,255,255,.45); cursor: pointer; font-size: 14px; }
-.mini-queue-rm:hover { background: rgba(255,86,100,.7); color: #fff; }
-.mini-queue-empty { padding: 20px; text-align: center; color: rgba(255,255,255,.32); font-size: 11px; }
+.mini-queue-row:hover { background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 10%, transparent); border-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 24%, transparent); }
+.mini-queue-row.now { border-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 42%, transparent); background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 14%, transparent); }
+.mini-queue-idx { font-size: 11px; color: rgba(255,255,255,.4); width: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+.mini-queue-name { flex: 1; font-size: 12px; color: rgba(255,255,255,.88); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-queue-rm { width: 24px; height: 24px; border: none; border-radius: var(--bp-radius-xs); background: rgba(255,255,255,.06); color: rgba(255,255,255,.5); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.mini-queue-rm:hover { background: var(--bp-status-danger, #ef4444); color: #fff; }
+.mini-queue-empty { padding: 20px; text-align: center; color: rgba(255,255,255,.4); font-size: 11px; }
 .library-queue-drawer { position:fixed; left:auto; right:24px; bottom:100px; z-index:110; transform:none!important; background:var(--color-bg-popup); color:var(--color-text-1); border-color:var(--color-border-2); }
 .library-queue-drawer .mini-queue-name,.library-queue-drawer .mini-queue-title { color:var(--color-text-1); }
 </style>

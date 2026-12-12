@@ -92,21 +92,21 @@ function stripExt(name: string) {
   <aside :class="['music-queue-panel', 'playlist-panel', visible ? 'show' : '']" :aria-hidden="!visible" :inert="!visible">
     <div class="music-queue-head">
       <div class="music-queue-tabs">
-        <button :class="['panel-tab', { on: panelTab === 'queue' }]" @click="emit('update:panelTab', 'queue')">当前队列</button>
-        <button :class="['panel-tab', { on: panelTab === 'playlists' || panelTab === 'fav' || panelTab === 'recent' }]" @click="emit('update:panelTab', 'playlists')">我的歌单</button>
-        <button :class="['panel-tab', { on: panelTab === 'podcasts' }]" @click="emit('update:panelTab', 'podcasts')">我的播客</button>
+        <button :class="['panel-tab', { on: panelTab === 'queue' }]" @click="emit('update:panelTab', 'queue')">{{ tt('music.currentQueue') }}</button>
+        <button :class="['panel-tab', { on: panelTab === 'playlists' || panelTab === 'fav' || panelTab === 'recent' }]" @click="emit('update:panelTab', 'playlists')">{{ tt('music.myPlaylists') }}</button>
+        <button :class="['panel-tab', { on: panelTab === 'podcasts' }]" @click="emit('update:panelTab', 'podcasts')">{{ tt('music.myPodcasts') }}</button>
       </div>
-      <button class="music-queue-close" @click="emit('close')"><X :size="16" /></button>
+      <button class="music-queue-close" @click="emit('close')"><X :size="16" :stroke-width="1.75" /></button>
     </div>
     <div v-if="panelTab === 'queue'" class="music-queue-controls">
-      <button :aria-label="tt('music.modeShuffle')" :aria-pressed="!!shuffled" :class="{ active: shuffled }" @click="emit('shuffle')"><Shuffle :size="20" /></button>
-      <button :aria-label="tt(repeatOne ? 'music.modeLoopOne' : 'music.modeLoopList')" :aria-pressed="!!repeatOne" @click="emit('repeat')"><Repeat1 v-if="repeatOne" :size="20" /><Repeat v-else :size="20" /></button>
-      <button :aria-label="tt('music.automaticContinuation')" :aria-pressed="!!automaticContinuation" :class="{ active: automaticContinuation }" @click="emit('automatic-continuation')"><Infinity :size="20" /></button>
-      <button :title="tt(crossfadeAvailable ? 'music.crossfadeThreeSeconds' : 'music.crossfadeRequiresUpdatedCore')" :aria-label="tt('music.crossfadeThreeSeconds')" :aria-pressed="!!crossfade" :class="{ active: crossfade }" :disabled="!crossfadeAvailable" @click="emit('crossfade')"><Blend :size="20" /></button>
+      <button :aria-label="tt('music.modeShuffle')" :aria-pressed="!!shuffled" :class="{ active: shuffled }" @click="emit('shuffle')"><Shuffle :size="20" :stroke-width="1.75" /></button>
+      <button :aria-label="tt(repeatOne ? 'music.modeLoopOne' : 'music.modeLoopList')" :aria-pressed="!!repeatOne" @click="emit('repeat')"><Repeat1 v-if="repeatOne" :size="20" :stroke-width="1.75" /><Repeat v-else :size="20" :stroke-width="1.75" /></button>
+      <button :aria-label="tt('music.automaticContinuation')" :aria-pressed="!!automaticContinuation" :class="{ active: automaticContinuation }" @click="emit('automatic-continuation')"><Infinity :size="20" :stroke-width="1.75" /></button>
+      <button :title="tt(crossfadeAvailable ? 'music.crossfadeThreeSeconds' : 'music.crossfadeRequiresUpdatedCore')" :aria-label="tt('music.crossfadeThreeSeconds')" :aria-pressed="!!crossfade" :class="{ active: crossfade }" :disabled="!crossfadeAvailable" @click="emit('crossfade')"><Blend :size="20" :stroke-width="1.75" /></button>
     </div>
     <div class="music-queue-search">
       <input :value="filter" :placeholder="tt('music.searchQueue')" @input="emit('update:filter', ($event.target as HTMLInputElement).value)" />
-      <button v-if="filter" @click="emit('update:filter', '')"><X :size="13" /></button>
+      <button v-if="filter" @click="emit('update:filter', '')"><X :size="13" :stroke-width="1.75" /></button>
     </div>
     <div v-if="panelTab==='playlists'" class="music-queue-list">
       <MineradioPlaylistCatalog v-model="selectedCollection" theme="stage" :collections="collections" :query="filter" :current-key="currentKey" :error="playlistError" @create="emit('create-playlist',$event)" @refresh="emit('refresh-playlists')" @rename="(id,name)=>emit('rename-playlist',id,name)" @delete="emit('delete-playlist',$event)" @remove="(id,track)=>emit('remove-playlist-track',id,track)" @play="(tracks,target)=>emit('play-collection',tracks,target)"/>
@@ -127,11 +127,11 @@ function stripExt(name: string) {
         </span>
         </button>
         <MusicDownloadBadge :track="row.track" />
-        <button v-if="panelTab === 'queue'" class="music-queue-action qi-act" :title="tt('music.playNext')" @click.stop="emit('next-play', row.sourceIndex)"><SkipForward :size="13" /></button>
-        <button v-if="panelTab === 'queue'" class="music-queue-action qi-act" :title="tt('music.removeFromQueue')" @click.stop="emit('remove-queue', row.sourceIndex)"><Trash2 :size="13" /></button>
-        <button v-else-if="panelTab === 'fav'" class="music-queue-action qi-act liked" :title="tt('music.removeFavorite')" @click.stop="emit('remove-fav', row.track)"><X :size="13" /></button>
+        <button v-if="panelTab === 'queue'" class="music-queue-action qi-act" :title="tt('music.playNext')" @click.stop="emit('next-play', row.sourceIndex)"><SkipForward :size="13" :stroke-width="1.75" /></button>
+        <button v-if="panelTab === 'queue'" class="music-queue-action qi-act" :title="tt('music.removeFromQueue')" @click.stop="emit('remove-queue', row.sourceIndex)"><Trash2 :size="13" :stroke-width="1.75" /></button>
+        <button v-else-if="panelTab === 'fav'" class="music-queue-action qi-act liked" :title="tt('music.removeFavorite')" @click.stop="emit('remove-fav', row.track)"><X :size="13" :stroke-width="1.75" /></button>
         <button v-else :class="['music-queue-action', 'qi-act', favSet.has(musicTrackKey(row.track)) ? 'liked' : '']" :title="tt('music.favorites')" @click.stop="emit('toggle-fav', row.track)">
-          <Heart :size="14" :fill="favSet.has(musicTrackKey(row.track)) ? 'currentColor' : 'none'" />
+          <Heart :size="14" :stroke-width="1.75" :fill="favSet.has(musicTrackKey(row.track)) ? 'currentColor' : 'none'" />
         </button>
       </div>
       <div v-if="!totalFiltered" class="music-queue-empty">{{ panelTab === 'podcasts' ? '暂无已导入的播客音频' : tt('music.noContent') }}</div>
@@ -208,7 +208,8 @@ function stripExt(name: string) {
 }
 .music-queue-tabs button.on {
   color: #fff;
-  background: rgba(0,245,212,.12);
+  background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 18%, transparent);
+  border-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 34%, transparent);
 }
 .music-queue-close {
   width: 30px;
@@ -267,7 +268,7 @@ function stripExt(name: string) {
   margin: 5px 0;
   padding: 8px;
   border: 1px solid rgba(255,255,255,.055);
-  border-radius: 11px;
+  border-radius: var(--bp-radius-md);
   background: rgba(255,255,255,.035);
   color: rgba(255,255,255,.82);
   text-align: left;
@@ -275,12 +276,12 @@ function stripExt(name: string) {
   transition: background .18s, border-color .18s, transform .18s;
 }
 .music-queue-play { display:flex;align-items:center;gap:10px;flex:1;min-width:0;border:0;padding:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer; }
-.music-queue-play:focus-visible,.music-queue-action:focus-visible { outline:2px solid #00f5d4;outline-offset:3px; }
+.music-queue-play:focus-visible,.music-queue-action:focus-visible { outline:2px solid var(--bp-border-focus, #f3903f);outline-offset:3px; }
 .music-queue-row:hover,
 .music-queue-row.cur {
-  background: rgba(0,245,212,.075);
-  border-color: rgba(0,245,212,.36);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 10px 28px rgba(0,245,212,.06);
+  background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 10%, transparent);
+  border-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 38%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 10px 28px color-mix(in srgb, var(--bp-brand-primary, #f3903f) 8%, transparent);
 }
 .music-queue-num {
   width: 22px;
@@ -321,8 +322,8 @@ function stripExt(name: string) {
   font-weight: 700;
 }
 .music-queue-sub {
-  color: rgba(255,255,255,.40);
-  font-size: 10.5px;
+  color: rgba(255,255,255,.45);
+  font-size: 11px;
 }
 .music-queue-action {
   width: 28px;
@@ -330,7 +331,7 @@ function stripExt(name: string) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   background: transparent;
   color: rgba(255,255,255,.35);
 }
@@ -339,7 +340,7 @@ function stripExt(name: string) {
 }
 .music-queue-action:hover,
 .music-queue-action.liked {
-  color: #8ff5ea;
+  color: var(--bp-brand-primary, #f3903f);
   background: rgba(255,255,255,.055);
 }
 .music-queue-empty {
@@ -362,7 +363,7 @@ function stripExt(name: string) {
 
 <style scoped>
 .music-queue-controls { display:flex;gap:10px;padding:12px 16px; }
-.music-queue-controls button { flex:1;display:flex;justify-content:center;border:0;border-radius:22px;padding:10px;color:inherit;background:#ffffff18;cursor:pointer; }
+.music-queue-controls button { flex:1;display:flex;justify-content:center;border:0;border-radius:var(--bp-radius-pill);padding:10px;color:inherit;background:#ffffff18;cursor:pointer; }
 .music-queue-controls button:disabled { opacity:.4;cursor:not-allowed; }
 .music-queue-controls button.active { background:#ffffff60;color:#202020; }
 </style>
@@ -370,5 +371,5 @@ function stripExt(name: string) {
 <style scoped>.music-queue-panel{left:24px;right:auto;transform:translateX(calc(-100% - 30px))}.music-queue-panel.show{left:24px;right:auto;transform:translateX(0)}</style>
 
 <style scoped>
-.collection-tools{display:flex;align-items:center;gap:10px;padding:10px 14px;color:#fffc;font-size:12px}.collection-tools button,.collection-row{border:1px solid #ffffff18;border-radius:9px;background:#ffffff0c;color:inherit;cursor:pointer;padding:8px 10px}.collection-tools input{min-width:0;width:100%;background:#ffffff12;color:white;border:1px solid #ffffff20;border-radius:8px;padding:8px}.collection-row{display:flex;align-items:center;gap:12px;width:100%;margin:5px 0;text-align:left}.collection-row>span:first-of-type{flex:1;display:grid;gap:4px}.collection-row small{opacity:.5}.collection-row:hover{background:#ffffff18}.music-queue-tabs{gap:4px;flex-wrap:nowrap}.music-queue-tabs button{font-size:11px;padding:0 8px;white-space:nowrap}
+.collection-tools{display:flex;align-items:center;gap:10px;padding:10px 14px;color:#fffc;font-size:12px}.collection-tools button,.collection-row{border:1px solid #ffffff18;border-radius:var(--bp-radius-sm);background:#ffffff0c;color:inherit;cursor:pointer;padding:8px 10px}.collection-tools input{min-width:0;width:100%;background:#ffffff12;color:white;border:1px solid #ffffff20;border-radius:8px;padding:8px}.collection-row{display:flex;align-items:center;gap:12px;width:100%;margin:5px 0;text-align:left}.collection-row>span:first-of-type{flex:1;display:grid;gap:4px}.collection-row small{opacity:.5}.collection-row:hover{background:#ffffff18}.music-queue-tabs{gap:4px;flex-wrap:nowrap}.music-queue-tabs button{font-size:11px;padding:0 8px;white-space:nowrap}
 </style>

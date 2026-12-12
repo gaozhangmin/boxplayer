@@ -1,0 +1,284 @@
+/* BoxPlayer Desktop Design Tokens — Single Source of Truth */
+
+:root {
+  /* Surfaces */
+  --bp-surface-canvas: #fafafa;
+  --bp-surface-elevated: #ffffff;
+  --bp-surface-subtle: #f1f2f4;
+  --bp-surface-overlay: #ffffff;
+  --bp-surface-player: rgba(20, 21, 24, 0.88);
+  --bp-surface-sidebar: rgba(236, 236, 236, 0.91);
+  --bp-surface-control: rgba(255, 255, 255, 0.72);
+  --bp-surface-hover: rgba(20, 22, 26, 0.05);
+  --bp-surface-pressed: rgba(20, 22, 26, 0.1);
+  --bp-surface-scrim: rgba(0, 0, 0, 0.32);
+
+  /* Brand (Warm Amber — single brand color) */
+  --bp-brand-primary: #bf560a;
+  --bp-brand-primary-rgb: 191, 86, 10;
+  --bp-brand-primary-hover: #a44807;
+  --bp-brand-primary-hover-rgb: 164, 72, 7;
+  --bp-brand-primary-pressed: #8a3b05;
+  --bp-brand-on-primary: #ffffff;
+  --bp-brand-tint: rgba(191, 86, 10, 0.11);
+  --bp-brand-tint-strong: rgba(191, 86, 10, 0.18);
+
+  /* Text */
+  --bp-text-primary: #17171a;
+  --bp-text-secondary: #5e626a;
+  --bp-text-tertiary: #8b8f98;
+  --bp-text-on-media: #ffffff;
+
+  /* Borders & Focus */
+  --bp-border-subtle: rgba(20, 22, 26, 0.09);
+  --bp-border-strong: rgba(20, 22, 26, 0.18);
+  --bp-border-focus: #bf560a;
+
+  /* Semantic Status */
+  --bp-status-success: #147a4a;
+  --bp-status-success-bg: rgba(20, 122, 74, 0.12);
+  --bp-status-warning: #b45309;
+  --bp-status-warning-bg: rgba(180, 83, 9, 0.12);
+  --bp-status-danger: #d92d20;
+  --bp-status-danger-hover: #b92418;
+  --bp-status-danger-bg: #feecec;
+  --bp-status-info: #006baa;
+  --bp-status-info-bg: rgba(0, 107, 170, 0.12);
+
+  /* Media */
+  --bp-media-unwatched: #bf560a;
+
+  /* Semantic Favorite Category Gradients */
+  --bp-fav-grad-default: linear-gradient(90deg, #ff5b00, #ff9600);
+  --bp-fav-grad-movies: linear-gradient(90deg, #0075ff, #17c9e8);
+  --bp-fav-grad-tv: linear-gradient(90deg, #ff1c61, #e434f1);
+  --bp-fav-grad-music: linear-gradient(90deg, #3288c8, #25c1df);
+  --bp-fav-grad-server: linear-gradient(90deg, #7229a7, #a32bf1);
+  --bp-fav-grad-folder: linear-gradient(90deg, #ff8500, #ffc326);
+  --bp-fav-grad-playlist: linear-gradient(90deg, #ff452c, #ff9f57);
+  --bp-fav-grad-other: linear-gradient(90deg, #20c866, #08dfc2);
+  --bp-fav-grad-book: linear-gradient(90deg, #777036, #b6a644);
+  --bp-fav-stroke: rgba(255, 255, 255, 0.16);
+  --bp-fav-icon: rgba(255, 255, 255, 0.85);
+
+  /* State & Controls */
+  --bp-disabled-opacity: 0.45;
+  --bp-switch-off-track: #d1d5db;
+  --bp-switch-thumb: #ffffff;
+
+  /* Elevation */
+  --bp-elevation-sm: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --bp-elevation-overlay: 0 12px 36px rgba(0, 0, 0, 0.22);
+
+  /* Typography */
+  --bp-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
+  --bp-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bp-weight-regular: 400;
+  --bp-weight-medium: 500;
+  --bp-weight-semibold: 600;
+  --bp-weight-bold: 700;
+
+  --bp-type-display-size: 28px;
+  --bp-type-display-lh: 1.15;
+  --bp-type-display-weight: 700;
+
+  --bp-type-page-title-size: 22px;
+  --bp-type-page-title-lh: 1.2;
+  --bp-type-page-title-weight: 600;
+
+  --bp-type-section-title-size: 17px;
+  --bp-type-section-title-lh: 1.25;
+  --bp-type-section-title-weight: 600;
+
+  --bp-type-body-strong-size: 14px;
+  --bp-type-body-strong-lh: 1.35;
+  --bp-type-body-strong-weight: 600;
+
+  --bp-type-body-size: 14px;
+  --bp-type-body-lh: 1.45;
+  --bp-type-body-weight: 400;
+
+  --bp-type-supporting-size: 12px;
+  --bp-type-supporting-lh: 1.4;
+  --bp-type-supporting-weight: 400;
+
+  --bp-type-caption-size: 11px;
+  --bp-type-caption-lh: 1.2;
+  --bp-type-caption-weight: 500;
+
+  /* Spacing (4px baseline grid) */
+  --bp-space-0-5: 2px;
+  --bp-space-1: 4px;
+  --bp-space-2: 8px;
+  --bp-space-3: 12px;
+  --bp-space-4: 16px;
+  --bp-space-5: 20px;
+  --bp-space-6: 24px;
+  --bp-space-7: 28px;
+  --bp-space-8: 32px;
+  --bp-space-12: 48px;
+  --bp-space-page-x: 28px;
+
+  /* Shape & Stroke */
+  --bp-radius-xs: 6px;
+  --bp-radius-sm: 8px;
+  --bp-radius-md: 12px;
+  --bp-radius-lg: 16px;
+  --bp-radius-sheet: 20px;
+  --bp-radius-pill: 9999px;
+  --bp-stroke-hairline: 1px;
+  --bp-stroke-focus: 2px;
+
+  /* Grid & Section Spacing */
+  --bp-grid-gap-x: 16px;
+  --bp-grid-gap-y: 22px;
+  --bp-section-gap: 28px;
+
+  /* Dimensions & Targets */
+  --bp-ui-scale: 1;
+  --bp-type-compact-size: 13px;
+  --bp-touch-target-min: 32px;
+  --bp-toolbar-height: 52px;
+  --bp-sidebar-expanded: 240px;
+  --bp-sidebar-collapsed: 68px;
+  --bp-btn-sm: 28px;
+  --bp-btn-md: 34px;
+  --bp-btn-lg: 40px;
+  --bp-btn-toolbar: 34px;
+  --bp-btn-close: 32px;
+  --bp-input-height: 34px;
+  --bp-select-height: 34px;
+  --bp-search-height: 36px;
+  --bp-menu-item-height: 34px;
+  --bp-list-row-min: 44px;
+  --bp-settings-row-min: 52px;
+  --bp-dialog-xs: 380px;
+  --bp-dialog-sm: 440px;
+  --bp-dialog-md: 540px;
+  --bp-dialog-lg: 720px;
+  --bp-dialog-xl: 860px;
+  --bp-dialog-max: min(92vw, 960px);
+
+  /* Iconography & Poster Metrics */
+  --bp-icon-badge: 14px;
+  --bp-icon-xs: 14px;
+  --bp-icon-sm: 16px;
+  --bp-icon-nav: 18px;
+  --bp-icon-md: 20px;
+  --bp-icon-lg: 24px;
+  --bp-icon-xl: 48px;
+  --bp-card-radius-sm: 8px;
+  --bp-card-radius-md: 12px;
+  --bp-card-radius-lg: 16px;
+  --bp-poster-ratio-portrait: 2 / 3;
+  --bp-poster-ratio-landscape: 16 / 9;
+  --bp-poster-ratio-square: 1 / 1;
+  --bp-poster-ratio-feature: 1.8;
+  --bp-grid-poster-min: 136px;
+  --bp-grid-landscape-min: 240px;
+  --bp-grid-source-min: 156px;
+  --bp-thumb-list-portrait-w: 80px;
+  --bp-thumb-list-landscape-w: 160px;
+  --bp-thumb-list-square: 64px;
+  --bp-unwatched-corner: 16px;
+
+  /* Layering */
+  --bp-z-base: 0;
+  --bp-z-sticky: 100;
+  --bp-z-header: 200;
+  --bp-z-drawer: 400;
+  --bp-z-menu: 500;
+  --bp-z-modal: 1000;
+  --bp-z-tooltip: 1500;
+  --bp-z-toast: 2000;
+
+  /* Compatibility aliases bound strictly to --bp-* */
+  --background: var(--bp-surface-canvas);
+  --foreground: var(--bp-text-primary);
+  --primary: var(--bp-brand-primary);
+  --primary-foreground: var(--bp-brand-on-primary);
+  --secondary: var(--bp-surface-subtle);
+  --muted: var(--bp-surface-hover);
+  --muted-text: var(--bp-text-secondary);
+  --border: var(--bp-border-subtle);
+  --destructive: var(--bp-status-danger);
+  --destructive-foreground: #ffffff;
+  --sidebar-surface: var(--bp-surface-sidebar);
+  --control-surface: var(--bp-surface-control);
+  --control-border: var(--bp-border-strong);
+}
+
+:root.dark {
+  --bp-surface-canvas: #161618;
+  --bp-surface-elevated: #1d1d20;
+  --bp-surface-subtle: #26272b;
+  --bp-surface-overlay: #222327;
+  --bp-surface-player: rgba(20, 21, 24, 0.88);
+  --bp-surface-sidebar: rgba(34, 34, 38, 0.92);
+  --bp-surface-control: rgba(255, 255, 255, 0.06);
+  --bp-surface-hover: rgba(255, 255, 255, 0.07);
+  --bp-surface-pressed: rgba(255, 255, 255, 0.12);
+  --bp-surface-scrim: rgba(0, 0, 0, 0.56);
+
+  --bp-brand-primary: #f3903f;
+  --bp-brand-primary-rgb: 243, 144, 63;
+  --bp-brand-primary-hover: #f7a45e;
+  --bp-brand-primary-hover-rgb: 247, 164, 94;
+  --bp-brand-primary-pressed: #e07e2c;
+  --bp-brand-on-primary: #1a0d02;
+  --bp-brand-tint: rgba(243, 144, 63, 0.16);
+  --bp-brand-tint-strong: rgba(243, 144, 63, 0.24);
+
+  --bp-text-primary: #f4f4f6;
+  --bp-text-secondary: #a1a1aa;
+  --bp-text-tertiary: #71717a;
+
+  --bp-border-subtle: rgba(255, 255, 255, 0.09);
+  --bp-border-strong: rgba(255, 255, 255, 0.18);
+  --bp-border-focus: #f3903f;
+
+  --bp-status-success: #5cd79d;
+  --bp-status-success-bg: rgba(92, 215, 157, 0.16);
+  --bp-status-warning: #f6c65e;
+  --bp-status-warning-bg: rgba(246, 198, 94, 0.16);
+  --bp-status-danger: #ff6961;
+  --bp-status-danger-hover: #ff827b;
+  --bp-status-danger-bg: rgba(255, 105, 97, 0.16);
+  --bp-status-info: #5cc3f2;
+  --bp-status-info-bg: rgba(92, 195, 242, 0.16);
+
+  --bp-media-unwatched: #f3903f;
+
+  --bp-switch-off-track: #48494f;
+  --bp-switch-thumb: #f4f4f6;
+
+  --bp-elevation-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --bp-elevation-overlay: 0 12px 36px rgba(0, 0, 0, 0.36);
+
+  --destructive-foreground: #17171a;
+}
+
+/* Forced-dark scope for video & music player surfaces */
+.bp-player-surface {
+  --bp-surface-canvas: #141518;
+  --bp-surface-elevated: #1d1d20;
+  --bp-surface-subtle: #26272b;
+  --bp-surface-overlay: rgba(20, 21, 24, 0.94);
+  --bp-surface-hover: rgba(255, 255, 255, 0.08);
+  --bp-surface-pressed: rgba(255, 255, 255, 0.14);
+  --bp-brand-primary: #f3903f;
+  --bp-brand-primary-rgb: 243, 144, 63;
+  --bp-brand-primary-hover: #f7a45e;
+  --bp-brand-on-primary: #1a0d02;
+  --bp-brand-tint: rgba(243, 144, 63, 0.16);
+  --bp-text-primary: #f4f4f6;
+  --bp-text-secondary: #a1a1aa;
+  --bp-text-tertiary: #71717a;
+  --bp-border-subtle: rgba(255, 255, 255, 0.1);
+  --bp-border-strong: rgba(255, 255, 255, 0.2);
+  --bp-border-focus: #f3903f;
+  --bp-status-danger: #ff6961;
+  --bp-status-danger-bg: rgba(255, 105, 97, 0.16);
+  --bp-switch-off-track: #48494f;
+  --bp-switch-thumb: #f4f4f6;
+}

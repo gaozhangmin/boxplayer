@@ -46,6 +46,14 @@ describe('ported cloud protocol contracts',()=>{
   await expect(cloud123.list(account('123'),'')).rejects.toThrow('123 目录列表请求失败（5113）')
   await expect(cloud123.resolve(account('123'),item)).rejects.toThrow('123 下载地址请求失败（5113）')
  })
+ it('123 falls back to finished transcode stream when download_info fails or is empty',async()=>{
+  vi.mocked(json)
+   .mockResolvedValueOnce({code:5113,message:'quota'})
+   .mockResolvedValueOnce({code:0,data:{list:[{url:'https://cdn.test/720.mp4',resolution:'720p',height:720,status:255},{url:'https://cdn.test/1080.mp4',resolution:'1080p',height:1080,status:255},{url:'https://cdn.test/pending.mp4',resolution:'2160p',height:2160,status:1}]}})
+  const resolved=await cloud123.resolve(account('123'),item)
+  expect(resolved.url).toBe('https://cdn.test/1080.mp4')
+  expect(vi.mocked(json).mock.calls[1]?.[2]).toContain('/api/v1/video/transcode/list?fileId=')
+ })
  it('115 preserves original category and continues without a provider total',async()=>{
   setActivePinia(createPinia());useFileSourcesStore().accounts=[account('115')]
   vi.mocked(nativeCall).mockResolvedValue({status:200,headers:{},body:Array.from(new TextEncoder().encode(JSON.stringify({code:0,data:Array.from({length:200},(_,n)=>({fid:String(n+1),pid:'0',fn:n===0?'folder':'movie.mp4',fc:n===0?'0':'1',fs:42}))}))),finalUrl:''})

@@ -50,10 +50,10 @@ it('shows missing converter diagnostics without replacing a preview with a stale
  const file={sourceId:'local',fileId:'sample.pptx',name:'sample.pptx'}
  vi.mocked(nativeCall).mockImplementation(async(command:string)=>{if(command==='office_convert')throw {code:'OFFICE_TOOL_MISSING',message:'Office 转 PDF 需要本机 LibreOffice，请安装后重试'};return 'media-test://code' as any})
  const wrapper=mount(Workspace,{props:{kind:'preview',payload:{view:'office',file}}})
- try{await flushPromises();expect(wrapper.get('header').text()).toContain('网页预览');expect(toast.error).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({description:expect.stringContaining('LibreOffice'),position:'bottom-right'}));expect(app.pageEpub).toBeUndefined()
+ try{await flushPromises();expect(wrapper.get('header').text()).toContain('网页预览');expect(wrapper.get('.media-load-failure [role=alert]').text()).toContain('LibreOffice');expect(wrapper.get('.media-load-failure button').text()).toBe('重试');expect(toast.error).not.toHaveBeenCalled();expect(app.pageEpub).toBeUndefined()
  let finish!:(url:string)=>void
  vi.mocked(nativeCall).mockImplementation(async(command:string)=>command==='office_convert'?await new Promise<string>(resolve=>{finish=resolve}):'media-test://code' as any)
- await wrapper.setProps({payload:{view:'office',file:{...file,fileId:'second.pptx'}}});await flushPromises()
+ await wrapper.get('.media-load-failure button').trigger('click');await flushPromises()
  await wrapper.setProps({payload:{view:'code',file:{sourceId:'local',fileId:'sample.json',name:'sample.json'}}});await flushPromises();expect(wrapper.find('.code-preview').exists()).toBe(true)
  finish('media-test://old-office-result');await flushPromises();expect(app.pageEpub).toBeUndefined();expect(wrapper.find('.code-preview').exists()).toBe(true)
  }finally{wrapper.unmount()}

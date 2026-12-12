@@ -167,7 +167,7 @@ export async function inspectShareLinkTree(input: {
     // Only a provider's explicit cancellation/expiry code proves a dead share.
     // Auth/network/HTTP errors, wrong passwords and opaque sidecar failures do not.
     const invalid = invalidShareReason(error.code)
-    const message = error.message && error.message !== '[object Object]' ? error.message : '分享检查失败，请稍后重试'
+    const message = error.message && error.message !== '[object Object]' && error.message !== '操作失败，请稍后重试' ? error.message : '分享检查失败，请稍后重试'
     return failed(invalid ? false : null, invalid || message)
   }
 }

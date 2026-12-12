@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { retryWithFocus } from '@/lib/retryFocus'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole } from 'lucide-vue-next'
+import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole, Search, X } from 'lucide-vue-next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { toast } from 'vue-sonner'
@@ -117,7 +118,21 @@ const selectedPanel = ref<PanelId>(isPanelId(initialPanel) ? initialPanel : 'gen
 function panelLabel(panel: PanelItem) { return 'label' in panel ? t(panel.label) : en.value ? panel.en : panel.zh }
 const playbackMode = computed(() => ['player','video','audio','subtitle'].includes(selectedPanel.value) ? selectedPanel.value as 'player'|'video'|'audio'|'subtitle' : undefined)
 const accountOpen = ref(initialPanel === 'account'), traktOpen = ref(false), syncError = ref(''), syncBusy = ref(false), accountSyncRefreshTick = ref(0)
-watch(selectedPanel, () => { accountOpen.value = false; traktOpen.value = false; syncError.value = '' })
+const settingsScroll = ref<HTMLElement>()
+function retrySettings(event: MouseEvent) {
+  return retryWithFocus(event, settingsScroll.value, () => settings.initialize(), 'fieldset:not(:disabled) :is(button, input, select):not(:disabled)')
+}
+const panelScrollPositions = new Map<PanelId, number>()
+watch(selectedPanel, async (panel, previous) => {
+  accountOpen.value = false
+  traktOpen.value = false
+  syncError.value = ''
+  const scroll = settingsScroll.value
+  if (!scroll) return
+  panelScrollPositions.set(previous, scroll.scrollTop)
+  await nextTick()
+  if (selectedPanel.value === panel) scroll.scrollTop = panelScrollPositions.get(panel) ?? 0
+})
 async function importTraktProgress(records: PlaybackProgress[]) {
   if(syncBusy.value)return
   syncBusy.value=true;syncError.value=''
@@ -129,6 +144,107 @@ async function importTraktProgress(records: PlaybackProgress[]) {
   finally { syncBusy.value=false }
 }
 const collapsed=ref(false)
+const panelQuery = ref('')
+const panelFilterInput = ref<HTMLInputElement>()
+const settingsNavEl = ref<HTMLElement>()
+let accountReturnFocus: HTMLElement | null = null
+function openAccountModal() {
+  const active = document.activeElement
+  accountReturnFocus = active instanceof HTMLElement ? active : null
+  accountOpen.value = true
+}
+async function closeAccountModal() {
+  accountOpen.value = false
+  accountSyncRefreshTick.value++
+  await nextTick()
+  if (accountReturnFocus?.isConnected) accountReturnFocus.focus({ preventScroll: true })
+  accountReturnFocus = null
+}
+const panelSearchAliases: Record<string, string> = {
+  sync: 'icloud trakt account 账号 同步',
+  general: 'appearance theme dark light icon nfo auto sign 外观 主题 深色 浅色 图标 诊断',
+  language: 'locale audio subtitle 界面 音轨 字幕 语言',
+  providers: 'ai model api key openai 模型 供应商',
+  'add-provider': 'ai model add 添加 供应商',
+  ai: 'ai media acquisition tmdb 智能 刮削',
+  player: 'seek playback title mode 播放 进度 快进',
+  shortcuts: 'hotkey keybind 快捷键 键盘',
+  video: 'hardware decode hdr 视频 硬解',
+  audio: 'volume audio track 音频 声道',
+  subtitle: 'font size color position 字幕 字体 大小 颜色',
+  danmaku: 'bullet comment 弹幕',
+  'media-library': 'scan nfo metadata 媒体库 扫描 刮削',
+  'series-versions': 'version merge 剧集 系列 版本',
+  launch: 'tray login startup 启动 托盘 开机',
+  network: 'proxy http socks5 网络 代理',
+  transfers: 'download upload concurrency 传输 下载 上传',
+  migration: 'export import backup 数据 迁移 导出 导入',
+  storage: 'data directory path log 存储 数据目录 路径',
+  about: 'version update release notes changelog 关于 版本 更新',
+}
+const filteredPanelGroups = computed(() => {
+  const q = panelQuery.value.trim().toLowerCase()
+  if (!q) return panelGroups
+  return panelGroups
+    .map(group => {
+      const groupMatched = group.zh.toLowerCase().includes(q) || group.en.toLowerCase().includes(q)
+      const items = group.items.filter(item => {
+        if (groupMatched) return true
+        const label = panelLabel(item).toLowerCase()
+        const aliases = panelSearchAliases[item.id] ?? ''
+        return label.includes(q) || item.id.toLowerCase().includes(q) || aliases.includes(q)
+      })
+      return { ...group, items }
+    })
+    .filter(group => group.items.length > 0)
+})
+async function focusPanelFilter() {
+  if (collapsed.value) {
+    collapsed.value = false
+    await nextTick()
+  }
+  panelFilterInput.value?.focus()
+  panelFilterInput.value?.select()
+}
+function clearPanelFilter() {
+  panelQuery.value = ''
+  panelFilterInput.value?.focus()
+}
+function onNavKeydown(event: KeyboardEvent) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  const tabs = [...(settingsNavEl.value?.querySelectorAll<HTMLButtonElement>('.settings-tab') ?? [])]
+  if (!tabs.length) return
+  event.preventDefault()
+  const activeIndex = tabs.indexOf(document.activeElement as HTMLButtonElement)
+  const nextIndex = event.key === 'Home' ? 0
+    : event.key === 'End' ? tabs.length - 1
+    : activeIndex === -1 ? (event.key === 'ArrowUp' ? tabs.length - 1 : 0)
+    : (activeIndex + (event.key === 'ArrowUp' ? -1 : 1) + tabs.length) % tabs.length
+  tabs[nextIndex]?.focus()
+}
+function onFilterKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && panelQuery.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    panelQuery.value = ''
+    return
+  }
+  if (event.key === 'ArrowDown') {
+    const first = settingsNavEl.value?.querySelector<HTMLButtonElement>('.settings-tab')
+    if (first) {
+      event.preventDefault()
+      first.focus()
+    }
+    return
+  }
+  if (event.key === 'Enter') {
+    const first = filteredPanelGroups.value[0]?.items[0]
+    if (first) {
+      event.preventDefault()
+      selectedPanel.value = first.id
+    }
+  }
+}
 const providerPanel=computed(()=>selectedPanel.value==='providers'||selectedPanel.value==='add-provider')
 const activePanel=computed(()=>panels.find(panel=>panel.id===selectedPanel.value)!)
 const en=computed(()=>settings.value.language==='en')
@@ -206,7 +322,26 @@ async function applyUpdate() {
 let stopPanelListener: (() => void) | undefined
 let stopUpdateProgressListener: (() => void) | undefined
 let disposed=false
+function onSettingsKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') {
+    if (accountOpen.value || traktOpen.value) return
+    event.preventDefault()
+    event.stopPropagation()
+    void focusPanelFilter()
+    return
+  }
+  if (event.key === 'Escape') {
+    if (accountOpen.value || traktOpen.value) return
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (target?.closest('.electron-modal, [role="dialog"], [aria-modal="true"]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    void close()
+  }
+}
 onMounted(async () => {
+  window.addEventListener('keydown', onSettingsKeydown)
   if(!isNative())return
   await Promise.all([
     runtimeInfo().then(value=>{if(!disposed)info.value=value}).catch(error=>toast.error(asAppError(error).message)),
@@ -223,7 +358,7 @@ onMounted(async () => {
   ])
   if (!disposed) void runUpdateCheck({ silent: true })
 })
-onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListener?.() })
+onUnmounted(() => { disposed=true;window.removeEventListener('keydown', onSettingsKeydown);stopPanelListener?.();stopUpdateProgressListener?.() })
 </script>
 <template>
   <AppFrame>
@@ -232,9 +367,30 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
         <WindowBar :controls="false" class="settings-brand-header"><div class="settings-brand-title"><img :src="settingsBrandIcon" alt="" width="25" height="25"/><strong v-if="!collapsed">BoxPlayer</strong><button class="settings-collapse" :aria-label="collapsed?t('expand'):t('collapse')" @click="collapsed=!collapsed"><component :is="collapsed?ChevronsRight:ChevronsLeft" :size="17"/></button></div></WindowBar>
         <button class="settings-back" :title="t('back')" @click="close"><ArrowLeft :size="17"/><span v-if="!collapsed">{{t('back')}}</span></button>
         <div v-if="!collapsed" class="settings-nav-caption">{{t('settings')}}</div>
-        <nav :aria-label="t('preferences')">
-          <div v-if="!collapsed" class="settings-membership-rows">
-            <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
+        <div v-if="!collapsed" class="settings-nav-search">
+          <Search :size="13" aria-hidden="true" />
+          <input
+            ref="panelFilterInput"
+            v-model="panelQuery"
+            type="search"
+            data-testid="settings-panel-filter"
+            :placeholder="en ? 'Filter settings (⌘F)' : '筛选设置 (⌘F)'"
+            :aria-label="en ? 'Filter settings' : '筛选设置'"
+            @keydown="onFilterKeydown"
+          />
+          <button
+            v-if="panelQuery"
+            type="button"
+            class="settings-nav-search-clear"
+            :aria-label="en ? 'Clear filter' : '清空筛选'"
+            @click="clearPanelFilter"
+          >
+            <X :size="12" />
+          </button>
+        </div>
+        <nav ref="settingsNavEl" :aria-label="t('preferences')" @keydown="onNavKeydown">
+          <div v-if="!collapsed && !panelQuery.trim()" class="settings-membership-rows">
+            <button data-glass-control="off" class="settings-membership-row" @click="openAccountModal">
               <span class="settings-membership-icon" :class="{ 'is-pro': membership.tier !== 'standard' }" aria-hidden="true">
                 <component :is="membership.tier === 'standard' ? LockKeyhole : Trophy" :size="15" />
               </span>
@@ -248,7 +404,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
               </div>
               <ChevronRight :size="14" aria-hidden="true" />
             </button>
-            <button data-glass-control="off" class="settings-membership-row" @click="accountOpen=true">
+            <button data-glass-control="off" class="settings-membership-row" @click="openAccountModal">
               <span class="settings-membership-icon settings-account-icon" aria-hidden="true"><CircleUserRound :size="18" /></span>
               <div class="settings-membership-copy">
                 <strong>{{ settingsAccountTitle }}</strong>
@@ -257,7 +413,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
               <ChevronRight :size="14" aria-hidden="true" />
             </button>
           </div>
-          <div v-for="group in panelGroups" :key="group.id" class="settings-nav-group" :data-testid="'settings-group-' + group.id">
+          <div v-for="group in filteredPanelGroups" :key="group.id" class="settings-nav-group" :data-testid="'settings-group-' + group.id">
             <div v-if="group.zh && !collapsed" class="settings-nav-group-title">{{ en ? group.en : group.zh }}</div>
             <div v-else-if="group.zh && collapsed" class="settings-nav-group-divider" aria-hidden="true" />
             <button
@@ -276,14 +432,23 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
               <span v-if="panel.id === 'about' && updateInfo?.hasUpdate && !collapsed" class="settings-tab-update-dot" data-testid="about-update-dot" aria-hidden="true" />
             </button>
           </div>
+          <div v-if="!collapsed && panelQuery.trim() && !filteredPanelGroups.length" class="settings-nav-empty" role="status">
+            <span>{{ en ? 'No matching settings' : '没有匹配的设置项' }}</span>
+            <button type="button" @click="clearPanelFilter">{{ en ? 'Reset' : '重置' }}</button>
+          </div>
         </nav>
         <div class="settings-brand"><span v-if="!collapsed">BoxPlayer <span v-if="info?.version">v{{info.version}}</span></span></div>
       </aside>
       <main class="settings-pane">
         <WindowBar :controls="true" class="settings-pane-title"><component :is="activePanel.icon" :size="21"/><h1>{{panelLabel(activePanel)}}</h1></WindowBar>
-        <div class="settings-scroll" :class="{'provider-scroll':providerPanel}"><div class="settings-body" :class="{'provider-page':providerPanel}">
-          <ContentLoading v-if="!settings.ready" :label="t('settingsLoading')" />
-          <fieldset :disabled="settings.preview || !settings.ready || settings.saving" :class="{'provider-fieldset':providerPanel}">
+        <div ref="settingsScroll" tabindex="-1" class="settings-scroll" :class="{'provider-scroll':providerPanel}"><div class="settings-body" :class="{'provider-page':providerPanel}">
+          <div v-if="!settings.ready && settings.error" role="alert" class="settings-recovery">
+            <strong>{{ en ? 'Settings could not be loaded' : '未能读取设置' }}</strong>
+            <p>{{ settings.error }}</p>
+            <Button type="button" @click="retrySettings">{{ t('retry') }}</Button>
+          </div>
+          <ContentLoading v-else-if="!settings.ready" :label="t('settingsLoading')" />
+          <fieldset v-if="settings.ready" :disabled="settings.preview || settings.saving" :class="{'provider-fieldset':providerPanel}">
             <ProviderManager v-if="providerPanel" :key="selectedPanel" :mode="selectedPanel==='add-provider'?'add':'manage'" page @navigate="selectedPanel=$event==='add'?'add-provider':'providers'"/>
             <template v-if="selectedPanel==='general'">
               <section class="settings-section"><h2>{{t('appearance')}}</h2><div class="settings-card">
@@ -425,7 +590,7 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
           </section>
         </div></div>
       </main>
-      <BoxPlayerAccount v-if="accountOpen" @close="accountOpen=false; accountSyncRefreshTick++" />
+      <BoxPlayerAccount v-if="accountOpen" @close="closeAccountModal" />
       <TraktAccount v-if="traktOpen" :visible="traktOpen" @close="traktOpen=false" @progress="importTraktProgress" />
     </div>
   </AppFrame>
@@ -435,20 +600,33 @@ onUnmounted(() => { disposed=true;stopPanelListener?.();stopUpdateProgressListen
 .settings-membership-rows { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; padding-bottom:12px; }
 .settings-membership-row {
   display:grid; grid-template-columns:26px minmax(0,1fr) 14px; align-items:center; gap:8px;
-  width:100%; min-width:0; min-height:56px; padding:8px; border:0; border-radius:10px;
+  width:100%; min-width:0; min-height:56px; padding:8px; border:0; border-radius:var(--bp-radius-sm);
   background:transparent; color:var(--foreground); text-align:start; cursor:pointer;
 }
 .settings-membership-row:hover { background:var(--settings-selected); }
 .settings-membership-row:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
 .settings-membership-row > svg { color:var(--muted-text); }
 .settings-membership-icon {
-  display:grid; place-items:center; width:26px; height:26px; border-radius:8px;
+  display:grid; place-items:center; width:26px; height:26px; border-radius:var(--bp-radius-sm);
   color:var(--muted-text); background:var(--secondary);
 }
-.settings-membership-icon.is-pro { color:#b66d20; background:color-mix(in srgb,#b66d20 14%,transparent); }
-.dark .settings-membership-icon.is-pro { color:#e3ad67; background:#e3ad671c; }
+.settings-membership-icon.is-pro { color:var(--bp-brand-primary); background:var(--bp-brand-tint); }
+.dark .settings-membership-icon.is-pro { color:var(--bp-brand-primary); background:var(--bp-brand-tint); }
 .settings-account-icon { background:transparent; }
 .settings-membership-copy { min-width:0; display:grid; gap:3px; line-height:1.35; }
 .settings-membership-copy strong { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; font-weight:600; }
 .settings-membership-copy small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:var(--muted-text); }
+</style>
+
+<style scoped>
+.settings-recovery { display: grid; justify-items: start; gap: 10px; padding: 20px; overflow-wrap: anywhere; }
+.settings-recovery p { margin: 0; color: var(--muted-text); }
+.settings-nav-search { display:flex; align-items:center; gap:6px; margin:0 10px 8px; padding:5px 8px; border:1px solid var(--border); border-radius:var(--bp-radius-sm); background:var(--background); color:var(--muted-text); }
+.settings-nav-search input { flex:1; min-width:0; border:0; outline:none; background:transparent; color:var(--foreground); font-size:12px; }
+.settings-nav-search input::-webkit-search-cancel-button { display:none; }
+.settings-nav-search:focus-within { outline:2px solid var(--primary); outline-offset:-1px; }
+.settings-nav-search-clear { display:grid; place-items:center; width:18px; height:18px; border:0; border-radius:var(--bp-radius-xs); padding:0; background:transparent; color:var(--muted-text); cursor:pointer; }
+.settings-nav-search-clear:hover { background:var(--settings-selected); color:var(--foreground); }
+.settings-nav-empty { display:grid; justify-items:start; gap:8px; padding:12px 10px; font-size:12px; color:var(--muted-text); }
+.settings-nav-empty button { border:1px solid var(--border); border-radius:var(--bp-radius-xs); padding:4px 10px; background:var(--background); color:var(--foreground); font-size:12px; cursor:pointer; }
 </style>

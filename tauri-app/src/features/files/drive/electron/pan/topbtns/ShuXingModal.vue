@@ -1,4 +1,5 @@
 <script setup lang='ts'>
+import {asAppError} from '@/platform/native'
 import type { IAliFileItem, IAliGetForderSizeModel } from '../../aliapi/alimodels'
 import {usePanFileStore,usePanTreeStore,message} from '@/features/files/drive/ports'
 import {copyToClipboard} from '@/features/files/drive/batchRenamePorts'
@@ -10,7 +11,7 @@ import IconFont from '@/features/files/electron/IconFont.vue'
 import {createFileProperties} from '@/features/files/drive/fileProperties'
 const properties=createFileProperties()
 onUnmounted(()=>properties.dispose())
-function report(error:unknown){try{properties.check();message.error(error instanceof Error?error.message:String(error))}catch{}}
+function report(error:unknown){try{properties.check();message.error(asAppError(error).message)}catch{}}
 async function mutate<T>(name:string,args:unknown[]):Promise<T|undefined>{try{return await properties.command<T>(name,...args)}catch(error){report(error)}}
 const DebugLog={mSaveWarning:(_context:unknown,error:unknown)=>console.warn(error)}
 import type {DropboxMetadata} from '../../providers/dropboxMetadata'
@@ -75,7 +76,7 @@ const handleOpen = async () => {
     activeUserId.value=selected.drive_id;activeDriveId.value=selected.drive_id
     isDropboxFile.value=result.provider==='dropbox';isOneDriveFile.value=result.provider==='onedrive'
     isBoxFile.value=result.provider==='box';isGoogleFile.value=result.provider==='google'
-  }catch(error){try{properties.check();message.error(error instanceof Error?error.message:String(error))}catch{}}
+  }catch(error){try{properties.check();message.error(asAppError(error).message)}catch{}}
 }
 
 const handleClose = () => {
@@ -146,13 +147,13 @@ const handleHide = () => {
 
 async function copyValue(value:string,success:string){
   try{properties.check();await copyToClipboard(value);properties.check();message.success(success)}
-  catch(error){try{properties.check();message.error(error instanceof Error?error.message:String(error))}catch{}}
+  catch(error){try{properties.check();message.error(asAppError(error).message)}catch{}}
 }
 const handleCopyFileName=()=>fileInfo.value&&copyValue(fileInfo.value.name,'文件名已复制到剪切板')
 const handleCopyJson=()=>fileInfo.value&&copyValue(JSON.stringify(fileInfo.value),'文件信息已复制到剪切板')
 const handleCopyDownload=async()=>{
  try{if(!fileInfo.value)throw Error('文件详情尚未载入');const data=await properties.downloadUrl(fileInfo.value.file_id);await copyValue(data.url,'下载链接已复制到剪切板')}
- catch(error){try{properties.check();message.error(error instanceof Error?error.message:String(error))}catch{}}
+ catch(error){try{properties.check();message.error(asAppError(error).message)}catch{}}
 }
 const handleCopyThumbnail=()=>fileInfo.value?.thumbnail&&copyValue(fileInfo.value.thumbnail,'预览链接已复制到剪切板')
 

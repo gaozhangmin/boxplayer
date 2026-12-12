@@ -1,4 +1,5 @@
 <script setup lang='ts'>
+import {asAppError} from '@/platform/native'
 import type {IAliGetFileModel} from '../../aliapi/alimodels'
 import {modalCloseAll} from '@/features/files/drive/creationPorts'
 import {computed,PropType,reactive,ref,onUnmounted} from 'vue'
@@ -119,13 +120,13 @@ const handleOK = async (multi:boolean) => {
     const result=await sharing.create(ids,share_name,expiration,share_pwd,shareType.value.type==='t',paid)
     const formatted=(shareType.value.type==='t'?'【快传链接】':'')+GetShareUrlFormate(share_name,result.url,result.password||'')
     submitted=signature;created.set(key,formatted);completed.value=[...created.values()]
-   }catch(error){sharing.check();failures.push(error instanceof Error?error.message:String(error))}
+   }catch(error){sharing.check();failures.push(asAppError(error).message)}
   }
   if(completed.value.length){await copyToClipboard(completed.value.join('\n'));sharing.check()}
   if(failures.length){message.error('部分分享未完成：'+failures.join('；'));return}
   message.success('创建 '+completed.value.length+' 条'+(paid?'付费分享':shareType.value.title)+'链接成功，分享链接已复制到剪切板')
   modalCloseAll()
- }catch(error){try{sharing.check();message.error(error instanceof Error?error.message:String(error))}catch{}}
+ }catch(error){try{sharing.check();message.error(asAppError(error).message)}catch{}}
  finally{okLoading.value=false;okBatchLoading.value=false}
 }
 const created=new Map<string,string>()

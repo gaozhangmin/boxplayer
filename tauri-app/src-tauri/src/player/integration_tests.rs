@@ -991,3 +991,434 @@ async fn libmpv_retries_an_initial_503_using_a_fresh_media_link() {
     drop(mpv);
     gateway.revoke(&url).await;
 }
+
+fn current_rss_kb() -> u64 {
+    let pid = std::process::id().to_string();
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid])
+        .output()
+        .ok();
+    out.and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires prepared libmpv runtime and BOXPLAYER_TEST_BLURAY_ISO; measures Stage 3 native RSS & Stage 4 playback metrics"]
+async fn stage3_stage4_playback_benchmark_and_rss_settlement() {
+    use axum::{
+        body::{Body, Bytes},
+        http::{HeaderMap, StatusCode},
+        response::{IntoResponse, Response},
+        routing::get,
+        Router,
+    };
+    use crate::gateway::{tests::SAMPLE, Gateway};
+    use std::sync::{atomic::{AtomicUsize, Ordering}, OnceLock};
+
+    configure_vulkan();
+    let baseline_rss_kb = current_rss_kb();
+    let req_count = Arc::new(AtomicUsize::new(0));
+    let drop_calls = Arc::new(AtomicUsize::new(0));
+    let cut_at = Arc::new(OnceLock::new());
+    let stop_upstream = Arc::new(tokio::sync::Notify::new());
+    const CUT: usize = 120_000;
+
+    let router = Router::new()
+        .route("/throttled/{ep}", get({
+            let req_count = req_count.clone();
+            move |headers: HeaderMap| {
+                let req_count = req_count.clone();
+                async move {
+                    let n = req_count.fetch_add(1, Ordering::Relaxed);
+                    tokio::time::sleep(Duration::from_millis(if n == 0 { 25 } else { 12 })).await;
+                    let range = headers
+                        .get("range")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.strip_prefix("bytes="))
+                        .and_then(|v| v.split_once('-'));
+                    let end_total = SAMPLE.len() - 1;
+                    if let Some((s, e)) = range {
+                        let start = s.parse::<usize>().unwrap_or(0).min(end_total);
+                        let end = if e.is_empty() { end_total } else { e.parse::<usize>().unwrap_or(end_total) }.min(end_total);
+                        if start > end {
+                            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+                        }
+                        let chunk_end = end.min(start + 131_071);
+                        return Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("accept-ranges", "bytes")
+                            .header("content-type", "video/mp4")
+                            .header("etag", "\"bench-mp4\"")
+                            .header("content-length", chunk_end - start + 1)
+                            .header("content-range", format!("bytes {start}-{chunk_end}/{}", SAMPLE.len()))
+                            .body(Body::from(&SAMPLE[start..=chunk_end]))
+                            .unwrap();
+                    }
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("accept-ranges", "bytes")
+                        .header("content-type", "video/mp4")
+                        .header("etag", "\"bench-mp4\"")
+                        .header("content-length", SAMPLE.len())
+                        .body(Body::from(SAMPLE))
+                        .unwrap()
+                }
+            }
+        }))
+        .route("/drop-429", get({
+            let drop_calls = drop_calls.clone();
+            let cut_at = cut_at.clone();
+            let stop_upstream = stop_upstream.clone();
+            move |headers: HeaderMap| {
+                let drop_calls = drop_calls.clone();
+                let cut_at = cut_at.clone();
+                let stop_upstream = stop_upstream.clone();
+                async move {
+                    let end = SAMPLE.len() - 1;
+                    if headers.get("if-range").is_some() {
+                        let c = drop_calls.fetch_add(1, Ordering::SeqCst);
+                        if c == 0 {
+                            return Response::builder()
+                                .status(StatusCode::TOO_MANY_REQUESTS)
+                                .header("retry-after", "0")
+                                .body(Body::empty())
+                                .unwrap();
+                        }
+                        if cut_at.get().is_some_and(|t: &Instant| t.elapsed() < Duration::from_millis(400)) {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        }
+                        return Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("accept-ranges", "bytes")
+                            .header("content-type", "video/mp4")
+                            .header("etag", "\"drop-429\"")
+                            .header("content-length", SAMPLE.len() - CUT)
+                            .header("content-range", format!("bytes {CUT}-{end}/{}", SAMPLE.len()))
+                            .body(Body::from(&SAMPLE[CUT..]))
+                            .unwrap();
+                    }
+                    let mut resp = Response::builder()
+                        .header("accept-ranges", "bytes")
+                        .header("content-type", "video/mp4")
+                        .header("etag", "\"drop-429\"");
+                    if headers.get("range").is_some() {
+                        resp = resp
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("content-range", format!("bytes 0-{end}/{}", SAMPLE.len()));
+                    }
+                    let stream = async_stream::stream! {
+                        yield Ok::<_, std::io::Error>(Bytes::from_static(&SAMPLE[..CUT]));
+                        stop_upstream.notified().await;
+                        yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+                    };
+                    resp.header("content-length", SAMPLE.len()).body(Body::from_stream(stream)).unwrap()
+                }
+            }
+        }));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let ep_urls = [
+        gateway.register(media(&base, "/throttled/ep1")).await.unwrap(),
+        gateway.register(media(&base, "/throttled/ep2")).await.unwrap(),
+        gateway.register(media(&base, "/throttled/ep3")).await.unwrap(),
+    ];
+
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.set("hwdec", "no").unwrap();
+    mpv.set("cache-pause-initial", "yes").unwrap();
+    mpv.set("pause", "no").unwrap();
+
+    // 1. First-frame + buffering metrics
+    let mut buf_count: u32 = 0;
+    let mut buf_ms: u128 = 0;
+    let mut buf_start: Option<Instant> = None;
+    let mut poll_buffering = |mpv: &ffi::Mpv| {
+        let caching = mpv.flag("paused-for-cache").unwrap_or(false);
+        if caching && buf_start.is_none() {
+            buf_count += 1;
+            buf_start = Some(Instant::now());
+        } else if !caching {
+            if let Some(started) = buf_start.take() {
+                buf_ms += started.elapsed().as_millis();
+            }
+        }
+    };
+
+    let t0 = Instant::now();
+    mpv.load_media(&ep_urls[0], false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        mpv.wait(0.015);
+        poll_buffering(&mpv);
+        if mpv.number("width").unwrap_or_default() > 0.0
+            && mpv.number("height").unwrap_or_default() > 0.0
+            && mpv.number("time-pos").unwrap_or_default() > 0.05
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "First frame timed out");
+    }
+    let first_frame_ms = t0.elapsed().as_millis();
+
+    // 2. Continuous scrubbing latency (6 rapid seeks)
+    let mut scrub_samples = Vec::new();
+    for target in [1.5_f64, 3.0, 5.0, 2.0, 6.5, 4.0] {
+        let ts = Instant::now();
+        mpv.command(&["seek", &format!("{target:.2}"), "absolute+exact"]).unwrap();
+        let seek_deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            mpv.wait(0.01);
+            poll_buffering(&mpv);
+            if mpv.number("time-pos").is_some_and(|p| (p - target).abs() <= 0.35)
+                && mpv.number("width").unwrap_or_default() > 0.0
+            {
+                break;
+            }
+            assert!(Instant::now() < seek_deadline, "Scrub to {target}s timed out");
+        }
+        scrub_samples.push(ts.elapsed().as_millis());
+    }
+    if let Some(started) = buf_start.take() {
+        buf_ms += started.elapsed().as_millis();
+    }
+    scrub_samples.sort_unstable();
+    let scrub_p50_ms = scrub_samples[scrub_samples.len() / 2];
+    let scrub_p95_ms = scrub_samples[((scrub_samples.len() as f64) * 0.95).ceil() as usize - 1];
+
+    // 3. Repeated episode switching (3 rounds) + native RSS trend
+    let mut ep_switch_ms = Vec::new();
+    let mut rss_rounds_kb = Vec::new();
+    for round in 0..3 {
+        let url = &ep_urls[(round + 1) % ep_urls.len()];
+        let ts = Instant::now();
+        mpv.load_media(url, false).unwrap();
+        let d = Instant::now() + Duration::from_secs(10);
+        let mut loaded = false;
+        loop {
+            let ev = mpv.wait(0.015);
+            if !ev.is_null() && unsafe { (*ev).id } == 8 {
+                loaded = true;
+            }
+            if loaded
+                && mpv.number("width").unwrap_or_default() > 0.0
+                && mpv.number("time-pos").unwrap_or_default() >= 0.05
+            {
+                break;
+            }
+            assert!(Instant::now() < d, "Episode switch round {round} timed out");
+        }
+        ep_switch_ms.push(ts.elapsed().as_millis());
+        rss_rounds_kb.push(current_rss_kb());
+    }
+
+    // 4. Network drop + 429 rate-limit + 503 recovery
+    let drop_url = gateway.register(media(&base, "/drop-429")).await.unwrap();
+    mpv.set("cache-pause-initial", "no").unwrap();
+    mpv.load_media(&drop_url, false).unwrap();
+    let d = Instant::now() + Duration::from_secs(15);
+    while !mpv.number("time-pos").is_some_and(|p| p >= 0.4) {
+        assert!(Instant::now() < d, "Drop stream did not start");
+        mpv.wait(0.015);
+    }
+    let rec_start = Instant::now();
+    cut_at.set(rec_start).unwrap();
+    stop_upstream.notify_one();
+    while !mpv.number("time-pos").is_some_and(|p| p >= 6.0) {
+        assert!(Instant::now() < d, "Drop+429 stream did not recover");
+        mpv.wait(0.015);
+    }
+    let network_recovery_ms = rec_start.elapsed().as_millis();
+    let peak_rss_kb = rss_rounds_kb.iter().copied().max().unwrap_or(0).max(current_rss_kb());
+
+    // 5. Playback exit & RSS / handle cleanup check
+    drop(mpv);
+    for url in &ep_urls {
+        gateway.revoke(url).await;
+    }
+    gateway.revoke(&drop_url).await;
+    assert_eq!(gateway.test_resource_count().await, 0);
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    let settled_rss_kb = current_rss_kb();
+
+    // 6. Real NFS ISO first frame + seek latency
+    let mut nfs_iso_first_frame_ms = None;
+    let mut nfs_iso_seek_ms = None;
+    if let Ok(path) = std::env::var("BOXPLAYER_TEST_BLURAY_ISO") {
+        let (nfs_base, nfs_job, range_job) =
+            crate::network_share::protocol_tests::nfs_iso_range_fixture(std::fs::read(path).unwrap()).await;
+        let nfs_proxy = gateway.register(media(&nfs_base, "/Disc.ISO")).await.unwrap();
+        let mut nfs_mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+        nfs_mpv.set("hwdec", "no").unwrap();
+        nfs_mpv.set("pause", "no").unwrap();
+        let ts = Instant::now();
+        nfs_mpv.load_media(&nfs_proxy, true).unwrap();
+        wait_for_remote_disc_playback(&mut nfs_mpv);
+        nfs_iso_first_frame_ms = Some(ts.elapsed().as_millis());
+        nfs_mpv.set("pause", "yes").unwrap();
+        let tseek = Instant::now();
+        nfs_mpv.command(&["seek", "2", "absolute+exact"]).unwrap();
+        let sd = Instant::now() + Duration::from_secs(5);
+        while !nfs_mpv.number("time-pos").is_some_and(|p| (1.9..2.2).contains(&p)) {
+            nfs_mpv.wait(0.02);
+            assert!(Instant::now() < sd, "NFS ISO seek timed out");
+        }
+        nfs_iso_seek_ms = Some(tseek.elapsed().as_millis());
+        drop(nfs_mpv);
+        gateway.revoke(&nfs_proxy).await;
+        assert_eq!(gateway.test_resource_count().await, 0);
+        range_job.abort();
+        nfs_job.abort();
+    }
+
+    println!(
+        "STAGE3_4_METRICS: {{\"baselineRssKb\":{baseline_rss_kb},\"rssRoundsKb\":{rss_rounds_kb:?},\"peakRssKb\":{peak_rss_kb},\"settledRssKb\":{settled_rss_kb},\"gatewayResourcesAfterExit\":{},\"firstFrameMs\":{first_frame_ms},\"bufferingCount\":{buf_count},\"bufferingMs\":{buf_ms},\"scrubP50Ms\":{scrub_p50_ms},\"scrubP95Ms\":{scrub_p95_ms},\"episodeSwitchMs\":{ep_switch_ms:?},\"networkRecovery429Ms\":{network_recovery_ms},\"nfsIsoFirstFrameMs\":{},\"nfsIsoSeekMs\":{}}}",
+        gateway.test_resource_count().await,
+        nfs_iso_first_frame_ms.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
+        nfs_iso_seek_ms.map(|v| v.to_string()).unwrap_or_else(|| "null".into()),
+    );
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "Requires prepared libmpv runtime and ffmpeg"]
+async fn libmpv_mounts_ai_translated_bilingual_ass_and_switches_modes_from_mkv_track() {
+    use super::subtitle_translate::*;
+    use axum::{routing::post, Json, Router};
+    use serde_json::json;
+
+    let temp = tempfile::tempdir().unwrap();
+    let srt_path = temp.path().join("dialogue.srt");
+    std::fs::write(
+        &srt_path,
+        "1\n00:00:00,000 --> 00:00:03,000\nThis is a real subtitle line.\n",
+    )
+    .unwrap();
+    let mkv_path = temp.path().join("sample.mkv");
+    let ffmpeg = std::env::var_os("BOXPLAYER_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
+    let output = std::process::Command::new(ffmpeg)
+        .args([
+            "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=4",
+            "-i", srt_path.to_str().unwrap(),
+            "-c:v", "mpeg4", "-c:s", "srt",
+        ])
+        .arg(&mkv_path)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    // Mock /v1/chat/completions server
+    let ai_app = Router::new().route(
+        "/v1/chat/completions",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            assert_eq!(body["feature"], "reader_translate");
+            Json(json!({
+                "choices": [{
+                    "message": {
+                        "content": "{\"translations\":[{\"idx\":0,\"text\":\"这是一条真实的字幕。\"}]}"
+                    }
+                }]
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ai_base = format!("http://{}", listener.local_addr().unwrap());
+    let ai_srv = tokio::spawn(async move { axum::serve(listener, ai_app).await.unwrap() });
+
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.load_media(mkv_path.to_str().unwrap(), false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        mpv.wait(0.02);
+        if mpv.number("duration").is_some() && !tracks(&mpv).is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "MKV did not load into libmpv");
+    }
+
+    let item = PlayItem {
+        direct_file: true,
+        media: ResolvedMedia {
+            schema_version: 1,
+            source_id: "local".into(),
+            account_id: "local".into(),
+            file_id: "sample".into(),
+            url: url::Url::from_file_path(&mkv_path).unwrap().to_string(),
+            headers: Default::default(),
+            expires_at: None,
+        },
+        title: "sample.mkv".into(),
+        subtitles: vec![],
+        subtitle_discovery: None,
+        tracks: None,
+        server_resume: None,
+    };
+    let captured = capture_subtitle_track(&mpv, &Sidecars::default(), &item, &[], None, None).unwrap();
+    assert!(!captured.external);
+    let origin = resolve_subtitle_origin(&captured).unwrap();
+    let SubtitleSourceOrigin::EmbeddedContainer { location, src_id, sub_ordinal } = origin else {
+        panic!("expected embedded container");
+    };
+    let extracted = subtitle_container::extract_embedded_subtitles(&location, src_id, sub_ordinal).unwrap();
+    let mut cues = from_extracted_cues(extracted).unwrap();
+    assert_eq!(cues[0].text, "This is a real subtitle line.");
+    assert_eq!(detect_subtitle_language(&cues), "en");
+
+    let route = AiRoute::BoxPlayerCloud {
+        base_url: ai_base,
+        authorization_header: "Bearer test-token".into(),
+        model: "deepseek/deepseek-v4-pro".into(),
+    };
+    translate_cues_with_route(None, &route, &mut cues, "en", "zh-Hans", &CancellationToken::new(), |_, _| {})
+        .await
+        .unwrap();
+    assert_eq!(cues[0].translated.as_deref(), Some("这是一条真实的字幕。"));
+
+    let bi_ass = temp.path().join("bilingual.ass");
+    let tr_ass = temp.path().join("translated.ass");
+    std::fs::write(&bi_ass, render_bilingual_ass(&cues, "", 55, true)).unwrap();
+    std::fs::write(&tr_ass, render_translated_ass(&cues, "", 55)).unwrap();
+
+    let (bi_id, tr_id) = install_translated_tracks(
+        &mut mpv,
+        &bi_ass,
+        "AI 双语 · 简体中文",
+        &tr_ass,
+        "AI 译文 · 简体中文",
+        captured.track_id,
+        SubtitleTranslationMode::Bilingual,
+    )
+    .unwrap();
+    assert_ne!(bi_id, tr_id);
+    assert_ne!(bi_id, captured.track_id);
+
+    let wait_sub_text = |mpv: &mut ffi::Mpv, expected_contains: &str| {
+        let d = Instant::now() + Duration::from_secs(3);
+        loop {
+            mpv.wait(0.02);
+            if let Some(txt) = mpv.string("sub-text") {
+                if txt.contains(expected_contains) {
+                    return txt;
+                }
+            }
+            assert!(Instant::now() < d, "expected sub-text containing {expected_contains:?}, got {:?}", mpv.string("sub-text"));
+        }
+    };
+
+    let bi_txt = wait_sub_text(&mut mpv, "这是一条真实的字幕。");
+    assert!(bi_txt.contains("This is a real subtitle line."), "bilingual sub-text missing original: {bi_txt:?}");
+
+    mpv.set("sid", &tr_id.to_string()).unwrap();
+    let tr_txt = wait_sub_text(&mut mpv, "这是一条真实的字幕。");
+    assert!(!tr_txt.contains("This is a real subtitle line."), "translatedOnly leaked original: {tr_txt:?}");
+
+    mpv.set("sid", &captured.track_id.to_string()).unwrap();
+    let orig_txt = wait_sub_text(&mut mpv, "This is a real subtitle line.");
+    assert!(!orig_txt.contains("这是一条真实的字幕。"), "originalOnly leaked translation: {orig_txt:?}");
+
+    ai_srv.abort();
+}

@@ -99,7 +99,7 @@
 
 :where(.mineradio-music-home .home-card-label) {
   font-size: 10px;
-  font-weight: 760;
+  font-weight: 700;
   letter-spacing: .14em;
   text-transform: uppercase;
   color: color-mix(in srgb, var(--tone-a) 70%, #fff);
@@ -109,7 +109,7 @@
 
 :where(.mineradio-music-home .home-card-title) {
   font-size: 19px;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1.16;
   letter-spacing: 0;
   color: rgba(255, 255, 255, .96);
@@ -502,7 +502,7 @@
 
 :where(.mineradio-music-home .home-insight-kicker) {
   font-size: 9.5px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .18em;
   color: rgba(var(--fc-accent-rgb), .82)
 }
@@ -540,7 +540,7 @@
   display: block;
   overflow: hidden;
   font-size: 21px;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1.05;
   color: rgba(255, 255, 255, .96);
   white-space: nowrap;
@@ -599,7 +599,7 @@
   overflow: hidden;
   margin-top: 8px;
   font-size: 17px;
-  font-weight: 760;
+  font-weight: 700;
   color: rgba(255, 255, 255, .96);
   white-space: nowrap;
   text-overflow: ellipsis
@@ -801,7 +801,7 @@
 
 :where(.mineradio-music-home .home-discovery-song-name) {
   font-size: 12px;
-  font-weight: 760
+  font-weight: 700
 }
 
 :where(.mineradio-music-home .home-discovery-song-artist) {

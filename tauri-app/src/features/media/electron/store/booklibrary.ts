@@ -7,7 +7,8 @@ import type { IBookBookmark } from '../types/bookBookmark'
 import type { BookViewMode, BookManagerSortMode, BookManagerSortOrder } from '../types/bookShelf'
 import { updateBookNote as applyBookNotePatch } from '../utils/bookNotes'
 import { buildShelfGroups, loadGlobalNoteTags, normalizeBookSortMode, normalizeBookSortOrder, renameAnnotationTag, saveGlobalNoteTags, stripGlobalTagFromNotes, syncGlobalTagsFromNotes } from '../utils/bookManagerParity'
-import DB from '../utils/db'
+import DB, { update as updateLibrary } from '../utils/db'
+import { captureAnnotations, applyAnnotationRemoval, selectAnnotationIds, withoutConfirmed, type AnnotationRemoval } from '../utils/bookAnnotationRemoval'
 import UserDAL from '../user/userdal'
 import AliHttp from '../aliapi/alihttp'
 import { buildExternalBookMetadataOutcomePatch, canHydrateExternalBookMetadata, lookupExternalBookMetadataResult, type ExternalBookMetadataLookupResult } from '../utils/bookExternalMetadata'
@@ -710,14 +711,8 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
 
   async function deleteBookBookmarksByIds(bookId: string, ids: string[]) {
     if (!bookId || !ids.length) return 0
-    const removeSet = new Set(ids)
-    const current = bookmarksByBookId.value[bookId] || []
-    const deleted = await DB.deleteBookBookmarksByIds(ids).catch(() => 0)
-    bookmarksByBookId.value = {
-      ...bookmarksByBookId.value,
-      [bookId]: current.filter((bookmark) => !removeSet.has(bookmark.id))
-    }
-    return deleted || ids.length
+    const bookmarks = selectAnnotationIds(bookmarksByBookId.value[bookId] || [], ids)
+    return removeAnnotationSnapshot(captureAnnotations(bookId, { notes: [], bookmarks }))
   }
 
   async function updateBookNote(noteId: string, patch: { note?: string; color?: number; tags?: string[] }): Promise<IBookNote | null> {
@@ -741,14 +736,29 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
 
   async function deleteBookNotesByIds(bookId: string, ids: string[]) {
     if (!bookId || !ids.length) return 0
-    const removeSet = new Set(ids)
-    const current = notesByBookId.value[bookId] || []
-    const deleted = await DB.deleteBookNotesByIds(ids).catch(() => 0)
-    notesByBookId.value = {
-      ...notesByBookId.value,
-      [bookId]: current.filter((note) => !removeSet.has(note.id))
+    const notes = selectAnnotationIds(notesByBookId.value[bookId] || [], ids)
+    return removeAnnotationSnapshot(captureAnnotations(bookId, { notes, bookmarks: [] }))
+  }
+
+  async function removeAnnotationSnapshot(plan: AnnotationRemoval, stillCurrent?: () => boolean) {
+    const { bookId } = plan
+    const removed = await updateLibrary(data => applyAnnotationRemoval(data, plan), stillCurrent)
+    // A write can finish after a navigation or a new entry. Update only this book's confirmed rows.
+    if (plan.notes.length) notesByBookId.value = { ...notesByBookId.value, [bookId]: withoutConfirmed(notesByBookId.value[bookId] || [], plan.notes) }
+    if (plan.bookmarks.length) bookmarksByBookId.value = { ...bookmarksByBookId.value, [bookId]: withoutConfirmed(bookmarksByBookId.value[bookId] || [], plan.bookmarks) }
+    return removed
+  }
+
+  async function refreshBookAnnotations(bookId: string, stillCurrent?: () => boolean) {
+    const rows = await updateLibrary(data => ({
+      notes: data.notes.filter(row => row.book_id === bookId),
+      bookmarks: data.bookmarks.filter(row => row.book_id === bookId)
+    }), stillCurrent)
+    if (!stillCurrent || stillCurrent()) {
+      notesByBookId.value = { ...notesByBookId.value, [bookId]: rows.notes }
+      bookmarksByBookId.value = { ...bookmarksByBookId.value, [bookId]: rows.bookmarks }
     }
-    return deleted || ids.length
+    return rows
   }
 
   async function deleteAllBookNotesByBookId(bookId: string) {
@@ -924,6 +934,8 @@ const useBookLibraryStore = defineStore('booklibrary', () => {
     loadBookmarksByBookId,
     appendBookBookmark,
     deleteBookBookmarksByIds,
+    removeAnnotationSnapshot,
+    refreshBookAnnotations,
     updateBookNote,
     deleteBookNotesByIds,
     deleteAllBookNotesByBookId,

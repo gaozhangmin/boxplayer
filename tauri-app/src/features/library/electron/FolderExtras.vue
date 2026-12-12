@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Play } from 'lucide-vue-next'
 import { useI18n } from '@/lib/i18n'
 import { useFileSourcesStore } from '@/stores/fileSources'
+import { asAppError } from '@/platform/native'
 import { message } from '@/features/files/adapters/sourceServices'
 import type { DriveFileItem } from '@/features/files/electron/mediaTypes'
 import { loadFolderExtras, playFolderExtra, type FolderExtra } from '../folderExtras'
@@ -30,7 +31,7 @@ watch([() => props.file, account], async ([file, source], _, onCleanup) => {
 
 async function play(extra: FolderExtra) {
   try { await playFolderExtra(props.file, extra) }
-  catch (error) { message.error(error instanceof Error ? error.message : String(error)) }
+  catch (error) { message.error(asAppError(error).message) }
 }
 </script>
 

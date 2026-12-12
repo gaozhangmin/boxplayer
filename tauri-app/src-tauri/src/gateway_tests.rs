@@ -1022,3 +1022,101 @@ async fn startup_recovery_is_bounded_and_ignores_permanent_http_errors() {
     gateway.revoke(&unavailable).await;
     gateway.revoke(&missing).await;
 }
+
+#[tokio::test]
+async fn gateway_resumes_range_and_marks_startup_retryable_after_429_rate_limit() {
+    use axum::body::Bytes;
+    const CUT: usize = 32_768;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let startup_calls = Arc::new(AtomicUsize::new(0));
+    let router = Router::new()
+        .route("/ratelimit-stream", get({
+            let calls = calls.clone();
+            move |headers: HeaderMap| {
+                let calls = calls.clone();
+                async move {
+                    let count = calls.fetch_add(1, Ordering::SeqCst);
+                    let end = SAMPLE.len() - 1;
+                    if headers.get("if-range").is_some() {
+                        if count == 1 {
+                            return Response::builder()
+                                .status(StatusCode::TOO_MANY_REQUESTS)
+                                .header("retry-after", "0")
+                                .body(Body::empty())
+                                .unwrap();
+                        }
+                        return Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("content-type", "video/mp4")
+                            .header("etag", "\"rate-test\"")
+                            .header("content-length", SAMPLE.len() - CUT)
+                            .header("content-range", format!("bytes {CUT}-{end}/{}", SAMPLE.len()))
+                            .body(Body::from(&SAMPLE[CUT..]))
+                            .unwrap();
+                    }
+                    let stream = async_stream::stream! {
+                        yield Ok::<_, std::io::Error>(Bytes::from_static(&SAMPLE[..CUT]));
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                        yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+                    };
+                    Response::builder()
+                        .status(StatusCode::OK)
+                        .header("accept-ranges", "bytes")
+                        .header("content-type", "video/mp4")
+                        .header("etag", "\"rate-test\"")
+                        .header("content-length", SAMPLE.len())
+                        .body(Body::from_stream(stream))
+                        .unwrap()
+                }
+            }
+        }))
+        .route("/ratelimit-start", get({
+            let startup_calls = startup_calls.clone();
+            move || {
+                let startup_calls = startup_calls.clone();
+                async move {
+                    let n = startup_calls.fetch_add(1, Ordering::SeqCst);
+                    if n == 0 {
+                        Response::builder()
+                            .status(StatusCode::TOO_MANY_REQUESTS)
+                            .header("retry-after", "1")
+                            .body(Body::empty())
+                            .unwrap()
+                    } else {
+                        Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("content-type", "video/mp4")
+                            .header("content-length", 8)
+                            .header("content-range", format!("bytes 0-7/{}", SAMPLE.len()))
+                            .body(Body::from(&SAMPLE[..8]))
+                            .unwrap()
+                    }
+                }
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let base = format!("http://{addr}");
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+
+    // 1. Mid-stream 429 rate-limit during range resume recovers cleanly
+    let stream_url = gateway.register(media(&base, "/ratelimit-stream")).await.unwrap();
+    let client = Client::new();
+    let resp = client.get(&stream_url).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(body.as_ref(), SAMPLE);
+    assert!(calls.load(Ordering::SeqCst) >= 3);
+    gateway.revoke(&stream_url).await;
+
+    // 2. Startup 429 marks startup_retryable so refresh_failed_start succeeds
+    let start_url = gateway.register(media(&base, "/ratelimit-start")).await.unwrap();
+    assert_eq!(client.get(&start_url).send().await.unwrap().status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(gateway.refresh_failed_start(&start_url).await.unwrap());
+    let ok = client.get(&start_url).header("Range", "bytes=0-7").send().await.unwrap();
+    assert_eq!(ok.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(ok.bytes().await.unwrap().as_ref(), &SAMPLE[..8]);
+    gateway.revoke(&start_url).await;
+    server.abort();
+}

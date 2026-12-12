@@ -231,7 +231,7 @@ describe('netdisk-agent handoff and sidebar integration (NA-P1.5 / NA-P1.6)', ()
                 ;(this as any).currentQuery = v
               },
             },
-            template: '<div data-testid="pure-global-search"><input :value="currentQuery" /></div>',
+            template: '<div data-testid="pure-global-search"><input :value="currentQuery" /><slot name="actions" /></div>',
           },
         },
       },

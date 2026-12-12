@@ -1030,7 +1030,6 @@
   "nativeAdapters": [
     "src/features/media/electron/aliapi/alihttp.ts",
     "src/features/media/electron/aliapi/file.ts",
-    "src/features/media/electron/aliapi/filecmd.ts",
     "src/features/media/electron/config.ts",
     "src/features/media/electron/down/DownDAL.ts",
     "src/features/media/electron/media-server/contentGateway.ts",
@@ -1061,7 +1060,6 @@
     "src/features/media/electron/utils/musicScanner.ts",
     "src/features/media/electron/utils/proxyhelper.ts",
     "src/features/media/electron/utils/remoteDriveAccount.ts",
-    "src/features/media/electron/utils/subtitleLanguage.ts",
     "src/features/media/electron/utils/usageLimit.ts",
     "src/features/media/electron/utils/webdavClient.ts",
     "src/features/media/electron/vendor/reader/readerkit.min.d.ts"

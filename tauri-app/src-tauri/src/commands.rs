@@ -16,8 +16,10 @@ use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
+type MediaRefreshResult = (Option<ResolvedMedia>, Option<String>);
+
 struct PendingMediaRefresh {
-    sender: tokio::sync::oneshot::Sender<Option<ResolvedMedia>>,
+    sender: tokio::sync::oneshot::Sender<MediaRefreshResult>,
     account_id: String,
     cancel: CancellationToken,
 }
@@ -124,10 +126,10 @@ impl Backend {
                 });
                 let seconds = if has_backups { 33 } else { 12 };
                 let mut media = match tokio::time::timeout(std::time::Duration::from_secs(seconds), receive).await {
-                    Ok(Ok(Some(media))) => media,
-                    Ok(Ok(None)) => return Err(AppError::new(
+                    Ok(Ok((Some(media), _))) => media,
+                    Ok(Ok((None, detail))) => return Err(AppError::new(
                         "PROVIDER_PENDING",
-                        "The source provider could not refresh this media",
+                        &detail.unwrap_or_else(|| "The source provider could not refresh this media".into()),
                         false,
                     )),
                     _ => return Err(AppError::new(
@@ -177,6 +179,49 @@ impl Backend {
             plex_sessions: Default::default(),
             boxplayer_sessions: Default::default(),
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        library: Library,
+        accounts: crate::accounts::Accounts,
+        gateway: Arc<Gateway>,
+    ) -> Self {
+        let dir = library.path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        let transfers = crate::transfer::runtime::Service::open(
+            &dir.join("transfers"),
+            Arc::new(|_| Box::pin(async { Err(AppError::new("UNUSED", "unused", false)) })),
+            Arc::new(|_| Box::pin(async {})),
+            None,
+        )
+        .unwrap();
+        let ai_auth = crate::ai_auth::Service::new(&dir);
+        Self {
+            transfers,
+            library,
+            accounts,
+            ai_auth,
+            gateway,
+            player: Player::new(),
+            refresh: Arc::new(Mutex::new(HashMap::new())),
+            subtitle_requests: SubtitleRequests::default(),
+            exiting: AtomicBool::new(false),
+            playback_transition: tokio::sync::Mutex::new(()),
+            token_refresh: tokio::sync::Mutex::new(()),
+            auth_jobs: Mutex::new(HashMap::new()),
+            pending_local: Mutex::new(None),
+            catalog_scans: Default::default(),
+            network_shares: Default::default(),
+            prepared_media: Default::default(),
+            speed_tests: Default::default(),
+            drive115_sessions: Default::default(),
+            alipan_sessions: Default::default(),
+            quark_sessions: Default::default(),
+            guangya_sessions: Default::default(),
+            cloud189_sessions: Default::default(),
+            plex_sessions: Default::default(),
+            boxplayer_sessions: Default::default(),
+        }
     }
 }
 #[tauri::command]
@@ -393,9 +438,9 @@ fn saved_local_video_playlist_uses_authorized_relative_paths_and_reopens_without
     let root = temp.path().join("sources");
     let media = root.join("Media");
     std::fs::create_dir_all(&media).unwrap();
-    std::fs::write(media.join("first.mkv"), b"").unwrap();
-    std::fs::write(media.join("second.mp4"), b"").unwrap();
-    std::fs::write(root.join("outside.mp4"), b"").unwrap();
+    std::fs::write(media.join("first.mkv"), b"video").unwrap();
+    std::fs::write(media.join("second.mp4"), b"video").unwrap();
+    std::fs::write(root.join("outside.mp4"), b"video").unwrap();
     let manifest = media.join("videos.m3u");
     std::fs::write(&manifest, "#EXTM3U\n#EXTINF:5,Second title\nsecond.mp4\n../outside.mp4\nfirst.mkv").unwrap();
     let library = storage::Library::open(&temp.path().join("database")).unwrap();
@@ -550,15 +595,41 @@ pub async fn local_file_create(
     tauri::async_runtime::spawn_blocking(move || crate::file_manager::create(&library,&source_id,operation))
         .await.map_err(|_|AppError::new("FILE_TASK","Unable to complete file creation",true))?
 }
-fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
-    let path = path.canonicalize().map_err(AppError::io)?;
-    if !path.is_file() || !storage::is_video(&path) {
+fn local_io_error(err: std::io::Error) -> AppError {
+    match err.kind() {
+        std::io::ErrorKind::NotFound => {
+            AppError::new("VIDEO_MISSING", "本地视频文件不存在或已被删除", false)
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            AppError::new("VIDEO_PERMISSION", "无权限读取本地视频文件", false)
+        }
+        _ => AppError::io(err),
+    }
+}
+
+fn validate_local_video_path(path: &Path) -> Result<PathBuf, AppError> {
+    let canonical = path.canonicalize().map_err(local_io_error)?;
+    let meta = std::fs::metadata(&canonical).map_err(local_io_error)?;
+    if !meta.is_file() || !storage::is_video(&canonical) {
         return Err(AppError::new(
             "VIDEO_UNSUPPORTED",
-            "Select a supported video file",
+            "请选择受支持的本地视频文件",
             false,
         ));
     }
+    if meta.len() == 0 {
+        return Err(AppError::new(
+            "VIDEO_EMPTY",
+            "本地视频文件为空或已损坏",
+            false,
+        ));
+    }
+    let _ = std::fs::File::open(&canonical).map_err(local_io_error)?;
+    Ok(canonical)
+}
+
+fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
+    let path = validate_local_video_path(path)?;
     let url = url::Url::from_file_path(&path)
         .map_err(|_| AppError::new("LOCAL_PATH", "Invalid local media path", false))?
         .to_string();
@@ -574,22 +645,49 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
     let mut subtitles = Vec::new();
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     if let Some(parent) = path.parent() {
-        let mut candidates=std::fs::read_dir(parent).map_err(AppError::io)?.filter_map(Result::ok).map(|entry|entry.path()).filter(|candidate|{let name=candidate.file_name().and_then(|n|n.to_str()).unwrap_or("").to_ascii_lowercase();let ext=candidate.extension().and_then(|s|s.to_str()).unwrap_or("").to_ascii_lowercase();name.starts_with(&format!("{}.",stem.to_ascii_lowercase()))&&matches!(ext.as_str(),"srt"|"ass"|"ssa"|"vtt")}).collect::<Vec<_>>();candidates.sort();
-        for sub in candidates.into_iter().take(128) {
-            if sub.is_file() {
-                let canonical = sub.canonicalize().map_err(AppError::io)?;
-                if canonical.parent() != Some(parent) {
-                    continue;
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            let mut candidates = entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|candidate| {
+                    let name = candidate
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let ext = candidate
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    name.starts_with(&format!("{}.", stem.to_ascii_lowercase()))
+                        && matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt")
+                })
+                .collect::<Vec<_>>();
+            candidates.sort();
+            for sub in candidates.into_iter().take(128) {
+                if sub.is_file() {
+                    let Ok(canonical) = sub.canonicalize() else {
+                        continue;
+                    };
+                    if canonical.parent() != Some(parent) {
+                        continue;
+                    }
+                    let Ok(sub_url) = url::Url::from_file_path(&canonical) else {
+                        continue;
+                    };
+                    let mut sub_media = media.clone();
+                    sub_media.file_id = storage::identity(&canonical.to_string_lossy());
+                    sub_media.url = sub_url.into();
+                    subtitles.push(Subtitle {
+                        title: canonical
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned(),
+                        media: sub_media,
+                    });
                 }
-                let mut sub_media = media.clone();
-                sub_media.file_id = storage::identity(&canonical.to_string_lossy());
-                sub_media.url = url::Url::from_file_path(&canonical)
-                    .map_err(|_| AppError::new("LOCAL_PATH", "Invalid subtitle path", false))?
-                    .into();
-                subtitles.push(Subtitle {
-                    title: canonical.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                    media: sub_media,
-                });
             }
         }
     }
@@ -607,12 +705,45 @@ fn local_item(path: &Path, source_id: &str) -> Result<PlayItem, AppError> {
         subtitle_discovery: None,
     })
 }
+async fn preflight_target_item(gateway: &Gateway, item: &mut PlayItem) -> Result<(), AppError> {
+    if item.media.url.starts_with("file://") {
+        let local_path = url::Url::parse(&item.media.url)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+            .ok_or_else(|| AppError::new("LOCAL_URL", "Invalid local playback URL", false))?;
+        validate_local_video_path(&local_path)?;
+        return Ok(());
+    }
+    if item.media.url == "boxplayer-queue:" {
+        item.media = gateway.resolve_queue_item(item.media.clone()).await?;
+        return Ok(());
+    }
+    if item.media.url.trim().is_empty() {
+        return Err(AppError::new("PLAYBACK_URL_EMPTY", "播放地址为空，无法播放", false));
+    }
+    Ok(())
+}
+
 async fn start(
     app: tauri::AppHandle,
-    queue: Vec<PlayItem>,
+    mut queue: Vec<PlayItem>,
     index: usize,
     loop_playback: bool,
 ) -> Result<(), AppError> {
+    if queue.is_empty() || index >= queue.len() {
+        return Err(AppError::new("QUEUE_INVALID", "播放列表无效或为空", false));
+    }
+    let gateway_for_preflight = {
+        let backend = app.state::<Backend>();
+        if backend.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(AppError::new("APP_CLOSING", "Application is closing", false));
+        }
+        backend.gateway.clone()
+    };
+    preflight_target_item(&gateway_for_preflight, &mut queue[index]).await.map_err(|err| {
+        log::warn!("Playback preflight failed: code={}", err.code);
+        err
+    })?;
     let backend = app.state::<Backend>();
     let _transition = backend.playback_transition.lock().await;
     if backend.exiting.load(std::sync::atomic::Ordering::SeqCst) {
@@ -622,11 +753,28 @@ async fn start(
             false,
         ));
     }
-    crate::window_open(app.clone(), "player".into(), None)?;
+    if let Some(prefs) = app
+        .try_state::<crate::ShellState>()
+        .and_then(|state| state.store.lock().ok().map(|guard| guard.current.playback_preferences.clone()))
+    {
+        if prefs.player_engine == "custom" {
+            return launch_custom_player(&app, &prefs.custom_player_path, &queue, index).await.map_err(|err| {
+                log::warn!("Custom player launch failed: code={}", err.code);
+                err
+            });
+        }
+    }
+    crate::window_open(app.clone(), "player".into(), None).map_err(|err| {
+        log::warn!("Player window open failed: code={}", err.code);
+        err
+    })?;
     let window = app
         .get_webview_window("player")
         .ok_or_else(|| AppError::new("WINDOW", "Player window is unavailable", true))?;
-    let host = player::render_host(window).await?;
+    let host = player::render_host(window).await.map_err(|err| {
+        log::warn!("Player render host failed: code={}", err.code);
+        err
+    })?;
     let state = app.state::<Backend>();
     let player = state.player.clone();
     let library = state.library.clone();
@@ -639,6 +787,10 @@ async fn start(
     })
     .await
     .map_err(|_| AppError::new("PLAYER_START", "Unable to start player", true))?
+    .map_err(|err| {
+        log::warn!("Playback worker start failed: code={}", err.code);
+        err
+    })
 }
 #[tauri::command]
 pub async fn player_open_local(
@@ -648,6 +800,8 @@ pub async fn player_open_local(
 ) -> Result<(), AppError> {
     let lib = app.state::<Backend>().library.clone();
     let path = lib.resolve(&source_id, &relative_path)?;
+    let selected_item = local_item(&path, &source_id)?;
+    let target_id = selected_item.media.file_id.clone();
     let parent = Path::new(&relative_path)
         .parent()
         .unwrap_or(Path::new(""))
@@ -661,26 +815,31 @@ pub async fn player_open_local(
         .into_iter()
         .filter(|e| e.playable && !e.is_directory)
     {
-        let item = local_item(&lib.resolve(&source_id, &entry.relative_path)?, &source_id)?;
-        if item.media.file_id == storage::identity(&path.to_string_lossy()) {
-            index = Some(queue.len())
+        let Ok(resolved) = lib.resolve(&source_id, &entry.relative_path) else {
+            continue;
+        };
+        let Ok(item) = local_item(&resolved, &source_id) else {
+            continue;
+        };
+        if item.media.file_id == target_id {
+            index = Some(queue.len());
         }
         queue.push(item);
     }
-    start(
-        app,
-        queue,
-        index.ok_or_else(|| {
-            AppError::new("VIDEO_MISSING", "Video is no longer in this folder", true)
-        })?,
-        false,
-    )
-    .await
+    let (queue, index) = match index {
+        Some(idx) => (queue, idx),
+        None => {
+            let idx = queue.len();
+            queue.push(selected_item);
+            (queue, idx)
+        }
+    };
+    start(app, queue, index, false).await
 }
 #[tauri::command]
 pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(), AppError> {
     let queue = tauri::async_runtime::spawn_blocking(move || {
-        let path = PathBuf::from(path).canonicalize().map_err(AppError::io)?;
+        let path = PathBuf::from(path).canonicalize().map_err(local_io_error)?;
         let parent = path.parent().unwrap_or(Path::new("/"));
         if crate::video_playlist::matches(&path) {
             let entries = crate::video_playlist::read(&path, parent)?;
@@ -688,11 +847,19 @@ pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(),
             for entry in entries {
                 let source =
                     storage::identity(&entry.path.parent().unwrap_or(parent).to_string_lossy());
-                let mut item = local_item(&entry.path, &source)?;
-                if let Some(title) = entry.title {
-                    item.title = title;
+                if let Ok(mut item) = local_item(&entry.path, &source) {
+                    if let Some(title) = entry.title {
+                        item.title = title;
+                    }
+                    queue.push(item);
                 }
-                queue.push(item);
+            }
+            if queue.is_empty() {
+                return Err(AppError::new(
+                    "VIDEO_MISSING",
+                    "播放列表中的本地视频不存在或已被删除",
+                    false,
+                ));
             }
             return Ok(queue);
         }
@@ -700,7 +867,7 @@ pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(),
         Ok(vec![local_item(&path, &source)?])
     })
     .await
-    .map_err(|_| AppError::new("LOCAL_OPEN", "无法读取本地媒体", true))??;
+    .map_err(|_| AppError::new("LOCAL_OPEN", "无法读取本地媒体", false))??;
     start(app, queue, 0, false).await
 }
 
@@ -958,19 +1125,39 @@ pub struct CatalogQueueEntry {
     subtitle_discovery: Option<player::SubtitleDiscovery>,
     server_resume: Option<player::ServerResume>,
 }
-#[tauri::command]
-pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<CatalogQueueEntry>, index: usize, loop_playback: bool) -> Result<(), AppError> {
-    if entries.is_empty() || entries.len() > 1000 || index >= entries.len() { return Err(AppError::new("QUEUE_INVALID", "播放列表无效或超过1000项", false)); }
-    let backend = app.state::<Backend>();
-    let accounts = backend.accounts.list()?;
+fn build_catalog_queue(
+    library: &Library,
+    accounts: &[crate::accounts::Account],
+    entries: Vec<CatalogQueueEntry>,
+    index: usize,
+) -> Result<(Vec<PlayItem>, usize), AppError> {
+    if entries.is_empty() || entries.len() > 1000 || index >= entries.len() {
+        return Err(AppError::new("QUEUE_INVALID", "播放列表无效或超过1000项", false));
+    }
     let mut queue = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if entry.file_id.is_empty() || entry.file_id.len()>4096 || entry.title.len()>2048 { return Err(AppError::new("QUEUE_INVALID", "播放列表条目无效", false)); }
+    let mut adjusted_index = None;
+    for (entry_idx, entry) in entries.into_iter().enumerate() {
+        let is_target = entry_idx == index;
+        if entry.file_id.is_empty() || entry.file_id.len() > 4096 || entry.title.len() > 2048 {
+            return Err(AppError::new("QUEUE_INVALID", "播放列表条目无效", false));
+        }
         let mut item = if entry.local {
-            local_item(&backend.library.resolve(&entry.source_id,&entry.file_id)?,&entry.source_id)?
+            let resolved = match library.resolve(&entry.source_id, &entry.file_id) {
+                Ok(path) => path,
+                Err(err) if !is_target && matches!(err.code, "VIDEO_MISSING" | "SOURCE_MISSING" | "VIDEO_PERMISSION") => continue,
+                Err(err) => return Err(err),
+            };
+            match local_item(&resolved, &entry.source_id) {
+                Ok(item) => item,
+                Err(err) if !is_target && matches!(err.code, "VIDEO_MISSING" | "VIDEO_EMPTY" | "VIDEO_PERMISSION" | "VIDEO_UNSUPPORTED") => continue,
+                Err(err) => return Err(err),
+            }
         } else {
-            let account = accounts.iter().find(|account| account.id == entry.source_id && account.provider_id != "boxplayer")
-                .ok_or_else(|| AppError::new("ACCOUNT_MISSING", "来源账号不存在", false))?;
+            let account = match accounts.iter().find(|account| account.id == entry.source_id && account.provider_id != "boxplayer") {
+                Some(account) => account,
+                None if !is_target => continue,
+                None => return Err(AppError::new("ACCOUNT_MISSING", "来源账号不存在", false)),
+            };
             let server_resume = entry.server_resume.filter(|_| matches!(account.provider_id.as_str(), "plex" | "emby" | "jellyfin"));
             if entry.subtitles.len() > 32 || entry.subtitles.iter().any(|sub| {
                 sub.file_id.is_empty() || sub.file_id.len() > 4096 || sub.title.len() > 2048
@@ -1002,10 +1189,26 @@ pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<Catal
                 }),
             }
         };
-        item.title=entry.title;item.tracks=entry.tracks;queue.push(item);
+        item.title = entry.title;
+        item.tracks = entry.tracks;
+        if is_target {
+            adjusted_index = Some(queue.len());
+        }
+        queue.push(item);
     }
-    drop(backend);
-    start(app, queue, index, loop_playback).await
+    let final_index = adjusted_index.ok_or_else(|| AppError::new("QUEUE_INVALID", "播放列表无效或为空", false))?;
+    Ok((queue, final_index))
+}
+
+#[tauri::command]
+pub async fn player_open_catalog_queue(app: tauri::AppHandle, entries: Vec<CatalogQueueEntry>, index: usize, loop_playback: bool) -> Result<(), AppError> {
+    if entries.is_empty() || entries.len() > 1000 || index >= entries.len() { return Err(AppError::new("QUEUE_INVALID", "播放列表无效或超过1000项", false)); }
+    let (queue, final_index) = {
+        let backend = app.state::<Backend>();
+        let accounts = backend.accounts.list()?;
+        build_catalog_queue(&backend.library, &accounts, entries, index)?
+    };
+    start(app, queue, final_index, loop_playback).await
 }
 #[tauri::command]
 pub fn player_direct_video_history(state: State<'_, Backend>) -> Result<Vec<crate::storage::DirectVideoResume>, AppError> {
@@ -1020,8 +1223,8 @@ pub fn player_state(state: State<'_, Backend>, known_queue_revision: Option<Stri
     state.player.snapshot().without_known_queue(known_queue_revision.as_deref())
 }
 #[tauri::command]
-pub fn player_control(state: State<'_, Backend>, control: player::Control) -> Result<(), AppError> {
-    state.player.control(control)
+pub async fn player_control(state: State<'_, Backend>, control: player::Control) -> Result<(), AppError> {
+    state.player.control(control).await
 }
 #[tauri::command]
 pub async fn player_close(app: tauri::AppHandle) -> Result<(), AppError> {
@@ -1194,18 +1397,22 @@ pub async fn http_request(
     let guangya_media = request.provider_id == "guangya"
         && (request.url.contains("get_res_download_url")
             || request.url.contains("get_vod_download_url"));
-    let guangya_path = url::Url::parse(&request.url)
+    let cloud123_media = request.provider_id == "123"
+        && (request.url.contains("/file/download_info")
+            || request.url.contains("/video/transcode/list"));
+    let media_path = url::Url::parse(&request.url)
         .ok()
         .map(|u| u.path().to_string())
         .unwrap_or_default();
     let cancel = media_refresh_token(&state.refresh, refresh_id.as_deref(), &request.account_id)?;
     let mut response = state.request_for_media_refresh(request, cancel).await?;
-    if guangya_media {
+    if guangya_media || cloud123_media {
+        let label = if cloud123_media { "cloud123_media_url" } else { "guangya_media_url" };
         if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body) {
             let code = value["code"]
                 .as_i64()
                 .or_else(|| value["code"].as_str().and_then(|s| s.parse().ok()));
-            if code.is_some_and(|c| c != 0) || value["success"] == false {
+            if !(200..300).contains(&response.status) || code.is_some_and(|c| c != 0) || value["success"] == false {
                 let msg = value["msg"]
                     .as_str()
                     .or_else(|| value["message"].as_str())
@@ -1214,20 +1421,22 @@ pub async fn http_request(
                     .take(120)
                     .collect::<String>();
                 log::warn!(
-                    "guangya_media_url_failed path={} status={} code={:?} msg={}",
-                    guangya_path,
+                    "{label}_failed path={} status={} code={:?} msg={}",
+                    media_path,
                     response.status,
                     code,
                     crate::agent::middleware::redact_secrets(&msg)
                 );
             } else {
                 log::info!(
-                    "guangya_media_url_ok path={} status={} code={:?}",
-                    guangya_path,
+                    "{label}_ok path={} status={} code={:?}",
+                    media_path,
                     response.status,
                     code
                 );
             }
+        } else if !(200..300).contains(&response.status) {
+            log::warn!("{label}_failed path={} status={} code=None msg=non-json", media_path, response.status);
         }
     }
     if baidu {
@@ -1248,8 +1457,9 @@ pub fn media_refresh_complete(
     state: State<'_, Backend>,
     request_id: String,
     media: Option<ResolvedMedia>,
+    error: Option<String>,
 ) {
-    deliver_media_refresh(&state.refresh, &request_id, media);
+    deliver_media_refresh(&state.refresh, &request_id, media, error);
 }
 
 #[tauri::command]
@@ -1277,13 +1487,23 @@ fn deliver_media_refresh(
     pending: &Mutex<HashMap<String, PendingMediaRefresh>>,
     request_id: &str,
     media: Option<ResolvedMedia>,
+    error: Option<String>,
 ) {
     let entry = pending.lock().unwrap().remove(request_id);
     if let Some(entry) = entry {
         entry.cancel.cancel();
+        let detail = error
+            .map(|value| crate::agent::middleware::redact_secrets(value.trim()))
+            .map(|value| value.chars().take(240).collect::<String>())
+            .filter(|value| !value.is_empty());
+        if media.is_none() {
+            if let Some(reason) = detail.as_deref() {
+                log::warn!("media_refresh_failed reason={}", reason);
+            }
+        }
         // The requester owns the timeout and prepares credentials after receiving
         // the reply. Late or duplicate completions can be acknowledged silently.
-        let _ = entry.sender.send(media);
+        let _ = entry.sender.send((media, detail));
     }
 }
 
@@ -1292,7 +1512,7 @@ mod media_refresh_tests {
     use super::*;
 
     fn request(
-        sender: tokio::sync::oneshot::Sender<Option<ResolvedMedia>>,
+        sender: tokio::sync::oneshot::Sender<MediaRefreshResult>,
     ) -> PendingMediaRefresh {
         PendingMediaRefresh { sender, account_id: "test".into(), cancel: CancellationToken::new() }
     }
@@ -1316,16 +1536,16 @@ mod media_refresh_tests {
             headers: Default::default(),
             expires_at: None,
         };
-        deliver_media_refresh(&pending, "timed-out", Some(media("old")));
-        deliver_media_refresh(&pending, "cancelled", Some(media("old")));
+        deliver_media_refresh(&pending, "timed-out", Some(media("old")), None);
+        deliver_media_refresh(&pending, "cancelled", Some(media("old")), None);
         assert!(matches!(
             waiting.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
 
-        deliver_media_refresh(&pending, "current", Some(media("selected")));
-        deliver_media_refresh(&pending, "current", Some(media("duplicate")));
-        assert_eq!(waiting.try_recv().unwrap().unwrap().file_id, "selected");
+        deliver_media_refresh(&pending, "current", Some(media("selected")), None);
+        deliver_media_refresh(&pending, "current", Some(media("duplicate")), None);
+        assert_eq!(waiting.try_recv().unwrap().0.unwrap().file_id, "selected");
         assert!(pending.lock().unwrap().is_empty());
     }
 
@@ -1335,8 +1555,10 @@ mod media_refresh_tests {
         let pending = Mutex::new(HashMap::from([("active".into(), request(send))]));
         let token = media_refresh_token(&pending, Some("active"), "test").unwrap().unwrap();
         assert!(media_refresh_token(&pending, Some("active"), "another-account").is_err());
-        deliver_media_refresh(&pending, "active", None);
-        assert!(waiting.try_recv().unwrap().is_none());
+        deliver_media_refresh(&pending, "active", None, Some("123 下载地址请求失败（5113）".into()));
+        let (media, err) = waiting.try_recv().unwrap();
+        assert!(media.is_none());
+        assert_eq!(err.as_deref(), Some("123 下载地址请求失败（5113）"));
         assert!(token.is_cancelled());
         assert!(media_refresh_token(&pending, Some("active"), "test").is_err());
         assert!(media_refresh_token(&pending, None, "test").unwrap().is_none());
@@ -2109,10 +2331,15 @@ pub async fn quark_begin(
 }
 #[tauri::command]
 pub async fn quark_poll(
+    app: tauri::AppHandle,
     state: State<'_, Backend>,
     session_id: String,
 ) -> Result<crate::quark::QrStatus, AppError> {
-    state.quark_sessions.poll(&state, &session_id).await
+    let status = state.quark_sessions.poll(&state, &session_id).await?;
+    if status.account.is_some() {
+        let _ = app.emit("library:changed", ());
+    }
+    Ok(status)
 }
 #[tauri::command]
 pub fn quark_cancel(state: State<'_, Backend>, session_id: String) -> bool {
@@ -2614,10 +2841,10 @@ pub async fn catalog_metadata(
             params.append_pair("fileName", name);
         }
         if kind == "movie" {
-            params.append_pair("append_to_response", "release_dates");
+            params.append_pair("append_to_response", "release_dates,external_ids");
         }
         if kind == "tv" {
-            params.append_pair("append_to_response", "content_ratings");
+            params.append_pair("append_to_response", "content_ratings,external_ids");
         }
     }
     let url_string: String = url.into();
@@ -3185,6 +3412,78 @@ pub async fn account_sync_rollback_cloud(
     crate::account_sync::rollback_cloud(&state.gateway, &state.accounts, &site).await
 }
 
+fn custom_player_command(
+    player_path: &str,
+    target: &str,
+) -> Result<std::process::Command, AppError> {
+    let trimmed = player_path.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::new(
+            "CUSTOM_PLAYER_MISSING",
+            "已选择「自定义播放软件」，但尚未设置播放器路径；请在「设置 -> 播放」中选择播放器或切回「内置 MPV 播放器」",
+            false,
+        ));
+    }
+    let executable = Path::new(trimmed);
+    if !executable.exists() {
+        return Err(AppError::new(
+            "CUSTOM_PLAYER_NOT_FOUND",
+            format!("找不到自定义播放器：{trimmed}"),
+            false,
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    if trimmed.to_ascii_lowercase().ends_with(".app") || executable.is_dir() {
+        let mut cmd = std::process::Command::new("/usr/bin/open");
+        cmd.args(["-a", trimmed, target]);
+        return Ok(cmd);
+    }
+    let mut cmd = std::process::Command::new(trimmed);
+    cmd.arg(target);
+    Ok(cmd)
+}
+
+async fn launch_custom_player(
+    app: &tauri::AppHandle,
+    player_path: &str,
+    queue: &[PlayItem],
+    index: usize,
+) -> Result<(), AppError> {
+    let item = queue
+        .get(index)
+        .or_else(|| queue.first())
+        .ok_or_else(|| AppError::new("QUEUE_EMPTY", "没有可播放的视频内容", false))?;
+    let target = if item.direct_file {
+        url::Url::parse(&item.media.url)
+            .ok()
+            .and_then(|parsed| parsed.to_file_path().ok())
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|| item.media.url.clone())
+    } else if !item.media.headers.is_empty() {
+        app.state::<Backend>()
+            .gateway
+            .register(item.media.clone())
+            .await?
+    } else {
+        item.media.url.clone()
+    };
+    let mut cmd = custom_player_command(player_path, &target)?;
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    tauri::async_runtime::spawn_blocking(move || {
+        cmd.spawn().map(|_| ()).map_err(|err| {
+            AppError::new(
+                "CUSTOM_PLAYER_LAUNCH",
+                format!("无法启动自定义播放器：{err}"),
+                false,
+            )
+        })
+    })
+    .await
+    .map_err(|_| AppError::new("CUSTOM_PLAYER_LAUNCH", "无法启动自定义播放器", false))?
+}
+
 #[cfg(test)]
 mod preview_artwork_tests{
  use super::*;
@@ -3194,4 +3493,131 @@ mod preview_artwork_tests{
   for value in ["http://lh3.googleusercontent.com/image","https://googleusercontent.com.evil.test/image","https://127.0.0.1/image","https://user:secret@lh3.googleusercontent.com/image","https://lh3.googleusercontent.com:444/image"]{assert!(artwork_url("google",value).is_err())}
   assert!(artwork_url("dropbox","https://lh3.googleusercontent.com/image").is_err());
  }
+}
+
+#[cfg(test)]
+mod local_playback_preflight_tests {
+    use super::*;
+
+    fn catalog_entry(source_id: &str, file_id: &str, title: &str) -> CatalogQueueEntry {
+        CatalogQueueEntry {
+            source_id: source_id.into(),
+            file_id: file_id.into(),
+            title: title.into(),
+            local: true,
+            tracks: None,
+            subtitles: Vec::new(),
+            subtitle_discovery: None,
+            server_resume: None,
+        }
+    }
+
+    #[test]
+    fn missing_and_empty_local_files_fail_non_retryably() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("deleted.mp4");
+        let err = local_item(&missing, "local").err().expect("missing file should fail");
+        assert_eq!(err.code, "VIDEO_MISSING");
+        assert!(!err.retryable);
+
+        let empty = dir.path().join("empty.mp4");
+        std::fs::write(&empty, b"").unwrap();
+        let empty_err = local_item(&empty, "local").err().expect("empty file should fail");
+        assert_eq!(empty_err.code, "VIDEO_EMPTY");
+        assert!(!empty_err.retryable);
+    }
+
+    #[test]
+    fn catalog_queue_skips_deleted_siblings_but_fails_when_target_is_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("videos");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("ep2.mp4"), b"video-data").unwrap();
+        let library = Library::open(&dir.path().join("data")).unwrap();
+        let source = library.add_source(&root).unwrap();
+
+        let (queue, idx) = build_catalog_queue(
+            &library,
+            &[],
+            vec![
+                catalog_entry(&source.id, "ep1_deleted.mp4", "Ep 1"),
+                catalog_entry(&source.id, "ep2.mp4", "Ep 2"),
+            ],
+            1,
+        )
+        .unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(idx, 0);
+        assert_eq!(queue[0].title, "Ep 2");
+
+        let target_err = build_catalog_queue(
+            &library,
+            &[],
+            vec![
+                catalog_entry(&source.id, "ep1_deleted.mp4", "Ep 1"),
+                catalog_entry(&source.id, "ep2.mp4", "Ep 2"),
+            ],
+            0,
+        )
+        .err()
+        .expect("missing target should fail");
+        assert_eq!(target_err.code, "VIDEO_MISSING");
+        assert!(!target_err.retryable);
+    }
+}
+
+#[cfg(test)]
+mod custom_player_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_empty_and_missing_custom_player_paths() {
+        let missing = custom_player_command("   ", "/tmp/video.mp4")
+            .err()
+            .expect("empty path should fail");
+        assert_eq!(missing.code, "CUSTOM_PLAYER_MISSING");
+
+        let dir = tempfile::tempdir().unwrap();
+        let nonexistent = dir.path().join("MissingPlayer.app");
+        let not_found = custom_player_command(
+            &nonexistent.to_string_lossy(),
+            "https://example.invalid/stream.mp4",
+        )
+        .err()
+        .expect("missing binary should fail");
+        assert_eq!(not_found.code, "CUSTOM_PLAYER_NOT_FOUND");
+    }
+
+    #[test]
+    fn builds_command_for_existing_binary_or_macos_app_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("mpv");
+        std::fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        let cmd = custom_player_command(&bin.to_string_lossy(), "/tmp/movie.mkv").unwrap();
+        assert_eq!(cmd.get_program(), bin.as_os_str());
+        assert_eq!(
+            cmd.get_args().collect::<Vec<_>>(),
+            vec![std::ffi::OsStr::new("/tmp/movie.mkv")]
+        );
+
+        #[cfg(target_os = "macos")]
+        {
+            let app_bundle = dir.path().join("IINA.app");
+            std::fs::create_dir(&app_bundle).unwrap();
+            let app_cmd = custom_player_command(
+                &app_bundle.to_string_lossy(),
+                "http://127.0.0.1:1234/media/token",
+            )
+            .unwrap();
+            assert_eq!(app_cmd.get_program(), std::ffi::OsStr::new("/usr/bin/open"));
+            assert_eq!(
+                app_cmd.get_args().collect::<Vec<_>>(),
+                vec![
+                    std::ffi::OsStr::new("-a"),
+                    app_bundle.as_os_str(),
+                    std::ffi::OsStr::new("http://127.0.0.1:1234/media/token"),
+                ]
+            );
+        }
+    }
 }

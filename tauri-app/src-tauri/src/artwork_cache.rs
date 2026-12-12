@@ -288,10 +288,16 @@ impl ArtworkCache {
         Ok(total)
     }
     async fn image(&self, url: &str) -> Result<(Vec<u8>, bool), AppError> {
+        static CLIENT: std::sync::OnceLock<Result<reqwest::Client, ()>> = std::sync::OnceLock::new();
         self.public_image(url, |parsed| async move {
-            let client = crate::network_proxy::builder()
-                .timeout(Duration::from_secs(30))
-                .build()
+            let client = CLIENT
+                .get_or_init(|| {
+                    crate::network_proxy::builder()
+                        .timeout(Duration::from_secs(30))
+                        .build()
+                        .map_err(|_| ())
+                })
+                .as_ref()
                 .map_err(|_| err())?;
             let needs_referer = matches!(parsed.host_str(), Some("y.qq.com" | "y.gtimg.cn"));
             let mut request = client.get(parsed);

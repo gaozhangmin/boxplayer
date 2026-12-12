@@ -57,3 +57,34 @@ it('aborts a pending saved source read on source switch and ignores its late res
  expect(wrapper.text()).toContain('Fresh folder')
  expect(wrapper.text()).not.toContain('Stale folder')
 })
+
+it('preserves pagination cursor and loaded rows on failure and retries the exact failed page', async () => {
+ const pinia = createPinia()
+ const store = useFileSourcesStore(pinia)
+ const account = { id: 'cloud', providerId: 'onedrive' as const, name: 'Cloud', baseUrl: '', authOrigins: [] }
+ store.accounts = [account]
+ const list = vi.fn<SourceDriver['list']>()
+  .mockResolvedValueOnce({ entries: [{ id: 'p1', name: 'Page 1.mp4', isDirectory: false, playable: true, size: 10 }], nextCursor: 'cursor-2' })
+  .mockRejectedValueOnce(new Error('Network dropped on page 2'))
+  .mockResolvedValueOnce({
+   entries: [
+    { id: 'p1', name: 'Page 1.mp4', isDirectory: false, playable: true, size: 10 },
+    { id: 'p2', name: 'Page 2.mp4', isDirectory: false, playable: true, size: 20 },
+   ],
+   nextCursor: undefined,
+  })
+ vi.mocked(driver).mockReturnValue({ list, resolve: vi.fn() })
+ wrapper = mount(SavedSourceBrowser, { props: { sourceId: 'cloud' }, global: { plugins: [pinia] } })
+ await flushPromises()
+ expect(wrapper.text()).toContain('Page 1.mp4')
+ await wrapper.get('.saved-pagination button').trigger('click')
+ await flushPromises()
+ expect(wrapper.get('.saved-pagination [role="alert"]').text()).toContain('Network dropped on page 2')
+ expect(wrapper.text()).toContain('Page 1.mp4')
+ expect(wrapper.get('.saved-pagination button').text()).toBe('重试')
+ await wrapper.get('.saved-pagination button').trigger('click')
+ await flushPromises()
+ expect(list.mock.calls.map(call => call[2])).toEqual([undefined, 'cursor-2', 'cursor-2'])
+ expect(wrapper.findAll('.compact-row strong').filter(node => node.text().endsWith('.mp4')).map(node => node.text())).toEqual(['Page 1.mp4', 'Page 2.mp4'])
+ expect(wrapper.find('.saved-pagination').exists()).toBe(false)
+})

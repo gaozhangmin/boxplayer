@@ -215,7 +215,7 @@
 
 .mineradio-visual-console .preset-card .pc-author-ajin {
   color: #f59e0b;
-  font-weight: 650
+  font-weight: 600
 }
 
 .mineradio-visual-console .preset-card.active .pc-name {
@@ -225,7 +225,7 @@
 .mineradio-visual-console .preset-card[data-preset="6"] .pc-name,
 .mineradio-visual-console .preset-card[data-preset="6"] .pc-desc {
   font-family: "黑体", "SimHei", "Microsoft YaHei", "Noto Sans SC", Arial, sans-serif;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .4px
 }
 
@@ -242,7 +242,7 @@
 .mineradio-visual-console .preset-card[data-preset="6"] .pc-yui7w {
   color: #3257f7;
   font-family: "Microsoft Yi Baiti", "SimHei", "Microsoft YaHei", sans-serif;
-  font-weight: 900;
+  font-weight: 700;
   font-style: italic;
   letter-spacing: .7px
 }
@@ -482,7 +482,7 @@
 
 .mineradio-visual-console .user-archive-name {
   font-size: 12px;
-  font-weight: 760;
+  font-weight: 700;
   color: rgba(255, 255, 255, .9);
   white-space: nowrap;
   overflow: hidden;
@@ -498,7 +498,7 @@
   color: #fff;
   font-family: inherit;
   font-size: 12px;
-  font-weight: 760;
+  font-weight: 700;
   line-height: 1;
   padding: 0 8px;
   outline: none;
@@ -799,13 +799,13 @@
 .mineradio-visual-console .fx-font-grid button[data-font="stone-song"],
 .mineradio-visual-console .fx-font-grid button[data-font="bold-song"] {
   font-family: "Source Han Serif SC", "Noto Serif SC", "STZhongsong", "SimSun", serif;
-  font-weight: 800
+  font-weight: 700
 }
 
 .mineradio-visual-console .fx-font-grid button[data-font^="custom:"] {
   position: relative;
   padding-right: 22px;
-  font-weight: 760;
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap

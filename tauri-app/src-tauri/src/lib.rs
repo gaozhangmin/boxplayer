@@ -383,7 +383,7 @@ fn window_open(app: tauri::AppHandle, kind: String, view: Option<String>) -> Res
     if view.as_deref().is_some_and(|v| {
         !((kind == "sources" && matches!(v, "shares" | "transfers"))
             || (kind == "settings"
-                && matches!(v, "providers" | "add-provider" | "ai" | "general" | "about")))
+                && matches!(v, "providers" | "add-provider" | "ai" | "general" | "about" | "account")))
     }) {
         return Err(AppError::new("WINDOW_INVALID", "Unknown source window view", false));
     }
@@ -622,6 +622,11 @@ pub fn run() {
             subtitle_tools::player_choose_subtitle,
             subtitle_tools::player_subtitle_appearance,
             subtitle_tools::player_download_subtitle,
+            player::subtitle_translate::player_translate_subtitle,
+            player::subtitle_translate::player_set_subtitle_translation_mode,
+            player::subtitle_translate::player_cancel_subtitle_translation,
+            player::subtitle_translate::player_clear_subtitle_translation,
+            player::subtitle_translate::player_subtitle_ai_status,
             pdf_tools::pdf_tools_capability,
             pdf_tools::pdf_tools_choose,
             pdf_tools::pdf_tools_prepare,

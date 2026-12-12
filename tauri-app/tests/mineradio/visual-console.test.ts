@@ -25,7 +25,7 @@ it('exposes the drag option and preserves the saved configuration until the owne
  const w=mount(Console,{props:{modelValue:config,visible:true}})
  const group=w.get('[data-group="view-controls"]')
  expect(group.text()).toContain('360°')
- await group.get('input[type="checkbox"]').setValue(false)
+ await group.get('[role="switch"]').trigger('click')
  expect((w.emitted('update:modelValue')!.at(-1)![0] as typeof config).dragOrbitEnabled).toBe(false)
  expect(config.dragOrbitEnabled).toBe(true)
  w.unmount()
@@ -126,10 +126,10 @@ it('commits the original backdrop strength and independent switches through the 
   await w.setProps({modelValue:selected});await w.get('[title="撤销上一步设置"]').trigger('click')
   expect(w.emitted('update:modelValue')!.at(-1)![0]).toEqual(original)
   await w.setProps({modelValue:original});await w.get('input[aria-label="搜索视觉控制台功能"]').setValue('全局歌词避光')
-  await w.get('[aria-label="全局歌词避光"]').setValue(false)
+  await w.get('[aria-label="全局歌词避光"]').trigger('click')
   const off=w.emitted('update:modelValue')!.at(-1)![0] as typeof original
   expect(off).toMatchObject({lyricBackdropAdapt:false,coverBackdropAdapt:true,lyricBackgroundAdapt:.72})
-  await w.setProps({modelValue:off});await w.get('[aria-label="封面粒子避光"]').setValue(false)
+  await w.setProps({modelValue:off});await w.get('[aria-label="封面粒子避光"]').trigger('click')
   expect(w.emitted('update:modelValue')!.at(-1)![0]).toMatchObject({lyricBackdropAdapt:false,coverBackdropAdapt:false})
  }finally{w.unmount()}
 })

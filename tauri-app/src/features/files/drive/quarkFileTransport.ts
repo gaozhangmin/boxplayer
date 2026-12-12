@@ -12,7 +12,7 @@ export function quarkId(value:unknown,root=false):string{
  if(!id||['0','root','backup_root','quark_root'].includes(id)||id.length>4096||/[\u0000-\u0020/\\]/.test(id))throw Error('夸克文件标识无效')
  return id
 }
-export async function quarkRequest<T=any>(user:string,path:string,init:RequestInit={},params:Record<string,string|number|undefined>={},_silent=false):Promise<T>{
+export async function quarkRequest<T=any>(user:string,path:string,init:RequestInit={},params:Record<string,string|number|undefined>={},_silent=false,signal?:AbortSignal):Promise<T>{
  const account=mutationAccount(user,'quark'),method=init.method||'GET'
  if(init.headers||init.credentials||Object.keys(init).some(key=>!['method','body'].includes(key)))throw Error('夸克请求选项未适配')
  const data=init.body===undefined?undefined:typeof init.body==='string'?JSON.parse(init.body):null
@@ -45,7 +45,7 @@ export async function quarkRequest<T=any>(user:string,path:string,init:RequestIn
   if(Object.keys(params).length)throw Error('夸克请求参数无效')
   if(['file','file/rename'].includes(path)&&(typeof data.file_name!=='string'||!data.file_name.trim()||/[\u0000-\u001f/\\]/.test(data.file_name)||['.','..'].includes(data.file_name)))throw Error('夸克文件名或请求参数无效')
  }
- const response=await request(account,method,`https://drive-pc.quark.cn/1/clouddrive/${path}?${quarkParams(params)}`,init.body as string|undefined,{'Content-Type':'application/json'})
+ const response=await request(account,method,`https://drive-pc.quark.cn/1/clouddrive/${path}?${quarkParams(params)}`,init.body as string|undefined,{'Content-Type':'application/json'},signal)
  mutationAccount(user,'quark')
  if(response.status>=400&&response.status<500)throw new QuarkRequestRejected(`夸克拒绝文件请求（HTTP ${response.status}）`)
  if(response.status<200||response.status>=300)throw Error('夸克文件请求结果不确定')

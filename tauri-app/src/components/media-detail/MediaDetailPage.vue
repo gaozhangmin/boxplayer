@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { StyleValue } from 'vue'
 import IconFont from '@/features/files/electron/IconFont.vue'
 import { ChevronLeft } from 'lucide-vue-next'
@@ -17,6 +17,19 @@ const props = defineProps<{
 const emit = defineEmits<{ back: []; play: [] }>()
 const content = ref<HTMLElement>()
 watch(() => props.itemKey, () => { if (content.value) content.value.scrollTop = 0 })
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229) {
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (target?.closest('.electron-modal, [role="dialog"], [aria-modal="true"], .arco-modal-wrapper')) return
+    if (document.querySelector('.electron-modal, [role="dialog"][aria-modal="true"], .arco-modal-wrapper')) return
+    event.preventDefault()
+    event.stopPropagation()
+    emit('back')
+  }
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>

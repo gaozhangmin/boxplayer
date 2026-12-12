@@ -5,7 +5,7 @@ import Queue from '@/features/media/electron/layout/music/MusicQueuePanel.vue'
 const track={user_id:'local',drive_id:'local',file_id:'sample',file_name:'sample.wav',local_url:'mediafile://localhost/sample.wav'} as any
 it('shows the original three tabs, retains favorites and history, and opens owned playlists',async()=>{
  const w=mount(Queue,{props:{visible:true,panelTab:'playlists',playlist:[track],favs:[track],recents:[track],currentKey:'',favKeys:[],filter:'',localPlaylists:[{id:'one',name:'My mix',tracks:[track],createdAt:1,updatedAt:1}]},global:{stubs:{MusicDownloadBadge:true}}})
- expect(w.findAll('.panel-tab').map(b=>b.text())).toEqual(['当前队列','我的歌单','我的播客'])
+ expect(w.findAll('.panel-tab').map(b=>b.text())).toEqual([t('music.currentQueue'),t('music.myPlaylists'),t('music.myPodcasts')])
  expect(w.findAll('.pl-card')).toHaveLength(3)
  await w.findAll('.pl-card')[2].trigger('click')
  expect(w.get('.pl-detail-row-title').text()).toBe('sample')

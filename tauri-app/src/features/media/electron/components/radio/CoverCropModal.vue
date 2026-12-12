@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Cover crop modal — drag/zoom a cover image, preview cropped result, commit. */
 import { ref, watch, nextTick } from 'vue'
+import { Minus, Plus, X } from 'lucide-vue-next'
 
 const props = defineProps<{ visible: boolean; imageUrl: string }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'commit', blob: Blob): void }>()
@@ -51,7 +52,7 @@ function commit() {
     <div class="crop-modal">
       <div class="crop-head">
         <span>裁剪封面</span>
-        <button class="crop-close" @click="emit('close')">×</button>
+        <button class="crop-close" @click="emit('close')"><X :size="16" :stroke-width="1.75" /></button>
       </div>
       <div class="crop-body">
         <div ref="stageRef" class="crop-stage">
@@ -62,9 +63,9 @@ function commit() {
         <div class="crop-side">
           <canvas ref="previewCanvas" width="160" height="160" class="crop-preview" />
           <div class="crop-controls">
-            <button class="crop-btn" @click="onZoomOut">−</button>
+            <button class="crop-btn" @click="onZoomOut"><Minus :size="14" :stroke-width="1.75" /></button>
             <span class="crop-zoom-val">{{ zoom.toFixed(1) }}x</span>
-            <button class="crop-btn" @click="onZoomIn">+</button>
+            <button class="crop-btn" @click="onZoomIn"><Plus :size="14" :stroke-width="1.75" /></button>
           </div>
         </div>
       </div>
@@ -84,18 +85,19 @@ function commit() {
 }
 .crop-modal {
   width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 40px);
-  border-radius: 18px; border: 1px solid rgba(0,245,212,.14);
-  background: var(--app-overlay-bg);
-  box-shadow: 0 28px 80px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.06);
-  padding: 18px; color: #fff; overflow: hidden;
+  border-radius: var(--bp-radius-xl, 18px); border: 1px solid var(--bp-border-subtle, rgba(255,255,255,.14));
+  background: var(--bp-surface-overlay, var(--app-overlay-bg));
+  box-shadow: var(--bp-shadow-overlay, 0 28px 80px rgba(0,0,0,.5));
+  padding: 20px; color: var(--bp-text-primary, #fff); overflow: hidden;
 }
 .crop-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-.crop-head span { font-size: 14px; font-weight: 700; }
+.crop-head span { font-size: 16px; font-weight: 600; }
 .crop-close {
-  width: 28px; height: 28px; border-radius: 8px; border: 1px solid rgba(255,255,255,.1);
-  background: rgba(255,255,255,.04); color: rgba(255,255,255,.6); cursor: pointer; font-size: 16px;
+  width: 32px; height: 32px; border-radius: var(--bp-radius-sm, 8px); border: 1px solid var(--bp-border-subtle, rgba(255,255,255,.1));
+  background: var(--bp-surface-subtle, rgba(255,255,255,.04)); color: var(--bp-text-secondary, rgba(255,255,255,.65)); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
 }
-.crop-close:hover { background: rgba(255,255,255,.1); color: #fff; }
+.crop-close:hover { background: var(--bp-surface-elevated, rgba(255,255,255,.1)); color: var(--bp-text-primary, #fff); }
 .crop-body { display: grid; grid-template-columns: 1fr 180px; gap: 14px; }
 .crop-stage {
   height: 300px; border-radius: 14px; border: 1px solid rgba(255,255,255,.08);
@@ -116,21 +118,22 @@ function commit() {
 }
 .crop-controls { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .crop-btn {
-  width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.12);
-  background: rgba(255,255,255,.05); color: rgba(255,255,255,.7); cursor: pointer; font-size: 18px;
+  width: 34px; height: 34px; border-radius: 10px; border: 1px solid var(--bp-border-subtle, rgba(255,255,255,.12));
+  background: var(--bp-surface-subtle, rgba(255,255,255,.05)); color: var(--bp-text-secondary, rgba(255,255,255,.75)); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
 }
-.crop-btn:hover { background: rgba(0,245,212,.1); border-color: rgba(0,245,212,.3); color: #fff; }
-.crop-zoom-val { font-size: 12px; color: rgba(255,255,255,.5); font-variant-numeric: tabular-nums; min-width: 36px; text-align: center; }
+.crop-btn:hover { background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 14%, transparent); border-color: var(--bp-brand-primary, #f3903f); color: var(--bp-text-primary, #fff); }
+.crop-zoom-val { font-size: 12px; color: var(--bp-text-secondary, rgba(255,255,255,.6)); font-variant-numeric: tabular-nums; min-width: 36px; text-align: center; }
 .crop-actions { display: flex; gap: 10px; margin-top: 14px; justify-content: flex-end; }
 .crop-cancel, .crop-commit {
-  height: 34px; padding: 0 16px; border-radius: 10px; font-family: inherit; font-size: 12px; cursor: pointer;
+  height: 34px; padding: 0 16px; border-radius: 10px; font-family: inherit; font-size: 13px; cursor: pointer;
 }
 .crop-cancel {
-  border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.04); color: rgba(255,255,255,.6);
+  border: 1px solid var(--bp-border-subtle, rgba(255,255,255,.1)); background: var(--bp-surface-subtle, rgba(255,255,255,.04)); color: var(--bp-text-secondary, rgba(255,255,255,.7));
 }
-.crop-cancel:hover { background: rgba(255,255,255,.08); color: #fff; }
+.crop-cancel:hover { background: var(--bp-surface-elevated, rgba(255,255,255,.08)); color: var(--bp-text-primary, #fff); }
 .crop-commit {
-  border: 1px solid rgba(0,245,212,.32); background: rgba(0,245,212,.1); color: #fff; font-weight: 700;
+  border: 1px solid var(--bp-brand-primary, #f3903f); background: var(--bp-brand-primary, #f3903f); color: var(--bp-brand-on-primary, #1a0d02); font-weight: 600;
 }
-.crop-commit:hover { background: rgba(0,245,212,.16); border-color: rgba(0,245,212,.5); }
+.crop-commit:hover { background: var(--bp-brand-primary-hover, #e07c2b); border-color: var(--bp-brand-primary-hover, #e07c2b); }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { KeyboardState, useAppStore, useKeyboardStore } from '../store'
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { BpIcon } from '@/components/bp'
 
 import Viewer from 'viewerjs'
 import 'viewerjs/dist/viewer.css'
@@ -296,39 +297,39 @@ function getImageUrl(item: OneImageModel) {
 </script>
 
 <template>
-  <a-layout style="height: 100vh" draggable="false">
+  <a-layout style="height: 100vh; background: var(--bp-surface-canvas)" draggable="false">
     <a-layout-header v-show="!isPlaying" id="xbyhead" draggable="false">
       <div id="xbyhead2" class="q-electron-drag">
         <a-button type="text" tabindex="-1">
-          <IconFont name="iconfile-img" />
+          <BpIcon name="iconfile-img" :size="18" />
         </a-button>
         <div class="title">{{ showName }}</div>
         <div class="flexauto"></div>
         <a-button type='text' tabindex='-1' :title="t('common.minimize') + ' Alt+M'" @click='handleMinClick'>
-          <IconFont name="iconzuixiaohua" />
+          <BpIcon name="Minus" :size="16" />
         </a-button>
         <a-button type='text' tabindex='-1' :title="t('common.maximize') + ' Alt+Enter'" @click='handleMaxClick'>
-          <IconFont name="iconfullscreen" />
+          <BpIcon name="Square" :size="14" />
         </a-button>
         <a-button type='text' tabindex='-1' :title="t('common.close') + ' Alt+F4'" @click='handleHideClick'>
-          <IconFont name="iconclose" />
+          <BpIcon name="close" :size="16" />
         </a-button>
       </div>
     </a-layout-header>
-    <a-layout-content style="height: calc(100vh - 42px); padding: 12px 16px 12px 16px">
+    <a-layout-content style="height: calc(100vh - 42px); padding: 12px 16px 12px 16px; background: var(--bp-surface-canvas)">
       <div class="toppanbtns" style="margin-bottom: 8px">
         <div class="flexauto"></div>
         <div class="toppanbtn">
           <a-button type="text" tabindex="-1" @click="modeChange('fill')"> {{ t('image.albumMode') }}</a-button>
         </div>
         <div class="toppanbtn">
-          <a-button type="text" tabindex="-1" @click="goRefreshImage"><IconFont name="iconreload-1-icon" />{{ t('user.refresh') }}
+          <a-button type="text" tabindex="-1" @click="goRefreshImage"><BpIcon name="refresh" :size="15" />{{ t('user.refresh') }}
           </a-button>
         </div>
         <div class="toppanbtn">
-          <a-button type="text" tabindex="-1" @click="goLastImage"><IconFont name="iconarrow-left-2-icon" />{{ t('image.previous') }}
+          <a-button type="text" tabindex="-1" @click="goLastImage"><BpIcon name="back" :size="15" />{{ t('image.previous') }}
           </a-button>
-          <a-button type="text" tabindex="-1" @click="goNextImage"><IconFont name="iconarrow-right-2-icon" />{{ t('image.next') }}
+          <a-button type="text" tabindex="-1" @click="goNextImage"><BpIcon name="chevronRight" :size="15" />{{ t('image.next') }}
           </a-button>
         </div>
       </div>
@@ -365,7 +366,7 @@ function getImageUrl(item: OneImageModel) {
   padding: 0;
   overflow: auto;
   text-align: center;
-  background: #23232e;
+  background: var(--bp-surface-player, #16181d);
 }
 
 .fullwidthimage .loading {
@@ -374,17 +375,17 @@ function getImageUrl(item: OneImageModel) {
   margin: 0 auto;
   padding-top: 30%;
   text-align: center;
-  background: #23232e;
+  background: var(--bp-surface-player, #16181d);
 }
 
 .viewer-backdrop {
-  background: #23232e !important;
+  background: var(--bp-surface-player, #16181d) !important;
 }
 
 .viewer-list > .viewer-active,
 .viewer-list > .viewer-active:focus,
 .viewer-list > .viewer-active:hover {
-  border: 4px solid rgb(var(--primary-6));
+  border: 4px solid var(--bp-brand-primary, rgb(var(--primary-6)));
 }
 
 .viewer-player {

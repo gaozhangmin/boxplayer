@@ -586,8 +586,10 @@ export const useAgentStore = defineStore('netdisk-agent', () => {
   }
 
   async function expandToWorkspace(sessionId?: string): Promise<void> {
-    const targetId = sessionId || (await ensureActiveSession('workspace'))
-    if (isNative()) {
+    // Opening the workbench is navigation. Do not create a blank conversation
+    // (or require a healthy model/session backend) just to inspect its panels.
+    const targetId = sessionId || activeSessionId.value || sessions.value[0]?.id
+    if (targetId && isNative()) {
       await updateAgentSessionContext({ sessionId: targetId, preferredMode: 'workspace' }).catch(() => {})
     }
     requestOpenWorkspace({ sessionId: targetId })

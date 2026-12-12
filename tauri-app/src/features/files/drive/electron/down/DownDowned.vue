@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {focusTransferResults} from '../../transferFilterFocus'
 import IconFont from '@/features/files/electron/IconFont.vue'
 import { computed, onMounted, ref } from 'vue'
 import {
@@ -20,7 +21,7 @@ import {
   TestKeyboardScroll,
   TestKeyboardSelect
 } from '../utils/keyboardhelper'
-import { Tooltip as AntdTooltip } from 'ant-design-vue'
+import AntdTooltip from '@/features/files/drive/Tooltip.vue'
 import { IStateDownFile } from './downloadTaskModels'
 import { TestButton } from '../utils/mosehelper'
 import { xorWith } from 'lodash'
@@ -202,6 +203,8 @@ const handleOpenDir = (file: IStateDownFile | null) => {
 
 const isDownloadedVideo = (file: IStateDownFile) => !file.Info.isDir && isLocalVideoPath((file.Info.localFilePath || file.Info.name))
 
+const removalCount=computed(()=>downedStore.ListSearchKey?downedStore.ListDataShow.length:downedStore.ListDataRaw.length)
+const removalLabel=computed(()=>t(downedStore.ListSearchKey?'transfer.removeFilteredCount':'transfer.removeAllCount',{count:removalCount.value}))
 const handleDeleteAll = async () => await downedStore.mDeleteAllDowned()
 
 const handleSearchInput = (value: string) => {
@@ -209,7 +212,7 @@ const handleSearchInput = (value: string) => {
   RefreshScrollTo(viewlist.value.$el, 0)
 }
 const handleSearchEnter = (event: any) => {
-  event.target.blur()
+  focusTransferResults(event,downedStore.ListDataShow.length)
   RefreshScroll(viewlist.value.$el)
 }
 const handleRightClick = (e: { event: MouseEvent; node: any }) => {
@@ -231,7 +234,7 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
     </div>
     <div class='flex flexauto'></div>
     <div class="flex flexnoauto cellcount" :title="t('down.totalDownloadedRecords')">
-      <a-badge color="#637dff" :text="`${t('down.totalRecords')} ${downedStore.ListStats.count}`" />
+      <a-badge color="var(--bp-brand-primary)" :text="`${t('down.totalRecords')} ${downedStore.ListStats.count}`" />
     </div>
   </div>
   <div style="height: 14px"></div>
@@ -242,10 +245,10 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
       <a-button type="text" size="small" tabindex="-1" :title="t('file.delete')" @click="handleDelete"><IconFont name="icondelete" />{{ t('file.delete') }}</a-button>
       <a-button type="text" size="small" tabindex="-1"><IconFont name="icondian" /></a-button>
 
-      <a-button type="text" size="small" tabindex="-1" :title="t('down.clearAllDownloaded')" @click="handleDeleteAll"><IconFont name="icondelete" />{{ t('down.clearAllDownloaded') }}</a-button>
+      <a-button type="text" size="small" :title="removalLabel" :disabled="!removalCount" data-history-bulk @click="handleDeleteAll"><IconFont name="icondelete" />{{ removalLabel }}</a-button>
     </div>
     <div class="toppanbtn" v-show="!downedStore.IsListSelected">
-      <a-button type="text" size="small" tabindex="-1" :title="t('down.clearAllDownloaded')" @click="handleDeleteAll"><IconFont name="icondelete" />{{ t('down.clearAllDownloaded') }}</a-button>
+      <a-button type="text" size="small" :title="removalLabel" :disabled="!removalCount" data-history-bulk @click="handleDeleteAll"><IconFont name="icondelete" />{{ removalLabel }}</a-button>
     </div>
     <div style="flex-grow: 1"></div>
     <div class="toppanbtn">
@@ -260,7 +263,7 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
         @clear='(e:any)=>handleSearchInput("")'
         @input="(val:any)=>handleSearchInput(val as string)"
         @press-enter="handleSearchEnter"
-        @keydown.esc="($event.target as any).blur()"
+        @keydown.esc.stop="focusTransferResults($event,downedStore.ListDataShow.length)"
       />
     </div>
     <div></div>
@@ -385,7 +388,7 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
   display: inline-flex;
   align-items: center;
   margin-left: 6px;
-  color: #637dff;
+  color: var(--bp-brand-primary);
   vertical-align: middle;
 }
 

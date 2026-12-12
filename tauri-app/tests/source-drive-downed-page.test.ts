@@ -23,7 +23,7 @@ it('renders original completed-download title and original range selection',asyn
 })
 it('retains original confirmation with file deletion unchecked by default',async()=>{
  const {pane,dal}=context();pane.store.aLoadListData([row('a')],1);const unbind=bindCompletedDownloadActions(pane.store,dal)
- const remove=vi.fn().mockResolvedValue(false);pane.controller={read:vi.fn(),remove,open:vi.fn()}
+ const remove=vi.fn().mockResolvedValue(false);pane.controller={read:vi.fn().mockResolvedValue({rows:[row('a')],count:1}),remove,open:vi.fn()}
  let confirm:any;vi.spyOn(Modal,'confirm').mockImplementation((config:any)=>{confirm=config;return {} as any})
  const pending=pane.store.mDeleteDowned(['a']);expect(remove).not.toHaveBeenCalled();expect(confirm.title).toBe('删除已完成下载')
  confirm.onOk();await pending;expect(remove).toHaveBeenCalledWith('a',false);expect(pane.store.ListDataRaw).toHaveLength(1);unbind()

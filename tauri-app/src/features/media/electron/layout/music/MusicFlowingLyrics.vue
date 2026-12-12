@@ -42,11 +42,11 @@ onBeforeUnmount(() => { stop(); observer?.disconnect(); motion.removeEventListen
   </div>
 </template>
 <style scoped>
-.flowing-lyrics { position: absolute; inset: 0; z-index: 12; outline: none; overflow: hidden; background: #090310; }
+.flowing-lyrics { position: absolute; inset: 0; z-index: 12; outline: none; overflow: hidden; background: var(--bp-surface-player, #141518); }
 .flowing-lyrics.transparent {background:transparent}
 canvas { display: block; width: 100%; height: 100%; }
-.flowing-menu { position: absolute; top: 24px; right: 24px; display: flex; gap: 8px; padding: 12px; border-radius: 16px; background: #20202eea; }
-button { color: white; background: #ffffff18; border: 1px solid #ffffff30; border-radius: 8px; padding: 10px 16px; cursor: pointer; }
-button:focus-visible { outline: 2px solid #d6adff; }
+.flowing-menu { position: absolute; top: 24px; right: 24px; display: flex; gap: 8px; padding: 12px; border-radius: var(--bp-radius-lg, 16px); background: var(--bp-surface-overlay, rgba(20,21,24,.94)); border: 1px solid var(--bp-border-subtle); }
+button { color: var(--bp-text-on-media, #fff); background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.22); border-radius: var(--bp-radius-sm, 8px); padding: 10px 16px; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--bp-border-focus, #f3903f); }
 .flowing-hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>

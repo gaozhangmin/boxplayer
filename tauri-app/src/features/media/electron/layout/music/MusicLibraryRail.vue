@@ -34,7 +34,7 @@ const tabs = [
 <template>
   <aside class="music-rail">
     <div class="music-rail-brand">
-      <span class="music-rail-brand-icon"><Music :size="22" :stroke-width="1.5" /></span>
+      <span class="music-rail-brand-icon"><Music :size="20" :stroke-width="1.75" /></span>
       <span>
         <strong :title="t('nav.music')">{{ t('nav.music') }}</strong>
         <small :title="t('music.libraryTracksCount',{count:musicStore.totalCount})">{{ t('music.libraryTracksCount',{count:musicStore.totalCount}) }}</small>
@@ -42,7 +42,7 @@ const tabs = [
     </div>
 
     <button v-for="tab in tabs" :key="tab.key" :title="t(tab.labelKey)" :class="['music-rail-tab', musicStore.subTab === tab.key ? 'active' : '']" @click="emit('select-tab', tab.key)">
-      <component :is="tab.icon" :size="19" :stroke-width="1.6" />
+      <component :is="tab.icon" :size="18" :stroke-width="1.75" />
       <span>{{ t(tab.labelKey) }}</span>
     </button>
 
@@ -52,37 +52,23 @@ const tabs = [
 
 <style scoped lang="less">
 .music-rail {
-  --music-rail-text: #fff;
-  --music-rail-muted: rgba(255,255,255,.78);
+  --music-rail-text: var(--bp-text-primary);
+  --music-rail-muted: var(--bp-text-secondary);
   flex: 0 0 218px;
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin: 18px 0 18px 18px;
+  gap: 6px;
+  margin: 0;
   padding: 16px 12px 14px;
   color: var(--music-rail-text);
-  background:
-    radial-gradient(circle at 42% 0%, rgba(0,245,212,.16), transparent 34%),
-    radial-gradient(circle at 0% 86%, rgba(244,210,138,.07), transparent 26%),
-    linear-gradient(180deg, rgba(14,16,20,.62), rgba(8,9,11,.82));
-  border: 1px solid rgba(255,255,255,.085);
-  border-radius: 28px;
+  background: var(--bp-surface-sidebar);
+  border-right: 1px solid var(--bp-border-subtle);
+  border-radius: 0;
   overflow: hidden;
-  box-shadow: 0 24px 80px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.075);
-  backdrop-filter: blur(34px) saturate(1.24);
 }
 .music-rail::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(255,255,255,.030) 0 1px, transparent 1px 44px),
-    linear-gradient(0deg, rgba(255,255,255,.020) 0 1px, transparent 1px 42px),
-    linear-gradient(180deg, rgba(255,255,255,.07), transparent 18%),
-    radial-gradient(circle at 50% 22%, rgba(255,255,255,.06), transparent 34%);
-  opacity: .9;
+  display: none;
 }
 .music-rail > * {
   position: relative;
@@ -94,10 +80,9 @@ const tabs = [
   gap: 10px;
   margin-bottom: 8px;
   padding: 10px 8px 14px;
-  border: 1px solid rgba(255,255,255,.065);
-  border-radius: 22px;
-  background: linear-gradient(142deg, rgba(255,255,255,.070), rgba(255,255,255,.030));
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.075), 0 16px 44px rgba(0,0,0,.16);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-surface-elevated);
 }
 .music-rail-brand-icon {
   display: inline-flex;
@@ -105,10 +90,9 @@ const tabs = [
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 14px;
-  color: #081111;
-  background: linear-gradient(135deg, #8ff5ea, #f4d28a);
-  box-shadow: 0 14px 32px rgba(0,245,212,.12);
+  border-radius: var(--bp-radius-sm);
+  color: var(--bp-brand-on-primary);
+  background: var(--bp-brand-primary);
 }
 .music-rail-brand strong,
 .music-rail-brand small {
@@ -128,20 +112,20 @@ const tabs = [
   font-size: 12px;
 }
 .music-rail-tab {
-  height: 46px;
+  height: 40px;
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 10px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--bp-radius-sm);
   padding: 0 12px;
   color: var(--music-rail-text);
-  background: rgba(255,255,255,0);
+  background: transparent;
   font: inherit;
   font-size: 14px;
-  font-weight: 760;
+  font-weight: 500;
   cursor: pointer;
-  transition: background .18s, color .18s, box-shadow .18s, transform .18s;
+  transition: background .15s, color .15s, border-color .15s;
 }
 .music-rail-tab span {
   min-width: 0;
@@ -149,55 +133,36 @@ const tabs = [
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.music-rail-tab:hover,
-.music-rail-tab.active {
-  color: #fff;
-  background: rgba(255,255,255,.072);
-}
-.music-rail-tab.active {
-  border-color: rgba(0,245,212,.26);
-  background: rgba(0,245,212,.090);
-  box-shadow: inset 0 0 0 1px rgba(0,245,212,.12), 0 12px 30px rgba(0,245,212,.075);
-}
 .music-rail-tab:hover {
-  transform: translateY(-1px);
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-hover);
+}
+.music-rail-tab.active {
+  color: var(--bp-brand-primary);
+  font-weight: 600;
+  border-color: color-mix(in srgb, var(--bp-brand-primary) 30%, transparent);
+  background: var(--bp-brand-tint);
 }
 .music-rail :deep(.arco-btn) {
-  border-color: rgba(255,255,255,.08);
-  border-radius: 12px;
-  background: rgba(255,255,255,.055);
-  color: var(--music-rail-text);
+  border-color: var(--bp-border-subtle);
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-primary);
   font-size: 13px;
 }
 .music-rail :deep(.arco-btn-primary) {
   border: 0;
-  background: linear-gradient(135deg, #00f5d4, #f4d28a);
-  color: #07110f;
-  font-weight: 800;
+  background: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary);
+  font-weight: 600;
 }
 
 </style>
 
 <style>
-body:not([arco-theme='dark']) .music-rail {
-  --music-rail-text: #111827;
-  --music-rail-muted: #374151;
-  color: var(--music-rail-text);
-  background: var(--color-bg-1);
-  border-right: 1px solid var(--color-neutral-3);
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-body:not([arco-theme='dark']) .music-rail::before {
-  display: none;
-}
-
-body:not([arco-theme='dark']) .music-rail-brand {
-  border-color: var(--color-border-2);
-  background: var(--color-bg-1);
-  box-shadow: none;
-  backdrop-filter: none;
+:root:not(.dark) .music-rail {
+  --music-rail-text: var(--bp-text-primary);
+  --music-rail-muted: var(--bp-text-secondary);
 }
 
 body:not([arco-theme='dark']) .music-rail-brand small {

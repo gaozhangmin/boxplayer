@@ -24,15 +24,16 @@ function check(value: Item) {
 async function get(account: Account, action: string, params: Record<string, string>, signal?: AbortSignal) { return check(await json<Item>(account, 'GET', api + action + '?' + new URLSearchParams(params),undefined,raw=>JSON.parse(preserveCloud189LargeIds(raw)),{},signal)) }
 export {id as cloud189NativeId,scope as cloud189NativeScope}
 export const cloud189: SourceDriver = {
-  async list(account, parent, cursor) {
+  async list(account, parent, cursor, signal) {
     if (account.providerId !== '189') throw new Error('天翼来源不匹配')
+    signal?.throwIfAborted()
     const active=accountCheck(account);active()
     if (cursor&&['','root','backup_root','cloud189_root'].includes(parent))throw new Error('天翼聚合根不支持分页游标')
     if (['','root','backup_root','cloud189_root'].includes(parent)) return { entries: [{ id: id({ fileId: '-11' }), name: '个人空间', isDirectory: true, size: 0, playable: false }, { id: id({ fileId: '', families: true }), name: '家庭空间', isDirectory: true, size: 0, playable: false }] }
     const location = scope(parent)
     if (location.families) {
       if(cursor)throw new Error('天翼家庭集合不支持分页游标')
-      const data = await get(account, 'family/manage/getFamilyList.action', {})
+      const data = await get(account, 'family/manage/getFamilyList.action', {}, signal)
       active()
       const families = data.familyInfoResp ?? object(data.data).familyInfoResp
       if (!Array.isArray(families)) throw new Error('天翼家庭空间列表无效')
@@ -47,7 +48,8 @@ export const cloud189: SourceDriver = {
     const params: Record<string, string> = { folderId: location.fileId, fileType: '0', mediaAttr: '0', iconOption: '5', pageNum: String(page), pageSize: '100', orderBy: location.familyId ? '1' : 'filename', descending: 'false' }
     if (location.familyId) params.familyId = location.familyId
     else params.recursive = '0'
-    const data = await get(account, (location.familyId ? 'family/file/' : '') + 'listFiles.action', params)
+    const data = await get(account, (location.familyId ? 'family/file/' : '') + 'listFiles.action', params, signal)
+    signal?.throwIfAborted()
     active()
     const ao = object(data.fileListAO ?? object(data.data).fileListAO ?? data)
     if (!Array.isArray(ao.folderList) && !Array.isArray(ao.fileList)) throw new Error('天翼目录响应无效')

@@ -120,24 +120,24 @@ export default defineComponent({
   color: rgb(0, 0, 0);
 }
 
-body[arco-theme='dark'] .mantine-label-active,
-body[arco-theme='dark'] .mantine-label-active:hover {
-  color: rgb(255, 255, 255);
+:root.dark .mantine-label-active,
+:root.dark .mantine-label-active:hover {
+  color: var(--bp-brand-on-primary);
 }
 
 .mantine-bgblock {
   box-sizing: border-box;
-  border-radius: 4px;
+  border-radius: var(--bp-radius-xs);
   position: absolute;
   z-index: 1;
-  box-shadow: rgb(0 0 0 / 5%) 0px 1px 3px, rgb(0 0 0 / 10%) 0px 1px 2px;
+  box-shadow: var(--bp-elevation-sm);
   transition: transform 200ms ease 0s, width 100ms ease 0s;
-  background-color: rgb(255, 255, 255);
+  background-color: var(--bp-surface-elevated);
   height: 26px;
 }
 
-body[arco-theme='dark'] .mantine-bgblock {
-  box-shadow: rgba(0, 0, 0, 0.25) 0px 1px 3px, rgba(0, 0, 0, 0.5) 0px 1px 2px;
-  background-color: rgb(var(--primary-6));
+:root.dark .mantine-bgblock {
+  box-shadow: var(--bp-elevation-sm);
+  background-color: var(--bp-brand-primary);
 }
 </style>

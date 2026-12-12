@@ -56,7 +56,6 @@ import {posterMenu,objectMenu,playbackItems,orderedWorkspaceVersions,rootCategor
 import {seriesPreferences,generalPreferences,setDisplayPreference} from './displayPreferences'
 import {serverMetadata} from '@/features/sources/serverMetadata'
 import SourceCardMenu from '@/features/files/SourceCardMenu.vue'
-import SourceManager from '@/features/sources/SourceManager.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
 import ServerFavoriteMenu from '@/features/servers/ServerFavoriteMenu.vue'
 import {readPreferences,writePreferences,type Favorite} from '@/features/servers/preferences'
@@ -566,6 +565,18 @@ onMounted(()=>window.addEventListener('boxplayer:library-object-action',objectAc
 onUnmounted(()=>window.removeEventListener('boxplayer:library-object-action',objectAction))
 const playlistReordering=ref(false)
 const isSearchPage=computed(()=>props.route==='search')
+function revealSearchScope({currentTarget: strip, target}: FocusEvent) {
+  if (!(strip instanceof HTMLElement) || !(target instanceof HTMLButtonElement) || strip.scrollWidth <= strip.clientWidth) return
+  const style = getComputedStyle(strip)
+  const edge = strip.getBoundingClientRect().left + strip.clientLeft
+  const start = edge + parseFloat(style.paddingLeft)
+  const end = edge + strip.clientWidth - parseFloat(style.paddingRight)
+  const item = target.getBoundingClientRect()
+  const before = item.left - start, after = item.right - end
+  // Scroll only the strip. An oversized label starts at its reading edge.
+  const delta = item.width > end - start ? (style.direction === 'rtl' ? after : before) : Math.min(0, before) + Math.max(0, after)
+  if (delta) strip.scrollLeft += delta
+}
 const isCategoryPage=computed(()=>!['home','library'].includes(props.route))
 const isServerCategoryPage=false,isServerRootPage=false,isFolderPage=false
 const isGenreIndexPage=computed(()=>props.origin==='home'&&props.route==='movies/genres')
@@ -614,7 +625,7 @@ function loadLibraryRecommendations(){void catalog.loadRanking()}
 function openCategoryMenu(event:MouseEvent,route:string){openContext(event,route)}
 const draggedFavoriteKey=draggedFavorite
 const favoritesSortByTitle=favoriteTitleSort
-const selectedHomeRow=computed(()=>props.route==='continue'?shelfRow('continue','继续观看',filter('continue')):props.route.startsWith('custom-series/')||props.route.startsWith('detail-tag/')||props.route==='search'?shelfRow(props.route,title.value,filter(props.route)):undefined)
+const selectedHomeRow=computed(()=>props.route==='continue'?shelfRow('continue','继续观看',filter('continue'),true):props.route.startsWith('custom-series/')||props.route.startsWith('detail-tag/')||props.route==='search'?shelfRow(props.route,title.value,filter(props.route)):undefined)
 const favoritePageCards=computed(()=> (props.route==='home'?homeFavoriteCards.value:favoriteCards.value).map(card=>({...card,action:()=>openFavorite(card)})))
 function sourceServer(key:string){const card=favoriteCards.value.find(card=>card.key===key);const account=card?.account||(card?.source?.server?sources.accounts.find(account=>account.id===card.source!.sourceId):undefined);return account?{...account,type:account.providerId as 'emby'|'jellyfin'|'plex'}:undefined}
 function favoriteCover(key:string){const card=favoriteCards.value.find(card=>card.key===key);return card?.source?fileMenu.value?.coverForKey(fileSourceMenuKey(card.source)):card?.cover}
@@ -661,36 +672,49 @@ function localRow(items: MediaLibraryItem[], row: Omit<Row, 'cards'>, card: (ite
     } }))
   return { ...row, count: groupCards.length + members.length, get cards() { return [...groupCards, ...members.map(card)] }, preview: () => [...groupCards, ...members.slice(0, 24).map(card)].slice(0, 24) }
 }
-const homeRows=computed<UnifiedLibraryRow[]>(()=>shelves.value.map(shelf=>{
- if (shelf.route === 'music') {
-  const tracks = musicLibrary.homePreview
-  const cards: UnifiedLibraryCard[] = tracks.map(track => ({
-   key: 'music:' + track.id,
-   title: track.title || track.file_name,
-   subtitle: [track.artist, track.album].filter(Boolean).join(' · '),
-   image: cachedArtwork(track.cover_url?.trim()),
-   action: () => emit('media', { view: 'music', track, playlist: tracks })
-  }))
-  return { key: 'music', title: shelf.title, count: tracks.length, cards, more: () => navigateHome('music') }
+const localHomeRowsByRoute = computed(() => {
+ const map = new Map<string, UnifiedLibraryRow>()
+ for (const shelf of shelves.value) {
+  if (shelf.route === 'music') continue
+  if (shelf.grouped) {
+   map.set(shelf.route, {
+    key: libraryHomeId(shelf.route), title: shelf.title, grouped: true, landscape: true, count: shelf.groups.length,
+    cards: shelf.groups.map(group => ({
+     key: group.route, title: group.title, ...cover(group.route),
+     contextMenu: (event: MouseEvent) => openContext(event, group.route),
+     action: () => emit('navigate', group.route)
+    })),
+    more: () => navigateHome(shelf.route)
+   })
+   continue
+  }
+  const grouped = videoGroups(homeShelfItems(shelf.route)).map(group => originalItem(group.item, group.files))
+  const row = localRow(grouped, { key: libraryHomeId(shelf.route), title: shelf.title, more: () => navigateHome(shelf.route) })
+  map.set(shelf.route, {
+   key: row.key, title: row.title, landscape: row.landscape, grouped: row.grouped,
+   count: Math.min(row.count ?? row.cards.length, 24),
+   get cards() { return row.preview ? row.preview() : row.cards.slice(0, 24) },
+   more: row.more
+  })
  }
- if (shelf.grouped) return {
-  key: libraryHomeId(shelf.route), title: shelf.title, grouped: true, landscape: true, count: shelf.groups.length,
-  cards: shelf.groups.map(group => ({
-   key: group.route, title: group.title, ...cover(group.route),
-   contextMenu: (event: MouseEvent) => openContext(event, group.route),
-   action: () => emit('navigate', group.route)
-  })),
-  more: () => navigateHome(shelf.route)
- }
- const grouped = videoGroups(homeShelfItems(shelf.route)).map(group => originalItem(group.item, group.files))
- const row = localRow(grouped, { key: libraryHomeId(shelf.route), title: shelf.title, more: () => navigateHome(shelf.route) })
- return {
-  key: row.key, title: row.title, landscape: row.landscape, grouped: row.grouped,
-  count: Math.min(row.count ?? row.cards.length, 24),
-  get cards() { return row.preview ? row.preview() : row.cards.slice(0, 24) },
-  more: row.more
- }
-}))
+ return map
+})
+const musicHomeRow = computed<UnifiedLibraryRow | undefined>(() => {
+ const shelf = shelves.value.find(item => item.route === 'music')
+ if (!shelf) return undefined
+ const tracks = musicLibrary.homePreview
+ const cards: UnifiedLibraryCard[] = tracks.map(track => ({
+  key: 'music:' + track.id,
+  title: track.title || track.file_name,
+  subtitle: [track.artist, track.album].filter(Boolean).join(' · '),
+  image: cachedArtwork(track.cover_url?.trim()),
+  action: () => emit('media', { view: 'music', track, playlist: tracks })
+ }))
+ return { key: 'music', title: shelf.title, count: tracks.length, cards, more: () => navigateHome('music') }
+})
+const homeRows = computed<UnifiedLibraryRow[]>(() => shelves.value.map(shelf =>
+ shelf.route === 'music' ? musicHomeRow.value! : localHomeRowsByRoute.value.get(shelf.route)!
+))
 const homeResumeItems = computed(() => generalPreferences.recentlyPlayed
  ? homeItemsFor('continue').filter(item=>(item.progress??0)<100 && (!item.watched || item.continueAdded)) : [])
 type DirectVideoResume = {
@@ -733,17 +757,34 @@ function homeCardTimestamp(card: UnifiedLibraryCard) {
  if (typeof value === 'number') return value < 1e12 ? value * 1000 : value
  return value ? new Date(value).getTime() || 0 : 0
 }
+let cachedLeadInput: {
+ kind: 'resume' | 'latest'
+ remoteCards: UnifiedLibraryCard[]
+ resumeItems: VideoItem[]
+ recentItems: VideoItem[]
+ directCards: UnifiedLibraryCard[]
+ row: UnifiedLibraryRow
+} | undefined
 function homeLead(kind: 'resume'|'latest', remoteCards: UnifiedLibraryCard[]): UnifiedLibraryRow {
  const resume = kind === 'resume'
- const localItems = (resume ? homeResumeItems.value : homeRecentItems.value).slice(0,24)
- const cards = [...remoteCards, ...(resume ? directResumeCards.value : []), ...localItems.map(item=>({
+ const localSource = resume ? homeResumeItems.value : homeRecentItems.value
+ const directCards = resume ? directResumeCards.value : []
+ if (cachedLeadInput && cachedLeadInput.kind === kind && cachedLeadInput.remoteCards === remoteCards
+   && cachedLeadInput.resumeItems === homeResumeItems.value && cachedLeadInput.recentItems === homeRecentItems.value
+   && cachedLeadInput.directCards === directCards) {
+  return cachedLeadInput.row
+ }
+ const localItems = localSource.slice(0,24)
+ const cards = [...remoteCards, ...directCards, ...localItems.map(item=>({
   ...mediaCard(item,resume?'continue':'recent',resume),
   sortValues: { title:item.name, addedAt:resume?item.lastWatched:item.addedAt },
   duration: item.duration || Number(item.originalMetadata?.lastPlayedDurationSeconds),
   playbackPosition: item.progress === undefined ? item.originalMetadata?.lastPlayedPositionSeconds : undefined,
   ...(resume ? {action:()=>void run(()=>playItems([item],'play'))} : {})
  }))].sort((a,b)=>homeCardTimestamp(b)-homeCardTimestamp(a)).slice(0,24)
- return { key:resume?'resume':'home-latest',title:resume?'继续观看':'最近添加',cards,landscape:resume,more:()=>navigateHome(resume?'continue':'recent') }
+ const row: UnifiedLibraryRow = { key:resume?'resume':'home-latest',title:resume?'继续观看':'最近添加',cards,landscape:resume,more:()=>navigateHome(resume?'continue':'recent') }
+ cachedLeadInput = { kind, remoteCards, resumeItems: homeResumeItems.value, recentItems: homeRecentItems.value, directCards, row }
+ return row
 }
 const homeLayout=computed(()=>orderedHomeItems(withFixedHomeMenus([{id:'sources',title:home.titles.sources||'收藏夹',sourceId:'local',available:true},...routes.value]),home.$state).filter(item=>isHomeItemEnabled(item,home.$state)).map(item=>({item:{...item,title:home.titles[item.id]||item.title},row:homeRows.value.find(row=>row.key===item.id)})).filter(entry=>entry.item.id==='sources'?homeFavoriteCards.value.length:!!(entry.row?.count??entry.row?.cards.length)))
 const homeIsEmpty=computed(()=>!homeServerContent.value&&!homeLayout.value.length&&!homeResumeItems.value.length&&!directResumeCards.value.length&&!homeRecentItems.value.length)
@@ -804,7 +845,7 @@ function finishFavoritePointer(event: PointerEvent) {
  <section id="xbybody" class="video-workspace" :class="{'library-settings-page':route==='library'}" :aria-label="title" @keydown.esc="context=undefined;menu=false">
   <UnifiedFilesPage ref="fileMenu" menus-only @select-source="id=>emit('source',id)" @open-folder="folder=>emit('folder',folder)" @server-route="(id,route)=>emit('server',id,route)" @reorder-favorites="startFavoriteReordering"/><MediaMetadataEditorModal :visible="!!editing" :item="metadataTarget" @close="editing=undefined" @save="saveOriginalMetadata"/><MediaPersonalRatingModal/><CustomMediaSeriesModal/><MediaShareModal/><TraktAccount v-if="traktVisible" :visible="traktVisible" @close="traktVisible=false" @progress="importTrakt"/>
   <Teleport to="body"><div v-if="context&&!context.item" class="source-context-dismiss" @pointerdown="context=undefined" @contextmenu.prevent="context=undefined"><div class="source-context-menu" role="menu" :style="{left:context.x+'px',top:context.y+'px'}" @pointerdown.stop><LibraryObjectActions :route="context.route==='library-shortcuts'?'library':context.route" @action="context=undefined"/></div></div></Teleport>
-  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><div v-if="isSearchPage" class="source-scope search-scopes" role="group" :aria-label="t('unified.sourceScope')"><button :class="{active:!localOnly}" @click="localOnly=false">媒体库</button><button :class="{active:localOnly}" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
+  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
           <button :class="{ active: !localOnly }" :aria-pressed="!localOnly" @click="localOnly = false">{{ t('unified.allSources') }}</button>
           <button :class="{ active: localOnly }" :aria-pressed="localOnly" @click="localOnly = true">{{ t('unified.localFiles') }}</button>
         </div>
@@ -853,7 +894,12 @@ function finishFavoritePointer(event: PointerEvent) {
   <div v-if="libraryScanning && !toolbarTarget && !current" class="library-scan-toolbar" role="toolbar" :aria-label="t('footer.scanningMedia')">
     <button type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
   </div>
-<div v-if="route==='search'&&!toolbarTarget" class="scope" aria-label="搜索范围"><button :aria-pressed="!localOnly" @click="localOnly=false">媒体库</button><button :aria-pressed="localOnly" @click="localOnly=true">本地文件</button><button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button></div>
+  <div v-if="isSearchPage && (!toolbarTarget || !detail)" class="source-scope search-scopes" @focusin="revealSearchScope" role="group" :aria-label="t('unified.sourceScope')">
+    <button type="button" :class="{active:!localOnly}" :aria-pressed="!localOnly" @click="localOnly=false">媒体库</button>
+    <button type="button" :class="{active:localOnly}" :aria-pressed="localOnly" @click="localOnly=true">本地文件</button>
+    <button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" type="button"
+      @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button>
+  </div>
   <Teleport v-if="toolbarReady && current && detailToolbarTarget" :to="detailToolbarTarget">
     <div class="library-detail-tools">
       <button v-if="libraryScanning" type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
@@ -884,7 +930,7 @@ function finishFavoritePointer(event: PointerEvent) {
           <div class="row-heading"><h2>{{ entry.item.title }}</h2><button @click="openHomeMenu('sources')">{{ t('mediaServer.seeAllPlain') }}</button></div>
           <div class="horizontal-row">
             <button v-for="card in favoritePageCards" :key="card.key" class="favorite-shortcut favorite-library" :data-favorite-key="card.key" :class="favoriteCardClasses(card.key)" @click="card.action" @contextmenu.prevent="openFavoriteCardMenu($event, card.key)">
-              <div class="favorite-shortcut-art"><img v-if="favoriteCover(card.key)" class="favorite-shortcut-cover" :src="favoriteCover(card.key)" alt="" draggable="false" /><MediaServerIcon v-else-if="sourceServer(card.key)" :server="sourceServer(card.key)!" :size="70" /><component :is="libraryCategoryIcon(card.key)" v-else :size="70" :stroke-width="2.8" aria-hidden="true" /></div>
+              <div class="favorite-shortcut-art"><img v-if="favoriteCover(card.key)" class="favorite-shortcut-cover" :src="favoriteCover(card.key)" alt="" draggable="false" /><MediaServerIcon v-else-if="sourceServer(card.key)" :server="sourceServer(card.key)!" :size="48" /><component :is="libraryCategoryIcon(card.key)" v-else :size="48" :stroke-width="2" aria-hidden="true" /></div>
               <strong>{{ card.title }}</strong>
             </button>
           </div>
@@ -896,13 +942,13 @@ function finishFavoritePointer(event: PointerEvent) {
         <div v-if="isCatalogPage && selectedHomeRowKey === 'catalog:favorites'" class="favorite-page-wrap" :class="{ 'is-reordering': favoriteReordering }">
           <div v-if="favoriteReordering" class="source-reorder-hint" role="status"><span>{{ t('unified.dragSourceHint') }}</span><button @click="finishFavoriteReordering">{{ t('unified.reorderDone') }}</button></div>
           <div class="favorite-page-grid" data-testid="library-favorites">
-          <button v-for="card in favoritePageCards" :key="card.key" :data-favorite-key="card.key" class="favorite-shortcut favorite-library" :class="[favoriteCardClasses(card.key), { 'source-dragging': draggedFavoriteKey === card.key }]" :draggable="favoriteReordering ? 'true' : 'false'" @dragstart="startFavoriteDrag($event, card.key)" @dragenter.prevent @dragover.prevent="$event.dataTransfer && ($event.dataTransfer.dropEffect = 'move')" @drop.prevent="dropFavoriteCard(card.key)" @dragend="draggedFavoriteKey = ''" @pointerdown="startFavoritePointer($event, card.key)" @pointermove="moveFavoritePointer" @pointerup="finishFavoritePointer" @pointercancel="finishFavoritePointer" @click="favoriteReordering ? undefined : card.action()" @contextmenu.prevent="!favoriteReordering && openFavoriteCardMenu($event, card.key)"><div class="favorite-shortcut-art"><img v-if="favoriteCover(card.key)" class="favorite-shortcut-cover" :src="favoriteCover(card.key)" alt="" draggable="false" /><MediaServerIcon v-else-if="sourceServer(card.key)" :server="sourceServer(card.key)!" :size="70" /><component :is="libraryCategoryIcon(card.key)" v-else :size="70" :stroke-width="2.8" aria-hidden="true" /></div><strong>{{ card.title }}</strong></button>
+          <button v-for="card in favoritePageCards" :key="card.key" :data-favorite-key="card.key" class="favorite-shortcut favorite-library" :class="[favoriteCardClasses(card.key), { 'source-dragging': draggedFavoriteKey === card.key }]" :draggable="favoriteReordering ? 'true' : 'false'" @dragstart="startFavoriteDrag($event, card.key)" @dragenter.prevent @dragover.prevent="$event.dataTransfer && ($event.dataTransfer.dropEffect = 'move')" @drop.prevent="dropFavoriteCard(card.key)" @dragend="draggedFavoriteKey = ''" @pointerdown="startFavoritePointer($event, card.key)" @pointermove="moveFavoritePointer" @pointerup="finishFavoritePointer" @pointercancel="finishFavoritePointer" @click="favoriteReordering ? undefined : card.action()" @contextmenu.prevent="!favoriteReordering && openFavoriteCardMenu($event, card.key)"><div class="favorite-shortcut-art"><img v-if="favoriteCover(card.key)" class="favorite-shortcut-cover" :src="favoriteCover(card.key)" alt="" draggable="false" /><MediaServerIcon v-else-if="sourceServer(card.key)" :server="sourceServer(card.key)!" :size="48" /><component :is="libraryCategoryIcon(card.key)" v-else :size="48" :stroke-width="2" aria-hidden="true" /></div><strong>{{ card.title }}</strong></button>
           </div>
         </div>
 
   <UnifiedMediaRow v-else-if="selectedHomeRow" :row="selectedHomeRow" :mode="mode" :show-more="false"/><UnifiedLibraryBrowser v-else-if="route!=='home'&&route!=='library'" ref="libraryBrowser" :route="route==='library-shortcuts'?'library':route" :mode="collectionMode" :sort="browseSort" :sort-descending="browseSortDescending" :local-only="localOnly" :daily-items="dailyRecommendations" :card="localCard" :selection="browseSelection?selectedObjectKeys:undefined" @navigate="showCatalog" @title="catalogTitle=$event" @play="playCatalog" @custom-series="showCustomSeries" @placement="handleCatalogPlacement"/>
   </template>
-  <section v-if="reorderRoute" class="shelf"><h2>重新排序</h2><div v-for="item in filter(reorderRoute)" :key="item.id" class="source-option"><span>{{item.name}}</span><Button variant="ghost" aria-label="上移成员" @click="reorder(item.id,-1)">↑</Button><Button variant="ghost" aria-label="下移成员" @click="reorder(item.id,1)">↓</Button></div><Button @click="reorderRoute=''">完成</Button></section>
+  <section v-if="reorderRoute" class="shelf"><h2>重新排序</h2><div v-for="item in filter(reorderRoute)" :key="item.id" class="source-option"><span>{{item.name}}</span><Button variant="ghost" aria-label="上移成员" @click="reorder(item.id,-1)"><ArrowUp :size="15" :stroke-width="1.75" /></Button><Button variant="ghost" aria-label="下移成员" @click="reorder(item.id,1)"><ArrowDown :size="15" :stroke-width="1.75" /></Button></div><Button @click="reorderRoute=''">完成</Button></section>
   <div v-if="selected.length||selectionMode" class="poster-selection-bar"><span>{{t('posterMenu.selectedCount',{count:selected.length})}}</span><button @click="selectionMode=false;selected=[]">{{t('common.cancel')}}</button></div>
     <a-modal :visible="!!playlistAssignment" :title="t('media.playlist')" @cancel="playlistAssignment = undefined" @ok="savePlaylistAssignment"><a-checkbox-group v-if="playlistAssignment" v-model="playlistAssignment.selected" :options="Object.keys(media.playlists)" /><a-input v-model="playlistCreateName" :placeholder="t('libraryObject.newPlaylist')" /></a-modal>
     <a-modal :visible="!!objectPrompt" :title="objectPrompt?.action === 'delete' ? t(objectPrompt.route.startsWith('playlist/') ? 'libraryObject.deletePlaylist' : 'libraryObject.deleteSeries') : t(objectPrompt?.route.startsWith('playlist/') ? 'libraryObject.renamePlaylist' : 'customSeries.rename')" @cancel="objectPrompt = undefined" @ok="saveObjectPrompt"><a-input v-if="objectPrompt?.action === 'rename'" v-model="objectPrompt.value" @press-enter="saveObjectPrompt" /><p v-else>{{ objectPrompt?.value }}</p></a-modal>
@@ -914,7 +960,7 @@ function finishFavoritePointer(event: PointerEvent) {
 </template>
 <style scoped>
 .source-reorder-hint{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:16px;color:var(--color-text-3);font-size:13px}
-.source-reorder-hint button{background:transparent;border:0;color:#ff8700;font:inherit;cursor:pointer;padding:8px 12px}
+.source-reorder-hint button{background:transparent;border:0;color:var(--bp-brand-primary);font:inherit;cursor:pointer;padding:8px 12px}
 .file-source-handle{display:flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;cursor:grab;touch-action:none}
 .file-source-handle:active,.is-reordering .file-source-card:active{cursor:grabbing}
 .is-reordering:not(.file-source-list) .file-source-card{cursor:grab;animation:source-card-wiggle .24s ease-in-out infinite alternate;transform-origin:50% 55%}
@@ -924,15 +970,15 @@ function finishFavoritePointer(event: PointerEvent) {
 .favorite-page-wrap.is-reordering .favorite-shortcut:active{cursor:grabbing}
 .file-source-card.source-dragging{position:relative;z-index:10;opacity:1;animation:none!important;transition:none!important;pointer-events:none;cursor:grabbing;background:var(--color-bg-1);box-shadow:0 12px 32px #0006;border-radius:10px}
 .file-source-list .file-source-card{transition:transform .16s ease;user-select:none}
-.file-source-card.source-drop-target .file-source-art{outline:2px solid #ff8700;outline-offset:3px}
+.file-source-card.source-drop-target .file-source-art{outline:2px solid var(--bp-brand-primary);outline-offset:3px}
 @keyframes source-card-wiggle{from{transform:rotate(-.7deg)}to{transform:rotate(.7deg)}}
-@media(prefers-reduced-motion:reduce){.is-reordering:not(.file-source-list) .file-source-card,.favorite-page-wrap.is-reordering .favorite-shortcut{animation:none;outline:1px dashed #ff8700;outline-offset:4px}}
+@media(prefers-reduced-motion:reduce){.is-reordering:not(.file-source-list) .file-source-card,.favorite-page-wrap.is-reordering .favorite-shortcut{animation:none;outline:1px dashed var(--bp-brand-primary);outline-offset:4px}}
 .favorite-page-wrap{min-height:0;overflow:auto;padding:24px 28px}
 .favorite-page-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(172px,100%),1fr));gap:30px 24px}
 .favorite-page-grid .favorite-shortcut{width:100%}
 .source-shortcuts .row-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
 .source-shortcuts .row-heading h2{margin:0}
-.source-shortcuts .row-heading button{border:0;background:transparent;color:#ff8000;cursor:pointer}
+.source-shortcuts .row-heading button{border:0;background:transparent;color:var(--bp-brand-primary);cursor:pointer}
 .unified-toolbar .round-button{padding:0;box-sizing:border-box;overflow:hidden;place-items:center}
 .unified-library{display:flex;height:100%;min-height:0;background:var(--color-bg-1);color:var(--color-text-1)}
 :global(#xbybody .unified-library .music-pane), :global(#xbybody .unified-library .music-pane .unified-toolbar){background:#000!important}
@@ -946,13 +992,13 @@ function finishFavoritePointer(event: PointerEvent) {
 .collapsed .group-heading{justify-content:center!important;padding:10px!important}
 .collapsed .sidebar-search{justify-content:center;padding:10px;cursor:text}
 .unified-sidebar{width:258px;flex-shrink:0;padding:18px 12px;overflow-y:auto;border-right:1px solid var(--color-border-2);background:var(--color-bg-2)}
-.sidebar-search{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--color-border-2);border-radius:20px;margin-bottom:18px;color:var(--color-text-3)}
+.sidebar-search{display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--color-border-2);border-radius:var(--bp-radius-pill);margin-bottom:18px;color:var(--color-text-3)}
 .sidebar-search input{width:100%;min-width:0;border:0;outline:none;background:transparent;color:var(--color-text-1)}
 button{font:inherit;color:inherit;cursor:pointer}
-.group-heading,.nav-children button{display:flex;align-items:center;gap:12px;border:0;background:transparent;width:100%;border-radius:9px;text-align:left;min-height:39px;padding:8px 12px}
-.group-heading{font-weight:600;margin:12px 0 4px}.group-heading span{flex:1}.group-header{display:flex;align-items:center}.group-header .group-heading{flex:1}.group-toggle{background:transparent;border:0;border-radius:50%;padding:8px}.unified-sidebar svg{color:#ff8b25;flex-shrink:0}.nav-children{padding-left:14px}.nav-children span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.unified-sidebar button:hover,.unified-sidebar .selected{background:var(--color-fill-3)}
-.library-scan-toolbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--background)}
+.group-heading,.nav-children button{display:flex;align-items:center;gap:12px;border:0;background:transparent;width:100%;border-radius:var(--bp-radius-sm);text-align:left;min-height:39px;padding:8px 12px}
+.group-heading{font-weight:600;margin:12px 0 4px}.group-heading span{flex:1}.group-header{display:flex;align-items:center}.group-header .group-heading{flex:1}.group-toggle{background:transparent;border:0;border-radius:50%;padding:8px}.unified-sidebar svg{color:var(--bp-brand-primary);flex-shrink:0}.nav-children{padding-left:14px}.nav-children span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.unified-sidebar button:hover,.unified-sidebar .selected{background:var(--bp-surface-hover)}
+.library-scan-toolbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-shrink:0;padding:8px 12px;border-bottom:1px solid var(--bp-border-subtle);background:var(--bp-surface-canvas)}
 .library-tools.is-scanning{min-width:0;max-width:100%;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 :global(#library-toolbar-actions:has(.library-tools.is-scanning)){min-width:0;max-width:100%}
 :global(.unified-toolbar:has(> #library-toolbar-actions .library-tools.is-scanning)){height:auto;min-height:56px;flex-wrap:wrap;padding-top:6px;padding-bottom:6px}
@@ -963,74 +1009,92 @@ button{font:inherit;color:inherit;cursor:pointer}
 .library-detail-tools .round-button{width:40px}
 @container library-scan-workspace (max-width:760px){.library-detail-tools .detail-agent-handoff{width:40px;padding:0;justify-content:center}.library-detail-tools .detail-agent-handoff span{display:none}}
 
-.unified-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.unified-toolbar{height:56px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--color-border-2)}
-.unified-toolbar h1{font-size:15px;font-weight:600;margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.unified-toolbar{gap:12px}.round-button{display:grid;place-items:center;border:1px solid var(--color-border-2);background:var(--color-fill-1);border-radius:50%;width:36px;height:36px;flex-shrink:0}.round-button:disabled{cursor:wait;opacity:.6}.add-source{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:20px;padding:10px 16px;background:#ff8b25;color:#fff}button:focus-visible{outline:2px solid #ff8b25;outline-offset:2px}
-.unified-home{flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:none;padding:24px 28px}.home-row{margin-bottom:26px}h2{font-size:19px;font-weight:600;margin:0 0 14px}
-:global(body #xbybody .unified-library .music-pane > .unified-toolbar) { background:#fafbfc!important; color:#20242c; border-bottom-color:#e9ecf0; }
-:global(body[arco-theme='dark'] #xbybody .unified-library .music-pane > .unified-toolbar) { background:#181c1f!important; color:#edf0f2; border-bottom-color:#292e33; }
-:global(body[arco-theme='dark'] #xbybody .unified-library .unified-home:not(.category-collection)){background:#1e1e1e!important}
-:global(body[arco-theme='dark'] .search-pane){background:#1e1e1e}.search-pane .unified-toolbar{border-bottom:0}.search-pane .sidebar-search-results{padding-top:0}
-.sidebar-search-results{height:100%;min-height:0}.search-result-group{margin:0 12px 32px}.search-result-group>h2{font-size:22px;margin:0 0 14px}.search-scopes{max-width:60%;overflow-x:auto;white-space:nowrap}.search-clear{padding:0!important;min-width:20px}.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(8,minmax(0,1fr));gap:22px 20px}@media(max-width:1400px){.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(6,minmax(0,1fr))}}@media(max-width:1050px){.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(4,minmax(0,1fr))}}
-.collection-empty-folder{border:1px solid var(--color-border-1);border-radius:24px;background:#000;min-height:100%}
-.sort-option{display:block;width:100%;text-align:left;padding:10px;border:0;background:transparent;color:var(--color-text-1)}.sort-option:hover{background:var(--color-fill-3)}
-.unified-toolbar{position:relative}.source-scope{position:absolute;left:50%;transform:translateX(-50%);display:flex;padding:3px;border:1px solid var(--color-border-2);border-radius:22px;background:var(--color-fill-1)}.source-scope button{border:0;background:transparent;border-radius:18px;padding:5px 18px;font-size:13px;color:var(--color-text-3)}.source-scope button.active{background:var(--color-fill-4);color:var(--color-text-1)}.category-collection{padding:16px}.ranking-empty{padding:80px 24px;text-align:center;color:var(--color-text-3)}.more-button{display:flex;align-items:center;justify-content:center;gap:2px;width:48px;border-radius:22px}
+.unified-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.unified-toolbar{height:var(--bp-toolbar-height);flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--bp-border-subtle)}
+.unified-toolbar h1{font-size:var(--bp-type-section-title-size);font-weight:var(--bp-weight-semibold);margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.unified-toolbar{gap:12px}.round-button{display:grid;place-items:center;border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);border-radius:var(--bp-radius-pill);width:var(--bp-btn-toolbar);height:var(--bp-btn-toolbar);flex-shrink:0}.round-button:disabled{cursor:wait;opacity:var(--bp-disabled-opacity)}.add-source{display:inline-flex;align-items:center;gap:6px;height:var(--bp-btn-md);border:0;border-radius:var(--bp-radius-pill);padding:0 14px;background:var(--bp-brand-primary);color:var(--bp-brand-on-primary);font-weight:var(--bp-weight-semibold)}button:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus);outline-offset:2px}
+.unified-home{flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:none;padding:24px var(--bp-space-page-x)}.home-row{margin-bottom:var(--bp-section-gap)}h2{font-size:var(--bp-type-section-title-size);font-weight:var(--bp-weight-semibold);margin:0 0 14px}
+:global(#xbybody .unified-library .music-pane > .unified-toolbar) { background:var(--bp-surface-canvas)!important; color:var(--bp-text-primary); border-bottom-color:var(--bp-border-subtle); }
+:global(:root.dark #xbybody .unified-library .music-pane > .unified-toolbar) { background:var(--bp-surface-canvas)!important; color:var(--bp-text-primary); border-bottom-color:var(--bp-border-subtle); }
+:global(:root.dark #xbybody .unified-library .unified-home:not(.category-collection)){background:var(--bp-surface-canvas)!important}
+:global(:root.dark .search-pane){background:var(--bp-surface-canvas)}.search-pane .unified-toolbar{border-bottom:0}.search-pane .sidebar-search-results{padding-top:0}
+.sidebar-search-results{height:100%;min-height:0}.search-result-group{margin:0 12px 32px}.search-result-group>h2{font-size:22px;margin:0 0 14px}.search-clear{padding:0!important;min-width:20px}.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(8,minmax(0,1fr));gap:var(--bp-grid-gap-y) var(--bp-grid-gap-x)}@media(max-width:1400px){.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(6,minmax(0,1fr))}}@media(max-width:1050px){.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(4,minmax(0,1fr))}}
+.collection-empty-folder{border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-lg);background:var(--bp-surface-canvas);min-height:100%}
+.sort-option{display:block;width:100%;text-align:left;padding:10px;border:0;background:transparent;color:var(--bp-text-primary)}.sort-option:hover{background:var(--bp-surface-hover)}
+.unified-toolbar{position:relative}.source-scope{position:static;transform:none;flex-shrink:0;display:flex;padding:3px;border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-pill);background:var(--bp-surface-subtle)}.source-scope button{border:0;background:transparent;border-radius:var(--bp-radius-pill);padding:5px 16px;font-size:var(--bp-type-compact-size);color:var(--bp-text-secondary)}.source-scope button.active{background:var(--bp-surface-elevated);color:var(--bp-text-primary);box-shadow:var(--bp-elevation-sm)}
+/* Center the bounded strip, not the overflowing buttons, so its first source stays reachable. */
+.source-scope.search-scopes {
+  position: static;
+  transform: none;
+  align-self: center;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: calc(100% - 24px);
+  margin-block: 8px;
+  padding: 4px;
+  scroll-padding-inline: 4px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.search-scopes > button { flex: none; }
+.category-collection{padding:16px}.ranking-empty{padding:80px 24px;text-align:center;color:var(--color-text-3)}.more-button{display:flex;align-items:center;justify-content:center;gap:2px;width:48px;border-radius:var(--bp-radius-pill)}
 .horizontal-row{display:flex;align-items:flex-start;gap:24px;overflow-x:auto;padding:3px 0 10px;scrollbar-width:none}
 .horizontal-row::-webkit-scrollbar{display:none}
-.favorite-shortcut{padding:0;border:0;background:transparent;color:var(--color-text-1);width:172px;flex-shrink:0;text-align:left;cursor:pointer}
-.favorite-shortcut-art{aspect-ratio:1.8;height:auto;border-radius:10% / 18%;display:flex;align-items:center;justify-content:center;color:#ffffffb8;background:linear-gradient(90deg,#ff5b00,#ff9600)}
+.favorite-shortcut{padding:0;border:0;background:transparent;color:var(--bp-text-primary);width:172px;flex-shrink:0;text-align:left;cursor:pointer}
+.favorite-shortcut-art{aspect-ratio:1.8;height:auto;border-radius:var(--bp-radius-md);border:1px solid var(--bp-fav-stroke);display:flex;align-items:center;justify-content:center;color:var(--bp-fav-icon);background:var(--bp-fav-grad-default);transition:transform .18s ease,filter .18s ease,box-shadow .18s ease}
+.favorite-shortcut:hover .favorite-shortcut-art{transform:translateY(-1px) scale(1.02);filter:brightness(1.06);box-shadow:var(--bp-elevation-sm)}
 .favorite-shortcut-art :deep(svg),.favorite-shortcut-art :deep(.media-server-provider-icon){width:48px!important;height:48px!important}
-.favorite-shortcut-art{position:relative;overflow:hidden}.favorite-shortcut-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.favorite-movies .favorite-shortcut-art{background:linear-gradient(90deg,#0075ff,#17c9e8)}
-.favorite-tv .favorite-shortcut-art{background:linear-gradient(90deg,#ff1c61,#e434f1)}
-.favorite-other .favorite-shortcut-art{background:linear-gradient(90deg,#20c866,#08dfc2)}
-.favorite-music .favorite-shortcut-art{background:linear-gradient(90deg,#3288c8,#25c1df)}
-.favorite-book .favorite-shortcut-art{background:linear-gradient(110deg,#777036,#b6a644)}
-.favorite-server .favorite-shortcut-art{background:linear-gradient(90deg,#7229a7,#a32bf1)}
-.favorite-folder .favorite-shortcut-art{background:linear-gradient(90deg,#ff8500,#ffc326)}
-.favorite-shortcut strong{display:block;margin-top:8px;font-size:14px;line-height:20px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.favorite-shortcut-art{position:relative;overflow:hidden}.favorite-shortcut-cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.favorite-movies .favorite-shortcut-art{background:var(--bp-fav-grad-movies);color:var(--bp-fav-icon)}
+.favorite-tv .favorite-shortcut-art{background:var(--bp-fav-grad-tv);color:var(--bp-fav-icon)}
+.favorite-music .favorite-shortcut-art{background:var(--bp-fav-grad-music);color:var(--bp-fav-icon)}
+.favorite-server .favorite-shortcut-art{background:var(--bp-fav-grad-server);color:var(--bp-fav-icon)}
+.favorite-folder .favorite-shortcut-art{background:var(--bp-fav-grad-folder);color:var(--bp-fav-icon)}
+.favorite-playlist .favorite-shortcut-art{background:var(--bp-fav-grad-playlist);color:var(--bp-fav-icon)}
+.favorite-other .favorite-shortcut-art{background:var(--bp-fav-grad-other);color:var(--bp-fav-icon)}
+.favorite-book .favorite-shortcut-art{background:var(--bp-fav-grad-book);color:var(--bp-fav-icon)}
+.favorite-shortcut strong{display:block;margin-top:8px;font-size:var(--bp-type-body-strong-size);line-height:var(--bp-type-body-strong-lh);font-weight:var(--bp-type-body-strong-weight);color:var(--bp-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .source-shortcuts .horizontal-row{gap:24px}
-:global(#xbybody .unified-home.library-settings-page){background:var(--background)!important;}
-.library-settings-page{background:var(--background);min-height:calc(100% - 60px)}.library-settings-page .library-settings-option,.library-settings-page .library-statistics>div{background:var(--secondary);color:var(--foreground)}.library-settings{align-self:stretch;min-width:0;margin:24px 24px 60px;padding:0;color:var(--color-text-1)}.library-statistics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:26px}.library-statistics>div{display:flex;flex-direction:column;gap:5px;border-radius:10px;background:var(--color-fill-2);padding:13px}.library-statistics strong{color:var(--primary);font-size:18px}.library-statistics span,.library-source-group h2{color:var(--color-text-3);font-size:13px}.library-source-group{margin-bottom:26px}.library-source-group h2{font-weight:500;margin:0 0 9px}.library-settings-option{display:flex;align-items:center;gap:16px;background:var(--color-fill-2);padding:17px 18px;border-radius:10px;font-size:14px;margin-top:8px;cursor:pointer}.library-settings-option input{accent-color:var(--primary);width:13px;height:13px}.library-visibility{margin-top:46px}.library-refresh-actions{display:flex;gap:28px;margin-top:18px}.library-refresh-actions button{display:flex;align-items:center;gap:8px;color:var(--color-text-2);border:0;background:transparent;font-size:13px;cursor:pointer}.library-refresh-actions button:disabled{opacity:.4}
+:global(#xbybody .unified-home.library-settings-page){background:var(--bp-surface-canvas)!important;}
+.library-settings-page{background:var(--bp-surface-canvas);min-height:calc(100% - 60px)}.library-settings-page .library-settings-option,.library-settings-page .library-statistics>div{background:var(--bp-surface-elevated);color:var(--bp-text-primary);border:1px solid var(--bp-border-subtle)}.library-settings{align-self:stretch;min-width:0;margin:24px 24px 60px;padding:0;color:var(--bp-text-primary)}.library-statistics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:26px}.library-statistics>div{display:flex;flex-direction:column;gap:5px;border-radius:var(--bp-radius-md);background:var(--bp-surface-elevated);padding:13px}.library-statistics strong{color:var(--bp-brand-primary);font-size:18px}.library-statistics span,.library-source-group h2{color:var(--bp-text-secondary);font-size:var(--bp-type-supporting-size)}.library-source-group{margin-bottom:26px}.library-source-group h2{font-weight:var(--bp-weight-medium);margin:0 0 9px}.library-settings-option{display:flex;align-items:center;gap:16px;background:var(--bp-surface-elevated);padding:17px 18px;border-radius:var(--bp-radius-md);font-size:var(--bp-type-body-size);margin-top:8px;cursor:pointer}.library-settings-option input{accent-color:var(--bp-brand-primary);width:15px;height:15px}.library-visibility{margin-top:46px}.library-refresh-actions{display:flex;gap:28px;margin-top:18px}.library-refresh-actions button{display:flex;align-items:center;gap:8px;color:var(--bp-text-secondary);border:0;background:transparent;font-size:var(--bp-type-supporting-size);cursor:pointer}.library-refresh-actions button:disabled{opacity:var(--bp-disabled-opacity)}
 .library-index{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:24px 22px;padding:8px 16px}
-.library-index-card{min-width:0;padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left}
-.library-index-art{aspect-ratio:2/3;border-radius:14px;background:var(--color-fill-2);display:flex;align-items:center;justify-content:center;color:#ff8b25}
-:global(body[arco-theme="dark"]) .library-index-art{background:#202424}
-.library-index-card strong{display:block;margin-top:10px;font-size:13px;font-weight:600}
+.library-index-card{min-width:0;padding:0;border:0;background:transparent;color:var(--bp-text-primary);text-align:left}
+.library-index-art{aspect-ratio:2/3;border-radius:var(--bp-radius-md);border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);display:flex;align-items:center;justify-content:center;color:var(--bp-brand-primary)}
+.library-index-card strong{display:block;margin-top:10px;font-size:var(--bp-type-body-strong-size);font-weight:var(--bp-weight-semibold)}
 .library-index-list{grid-template-columns:1fr}
-.library-index-list .library-index-card{display:flex;align-items:center;gap:22px;padding:12px 0;border-bottom:1px solid var(--color-border-2)}
-.library-index-list .library-index-art{width:98px;height:147px;flex-shrink:0}
+.library-index-list .library-index-card{display:flex;align-items:center;gap:22px;padding:12px 0;border-bottom:1px solid var(--bp-border-subtle)}
+.library-index-list .library-index-art{width:80px;height:120px;flex-shrink:0}
 @media(max-width:1100px){.library-index{grid-template-columns:repeat(5,minmax(0,1fr))}.library-index-list{grid-template-columns:1fr}}
 @media(max-width:800px){.library-index{grid-template-columns:repeat(3,minmax(0,1fr))}.library-index-list{grid-template-columns:1fr}.favorite-page-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
-.source-card{width:180px;height:112px;flex-shrink:0;background:#a85332;border:0;border-radius:16px;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}.source-card span{max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.music-source{background:#345d8b}.book-source{background:#777036}.server-source{background:#704c89}.folder-source{background:#927123}
-.source-list{overflow:auto;flex:1;padding:0 18px}.source-list>button{display:flex;align-items:center;gap:18px;padding:16px;width:100%;border:0;border-bottom:1px solid var(--color-border-2);background:transparent;text-align:left}.source-list strong{flex:1}.source-list span{color:var(--color-text-3)}.source-art{width:86px;height:125px;display:grid;place-items:center;border-radius:9px;background:var(--color-fill-2);color:#ff8b25}.source-chevron{transform:rotate(180deg)}
-.source-item{display:flex;align-items:center;border-bottom:1px solid var(--color-border-2);padding-right:16px}.source-open{display:flex;align-items:center;gap:18px;padding:16px;flex:1;min-width:0;border:0;background:transparent;text-align:left}.source-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.source-art{flex-shrink:0}
-.embedded-workspace{flex:1;min-height:0;overflow:hidden}.home-empty{display:flex;align-items:center;flex-direction:column;padding:40px;color:var(--color-text-3);gap:12px}.load-error{padding:12px;background:var(--color-fill-2);border-radius:8px;margin-bottom:14px}.load-error button{background:transparent;border:0;color:#ff8b25}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinning{animation:none}}@media(max-width:1050px){.unified-sidebar{width:220px}.unified-home{padding:20px}}
-.server-category-subtitle{margin-left:14px}.unified-toolbar .server-sort-button{display:flex;width:auto;min-width:72px;max-width:240px;gap:7px;padding:0 12px;border-radius:20px;background:var(--color-fill-3);color:#ff8700;white-space:nowrap}.server-sort-button span{overflow:hidden;text-overflow:ellipsis}.sort-menu-spacer{width:13px;flex-shrink:0}.server-sort-menu{min-width:132px;padding:4px;color:var(--color-text-1);max-height:calc(100vh - 90px);overflow-y:auto}.server-sort-menu button{display:flex;align-items:center;gap:7px;width:100%;min-height:25px;padding:3px 7px;border:0;border-radius:4px;background:transparent;color:inherit;font-size:13px;text-align:left;white-space:nowrap;cursor:pointer}.server-sort-menu button:hover,.server-sort-menu button:focus-visible{background:var(--color-fill-3)}.server-sort-menu .invisible{visibility:hidden}.server-sort-divider{height:1px;margin:5px 3px;background:var(--color-border-2)}
+.source-card{width:180px;height:112px;flex-shrink:0;background:var(--bp-surface-elevated);border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-md);color:var(--bp-text-primary);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}.source-card span{max-width:calc(100% - 20px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.music-source,.book-source,.server-source,.folder-source{background:var(--bp-surface-elevated);color:var(--bp-text-primary)}.music-source svg,.book-source svg,.server-source svg,.folder-source svg{color:var(--bp-brand-primary)}
+.source-list{overflow:auto;flex:1;padding:0 18px}.source-list>button{display:flex;align-items:center;gap:18px;padding:16px;width:100%;border:0;border-bottom:1px solid var(--bp-border-subtle);background:transparent;text-align:left}.source-list strong{flex:1}.source-list span{color:var(--bp-text-secondary)}.source-art{width:80px;height:120px;display:grid;place-items:center;border-radius:var(--bp-radius-sm);background:var(--bp-surface-subtle);color:var(--bp-brand-primary)}.source-chevron{transform:rotate(180deg)}
+.source-item{display:flex;align-items:center;border-bottom:1px solid var(--bp-border-subtle);padding-right:16px}.source-open{display:flex;align-items:center;gap:18px;padding:16px;flex:1;min-width:0;border:0;background:transparent;text-align:left}.source-open strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.source-art{flex-shrink:0}
+.embedded-workspace{flex:1;min-height:0;overflow:hidden}.home-empty{display:flex;align-items:center;flex-direction:column;padding:40px;color:var(--bp-text-secondary);gap:12px}.load-error{padding:12px;background:var(--bp-status-danger-bg);color:var(--bp-status-danger);border-radius:var(--bp-radius-sm);margin-bottom:14px}.load-error button{background:transparent;border:0;color:var(--bp-status-danger);font-weight:var(--bp-weight-semibold)}.spinning{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.spinning{animation:none}}@media(max-width:1050px){.unified-sidebar{width:220px}.unified-home{padding:20px}}
+.server-category-subtitle{margin-left:14px}.unified-toolbar .server-sort-button{display:flex;width:auto;min-width:72px;max-width:240px;gap:7px;padding:0 12px;border-radius:var(--bp-radius-pill);background:var(--bp-surface-subtle);color:var(--bp-brand-primary);white-space:nowrap}.server-sort-button span{overflow:hidden;text-overflow:ellipsis}.sort-menu-spacer{width:13px;flex-shrink:0}.server-sort-menu{min-width:168px;padding:6px;color:var(--bp-text-primary);max-height:calc(100vh - 90px);overflow-y:auto}.server-sort-menu button{display:flex;align-items:center;gap:7px;width:100%;min-height:34px;padding:0 10px;border:0;border-radius:var(--bp-radius-sm);background:transparent;color:inherit;font-size:var(--bp-type-body-size);text-align:left;white-space:nowrap;cursor:pointer}.server-sort-menu button:hover,.server-sort-menu button:focus-visible{background:var(--bp-surface-hover)}.server-sort-menu .invisible{visibility:hidden}.server-sort-divider{height:1px;margin:5px 3px;background:var(--bp-border-subtle)}
 :global(.arco-dropdown-option.unified-action-option){box-sizing:border-box;min-width:190px;width:max-content!important;max-width:calc(100vw - 48px);padding:0 12px!important;line-height:28px!important;margin:2px 4px!important;font-size:13px}:global(.unified-action-option .arco-dropdown-option-icon){display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:16px;margin-right:9px}:global(.unified-action-option .arco-dropdown-option-content){white-space:nowrap;line-height:28px}:global(.unified-action-option svg){display:block;flex-shrink:0}
-:global(.arco-dropdown-option.server-root-option){min-width:132px;padding:0 8px!important;margin:1px 3px!important;line-height:25px!important}:global(.server-root-option .arco-dropdown-option-icon){color:#ff8b25!important}
-:global(.arco-dropdown-option.browse-sort-option){color:#fff!important}:global(.browse-sort-option .arco-dropdown-option-icon){color:#ff8800!important}
+:global(.arco-dropdown-option.server-root-option){min-width:132px;padding:0 8px!important;margin:1px 3px!important;line-height:25px!important}:global(.server-root-option .arco-dropdown-option-icon){color:var(--bp-brand-primary)!important}
+:global(.arco-dropdown-option.browse-sort-option){color:var(--bp-text-primary)!important}:global(.browse-sort-option .arco-dropdown-option-icon){color:var(--bp-brand-primary)!important}
 .source-screen-empty{display:flex;flex-direction:column}.source-screen-empty>.source-empty-state{flex:1;min-height:0}
 .file-source-browser.file-sources-empty{display:flex;align-items:stretch}.file-sources-empty>.source-empty-state{flex:1;min-height:0}
-.file-source-browser{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,174px);align-content:start;gap:22px;padding:22px 36px}.file-source-card{padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left}.file-source-art{position:relative;aspect-ratio:2/3;border-radius:16px;background:var(--color-fill-2);display:grid;place-items:center;color:#ff8b25}.file-source-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}.file-source-art input{position:absolute;top:8px;right:8px}.file-source-card strong{display:block;font-size:13px;margin-top:10px}.file-source-list{display:flex;flex-direction:column;padding:0 16px;gap:0}.file-source-list .file-source-card{display:flex;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--color-border-2)}.file-source-list .file-source-art{width:86px;height:129px;flex-shrink:0;border-radius:8px}.file-source-list strong{margin:0;font-size:14px}.file-source-subtitle{display:block;margin-top:4px;font-size:12px;font-weight:400;color:var(--color-text-3)}.file-source-handle{margin-left:auto;color:var(--color-text-3)}.file-source-add{background:#ff8700!important;color:white!important;border-radius:22px}
+.file-source-browser{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,174px);align-content:start;gap:22px;padding:22px var(--bp-space-page-x)}.file-source-card{padding:0;border:0;background:transparent;color:var(--bp-text-primary);text-align:left}.file-source-art{position:relative;aspect-ratio:2/3;border-radius:var(--bp-radius-md);border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);display:grid;place-items:center;color:var(--bp-brand-primary)}.file-source-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}.file-source-art input{position:absolute;top:8px;right:8px}.file-source-card strong{display:block;font-size:var(--bp-type-body-strong-size);margin-top:10px}.file-source-list{display:flex;flex-direction:column;padding:0 16px;gap:0}.file-source-list .file-source-card{display:flex;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--bp-border-subtle)}.file-source-list .file-source-art{width:80px;height:120px;flex-shrink:0;border-radius:var(--bp-radius-sm)}.file-source-list strong{margin:0;font-size:var(--bp-type-body-strong-size)}.file-source-subtitle{display:block;margin-top:4px;font-size:var(--bp-type-supporting-size);font-weight:400;color:var(--bp-text-secondary)}.file-source-handle{margin-left:auto;color:var(--bp-text-secondary)}.file-source-add{background:var(--bp-brand-primary)!important;color:var(--bp-brand-on-primary)!important;border-radius:var(--bp-radius-pill)}
 .file-source-art :deep(img.media-server-provider-icon) { position: static; inset: auto; object-fit: contain; border-radius: 0 }
 .file-source-art img.file-source-provider-icon{position:static;width:56px;height:56px;object-fit:contain;border-radius:0}
 .file-source-list .file-source-art img.file-source-provider-icon{width:28px;height:28px}
 .file-sidebar-provider-icon{width:18px;height:18px;flex-shrink:0;object-fit:contain}
-:global(.arco-dropdown:has([data-folder-option])){border-radius:12px!important;border:1px solid var(--color-border-3)!important;padding:4px!important;box-shadow:0 12px 24px rgba(0,0,0,.2)}
+:global(.arco-dropdown:has([data-folder-option])){border-radius:var(--bp-radius-md)!important;border:1px solid var(--bp-border-subtle)!important;padding:6px!important;box-shadow:var(--bp-elevation-overlay)}
 </style>
 
 <style>
-.file-source-selection-bar{position:fixed;right:20px;bottom:36px;z-index:100;display:flex;align-items:center;gap:16px;max-width:calc(100vw - 300px);padding:10px 14px;border:1px solid var(--color-border-2);border-radius:24px;background:var(--color-bg-popup);color:var(--color-text-1);box-shadow:0 6px 20px #0003;overflow-x:auto;white-space:nowrap;font-size:12px}
-.file-source-selection-bar button{display:flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer;font-size:12px;white-space:nowrap}.file-source-selection-bar button svg{color:#ff8800}.file-source-selection-bar button:disabled{opacity:.4;cursor:not-allowed}.file-source-selection-bar .danger svg{color:#ff375f}.file-source-card.source-selected .file-source-art{background:#684220!important;outline:1px solid #ff8800}.file-source-card.source-selected input{accent-color:#ff8800}.file-source-browser:has(+ .file-source-selection-bar){padding-bottom:90px}
-.source-context-dismiss{position:fixed;inset:0;z-index:2000}
-.source-context-menu{position:absolute;min-width:145px;padding:5px;border:1px solid var(--color-border-3);border-radius:12px;background: var(--app-overlay-bg);box-shadow:0 10px 26px #0004;color:var(--color-text-1)}
-.source-context-menu button{display:flex;align-items:center;gap:7px;width:100%;min-height:25px;padding:3px 8px;border:0;border-radius:5px;background:transparent;color:inherit;font-size:13px;cursor:pointer;text-align:left}
-.source-context-menu button svg{color:#ff8700;flex-shrink:0}.source-context-menu button:hover,.source-context-menu button:focus-visible{background:var(--color-fill-3)}
-body[arco-theme='dark'] .source-context-menu{background: var(--app-overlay-bg);color:#e5e5e5;border-color:#484848}
-.source-reorder>div{display:flex;gap:8px;align-items:center;padding:8px}.source-reorder span{flex:1}.source-reorder button{border:0;background:var(--color-fill-2);color:var(--color-text-1);padding:6px;border-radius:5px}
+.file-source-selection-bar{position:fixed;right:20px;bottom:36px;z-index:var(--bp-z-sticky);display:flex;align-items:center;gap:16px;max-width:calc(100vw - 300px);padding:10px 14px;border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-pill);background:var(--bp-surface-overlay);color:var(--bp-text-primary);box-shadow:var(--bp-elevation-overlay);overflow-x:auto;white-space:nowrap;font-size:var(--bp-type-supporting-size)}
+.file-source-selection-bar button{display:flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer;font-size:var(--bp-type-supporting-size);white-space:nowrap}.file-source-selection-bar button svg{color:var(--bp-brand-primary)}.file-source-selection-bar button:disabled{opacity:var(--bp-disabled-opacity);cursor:not-allowed}.file-source-selection-bar .danger svg{color:var(--bp-status-danger)}.file-source-card.source-selected .file-source-art{background:var(--bp-brand-tint)!important;outline:2px solid var(--bp-brand-primary)}.file-source-card.source-selected input{accent-color:var(--bp-brand-primary)}.file-source-browser:has(+ .file-source-selection-bar){padding-bottom:90px}
+.source-context-dismiss{position:fixed;inset:0;z-index:var(--bp-z-menu)}
+.source-context-menu{position:absolute;min-width:196px;padding:6px;border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-md);background:var(--bp-surface-overlay);box-shadow:var(--bp-elevation-overlay);color:var(--bp-text-primary)}
+.source-context-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:0 12px;border:0;border-radius:var(--bp-radius-sm);background:transparent;color:inherit;font-size:var(--bp-type-body-size);cursor:pointer;text-align:left}
+.source-context-menu button svg{color:var(--bp-text-secondary);flex-shrink:0}.source-context-menu button:hover,.source-context-menu button:focus-visible{background:var(--bp-surface-hover)}.source-context-menu button:hover svg{color:var(--bp-brand-primary)}
+.source-reorder>div{display:flex;gap:8px;align-items:center;padding:8px}.source-reorder span{flex:1}.source-reorder button{border:0;background:var(--bp-surface-subtle);color:var(--bp-text-primary);padding:6px;border-radius:var(--bp-radius-xs)}
 </style>
 
 <style scoped>
-.favorite-playlist .favorite-shortcut-art { background:linear-gradient(90deg,#ff452c,#ff9f57); }
+.favorite-playlist .favorite-shortcut-art { background: var(--bp-fav-grad-playlist); border: 1px solid var(--bp-fav-stroke); color: var(--bp-fav-icon); }
 </style>
 
 <style scoped>

@@ -63,9 +63,9 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
 <template>
   <div ref="root" class="folder-browser-entry" :class="{ 'folder-browser-entry-list': mode === 'list' }" @focusin="focusIn" @focusout="focusOut">
   <button type="button" class="folder-browser-card" :class="{ 'folder-browser-card-list': mode === 'list' }" :aria-label="name" @click="emit('open', $event)" @contextmenu.prevent="emit('context', $event)">
-    <span class="folder-browser-art">
+    <span class="folder-browser-art" :class="{ selected: selection && selected }">
       <template v-if="mountArtwork">
-        <img v-if="showThumbnail" :src="image" loading="lazy" alt="" @error="onImageError" />
+        <img v-if="showThumbnail" :src="image" loading="lazy" decoding="async" alt="" @error="onImageError" />
         <Folder v-else-if="directory" :size="mode === 'list' ? 28 : 56" aria-hidden="true" />
         <FileTypeIcon v-else :filename="filename || name" :icon="icon" :category="category" :file-size="fileSize" :size="mode === 'list' ? 28 : 56" />
       </template>
@@ -82,21 +82,21 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
 </template>
 
 <style scoped>
-.folder-browser-entry{min-width:0}.folder-browser-entry-list{display:flex;align-items:center}.folder-browser-entry-list>.folder-browser-card{flex:1;min-width:0}.folder-browser-download{flex-shrink:0;padding:12px;border:0;background:transparent;color:var(--color-text-2);cursor:pointer}.folder-browser-download:focus-visible{outline:2px solid #ff8b25}
-.folder-browser-card{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;width:100%;max-width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left;cursor:pointer}
-.folder-browser-art{position:relative;width:100%;aspect-ratio:2/3;background:var(--secondary);box-shadow:inset 0 0 0 1px var(--border);transition:background-color .16s ease,box-shadow .16s ease;border-radius:16px;display:grid;place-items:center;color:#ff8b25;overflow:hidden}
+.folder-browser-entry{min-width:0}.folder-browser-entry-list{display:flex;align-items:center}.folder-browser-entry-list>.folder-browser-card{flex:1;min-width:0}.folder-browser-download{flex-shrink:0;padding:12px;border:0;background:transparent;color:var(--bp-text-secondary);cursor:pointer}.folder-browser-download:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus)}
+.folder-browser-card{box-sizing:border-box;display:flex;flex-direction:column;gap:8px;width:100%;max-width:100%;min-width:0;padding:0;border:0;background:transparent;color:var(--bp-text-primary);text-align:left;cursor:pointer}
+.folder-browser-art{position:relative;width:100%;aspect-ratio:var(--bp-poster-ratio-portrait);background:var(--bp-surface-subtle);box-shadow:inset 0 0 0 1px var(--bp-border-subtle);border-radius:var(--bp-card-radius-md);display:grid;place-items:center;color:var(--bp-brand-primary);overflow:hidden}
 .folder-browser-art img{width:100%;height:100%;object-fit:cover}
-.folder-browser-art input{position:absolute;top:8px;right:8px;accent-color:#ff8b25}
+.folder-browser-art input{position:absolute;top:8px;right:8px;accent-color:var(--bp-brand-primary)}
 .folder-browser-card strong{display:block;width:100%;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 .folder-browser-info{width:100%;display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
-.folder-browser-info small{font-size:12px;color:var(--color-text-3);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.folder-browser-card-list{flex-direction:row;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--color-border-2)}
-.folder-browser-card-list .folder-browser-art{width:86px;height:129px;flex-shrink:0;border-radius:8px}
+.folder-browser-info small{font-size:12px;color:var(--bp-text-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.folder-browser-card-list{flex-direction:row;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--bp-border-subtle)}
+.folder-browser-card-list .folder-browser-art{width:86px;height:129px;flex-shrink:0;border-radius:var(--bp-card-radius-sm)}
 .folder-browser-card-list .folder-browser-info{flex:1;width:0}
 .folder-browser-card-list strong{font-size:14px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .folder-browser-card:hover .folder-browser-art,
 .folder-browser-card:focus-visible .folder-browser-art{background:color-mix(in srgb,var(--secondary) 88%,var(--foreground));box-shadow:inset 0 0 0 1px var(--border)}
-.folder-browser-art:has(input:checked){background:color-mix(in srgb,var(--primary) 16%,var(--secondary));box-shadow:inset 0 0 0 2px var(--primary)}
-.folder-browser-card:hover .folder-browser-art:has(input:checked){background:color-mix(in srgb,var(--primary) 24%,var(--secondary));box-shadow:inset 0 0 0 2px var(--primary)}
-.folder-browser-card:focus-visible{outline:2px solid #ff8b25;outline-offset:-2px}
+.folder-browser-art.selected{background:color-mix(in srgb,var(--primary) 16%,var(--secondary));box-shadow:inset 0 0 0 2px var(--primary)}
+.folder-browser-card:hover .folder-browser-art.selected{background:color-mix(in srgb,var(--primary) 24%,var(--secondary));box-shadow:inset 0 0 0 2px var(--primary)}
+.folder-browser-card:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus);outline-offset:-2px}
 </style>

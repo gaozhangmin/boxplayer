@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ElectronModal from '@/components/dialog/ElectronModal.vue'
+import { captureAnnotations } from '../utils/bookAnnotationRemoval'
+import { useReaderAnnotationRemoval } from '../utils/useReaderAnnotationRemoval'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {observeReaderDocuments, observeReaderSelection, captureReaderSelection} from '../../readerDocuments'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -9,40 +12,7 @@ import {generateReaderMemorySummary} from '../utils/bookAI'
 import {readingBoundary,protectedReaderHistory} from '@/features/intelligence/reader/readingBoundary'
 import {reedyClient} from '../services/reedy/ReedyClient'
 import type {BookAICitation,BookAIContextSource} from '../utils/bookAI'
-import {
-  Maximize2,
-  Minimize2,
-  Bookmark,
-  BookmarkPlus,
-  BookOpen,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  Edit3,
-  Globe2,
-  Grid3X3,
-  Highlighter,
-  List,
-  LoaderCircle,
-  Pin,
-  PinOff,
-  Plus,
-  RotateCcw,
-  RotateCw,
-  Search,
-  Settings2,
-  Sparkles,
-  StickyNote,
-  Trash2,
-  Type,
-  Volume2,
-  X,
-  ZoomIn,
-  ZoomOut,
-  Palette,
-  MoreHorizontal
-} from 'lucide-vue-next'
+import { BookOpen, ChevronLeft, ChevronRight, Columns2, Copy, Download, Edit3, Globe2, Grid3X3, Highlighter, List, LoaderCircle, Maximize2, Minimize2, MoreHorizontal, Palette, Pin, PinOff, Plus, RotateCcw, RotateCw, Search, Settings2, Sparkles, StickyNote, Trash2, Type, Volume2, X, ZoomIn, ZoomOut, Bookmark, BookmarkPlus } from 'lucide-vue-next'
 import type { IBookItem } from '../types/book'
 import type { IBookBookmark } from '../types/bookBookmark'
 import type { IBookNote } from '../types/bookNote'
@@ -668,6 +638,7 @@ function cleanup() {
   noteSelection = null
   readerProgressRequestId += 1
   readerLifecycleToken += 1
+  annotationRemoval.reset()
   fullTranslationRerenderRequestId += 1
   finishPanelResize()
   flushReadingSession()
@@ -1124,7 +1095,7 @@ function bindRenderedHook() {
               fontStyle.id = 'reader-font-override'
               doc.head.appendChild(fontStyle)
             }
-            fontStyle.textContent = `html,body,body *{font-family:"${fontFamily}",sans-serif!important}`
+            fontStyle.textContent = `html,body,body *:not(code):not(pre):not(kbd):not(samp):not(tt):not(var){font-family:"${fontFamily}",sans-serif!important}`
           } else fontStyle?.remove()
         }
         if (activeReaderLayoutMode.value === 'scroll') {
@@ -1340,7 +1311,7 @@ function applyReaderStyles() {
         fontStyle.id = 'reader-font-override'
         doc.head.appendChild(fontStyle)
       }
-      fontStyle.textContent = `html,body,body *{font-family:"${readerFontFamily.value}",sans-serif!important}`
+      fontStyle.textContent = `html,body,body *:not(code):not(pre):not(kbd):not(samp):not(tt):not(var){font-family:"${readerFontFamily.value}",sans-serif!important}`
     } else fontStyle?.remove()
 
     let customStyle = doc.querySelector('#reader-custom-style-override') as HTMLStyleElement | null
@@ -1530,6 +1501,7 @@ function hidePanel(side: EdgeSide) {
     window.clearTimeout(hoverTimers[side])
     hoverTimers[side] = undefined
   }
+  if (side === 'left' && (removalPending.value || removalBusy.value || removalFailure.value)) return
   if (!shouldHidePanelOnMouseLeave(side, lockedPanels.value[side], panelDragState?.side || null)) return
   openPanels.value[side] = false
 }
@@ -2743,24 +2715,42 @@ async function saveBookNote(note: IBookNote) {
   }
 }
 
-async function deleteBookNote(note: IBookNote) {
-  const book = props.book
-  if (!book || !bookReader) return
-  try {
-    await bookReader.removeHighlight(note)
-    await bookStore.deleteBookNotesByIds(book.id, [note.id])
-    if (editingNoteId.value === note.id) cancelEditBookNote()
-    message.success(t('annotation.deleted'))
-  } catch (e: any) {
-    message.error(e?.message || t('annotation.delete.failed'))
-  }
+const annotationRemoval = useReaderAnnotationRemoval({
+  remove: (plan, current) => bookStore.removeAnnotationSnapshot(plan, current),
+  read: (id, current) => bookStore.refreshBookAnnotations(id, current),
+  eraseMark: async note => { await bookReader?.removeHighlight(note) },
+  committed: plan => {
+    if (plan.notes.some(note => note.id === editingNoteId.value)) cancelEditBookNote()
+  },
+  completed: plan => message.success(t(plan.all ? 'annotations.deleted.all' : plan.notes.length ? 'annotation.deleted' : 'bookmark.deleted'))
+})
+const { pending: removalPending, failure: removalFailure, busy: removalBusy } = annotationRemoval
+const removalCounts = computed(() => {
+  const plan = removalPending.value?.plan
+  if (!plan) return ''
+  const notes = plan.notes.filter(row => !!row.note.trim()).length
+  return t('removal.counts').replace('{notes}', String(notes)).replace('{highlights}', String(plan.notes.length - notes)).replace('{marks}', String(plan.bookmarks.length))
+})
+function requestAnnotationRemoval(notes: IBookNote[], bookmarks: IBookBookmark[], all = false) {
+  const bookId = props.book?.id, lifecycle = readerLifecycleToken
+  if (!bookId || !(notes.length || bookmarks.length)) return
+  annotationRemoval.request(captureAnnotations(bookId, {notes, bookmarks}, all), readerTitle.value,
+    () => props.visible && props.book?.id === bookId && lifecycle === readerLifecycleToken)
 }
-
-async function deleteBookBookmark(bookmark: IBookBookmark) {
-  const book = props.book
-  if (!book) return
-  await bookStore.deleteBookBookmarksByIds(book.id, [bookmark.id])
-  message.success(t('bookmark.deleted'))
+const navPanelRef = ref<HTMLElement>()
+function focusAnnotationControl() {
+  if (document.activeElement !== document.body && document.activeElement?.isConnected && !document.activeElement.matches(':disabled')) return
+  const panel = navPanelRef.value
+  ;(panel?.querySelector<HTMLElement>('[data-recover-annotations]:not(:disabled)') || panel?.querySelector<HTMLElement>('.nav-tab.active'))?.focus({preventScroll:true})
+}
+watch(removalPending, async (next, last) => {
+  if (!next && last) { await nextTick(); if (last.current()) focusAnnotationControl() }
+})
+async function recoverAnnotations() {
+  const req = removalFailure.value?.request
+  await annotationRemoval.recover()
+  await nextTick()
+  if (req?.current()) focusAnnotationControl()
 }
 
 function exportAnnotations() {
@@ -2775,26 +2765,6 @@ function exportAnnotations() {
 }
 
 const exportFormat = ref<AnnotationExportFormat>('md')
-
-async function deleteAllCurrentAnnotations() {
-  const book = props.book
-  if (!book) return
-  try {
-    const noteIds = currentBookNotes.value.map((n) => n.id)
-    if (noteIds.length) {
-      await bookStore.deleteBookNotesByIds(book.id, noteIds)
-    }
-    if (currentBookBookmarks.value.length) {
-      await bookStore.deleteAllBookBookmarksByBookId(book.id)
-    }
-    if (isReader.value && bookReader) {
-      bookReader.renderHighlights(currentBookNotes.value)
-    }
-    message.success(t('annotations.deleted.all'))
-  } catch {
-    message.error(t('delete.failed'))
-  }
-}
 
 function detectCloudTTSLang(text: string, fallback: string): string {
   const sample = text.slice(0, 400)
@@ -3113,10 +3083,11 @@ function seekReaderProgress(value: number) {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
-  if (!props.visible) return
+  if (!props.visible || removalPending.value || e.defaultPrevented || e.isComposing) return
   const target = e.target as HTMLElement | null
   const tag = target?.tagName
   if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
+  if (target?.closest('button, select, [role="button"]') && (e.key === ' ' || e.key === 'Enter')) return
   const key = e.key.toLowerCase()
   const isScroll = activeReaderLayoutMode.value === 'scroll'
 
@@ -3362,6 +3333,16 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div v-if="visible" :class="['viewer', modeClass, { 'viewer-scroll': activeReaderLayoutMode === 'scroll', 'viewer-comic': readerIsComic, 'viewer-background-hidden': readerIsPDF && readerIsHideBackground }]" :style="shellThemeStyle" @keydown="handleKeyDown">
+      <ElectronModal v-if="removalPending" :title="t(removalPending.plan.all ? 'removal.all.confirm' : 'removal.single.confirm')" :width="440" :busy="removalBusy" @close="annotationRemoval.cancel">
+        <strong>{{ removalPending.title }}</strong>
+        <p>{{ removalCounts }}</p>
+        <p v-if="!removalPending.plan.all" class="removal-excerpt">{{ removalPending.plan.notes[0]?.text || removalPending.plan.bookmarks[0]?.label }}</p>
+        <small>{{ t('removal.irreversible') }}</small>
+        <template #footer>
+          <button type="button" :disabled="removalBusy" @click="annotationRemoval.cancel">{{ t('cancel') }}</button>
+          <a-button type="primary" status="danger" data-confirm-annotations :loading="removalBusy" @click="annotationRemoval.confirm">{{ t('removal.confirm') }}</a-button>
+        </template>
+      </ElectronModal>
       <ReaderBackground v-if="!(readerIsPDF && readerIsHideBackground)" :page-color="readerVisibleBackgroundColor" />
       <ReaderPageWidget
         :chapter-title="progressText"
@@ -3390,45 +3371,45 @@ onBeforeUnmount(() => {
       <div v-if="selectionPopupVisible" class="selection-popup" :style="selectionPopupStyle" @mousedown="handleSelectionPopupMouseDown">
         <div class="selection-popup-actions">
           <button v-if="bookPopupActions.some((item) => item.key === 'highlight')" :title="t('action.highlight')" :disabled="highlightSaving" @click="createBookHighlight()">
-            <Edit3 :size="14" :stroke-width="1.8" />
+            <Edit3 :size="14" :stroke-width="1.75" />
             <span>{{ t('action.highlight') }}</span>
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'note')" :title="t('action.note')" :disabled="highlightSaving" @click="createBookNoteFromSelection">
-            <StickyNote :size="14" :stroke-width="1.8" />
+            <StickyNote :size="14" :stroke-width="1.75" />
             <span>{{ t('action.note') }}</span>
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'translation')" :title="t('action.translate')" @click="openBookLookupPopup('translation')">
-            <Globe2 :size="14" :stroke-width="1.8" />
+            <Globe2 :size="14" :stroke-width="1.75" />
             <span>{{ t('action.translate') }}</span>
             <span class="pro-pill">Pro</span>
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'copy')" :title="t('copy')" @click="copyBookSelectionText">
-            <Copy :size="14" :stroke-width="1.8" />
+            <Copy :size="14" :stroke-width="1.75" />
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'search-book')" :title="t('book.search')" @click="searchBookSelectionInBook">
-            <Search :size="14" :stroke-width="1.8" />
+            <Search :size="14" :stroke-width="1.75" />
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'dict')" :title="t('dictionary')" @click="openBookLookupPopup('dict')">
-            <Type :size="14" :stroke-width="1.8" />
+            <Type :size="14" :stroke-width="1.75" />
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'browser')" :title="t('web.search')" @click="searchBookSelectionInBrowser">
-            <Globe2 :size="14" :stroke-width="1.8" />
+            <Globe2 :size="14" :stroke-width="1.75" />
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'speaker')" :title="t('tts')" @click="speakBookSelectionText">
-            <Type :size="14" :stroke-width="1.8" />
+            <Type :size="14" :stroke-width="1.75" />
             <span class="pro-dot">Pro</span>
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'speech-start')" :title="t('speech.start')" @click="speakBookSelectionFromHere">
-            <Type :size="14" :stroke-width="1.8" />
+            <Type :size="14" :stroke-width="1.75" />
             <span>{{ t('read.from.here') }}</span>
             <span class="pro-pill">Pro</span>
           </button>
           <button v-if="bookPopupActions.some((item) => item.key === 'assistant')" :title="t('ai.assistant')" @click="openBookAssistantFallback">
-            <Sparkles :size="14" :stroke-width="1.8" />
+            <Sparkles :size="14" :stroke-width="1.75" />
             <span class="pro-dot">Pro</span>
           </button>
           <button :title="t('close')" @click="hideBookSelectionPopup">
-            <X :size="14" :stroke-width="1.8" />
+            <X :size="14" :stroke-width="1.75" />
           </button>
         </div>
         <div class="selection-color-list">
@@ -3457,7 +3438,7 @@ onBeforeUnmount(() => {
         <div class="lookup-popup-backdrop" @click="hideBookLookupPopup"></div>
         <div class="lookup-popup-box">
           <button class="lookup-popup-close" :title="t('close')" @click="hideBookLookupPopup">
-            <X :size="16" :stroke-width="1.8" />
+            <X :size="16" :stroke-width="1.75" />
           </button>
           <div class="lookup-popup-head">
             <div class="lookup-popup-title">{{ lookupPopupTitle }}</div>
@@ -3476,13 +3457,13 @@ onBeforeUnmount(() => {
         <div class="image-preview-backdrop" @click="hideBookImagePreview"></div>
         <img class="image-preview-media" :src="imagePreview.src" :alt="imagePreview.name || t('image.preview')" :style="imagePreviewStyle" />
         <div class="image-preview-actions">
-          <button :title="t('zoom.in')" @click="zoomBookImagePreview(1)"><ZoomIn :size="16" :stroke-width="1.8" /></button>
-          <button :title="t('zoom.out')" @click="zoomBookImagePreview(-1)"><ZoomOut :size="16" :stroke-width="1.8" /></button>
-          <button :title="t('save.image')" @click="saveBookImagePreview"><Download :size="16" :stroke-width="1.8" /></button>
-          <button :title="t('copy.image')" @click="copyBookImagePreview"><Copy :size="16" :stroke-width="1.8" /></button>
-          <button :title="t('rotate.clockwise')" @click="rotateBookImagePreview(1)"><RotateCw :size="16" :stroke-width="1.8" /></button>
-          <button :title="t('rotate.counterclockwise')" @click="rotateBookImagePreview(-1)"><RotateCcw :size="16" :stroke-width="1.8" /></button>
-          <button :title="t('close')" @click="hideBookImagePreview"><X :size="16" :stroke-width="1.8" /></button>
+          <button :title="t('zoom.in')" @click="zoomBookImagePreview(1)"><ZoomIn :size="16" :stroke-width="1.75" /></button>
+          <button :title="t('zoom.out')" @click="zoomBookImagePreview(-1)"><ZoomOut :size="16" :stroke-width="1.75" /></button>
+          <button :title="t('save.image')" @click="saveBookImagePreview"><Download :size="16" :stroke-width="1.75" /></button>
+          <button :title="t('copy.image')" @click="copyBookImagePreview"><Copy :size="16" :stroke-width="1.75" /></button>
+          <button :title="t('rotate.clockwise')" @click="rotateBookImagePreview(1)"><RotateCw :size="16" :stroke-width="1.75" /></button>
+          <button :title="t('rotate.counterclockwise')" @click="rotateBookImagePreview(-1)"><RotateCcw :size="16" :stroke-width="1.75" /></button>
+          <button :title="t('close')" @click="hideBookImagePreview"><X :size="16" :stroke-width="1.75" /></button>
         </div>
       </div>
 
@@ -3497,34 +3478,34 @@ onBeforeUnmount(() => {
 
       <!-- Edge-trigger zones (koodo-style) -->
       <button type="button" class="edge-trigger trigger-left" aria-label="目录与批注" @keydown.enter="showPanel('left')" @focus="showPanel('left')" @mouseenter="showPanel('left')" @click="openPanels.left = true">
-        <Grid3X3 :size="18" :stroke-width="1.5" />
+        <Grid3X3 :size="18" :stroke-width="1.75" />
       </button>
       <button type="button" :class="['edge-trigger', 'trigger-right', isRightPanelVisible ? 'hidden' : '']" aria-label="阅读设置" @keydown.enter="showPanel('right')" @focus="showPanel('right')" @mouseenter="showPanel('right')" @click="openPanels.right = true">
-        <Grid3X3 :size="18" :stroke-width="1.5" />
+        <Grid3X3 :size="18" :stroke-width="1.75" />
       </button>
       <button type="button" class="edge-trigger trigger-top" aria-label="阅读工具" @keydown.enter="showPanel('top')" @focus="showPanel('top')" @mouseenter="showPanel('top')" @click="openPanels.top = true">
-        <Grid3X3 :size="18" :stroke-width="1.5" />
+        <Grid3X3 :size="18" :stroke-width="1.75" />
       </button>
       <button type="button" class="edge-trigger trigger-bottom" aria-label="阅读进度" @keydown.enter="showPanel('bottom')" @focus="showPanel('bottom')" @mouseenter="showPanel('bottom')" @click="openPanels.bottom = true">
-        <Grid3X3 :size="18" :stroke-width="1.5" />
+        <Grid3X3 :size="18" :stroke-width="1.75" />
       </button>
 
       <!-- koodo-style page-turn: prev on left, next on right -->
       <button v-if="isReader && !readerIsHidePageButton" class="page-turn-prev" :style="{ left: lockedPanels.left ? '315px' : '15px' }" type="button" @pointerdown.stop.prevent="handleReaderPrevButton" :title="isComicRightToLeft ? t('next.page') : t('previous.page')">
-        <ChevronRight v-if="isComicRightToLeft" :size="20" :stroke-width="2.5" />
-        <ChevronLeft v-else :size="20" :stroke-width="2.5" />
+        <ChevronRight v-if="isComicRightToLeft" :size="20" :stroke-width="1.75" />
+        <ChevronLeft v-else :size="20" :stroke-width="1.75" />
       </button>
       <div class="page-turn-cluster" :style="rightPageTurnStyle">
         <button v-if="isReader && !readerIsHidePageButton" class="page-turn-btn page-turn-next" type="button" @pointerdown.stop.prevent="handleReaderNextButton" :title="isComicRightToLeft ? t('previous.page') : t('next.page')">
-          <ChevronLeft v-if="isComicRightToLeft" :size="20" :stroke-width="2.5" />
-          <ChevronRight v-else :size="20" :stroke-width="2.5" />
+          <ChevronLeft v-if="isComicRightToLeft" :size="20" :stroke-width="1.75" />
+          <ChevronRight v-else :size="20" :stroke-width="1.75" />
         </button>
         <button v-if="canUseTextToSpeech && !readerIsHideAudiobookButton" class="page-turn-btn" :class="{ active: speechActive }" type="button" @click.stop.prevent="speechActive ? stopReaderSpeech() : speakCurrentPage()" :title="t('tts')">
-          <Volume2 :size="20" :stroke-width="speechActive ? 2.5 : 1.8" />
+          <Volume2 :size="20" :stroke-width="1.75" />
           <span class="pro-corner">Pro</span>
         </button>
         <button v-if="!readerIsHideAIButton" class="page-turn-btn" type="button" @click.stop.prevent="openAIAssistant" :title="t('ai.assistant')">
-          <Sparkles :size="18" :stroke-width="1.8" />
+          <Sparkles :size="18" :stroke-width="1.75" />
           <span class="pro-corner">Pro</span>
         </button>
       </div>
@@ -3533,7 +3514,7 @@ onBeforeUnmount(() => {
       <div v-show="!isRightPanelVisible" class="reader-topright-controls" :style="rightFloatingControlsStyle">
         <div v-if="(activeReaderLayoutMode === 'scroll' || activeReaderLayoutMode === 'single') && !readerIsHideScaleButton" class="reader-scale-wrap">
           <div class="reader-scale-btn" @click="isShowScale = !isShowScale">
-            <ZoomIn :size="18" :stroke-width="1.8" />
+            <ZoomIn :size="18" :stroke-width="1.75" />
           </div>
           <div v-if="isShowScale" class="reader-scale-popup">
             <a-input-number v-model="readerScale" :min="0.5" :max="4" :step="0.01" size="mini" style="width: 80px" @change="saveReaderPreferences()" />
@@ -3541,10 +3522,10 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-if="readerIsPDF && !readerIsHidePDFConvertButton" class="reader-scale-btn" :title="t('pdf.to.text')" @click="exportPdfText">
-          <Type :size="18" :stroke-width="1.8" />
+          <Type :size="18" :stroke-width="1.75" />
         </div>
         <button type="button" v-if="!readerIsHideMenuButton" class="reader-scale-btn" @click="toggleAllPanels" :title="t('show.hide.panel')" :aria-label="t('show.hide.panel')">
-          <Grid3X3 :size="18" :stroke-width="1.8" />
+          <Grid3X3 :size="18" :stroke-width="1.75" />
         </button>
       </div>
 
@@ -3558,31 +3539,31 @@ onBeforeUnmount(() => {
         </div>
         <div class="op-buttons-row">
           <button class="op-btn op-btn-exit" @click="close">
-            <X :size="18" :stroke-width="1.8" />
+            <X :size="18" :stroke-width="1.75" />
             <span>Exit</span>
           </button>
           <button class="op-btn op-btn-bookmark" :loading="bookmarkSaving" @click="createBookBookmark">
-            <BookmarkPlus :size="18" :stroke-width="1.8" />
+            <BookmarkPlus :size="18" :stroke-width="1.75" />
             <span>Bookmark</span>
           </button>
           <button class="op-btn op-btn-fullscreen" @click="handleFullscreen">
-            <Maximize2 v-if="!isFullscreen" :size="18" :stroke-width="1.8" />
-            <Minimize2 v-else :size="18" :stroke-width="1.8" />
+            <Maximize2 v-if="!isFullscreen" :size="18" :stroke-width="1.75" />
+            <Minimize2 v-else :size="18" :stroke-width="1.75" />
             <span>Full screen</span>
           </button>
         </div>
         <ReaderPanelButton class="panel-pin" :active="lockedPanels.top" :title="lockedPanels.top ? t('unlock') : t('lock.panel')" @click="togglePanelLock('top')">
-          <Pin v-if="lockedPanels.top" :size="14" :stroke-width="1.8" />
-          <PinOff v-else :size="14" :stroke-width="1.8" />
+          <Pin v-if="lockedPanels.top" :size="14" :stroke-width="1.75" />
+          <PinOff v-else :size="14" :stroke-width="1.75" />
         </ReaderPanelButton>
       </div>
 
       <!-- koodo-style Left Panel (NavigationPanel) -->
-      <div :class="['edge-panel', 'panel-left', 'nav-panel', isLeftPanelVisible ? 'open' : '']" @mouseleave="hidePanel('left')">
+      <div ref="navPanelRef" :class="['edge-panel', 'panel-left', 'nav-panel', isLeftPanelVisible ? 'open' : '']" @mouseleave="hidePanel('left')">
         <div class="nav-header">
           <ReaderPanelButton class="nav-lock" :active="lockedPanels.left" :title="lockedPanels.left ? t('unlock') : t('lock.panel')" @click="togglePanelLock('left')">
-            <Pin v-if="lockedPanels.left" :size="18" :stroke-width="1.8" />
-            <PinOff v-else :size="18" :stroke-width="1.8" />
+            <Pin v-if="lockedPanels.left" :size="18" :stroke-width="1.75" />
+            <PinOff v-else :size="18" :stroke-width="1.75" />
           </ReaderPanelButton>
 
           <div class="nav-book-cover" :style="{ background: formatCoverColor(props.book) }">
@@ -3595,19 +3576,27 @@ onBeforeUnmount(() => {
 
           <div class="nav-search-box">
             <a-input ref="searchInputRef" v-if="isReader" v-model="searchQuery" size="small" allow-clear placeholder="Search in the Book" @press-enter="searchBookText">
-              <template #prefix><Search :size="14" :stroke-width="1.8" /></template>
+              <template #prefix><Search :size="14" :stroke-width="1.75" /></template>
             </a-input>
           </div>
 
           <div class="nav-tabs">
-            <span :class="['nav-tab', leftTab === 'toc' ? 'active' : '']" @click="leftTab = 'toc'">Content</span>
-            <span :class="['nav-tab', leftTab === 'bookmarks' ? 'active' : '']" @click="leftTab = 'bookmarks'">Bookmark</span>
-            <span :class="['nav-tab', leftTab === 'notes' ? 'active' : '']" @click="leftTab = 'notes'">Note</span>
-            <span :class="['nav-tab', leftTab === 'highlights' ? 'active' : '']" @click="leftTab = 'highlights'">Highlight</span>
+            <button type="button" :class="['nav-tab', leftTab === 'toc' ? 'active' : '']" :aria-pressed="leftTab === 'toc'" @click="leftTab = 'toc'">{{ t('toc') }}</button>
+            <button type="button" :class="['nav-tab', leftTab === 'bookmarks' ? 'active' : '']" :aria-pressed="leftTab === 'bookmarks'" @click="leftTab = 'bookmarks'">{{ t('bookmarks') }}</button>
+            <button type="button" :class="['nav-tab', leftTab === 'notes' ? 'active' : '']" :aria-pressed="leftTab === 'notes'" @click="leftTab = 'notes'">{{ t('notes') }}</button>
+            <button type="button" :class="['nav-tab', leftTab === 'highlights' ? 'active' : '']" :aria-pressed="leftTab === 'highlights'" @click="leftTab = 'highlights'">{{ t('highlights') }}</button>
           </div>
         </div>
 
         <div class="nav-body">
+          <section v-if="removalFailure" class="annotation-recovery" role="alert">
+            <p>{{ t('removal.' + removalFailure.kind) }}</p>
+            <a-button size="small" data-recover-annotations :loading="removalBusy" @click="recoverAnnotations">{{ t(removalFailure.kind === 'paint' ? 'removal.repaint' : 'removal.reread') }}</a-button>
+          </section>
+          <section v-if="editingNoteId && editingNoteText && !currentBookNotes.some(n => n.id === editingNoteId)" class="annotation-recovery">
+            <label>{{ t('removal.draft') }}<textarea readonly :value="editingNoteText" /></label>
+            <a-button size="small" @click="cancelEditBookNote">{{ t('close') }}</a-button>
+          </section>
           <template v-if="leftTab === 'toc'">
             <a-empty v-if="!bookChapters.length" class="nav-empty" :description="t('no.toc')" />
             <ul v-if="bookChapters.length" class="nav-toc">
@@ -3633,11 +3622,9 @@ onBeforeUnmount(() => {
                   <a-button v-else size="mini" type="text" @click="startEditBookNote(note)">
                     <template #icon><Edit3 :size="13" /></template>
                   </a-button>
-                  <a-popconfirm :content="t('delete.note.confirm')" @ok="deleteBookNote(note)">
-                    <a-button size="mini" type="text" status="danger">
-                      <template #icon><Trash2 :size="13" /></template>
-                    </a-button>
-                  </a-popconfirm>
+                  <a-button size="mini" type="text" status="danger" data-remove-note :aria-label="t('delete.note.confirm')" :disabled="!!removalFailure || removalBusy" @click="requestAnnotationRemoval([note], [])">
+                    <template #icon><Trash2 :size="13" /></template>
+                  </a-button>
                 </div>
               </article>
             </div>
@@ -3651,11 +3638,9 @@ onBeforeUnmount(() => {
                 <small>{{ note.chapter || t('unknown.chapter') }}</small>
                 <div class="nav-item-actions">
                   <a-button size="mini" type="text" @click="goToBookNote(note)">{{ t('jump') }}</a-button>
-                  <a-popconfirm :content="t('delete.highlight.confirm')" @ok="deleteBookNote(note)">
-                    <a-button size="mini" type="text" status="danger">
-                      <template #icon><Trash2 :size="13" /></template>
-                    </a-button>
-                  </a-popconfirm>
+                  <a-button size="mini" type="text" status="danger" data-remove-highlight :aria-label="t('delete.highlight.confirm')" :disabled="!!removalFailure || removalBusy" @click="requestAnnotationRemoval([note], [])">
+                    <template #icon><Trash2 :size="13" /></template>
+                  </a-button>
                 </div>
               </article>
             </div>
@@ -3668,11 +3653,9 @@ onBeforeUnmount(() => {
                 <small>{{ bookmark.chapter || t('unknown.chapter') }} · {{ Math.round(bookmark.percentage * 100) }}%</small>
                 <div class="nav-item-actions">
                   <a-button size="mini" type="text" @click="goToBookBookmark(bookmark)">{{ t('jump') }}</a-button>
-                  <a-popconfirm :content="t('delete.bookmark.confirm')" @ok="deleteBookBookmark(bookmark)">
-                    <a-button size="mini" type="text" status="danger">
-                      <template #icon><Trash2 :size="13" /></template>
-                    </a-button>
-                  </a-popconfirm>
+                  <a-button size="mini" type="text" status="danger" data-remove-bookmark :aria-label="t('delete.bookmark.confirm')" :disabled="!!removalFailure || removalBusy" @click="requestAnnotationRemoval([], [bookmark])">
+                    <template #icon><Trash2 :size="13" /></template>
+                  </a-button>
                 </div>
               </article>
             </div>
@@ -3707,7 +3690,7 @@ onBeforeUnmount(() => {
             <option value="html">HTML</option>
             <option value="csv">CSV</option>
           </select>
-          <a-button v-if="currentBookNotes.length || currentBookBookmarks.length" size="mini" status="danger" :title="t('delete.all')" @click="deleteAllCurrentAnnotations">
+          <a-button v-if="currentBookNotes.length || currentBookBookmarks.length" size="mini" status="danger" :title="t('delete.all')" :aria-label="t('removal.all.confirm')" data-remove-all :disabled="!!removalFailure || removalBusy" @click="requestAnnotationRemoval(currentBookNotes, currentBookBookmarks, true)">
             <template #icon><Trash2 :size="13" /></template>
           </a-button>
         </div>
@@ -3718,16 +3701,16 @@ onBeforeUnmount(() => {
         <div class="panel-resize-handle panel-resize-left" @mousedown="startPanelResize('right', $event)"></div>
         <div class="panel-head">
           <ReaderPanelButton class="panel-pin" :active="lockedPanels.right" :title="lockedPanels.right ? t('unlock') : t('lock.panel')" @click="togglePanelLock('right')">
-            <Pin v-if="lockedPanels.right" :size="14" :stroke-width="1.8" />
-            <PinOff v-else :size="14" :stroke-width="1.8" />
+            <Pin v-if="lockedPanels.right" :size="14" :stroke-width="1.75" />
+            <PinOff v-else :size="14" :stroke-width="1.75" />
           </ReaderPanelButton>
           <div class="panel-tabs">
             <button :class="['panel-tab', rightTab === 'settings' ? 'active' : '']" @click="rightTab = 'settings'">
-              <Settings2 :size="14" :stroke-width="1.8" />
+              <Settings2 :size="14" :stroke-width="1.75" />
               {{ t('settings') }}
             </button>
             <button :class="['panel-tab', rightTab === 'chat' ? 'active' : '']" @click="openAIAssistant">
-              <Sparkles :size="14" :stroke-width="1.8" />
+              <Sparkles :size="14" :stroke-width="1.75" />
               {{ t('chat') }}
               <span class="pro-pill">Pro</span>
             </button>
@@ -3747,13 +3730,13 @@ onBeforeUnmount(() => {
             <div class="setting-section-title">{{ readerIsComic ? 'Comic layout' : t('view.mode') }}</div>
             <div class="view-mode-control">
               <button type="button" :class="['view-mode-btn', activeReaderLayoutMode === 'single' ? 'active' : '']" @click="readerIsComic ? (comicLayoutMode = 'single') : (readerLayoutMode = 'single')" title="Single page" aria-label="单页">
-                <BookOpen :size="18" :stroke-width="1.8" />
+                <BookOpen :size="18" :stroke-width="1.75" />
               </button>
               <button type="button" :class="['view-mode-btn', activeReaderLayoutMode === 'double' ? 'active' : '']" @click="readerIsComic ? (comicLayoutMode = 'double') : (readerLayoutMode = 'double')" title="Double page" aria-label="双页">
-                <span style="font-size: 18px; font-weight: 600">⧉</span>
+                <Columns2 :size="18" :stroke-width="1.75" />
               </button>
               <button type="button" :class="['view-mode-btn', activeReaderLayoutMode === 'scroll' ? 'active' : '']" @click="readerIsComic ? (comicLayoutMode = 'scroll') : (readerLayoutMode = 'scroll')" title="Scroll" aria-label="滚动">
-                <List :size="18" :stroke-width="1.8" />
+                <List :size="18" :stroke-width="1.75" />
               </button>
             </div>
             <template v-if="readerIsComic">
@@ -3999,7 +3982,7 @@ onBeforeUnmount(() => {
               <a-switch v-model="readerIsCustomCSS" size="small" />
             </div>
             <div v-if="readerIsCustomCSS" style="margin: 8px 0">
-              <a-textarea v-model="readerCustomCSS" placeholder="/* Enter custom CSS here */" :rows="4" style="font-size: 12px; font-family: monospace" @blur="saveReaderPreferences" />
+              <a-textarea v-model="readerCustomCSS" placeholder="/* Enter custom CSS here */" :rows="4" style="font-size: 12px; font-family: var(--bp-font-mono)" @blur="saveReaderPreferences" />
             </div>
           </div>
 
@@ -4146,7 +4129,7 @@ onBeforeUnmount(() => {
           <div class="setting-panel-menu">
             <div style="position: relative">
               <button class="setting-more-btn" :title="t('more.options')" @click="isShowClearStyleMenu = !isShowClearStyleMenu" @blur="handleClearStyleMenuBlur">
-                <MoreHorizontal :size="16" :stroke-width="1.8" />
+                <MoreHorizontal :size="16" :stroke-width="1.75" />
               </button>
               <div v-if="isShowClearStyleMenu" class="clear-style-dropdown" @mousedown.prevent>
                 <!-- prettier-ignore -->
@@ -4235,9 +4218,9 @@ onBeforeUnmount(() => {
           <div class="chat-header">
             <div class="chat-header-left">
               <button class="chat-header-btn" :title="t('history')" @click="aiShowSidebar = !aiShowSidebar">
-                <List :size="14" :stroke-width="1.8" />
+                <List :size="14" :stroke-width="1.75" />
               </button>
-              <Sparkles :size="14" :stroke-width="1.8" />
+              <Sparkles :size="14" :stroke-width="1.75" />
               <span class="chat-header-title">{{ t('ai.reader.assistant') }}</span>
               <span class="pro-pill">Pro</span>
               <span class="chat-header-mode">{{ aiMode === 'ask' ? t('reading.qa') : t('free.chat') }}</span>
@@ -4245,7 +4228,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="chat-header-right">
               <button class="chat-header-btn" :title="t('new.conversation')" @click="newAIChat">
-                <Plus :size="14" :stroke-width="1.8" />
+                <Plus :size="14" :stroke-width="1.75" />
               </button>
             </div>
           </div>
@@ -4253,7 +4236,7 @@ onBeforeUnmount(() => {
             <div v-show="aiShowSidebar" class="chat-sidebar">
               <div class="chat-sidebar-head">
                 <span class="chat-sidebar-title">{{ t('conversation.history') }}</span>
-                <button class="chat-header-btn" :title="t('new')" @click="newAIChat"><Plus :size="13" :stroke-width="1.8" /></button>
+                <button class="chat-header-btn" :title="t('new')" @click="newAIChat"><Plus :size="13" :stroke-width="1.75" /></button>
               </div>
               <div class="chat-sidebar-list">
                 <div v-if="!aiConvList.length" class="chat-sidebar-empty">{{ t('no.conversations') }}</div>
@@ -4275,7 +4258,7 @@ onBeforeUnmount(() => {
               <template v-else>
                 <div class="chat-viewport">
                   <div class="chat-context-bar">
-                    <BookOpen :size="14" :stroke-width="1.8" />
+                    <BookOpen :size="14" :stroke-width="1.75" />
                     <span class="chat-context-label">{{ currentAIContextLabel }}</span>
                     <span class="chat-context-rule">{{ aiMode === 'ask' ? t('ask.book') : t('chat.book') }}</span>
                   </div>
@@ -4287,20 +4270,20 @@ onBeforeUnmount(() => {
                     <p>{{ aiMode === 'ask' ? t('ask.book.desc') : t('chat.book.desc') }}</p>
                     <div class="thread-samples" data-testid="reader-ai-suggestions">
                       <button v-for="q in aiSampleQuestions.filter((s) => s.mode === aiMode)" :key="q.textKey" class="thread-sample-btn" @click="askAI(t(q.textKey))">
-                        <span class="thread-sample-icon">{{ q.emoji }}</span><span>{{ t(q.textKey) }}</span><ChevronRight :size="13" :stroke-width="1.8" />
+                        <span class="thread-sample-icon">{{ q.emoji }}</span><span>{{ t(q.textKey) }}</span><ChevronRight :size="13" :stroke-width="1.75" />
                       </button>
                     </div>
                   </div>
                   <div v-else class="chat-messages">
                     <div v-for="(msg, idx) in aiMessages" :key="idx" :class="['chat-msg', msg.role]">
-                      <div v-if="msg.role === 'assistant'" class="chat-message-meta"><Sparkles :size="12" :stroke-width="1.8" /><span>BoxPlayer AI</span></div>
+                      <div v-if="msg.role === 'assistant'" class="chat-message-meta"><Sparkles :size="12" :stroke-width="1.75" /><span>BoxPlayer AI</span></div>
                       <div :class="['chat-bubble', msg.role]">
                         <div class="chat-bubble-content" v-html="renderAIMarkdown(msg.content)"></div>
                       </div>
                       <CitationCard v-for="(citation,ci) in msg.citations||[]" :key="ci" v-bind="citation" role="button" tabindex="0" @click="jumpToAICitation(citation)" @keydown.enter.prevent="jumpToAICitation(citation)"/>
                       <div v-if="msg.role === 'assistant'" class="chat-msg-actions">
-                        <button :title="t('copy')" @click="copyAIMessage(msg.content)"><Copy :size="12" :stroke-width="1.8" /></button>
-                        <button v-if="idx === aiMessages.length - 1" :title="t('retry')" @click="retryLastAI"><RotateCw :size="12" :stroke-width="1.8" /></button>
+                        <button :title="t('copy')" @click="copyAIMessage(msg.content)"><Copy :size="12" :stroke-width="1.75" /></button>
+                        <button v-if="idx === aiMessages.length - 1" :title="t('retry')" @click="retryLastAI"><RotateCw :size="12" :stroke-width="1.75" /></button>
                       </div>
                     </div>
                     <div v-if="aiStreaming && !aiAnswer" class="chat-msg assistant">
@@ -4311,7 +4294,7 @@ onBeforeUnmount(() => {
                       </div>
                     </div>
                     <div v-if="aiAnswer" class="chat-msg assistant">
-                      <div class="chat-message-meta"><Sparkles :size="12" :stroke-width="1.8" /><span>BoxPlayer AI</span></div>
+                      <div class="chat-message-meta"><Sparkles :size="12" :stroke-width="1.75" /><span>BoxPlayer AI</span></div>
                       <div class="chat-bubble assistant">
                         <div class="chat-bubble-content">
                           <span v-html="renderAIMarkdown(aiAnswer)"></span>
@@ -4333,8 +4316,8 @@ onBeforeUnmount(() => {
                           </span>
                         </a-option>
                       </a-select>
-                      <button class="composer-mode-btn" :class="{ active: aiMode === 'ask' }" :title="t('reading.qa')" @click="toggleAIMode('ask')"><BookOpen :size="13" :stroke-width="1.8" /></button>
-                      <button class="composer-mode-btn" :class="{ active: aiMode === 'chat' }" :title="t('free.chat')" @click="toggleAIMode('chat')"><Sparkles :size="13" :stroke-width="1.8" /></button>
+                      <button class="composer-mode-btn" :class="{ active: aiMode === 'ask' }" :title="t('reading.qa')" @click="toggleAIMode('ask')"><BookOpen :size="13" :stroke-width="1.75" /></button>
+                      <button class="composer-mode-btn" :class="{ active: aiMode === 'chat' }" :title="t('free.chat')" @click="toggleAIMode('chat')"><Sparkles :size="13" :stroke-width="1.75" /></button>
                       <button class="composer-clear-btn" :title="t('clear.history')" @click="clearAIHistory"><Trash2 :size="13" /></button>
                     </div>
                     <div class="chat-composer-input-row">
@@ -4387,8 +4370,8 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <ReaderPanelButton class="progress-pin" :active="lockedPanels.bottom" :title="lockedPanels.bottom ? t('unlock') : t('lock.panel')" @click="togglePanelLock('bottom')">
-            <Pin v-if="lockedPanels.bottom" :size="14" :stroke-width="1.8" />
-            <PinOff v-else :size="14" :stroke-width="1.8" />
+            <Pin v-if="lockedPanels.bottom" :size="14" :stroke-width="1.75" />
+            <PinOff v-else :size="14" :stroke-width="1.75" />
             <span>{{ lockedPanels.bottom ? t('unlock') : t('lock.panel') }}</span>
           </ReaderPanelButton>
         </div>
@@ -4713,7 +4696,7 @@ onBeforeUnmount(() => {
   height: 28px;
   left: 28%;
   bottom: 0;
-  border-radius: 14px 14px 0 0;
+  border-radius: var(--bp-radius-md) var(--bp-radius-md) 0 0;
 }
 
 /* === FLOATING PAGE-TURN BUTTONS (koodo match) === */
@@ -4800,7 +4783,7 @@ onBeforeUnmount(() => {
   align-items: center;
   cursor: pointer;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   background: transparent;
   opacity: 0.35;
   color: var(--reader-text);
@@ -4844,7 +4827,7 @@ onBeforeUnmount(() => {
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--panel-fg);
   opacity: 0.5;
@@ -4993,7 +4976,7 @@ onBeforeUnmount(() => {
   object-fit: cover;
 }
 .nav-book-cover-format {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   color: rgba(255, 255, 255, 0.9);
 }
@@ -5052,7 +5035,13 @@ onBeforeUnmount(() => {
   justify-content: space-around;
 }
 
+.removal-excerpt { overflow-wrap: anywhere; max-height: 5em; overflow: auto; }
+.annotation-recovery { padding: 10px; border-inline-start: 3px solid currentColor; }
+.annotation-recovery p { margin: 0 0 6px; }
+.annotation-recovery textarea { display: block; width: 100%; }
 .nav-tab {
+  background: transparent;
+  border: 0;
   line-height: 20px;
   cursor: pointer;
   max-width: 25%;
@@ -5172,7 +5161,7 @@ onBeforeUnmount(() => {
 .nav-note-memo {
   margin: 7px 0 0;
   padding: 7px 8px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--color-fill-2);
   font-size: 12px;
   line-height: 1.45;
@@ -5768,7 +5757,7 @@ onBeforeUnmount(() => {
   height: 58px;
   bottom: 0;
   left: max(16px, calc(50% - 380px));
-  border-radius: 14px 14px 0 0;
+  border-radius: var(--bp-radius-md) var(--bp-radius-md) 0 0;
   border: 1px solid var(--panel-border);
   border-bottom: 0;
   background: color-mix(in srgb, var(--panel-bg) 94%, transparent);
@@ -5823,7 +5812,7 @@ onBeforeUnmount(() => {
   min-height: 34px;
   padding: 0 9px;
   border: 1px solid var(--panel-border);
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   background: color-mix(in srgb, var(--reader-page) 72%, transparent);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
@@ -5837,10 +5826,10 @@ onBeforeUnmount(() => {
 }
 .progress-label {
   color: var(--panel-fg);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  opacity: 0.62;
+  opacity: 0.68;
 }
 .progress-position-value {
   display: inline-flex;
@@ -5866,11 +5855,11 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   outline: none;
   text-align: center;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   background: color-mix(in srgb, var(--reader-page) 54%, transparent);
   color: var(--panel-fg);
@@ -5920,10 +5909,10 @@ onBeforeUnmount(() => {
 .progress-range-label {
   flex-shrink: 0;
   color: var(--panel-fg);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  opacity: 0.62;
+  opacity: 0.68;
 }
 .progress-range {
   -webkit-appearance: none;
@@ -5937,7 +5926,7 @@ onBeforeUnmount(() => {
   min-width: 42px;
   height: 26px;
   padding: 0 7px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   color: rgb(var(--primary-6));
   background: color-mix(in srgb, rgb(var(--primary-6)) 12%, transparent);
   font-size: 12px;
@@ -6074,7 +6063,7 @@ onBeforeUnmount(() => {
   min-width: 30px;
   height: 28px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--panel-fg);
   display: inline-flex;
@@ -6107,27 +6096,27 @@ onBeforeUnmount(() => {
 }
 
 .pro-pill {
-  height: 15px;
+  height: 16px;
   padding: 0 5px;
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .pro-dot {
   position: absolute;
   top: -5px;
   right: -5px;
-  height: 13px;
-  padding: 0 4px;
-  font-size: 8px;
+  height: 15px;
+  padding: 0 5px;
+  font-size: 11px;
 }
 
 .pro-corner {
   position: absolute;
   top: -6px;
   right: -8px;
-  height: 14px;
+  height: 15px;
   padding: 0 5px;
-  font-size: 8px;
+  font-size: 11px;
 }
 
 .selection-popup-actions button:disabled {
@@ -6183,7 +6172,7 @@ onBeforeUnmount(() => {
   min-height: 62px;
   resize: vertical;
   border: 1px solid var(--panel-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   padding: 6px 7px;
   background: var(--reader-page);
   color: var(--reader-text);
@@ -6206,7 +6195,7 @@ onBeforeUnmount(() => {
   height: 24px;
   min-width: 44px;
   border: 1px solid var(--panel-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--panel-fg);
   font-size: 12px;
@@ -6307,7 +6296,7 @@ onBeforeUnmount(() => {
   min-height: 30px;
   padding: 0 12px;
   border: 1px solid var(--panel-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--panel-fg);
   font-size: 13px;
@@ -6368,7 +6357,7 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   border: 1px solid var(--panel-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--panel-fg);
   display: inline-flex;
@@ -6419,7 +6408,7 @@ onBeforeUnmount(() => {
   height: 24px;
   min-width: 44px;
   border: 1px solid var(--panel-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--panel-fg);
   font-size: 12px;
@@ -6498,7 +6487,7 @@ onBeforeUnmount(() => {
 }
 .chat-header-title {
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 .chat-header-mode {
@@ -6506,7 +6495,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: rgba(var(--primary-6), 0.1);
   color: rgb(var(--primary-6));
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
 }
 .chat-header-model {
@@ -6632,7 +6621,7 @@ onBeforeUnmount(() => {
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid var(--color-border-2);
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   color: var(--color-text-3);
   background: color-mix(in srgb, var(--color-bg-2) 82%, transparent);
   font-size: 11px;
@@ -6648,7 +6637,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
   flex-shrink: 0;
   color: rgb(var(--primary-6));
-  font-size: 10px;
+  font-size: 11px;
 }
 .chat-disclaimer {
   text-align: center;
@@ -6675,13 +6664,13 @@ onBeforeUnmount(() => {
   width: 42px;
   height: 42px;
   margin-bottom: 6px;
-  border-radius: 14px;
+  border-radius: var(--bp-radius-md);
   color: rgb(var(--primary-6));
   background: rgba(var(--primary-6), 0.12);
 }
 .thread-empty h3 {
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--color-text-2);
   margin: 0;
 }
@@ -6706,7 +6695,7 @@ onBeforeUnmount(() => {
   min-height: 38px;
   padding: 7px 10px;
   border: 1px solid var(--color-border-2);
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   background: var(--color-bg-2);
   color: var(--color-text-2);
   font-size: 12px;
@@ -6777,7 +6766,7 @@ onBeforeUnmount(() => {
 .chat-bubble-content :deep(h3) {
   margin: 18px 0 8px;
   color: var(--color-text-1);
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.4;
 }
 .chat-bubble-content :deep(h1) { font-size: 18px; }
@@ -6862,7 +6851,7 @@ onBeforeUnmount(() => {
   padding: 10px 16px !important;
 }
 .thinking-dot {
-  font-size: 8px;
+  font-size: 11px;
   color: var(--color-text-3);
   animation: dotPulse 1.4s ease-in-out infinite;
 }
@@ -6922,12 +6911,12 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 14px;
-  padding: 0 5px;
+  height: 16px;
+  padding: 0 6px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #f59e0b, #f97316);
-  color: #fff;
-  font-size: 9px;
+  background: var(--bp-brand-primary, #f3903f);
+  color: var(--bp-brand-on-primary, #1a0d02);
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
 }
@@ -7021,7 +7010,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 1px 2px 0;
   color: var(--color-text-4);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.4;
 }
 .composer-hint > span:first-child {
@@ -7250,7 +7239,7 @@ onBeforeUnmount(() => {
   margin-bottom: 2px;
 }
 .panel-chat .ai-msg-role {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-text-3);
   text-transform: uppercase;
@@ -7307,7 +7296,7 @@ onBeforeUnmount(() => {
 .panel-chat .ai-status {
   margin: 0 0 8px;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: rgba(var(--primary-6), 0.08);
   color: rgb(var(--primary-6));
   font-size: 11px;
@@ -7322,7 +7311,7 @@ onBeforeUnmount(() => {
 .panel-chat .ai-sample-btn {
   border: 1px solid var(--color-border);
   background: var(--color-bg-1);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   padding: 4px 8px;
   font-size: 11px;
   cursor: pointer;
@@ -7426,7 +7415,7 @@ onBeforeUnmount(() => {
   color: var(--color-text-2);
   padding: 6px 8px;
   background: var(--color-bg-1);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 80px;

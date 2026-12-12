@@ -118,15 +118,16 @@ fn complete_callback(state:&CallbackState,query:Callback)->(axum::http::StatusCo
     )
 }
 fn registered_redirect(provider:&str)->Option<&'static str>{match provider{"123"|"baidu"|"dropbox"|"box"=>Some("xbyboxplayer-oauth://callback"),"onedrive"=>Some("boxplayer-onedriveoauth://callback"),_=>None}}
-static CUSTOM_CALLBACKS:OnceLock<Mutex<HashMap<String,(String,CallbackState)>>>=OnceLock::new();
-fn custom_callbacks()->&'static Mutex<HashMap<String,(String,CallbackState)>>{CUSTOM_CALLBACKS.get_or_init(Default::default)}
+static CUSTOM_CALLBACKS:OnceLock<Mutex<HashMap<String,(String,CallbackState,tokio_util::sync::CancellationToken)>>>=OnceLock::new();
+fn custom_callbacks()->&'static Mutex<HashMap<String,(String,CallbackState,tokio_util::sync::CancellationToken)>>{CUSTOM_CALLBACKS.get_or_init(Default::default)}
 struct CustomCallbackGuard{state:String,_route:crate::oauth_route::Route}
 impl CustomCallbackGuard{
- fn new(app:&tauri::AppHandle,redirect:&str,state:CallbackState)->Result<Self,AppError>{
+ fn new(app:&tauri::AppHandle,redirect:&str,state:CallbackState,cancel:tokio_util::sync::CancellationToken)->Result<Self,AppError>{
   let mut pending=custom_callbacks().lock().map_err(|_|error("OAUTH_STATE","登录状态不可用"))?;
+  pending.retain(|_,(_,_,token)|!token.is_cancelled());
   if !pending.is_empty(){return Err(error("OAUTH_BUSY","已有浏览器登录正在进行，请先完成或取消"))}
   let url=url::Url::parse(redirect).map_err(|_|error("OAUTH_CONFIG","登录回调无效"))?;
-  let route=crate::oauth_route::Route::new(app,url.scheme())?;let key=state.expected.clone();pending.insert(key.clone(),(url.scheme().to_owned(),state));Ok(Self{state:key,_route:route})
+  let route=crate::oauth_route::Route::new(app,url.scheme())?;let key=state.expected.clone();pending.insert(key.clone(),(url.scheme().to_owned(),state,cancel));Ok(Self{state:key,_route:route})
  }
 }
 impl Drop for CustomCallbackGuard{fn drop(&mut self){if let Ok(mut pending)=custom_callbacks().lock(){pending.remove(&self.state);}}}
@@ -140,7 +141,7 @@ pub(crate) fn accept_custom_callback(value:&str)->bool{
  if ["state","code","error"].iter().any(|key|pairs.iter().filter(|(name,_)|name==key).count()>1){return true}
  let get=|key:&str|pairs.iter().find(|(name,_)|name==key).map(|(_,value)|value.to_string());
  let Some(key)=get("state")else{return true};
- let state=custom_callbacks().lock().ok().and_then(|pending|pending.get(&key).filter(|(scheme,_)|scheme==url.scheme()).map(|(_,state)|state.clone()));
+ let state=custom_callbacks().lock().ok().and_then(|pending|pending.get(&key).filter(|(scheme,_,token)|scheme==url.scheme()&&!token.is_cancelled()).map(|(_,state,_)|state.clone()));
  if let Some(state)=state{let _=complete_callback(&state,Callback{state:Some(key),code:get("code"),error:get("error")});}true
 }
 fn verifier() -> String {
@@ -320,6 +321,7 @@ pub async fn login(
             "缺少网盘登录配置，请更新应用或联系开发者",
         ));
     }
+    let auth_cancel = cancel.clone();
     browser_attempts().lock().unwrap().insert(request_id.to_owned(), BrowserAttempt {
         owner: owner.to_owned(), url: None, cancel,
     });
@@ -339,7 +341,7 @@ pub async fn login(
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let (send, receive) = tokio::sync::oneshot::channel();
     let callback_state=CallbackState{expected:state.clone(),send:Arc::new(Mutex::new(Some(send)))};
-    let _custom_guard=if registered_redirect(&provider_id).is_some(){Some(CustomCallbackGuard::new(app,&redirect,callback_state.clone())?)}else{None};
+    let _custom_guard=if registered_redirect(&provider_id).is_some(){Some(CustomCallbackGuard::new(app,&redirect,callback_state.clone(),auth_cancel)?)}else{None};
     let router=Router::new().route("/oauth/callback",get(callback)).with_state(callback_state);
     let shutdown = tokio_util::sync::CancellationToken::new();
     let cancel = shutdown.clone();
@@ -359,30 +361,7 @@ pub async fn login(
         }
     }
     let _guard = Guard(shutdown, server);
-    let mut auth = url::Url::parse(p.auth).unwrap();
-    {
-        let mut q = auth.query_pairs_mut();
-        q.extend_pairs([
-            ("response_type", "code"),
-            ("client_id", client_id.trim()),
-            ("redirect_uri", redirect.as_str()),
-            ("state", state.as_str()),
-        ]);
-        if !matches!(provider_id.as_str(), "baidu" | "123") {
-            q.append_pair("code_challenge", challenge.as_str())
-                .append_pair("code_challenge_method", "S256");
-        }
-        if !p.scope.is_empty() {
-            q.append_pair("scope", p.scope);
-        }
-        if provider_id == "google" {
-            q.append_pair("access_type", "offline")
-                .append_pair("prompt", "consent");
-        }
-        if provider_id == "dropbox" {
-            q.append_pair("token_access_type", "offline");
-        }
-    }
+    let auth = authorize_url(&p, &provider_id, &client_id, &redirect, &state, &challenge);
     if let Some(attempt) = browser_attempts().lock().unwrap().get_mut(request_id) {
         attempt.url = Some(auth);
     }
@@ -482,6 +461,44 @@ pub(crate) fn default_oauth_secret(provider_id: &str) -> Option<OAuthSecret> {
         },
         token_url: p.token.into(),
     })
+}
+fn authorize_url(
+    p: &Provider,
+    provider_id: &str,
+    client_id: &str,
+    redirect: &str,
+    state: &str,
+    challenge: &str,
+) -> url::Url {
+    let mut auth = url::Url::parse(p.auth).unwrap();
+    {
+        let mut q = auth.query_pairs_mut();
+        q.extend_pairs([
+            ("response_type", "code"),
+            ("client_id", client_id.trim()),
+            ("redirect_uri", redirect),
+            ("state", state),
+        ]);
+        if !matches!(provider_id, "baidu" | "123") {
+            q.append_pair("code_challenge", challenge)
+                .append_pair("code_challenge_method", "S256");
+        }
+        if !p.scope.is_empty() {
+            q.append_pair("scope", p.scope);
+        }
+        if provider_id == "baidu" {
+            q.append_pair("force_login", "1")
+                .append_pair("qrcode", "1");
+        }
+        if provider_id == "google" {
+            q.append_pair("access_type", "offline")
+                .append_pair("prompt", "consent");
+        }
+        if provider_id == "dropbox" {
+            q.append_pair("token_access_type", "offline");
+        }
+    }
+    auth
 }
 pub async fn refresh(
     accounts: &Accounts,
@@ -596,7 +613,7 @@ mod tests {
     fn custom_callback_validates_route_state_and_delivers_once() {
         let key=uuid::Uuid::new_v4().to_string();
         let (tx,mut rx)=tokio::sync::oneshot::channel();
-        custom_callbacks().lock().unwrap().insert(key.clone(),("xbyboxplayer-oauth".into(),CallbackState{expected:key.clone(),send:Arc::new(Mutex::new(Some(tx)))}));
+        custom_callbacks().lock().unwrap().insert(key.clone(),("xbyboxplayer-oauth".into(),CallbackState{expected:key.clone(),send:Arc::new(Mutex::new(Some(tx)))},tokio_util::sync::CancellationToken::new()));
         for suffix in [format!("boxplayer-onedriveoauth://callback?state={key}&code=test"),format!("xbyboxplayer-oauth://wrong?state={key}&code=test"),format!("xbyboxplayer-oauth://callback/wrong?state={key}&code=test"),format!("xbyboxplayer-oauth://callback?state={key}&code=a&code=b"),"xbyboxplayer-oauth://callback?state=wrong&code=test".into()] {
             assert!(accept_custom_callback(&suffix));
             assert!(matches!(rx.try_recv(),Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
@@ -606,6 +623,15 @@ mod tests {
         assert!(accept_custom_callback(&format!("xbyboxplayer-oauth://callback?state={key}&code=replay")));
         custom_callbacks().lock().unwrap().remove(&key);
         assert!(!accept_custom_callback("https://example.com"));
+    }
+    #[test]
+    fn baidu_authorize_url_requests_force_login_and_qrcode() {
+        let p = provider("baidu").unwrap();
+        let url = authorize_url(&p, "baidu", "cid", "xbyboxplayer-oauth://callback", "st", "ch");
+        let pairs: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("force_login").map(String::as_str), Some("1"));
+        assert_eq!(pairs.get("qrcode").map(String::as_str), Some("1"));
+        assert!(!pairs.contains_key("code_challenge"));
     }
 
     use super::*;
@@ -855,6 +881,15 @@ async fn profile(
         data.pointer(name_path)
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
+            .or_else(|| {
+                if provider == "baidu" {
+                    data.pointer("/baidu_name")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                }
+            })
             .unwrap_or(provider)
             .into(),
     ))

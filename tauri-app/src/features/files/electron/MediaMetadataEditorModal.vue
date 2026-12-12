@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, Film, LoaderCircle, Search, Tv } from 'lucide-vue-next'
+import { Check, Film, Search, Tv } from 'lucide-vue-next'
+import { BpButton, BpDialog, BpLoading, BpSearchField, BpSelect } from '@/components/bp'
 import type { MediaLibraryItem, MediaLibraryTvSeriesItem, TmdbSearchResult } from './mediaTypes'
 import { TmdbService, tmdbImageUrl } from '../adapters/tmdb'
 import { applyTmdbMovieMatch, applyTmdbTvEpisodeMatch, applyTmdbTvSeasonMatch, applyTmdbTvWholeMatch } from './mediaMetadataEditor'
@@ -177,16 +178,23 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 </script>
 
 <template>
-  <a-modal :footer="false" :visible="visible" class="tmdb-metadata-modal" title="编辑元数据" :width="960" @cancel="emit('close')">
+  <BpDialog :open="visible" title="编辑元数据" :width="920" modal-class="tmdb-metadata-modal" @close="emit('close')">
     <div class="tmdb-editor">
       <div class="tmdb-search-toolbar">
-        <a-radio-group v-model="searchType" type="button">
-          <a-radio value="movie"><Film :size="14" />电影</a-radio>
-          <a-radio value="tv"><Tv :size="14" />电视剧</a-radio>
-        </a-radio-group>
-        <a-input-search v-model="query" allow-clear placeholder="搜索 TMDB 电影或电视剧" search-button @press-enter="search" @search="search">
-          <template #prefix><Search :size="15" /></template>
-        </a-input-search>
+        <div class="tmdb-segmented" role="radiogroup" aria-label="媒体类型">
+          <button type="button" role="radio" :aria-checked="searchType === 'movie'" :class="{ active: searchType === 'movie' }" @click="searchType = 'movie'">
+            <Film :size="14" />电影
+          </button>
+          <button type="button" role="radio" :aria-checked="searchType === 'tv'" :class="{ active: searchType === 'tv' }" @click="searchType = 'tv'">
+            <Tv :size="14" />电视剧
+          </button>
+        </div>
+        <div class="tmdb-search-row">
+          <BpSearchField v-model="query" placeholder="搜索 TMDB 电影或电视剧" @enter="search" />
+          <BpButton variant="primary" :loading="loading" @click="search">
+            <Search :size="15" />搜索
+          </BpButton>
+        </div>
       </div>
 
       <div class="tmdb-current-path" :title="item.driveFiles?.[0]?.path">
@@ -194,7 +202,7 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
         <span v-if="item.driveFiles?.[0]?.path">· {{ item.driveFiles[0].path }}</span>
       </div>
 
-      <div v-if="loading" class="tmdb-status"><LoaderCircle class="spin" :size="24" />正在搜索 TMDB...</div>
+      <div v-if="loading" class="tmdb-status"><BpLoading size="sm" />正在搜索 TMDB...</div>
       <div v-else-if="error && !selected" class="tmdb-status error">{{ error }}</div>
       <div v-else-if="results.length" class="tmdb-results">
         <button v-for="result in results" :key="result.id" type="button" class="tmdb-result-card" :class="{ selected: selected?.id === result.id }" @click="selectCandidate(result)">
@@ -234,39 +242,43 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
         <template v-if="searchType === 'tv'">
           <div class="tmdb-scope-row">
             <span>应用范围</span>
-            <a-radio-group v-model="scope" type="button">
-              <a-radio value="whole">整部剧集</a-radio>
-              <a-radio value="season">单季</a-radio>
-              <a-radio value="episode">单集</a-radio>
-            </a-radio-group>
+            <div class="tmdb-segmented" role="radiogroup" aria-label="应用范围">
+              <button type="button" role="radio" :aria-checked="scope === 'whole'" :class="{ active: scope === 'whole' }" @click="scope = 'whole'">整部剧集</button>
+              <button type="button" role="radio" :aria-checked="scope === 'season'" :class="{ active: scope === 'season' }" @click="scope = 'season'">单季</button>
+              <button type="button" role="radio" :aria-checked="scope === 'episode'" :class="{ active: scope === 'episode' }" @click="scope = 'episode'">单集</button>
+            </div>
           </div>
 
           <div v-if="scope !== 'whole'" class="tmdb-mapping-grid">
             <div class="tmdb-mapping-column">
               <h4>本地目标</h4>
-              <a-form-item label="目标季">
-                <a-select v-model="targetSeasonNumber">
-                  <a-option v-for="season in localSeasons" :key="season.seasonNumber" :value="season.seasonNumber">第 {{ season.seasonNumber }} 季 · {{ season.name }}</a-option>
-                </a-select>
-              </a-form-item>
-              <a-form-item v-if="scope === 'episode'" label="目标集">
-                <a-select v-model="targetEpisodeNumber">
-                  <a-option v-for="episode in localEpisodes" :key="episode.episodeNumber" :value="episode.episodeNumber">E{{ episode.episodeNumber }} · {{ episode.name }}</a-option>
-                </a-select>
-              </a-form-item>
+              <label class="tmdb-field-row">
+                <span>目标季</span>
+                <BpSelect :model-value="targetSeasonNumber" @update:model-value="v => targetSeasonNumber = Number(v)">
+                  <option v-for="season in localSeasons" :key="season.seasonNumber" :value="season.seasonNumber">第 {{ season.seasonNumber }} 季 · {{ season.name }}</option>
+                </BpSelect>
+              </label>
+              <label v-if="scope === 'episode'" class="tmdb-field-row">
+                <span>目标集</span>
+                <BpSelect :model-value="targetEpisodeNumber" @update:model-value="v => targetEpisodeNumber = Number(v)">
+                  <option v-for="episode in localEpisodes" :key="episode.episodeNumber" :value="episode.episodeNumber">E{{ episode.episodeNumber }} · {{ episode.name }}</option>
+                </BpSelect>
+              </label>
             </div>
             <div class="tmdb-mapping-column">
               <h4>TMDB 来源</h4>
-              <a-form-item label="来源季">
-                <a-select v-model="sourceSeasonNumber">
-                  <a-option v-for="season in candidateSeasons" :key="season.seasonNumber" :value="season.seasonNumber">第 {{ season.seasonNumber }} 季 · {{ season.name }}</a-option>
-                </a-select>
-              </a-form-item>
-              <a-form-item v-if="scope === 'episode'" label="来源集">
-                <a-select v-model="sourceEpisodeNumber" :loading="sourceDetailLoading">
-                  <a-option v-for="episode in sourceEpisodes" :key="episode.episodeNumber" :value="episode.episodeNumber">E{{ episode.episodeNumber }} · {{ episode.name }}</a-option>
-                </a-select>
-              </a-form-item>
+              <label class="tmdb-field-row">
+                <span>来源季</span>
+                <BpSelect :model-value="sourceSeasonNumber" @update:model-value="v => sourceSeasonNumber = Number(v)">
+                  <option v-for="season in candidateSeasons" :key="season.seasonNumber" :value="season.seasonNumber">第 {{ season.seasonNumber }} 季 · {{ season.name }}</option>
+                </BpSelect>
+              </label>
+              <label v-if="scope === 'episode'" class="tmdb-field-row">
+                <span>来源集</span>
+                <BpSelect :model-value="sourceEpisodeNumber" :disabled="sourceDetailLoading" @update:model-value="v => sourceEpisodeNumber = Number(v)">
+                  <option v-for="episode in sourceEpisodes" :key="episode.episodeNumber" :value="episode.episodeNumber">E{{ episode.episodeNumber }} · {{ episode.name }}</option>
+                </BpSelect>
+              </label>
             </div>
           </div>
         </template>
@@ -274,19 +286,19 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
         <div v-if="error" class="tmdb-inline-error">{{ error }}</div>
         <div class="tmdb-actions">
           <span>只替换所选范围的元数据，网盘文件与播放记录保持不变。</span>
-          <a-button @click="emit('close')">取消</a-button>
-          <a-button type="primary" :disabled="!canApply" :loading="applying" @click="applySelection">应用此元数据</a-button>
+          <BpButton variant="secondary" @click="emit('close')">取消</BpButton>
+          <BpButton variant="primary" :disabled="!canApply" :loading="applying" @click="applySelection">应用此元数据</BpButton>
         </div>
       </div>
     </div>
-  </a-modal>
+  </BpDialog>
 </template>
 
 <style scoped>
 .tmdb-editor {
   display: grid;
   height: min(680px, calc(100vh - 150px));
-  min-height: 480px;
+  min-height: 440px;
   gap: 14px;
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
@@ -295,18 +307,62 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
   display: grid;
   grid-template-columns: auto minmax(280px, 1fr);
   gap: 12px;
+  align-items: center;
 }
 
-.tmdb-search-toolbar :deep(.arco-radio) {
-  display: inline-flex;
-  gap: 5px;
+.tmdb-search-row {
+  display: flex;
   align-items: center;
+  gap: 8px;
+}
+
+.tmdb-search-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.tmdb-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-surface-subtle);
+  border: 1px solid var(--bp-border-subtle);
+}
+
+.tmdb-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--bp-radius-xs);
+  background: transparent;
+  color: var(--bp-text-secondary);
+  font-size: var(--bp-type-supporting-size);
+  font-weight: var(--bp-weight-medium);
+  cursor: pointer;
+}
+
+.tmdb-segmented button.active {
+  background: var(--bp-surface-elevated);
+  color: var(--bp-text-primary);
+  box-shadow: var(--bp-elevation-sm);
+}
+
+.tmdb-field-row {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: var(--bp-type-supporting-size);
+  color: var(--bp-text-secondary);
 }
 
 .tmdb-current-path {
   overflow: hidden;
-  color: var(--color-text-3);
-  font-size: 12px;
+  color: var(--bp-text-tertiary);
+  font-size: var(--bp-type-supporting-size);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -317,16 +373,12 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
   gap: 10px;
   align-items: center;
   justify-content: center;
-  color: var(--color-text-2);
+  color: var(--bp-text-secondary);
 }
 
 .tmdb-status.error,
 .tmdb-inline-error {
-  color: rgb(var(--danger-6));
-}
-
-.spin {
-  animation: tmdb-spin 0.9s linear infinite;
+  color: var(--bp-status-danger);
 }
 
 .tmdb-results {
@@ -344,18 +396,18 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
   padding: 10px;
   gap: 16px;
   grid-template-columns: 122px minmax(0, 1fr);
-  border: 1px solid var(--color-border-2);
-  border-radius: 6px;
-  background: var(--color-fill-1);
-  color: var(--color-text-1);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-surface-elevated);
+  color: var(--bp-text-primary);
   cursor: pointer;
   text-align: left;
 }
 
 .tmdb-result-card:hover,
 .tmdb-result-card.selected {
-  border-color: rgb(var(--primary-6));
-  background: var(--color-primary-light-1);
+  border-color: var(--bp-brand-primary);
+  background: var(--bp-brand-tint);
 }
 
 .tmdb-poster {
@@ -364,9 +416,9 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
   width: 100%;
   aspect-ratio: 2 / 3;
   place-items: center;
-  border-radius: 4px;
-  background: var(--color-fill-3);
-  color: var(--color-text-3);
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-tertiary);
   overflow: hidden;
 }
 
@@ -386,12 +438,12 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 
 .tmdb-result-leading > strong {
   margin-top: 4px;
-  font-size: 13px;
+  font-size: var(--bp-type-body-strong-size);
 }
 
 .tmdb-result-leading > span {
-  color: var(--color-text-3);
-  font-size: 12px;
+  color: var(--bp-text-secondary);
+  font-size: var(--bp-type-supporting-size);
 }
 
 .tmdb-result-details {
@@ -411,23 +463,23 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 
 .tmdb-result-facts span {
   padding: 3px 7px;
-  border-radius: 4px;
-  background: var(--color-fill-3);
-  color: var(--color-text-2);
-  font-size: 11px;
+  border-radius: var(--bp-radius-xs);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-secondary);
+  font-size: var(--bp-type-caption-size);
 }
 
 .tmdb-original-title {
-  color: var(--color-text-2);
-  font-size: 13px;
-  font-weight: 600;
+  color: var(--bp-text-secondary);
+  font-size: var(--bp-type-supporting-size);
+  font-weight: var(--bp-weight-semibold);
 }
 
 .tmdb-result-details p {
   display: -webkit-box;
   margin: 0;
-  color: var(--color-text-2);
-  font-size: 13px;
+  color: var(--bp-text-secondary);
+  font-size: var(--bp-type-supporting-size);
   line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;
@@ -448,8 +500,8 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
   width: 24px;
   height: 24px;
   border-radius: 50%;
-  background: rgb(var(--primary-6));
-  color: #fff;
+  background: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary);
   place-items: center;
 }
 
@@ -457,19 +509,9 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
   display: grid;
   padding: 14px;
   gap: 14px;
-  border: 1px solid var(--color-border-2);
-  border-radius: 6px;
-  background: var(--color-fill-1);
-}
-
-:global(.tmdb-metadata-modal .arco-modal) {
-  width: min(960px, calc(100vw - 48px)) !important;
-  max-width: min(960px, calc(100vw - 48px));
-}
-
-:global(.tmdb-metadata-modal .arco-modal-body) {
-  padding: 16px 18px 18px;
-  overflow: hidden;
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-surface-subtle);
 }
 
 .tmdb-selection-summary {
@@ -481,7 +523,7 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 .tmdb-selection-summary img {
   width: 42px;
   height: 63px;
-  border-radius: 4px;
+  border-radius: var(--bp-radius-xs);
   object-fit: cover;
 }
 
@@ -492,7 +534,7 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 
 .tmdb-selection-summary span,
 .tmdb-selection-summary small {
-  color: var(--color-text-3);
+  color: var(--bp-text-secondary);
 }
 
 .tmdb-scope-row,
@@ -503,8 +545,8 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 }
 
 .tmdb-scope-row > span {
-  color: var(--color-text-2);
-  font-weight: 600;
+  color: var(--bp-text-secondary);
+  font-weight: var(--bp-weight-semibold);
 }
 
 .tmdb-mapping-grid {
@@ -515,8 +557,9 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 
 .tmdb-mapping-column {
   padding: 12px;
-  border: 1px solid var(--color-border-2);
-  border-radius: 6px;
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-surface-elevated);
 }
 
 .tmdb-mapping-column h4 {
@@ -529,20 +572,11 @@ watch(sourceSeasonNumber, () => void loadSourceSeason())
 
 .tmdb-actions > span {
   margin-right: auto;
-  color: var(--color-text-3);
-  font-size: 12px;
-}
-
-@keyframes tmdb-spin {
-  to { transform: rotate(360deg); }
+  color: var(--bp-text-secondary);
+  font-size: var(--bp-type-supporting-size);
 }
 
 @media (max-width: 760px) {
-  :global(.tmdb-metadata-modal .arco-modal) {
-    width: calc(100vw - 20px) !important;
-    max-width: calc(100vw - 20px);
-  }
-
   .tmdb-editor {
     height: calc(100vh - 110px);
     min-height: 0;

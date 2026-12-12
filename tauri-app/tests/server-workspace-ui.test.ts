@@ -13,7 +13,7 @@ import { preferenceKey, readPreferences } from '@/features/servers/preferences'
 import { useFileSourcesStore } from '@/stores/fileSources'
 const { play, playMany } = vi.hoisted(() => ({ play: vi.fn(async () => {}), playMany: vi.fn(async () => {}) }))
 vi.mock('@/features/library/catalog', () => ({ useVideoCatalog: () => ({ play, playMany }) }))
-vi.mock('@/platform/native', () => ({ nativeCall: vi.fn() }))
+vi.mock('@/platform/native', () => ({ nativeCall: vi.fn(), isNative: () => false }))
 vi.mock('@/features/sources/serverMetadata', () => ({ serverArtwork: vi.fn() }))
 vi.mock('@/features/sources/mediaServer', () => ({ serverFavorite: vi.fn() }))
 vi.mock('@/lib/i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -978,14 +978,20 @@ it('keeps episode rows and errors tied to the latest season request', async () =
   global: { stubs },
  })
  const episode = () => wrapper.find('.episodes-section .episode-title')
+ const chooseSeason = async (label: string) => {
+  await wrapper.get('.season-picker-trigger').trigger('click')
+  const option = wrapper.findAll('.season-picker-menu button').find(b => b.text().includes(label))
+  if (!option) throw new Error('Missing season option: ' + label)
+  await option.trigger('click')
+ }
  try {
   await flushPromises()
   const firstSignal = browse.mock.lastCall?.[2]?.signal
-  await button(wrapper, 'Season 2').trigger('click')
+  await chooseSeason('Season 2')
   await flushPromises()
   expect(firstSignal?.aborted).toBe(true)
   expect(episode().text()).toContain('Second season')
-  await button(wrapper, 'Season 1').trigger('click')
+  await chooseSeason('Season 1')
   expect(episode().exists()).toBe(false)
   expect(wrapper.get('.play-button').attributes('disabled')).toBeDefined()
   resolveCurrent(episodePage('Current first season'))
@@ -994,22 +1000,41 @@ it('keeps episode rows and errors tied to the latest season request', async () =
   await flushPromises()
   expect(episode().text()).toContain('Current first season')
 
-  await button(wrapper, 'Season 2').trigger('click')
-  await button(wrapper, 'Season 1').trigger('click')
+  await chooseSeason('Season 2')
+  await chooseSeason('Season 1')
   rejectOld(new Error('Stale failure'))
   await flushPromises()
   expect(episode().text()).toContain('First season again')
   expect(wrapper.find('[role=alert]').exists()).toBe(false)
 
-  await button(wrapper, 'Season 2').trigger('click')
+  await chooseSeason('Season 2')
   rejectCurrent(new Error('Current failure'))
   await flushPromises()
   expect(wrapper.get('[role=alert]').text()).toContain('Current failure')
   await wrapper.get('[role=alert] button').trigger('click')
   await flushPromises()
-  expect(browse.mock.lastCall?.[1]).toMatchObject({ kind: 'children', id: 'season-2' })
+  expect(browse.mock.lastCall?.[1]).toMatchObject({ kind: 'children', id: 'season-2', seriesId: 'show' })
   expect(wrapper.find('[role=alert]').exists()).toBe(false)
   expect(episode().text()).toContain('Retried second season')
+ } finally { wrapper.unmount() }
+})
+
+it('opens the season dropdown popup even for a single season', async () => {
+ const show = normalizeItem({ Id: 'show', Name: 'Show', Type: 'Series' }, false)
+ const season = normalizeItem({ Id: 'season-1', Name: '第 1 季', Type: 'Season' }, false)
+ const ep = normalizeItem({ Id: 'ep-1', Name: 'Ep 1', Type: 'Episode', IndexNumber: 1 }, false)
+ vi.mocked(serverDetail).mockResolvedValueOnce(show)
+ vi.mocked(browseServer).mockResolvedValueOnce({ items: [season] }).mockResolvedValueOnce({ items: [ep] })
+ const wrapper = mount(ServerWorkspace, {
+  props: { account, initialRoute: { kind: 'detail', id: show.id, title: show.name } },
+  global: { stubs },
+ })
+ try {
+  await flushPromises()
+  expect(wrapper.find('.season-picker-menu').exists()).toBe(false)
+  await wrapper.get('.season-picker-trigger').trigger('click')
+  expect(wrapper.find('.season-picker-menu').exists()).toBe(true)
+  expect(wrapper.findAll('.season-picker-menu button').map(b => b.text())).toEqual(['第 1 季当前'])
  } finally { wrapper.unmount() }
 })
 it('server facet index opens exact child route within the same library', async () => {
@@ -1308,4 +1333,18 @@ it('preserves the full Emby/server playlist queue when playing an item inside a 
   [expect.objectContaining({ fileId: 'm1' }), expect.objectContaining({ fileId: 'e2' })]
  )
  wrapper.unmount()
+})
+
+it('offers the single-server Home as a secondary action without changing the default library root', async () => {
+  const wrapper = mount(ServerWorkspace, { props: { account }, global: { stubs, plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    expect(wrapper.find('.unified-server-root').exists()).toBe(true)
+    await wrapper.get('[aria-label="更多媒体操作"]').trigger('click')
+    await button(wrapper, '此服务器主屏幕').trigger('click'); await flushPromises()
+    expect(wrapper.find('.server-home').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="媒体管理"]').exists()).toBe(true)
+    await button(wrapper, '媒体库').trigger('click'); await flushPromises()
+    expect(wrapper.find('.unified-server-root').exists()).toBe(true)
+  } finally { wrapper.unmount() }
 })

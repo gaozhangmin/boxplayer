@@ -59,6 +59,7 @@ futures = "0.3"
 async-stream = "0.3"
 bytes = "1"
 url = "2"
+flate2 = "1"
 tauri-plugin-global-shortcut = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]

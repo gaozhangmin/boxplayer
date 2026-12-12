@@ -8,7 +8,8 @@ import {intelligenceFetch as fetch} from '@/features/intelligence/streamFetch'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue'
 import { Search, X, File, Folder, ArrowUpRight, Film, Tv, Monitor, Clock, ChevronRight, Sparkles } from 'lucide-vue-next'
 import { humanSize } from '../utils/format'
-import { searchAllDrives, GlobalSearchError, searchResultGroupTitle, type SearchSourceIssue, type GlobalSearchResult } from '../utils/globalSearch'
+import { openWindow } from '@/platform/native'
+import { planGlobalSearchSources, searchAllDrives, GlobalSearchError, searchResultGroupTitle, type SearchSourceIssue, type GlobalSearchResult } from '../utils/globalSearch'
 import { createPanHubFetch, searchPanHubStream, type PanHubMergedLinks } from '../utils/panHubSearch'
 import PanHubResultGroup from './PanHubResultGroup.vue'
 import PanHubHotSearches from './PanHubHotSearches.vue'
@@ -40,7 +41,8 @@ const searching = ref(false)
 const searchFinished = ref(false)
 const searchIssues = ref<SearchSourceIssue[]>([])
 const selectedKey = ref<string>()
-let keyboardSelection = false
+const keyboardSelection = ref(false)
+const stoppedMode = ref<typeof searchMode.value | null>(null)
 const searchTimer = ref<ReturnType<typeof setTimeout>>()
 const searchId = ref(0)
 const history = ref<string[]>([])
@@ -134,7 +136,7 @@ const navigation = computed(() => {
 watch(navigation, ({ rows, indices }) => {
   if (!selectedKey.value || !indices.has(selectedKey.value)) {
     selectedKey.value = rows[0] && resultKey(rows[0].result)
-    keyboardSelection = false
+    keyboardSelection.value = false
   }
 })
 
@@ -145,7 +147,7 @@ function setResultWindow(key: string, instance: Element | ComponentPublicInstanc
 }
 
 const hasInput = computed(() => keyword.value.trim().length >= 2)
-const showHistoryDrop = computed(() => !hasInput.value && history.value.length > 0)
+const showHistoryDrop = computed(() => !keyword.value.trim() && history.value.length > 0)
 const hasBoth = computed(() => sections.value.length === 2)
 
 // Keep the visible result at its previous vertical offset when a second pane arrives.
@@ -172,7 +174,8 @@ const isPanHubMode = () => searchMode.value === 'panhub'
 
 const phLoading = ref(false); const phSearched = ref(false)
 const phSearchPending = ref(false)
-const showPublicDiscovery = computed(() => !phSearched.value && !phSearchPending.value)
+const phBlocked = ref('')
+const showPublicDiscovery = computed(() => !phSearched.value && !phSearchPending.value && !phBlocked.value && stoppedMode.value !== 'panhub')
 const phTotal = ref(0); const phMerged = shallowRef<PanHubMergedLinks>({})
 const phError = ref(''); const phFilterPlatform = ref('all')
 const phSortType = ref<'default'|'date-desc'|'date-asc'|'name-asc'|'name-desc'>('default')
@@ -250,19 +253,21 @@ function onAcquisitionCreated() {
   void refreshAcquisitionStates()
 }
 
-async function phDoSearch(){
+async function phDoSearch(preserveResults: boolean){
   phSearchPending.value = false
   if (phLoading.value) return
   const kw=keyword.value.trim()
   if(kw.length<2){phMerged.value={};phSearched.value=false;return}
   const usage = checkAndIncrement('panHubSearch')
-  if(!usage.allowed){message.warning(usage.message || t('search.limitUsed'));return}
+  if(!usage.allowed){phBlocked.value=usage.message || t('search.limitUsed');return}
+  phBlocked.value='';stoppedMode.value=null
   addToHistory(kw)
   if(phController)phController.abort()
   const controller=new AbortController()
   phController=controller
   phLoading.value=true;phSearched.value=true
-  phError.value='';phTotal.value=0;phMerged.value={};phTmdbItems.value=[];phTmdbError.value='';phFilterPlatform.value='all';phSortType.value='default'
+  phError.value='';phTmdbError.value=''
+  if(!preserveResults){phTotal.value=0;phMerged.value={};phTmdbItems.value=[];phFilterPlatform.value='all';phSortType.value='default'}
   const start=Date.now()
   try{
     panHubFetch(`${PANHUB_API_BASE}/hot-searches`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({term:kw})}).catch(()=>{})
@@ -280,13 +285,12 @@ async function phDoSearch(){
     })
     if(phController!==controller||controller.signal.aborted)return
     phMerged.value=result.merged;phTotal.value=result.total
-    if(result.successfulSources===0&&result.failedSources>0)phError.value=t('search.sourcesUnavailable')
+    if(result.failedSources>0)phError.value=t(result.successfulSources===0 && !result.total ? 'search.sourcesUnavailable' : 'search.publicIncomplete')
   }catch(e:any){if(phController!==controller||controller.signal.aborted||e?.name==='AbortError')return;phError.value=t('search.networkFailed')}
   finally{if(phController===controller){phLoading.value=false;phElapsedMs.value=Date.now()-start}}
 }
 function phReset(){if(phController)phController.abort();phController=null;phLoading.value=false;phSearched.value=false;phError.value='';phTotal.value=0;phMerged.value={};phTmdbItems.value=[];phTmdbError.value='';phTmdbLoading.value=false;keyword.value=''}
 function phHotSelect(term: string) { keyword.value = term; nextTick(onSearchBoxSubmit) }
-function phCopy(url:string){navigator.clipboard.writeText(url).catch(()=>{})}
 function phConfirmMagnetDownload(_url:string,_title:string){message.warning('请通过媒体获取把磁力资源转存到网盘；此版本不提供独立磁力下载管理')}
 
 function phFmt(ms:number):string{return ms<1000?`${ms}ms`:`${(ms/1000).toFixed(1)}s`}
@@ -307,11 +311,46 @@ function resultScrollers() {
   ]
 }
 
-function localSourceIdentity() {
-  return JSON.stringify(useFileSourcesStore().accounts)
+const fileSources = useFileSourcesStore()
+const sourcePlan = computed(() => planGlobalSearchSources(fileSources.accounts))
+const localScope = computed(() => {
+  if (sourcePlan.value.some(source => source.searchable)) return 'available'
+  if (fileSources.sourceListState === 'idle' || fileSources.sourceListState === 'loading') return 'loading'
+  if (fileSources.sourceListState === 'error') return 'error'
+  return sourcePlan.value.length || fileSources.snapshot.localFolders.length ? 'browseOnly' : 'none'
+})
+const openingSources = ref(false)
+const openSourcesFailed = ref(false)
+async function manageSources() {
+  if (openingSources.value) return
+  openingSources.value = true
+  openSourcesFailed.value = false
+  try { await openWindow('sources', 'shares') }
+  catch { openSourcesFailed.value = true }
+  finally { openingSources.value = false }
 }
+function refreshSources() { void fileSources.refresh().catch(() => { /* fileSources publishes the retry state. */ }) }
+function localSourceIdentity() { return JSON.stringify(fileSources.accounts) }
+
+// Preserve a drafted query while the source manager is open. Source snapshots
+// arrive through the app's existing library:changed refresh, not polling.
+watch(localScope, scope => {
+  if (!isLocalMode()) return
+  if (searchTimer.value) clearTimeout(searchTimer.value)
+  searchId.value++
+  completedLocalSearch = undefined
+  searchController?.abort()
+  searchController = undefined
+  results.value = []; searchIssues.value = []; selectedKey.value = undefined
+  searchFinished.value = false; keyboardSelection.value = false; stoppedMode.value = null
+  openSourcesFailed.value = false
+  searching.value = scope === 'available' && hasInput.value
+  if (searching.value) searchTimer.value = setTimeout(doSearch, 0)
+})
 
 function pauseSearch() {
+  stoppedMode.value = searchMode.value
+  searchBox.value?.focusInput?.()
   if (searchTimer.value) clearTimeout(searchTimer.value)
   if (isPanHubMode()) {
     phSearchPending.value = false
@@ -326,15 +365,21 @@ function pauseSearch() {
   }
 }
 
+function retrySearch() {
+  searchBox.value?.focusInput?.()
+  doSearch(true)
+}
+
 function doSearch(preserveResults = false) {
-  if (searchMode.value === 'panhub') { phDoSearch(); return }
+  if (searchMode.value === 'panhub') { void phDoSearch(preserveResults); return }
   const q = keyword.value.trim()
-  if (q.length < 2) {
+  if (q.length < 2 || localScope.value !== 'available') {
     results.value = []
     selectedKey.value = undefined
     return
   }
   if (searchController && !searchController.signal.aborted) return
+  stoppedMode.value = null
   addToHistory(q)
   const sources = localSourceIdentity()
   completedLocalSearch = undefined
@@ -367,6 +412,8 @@ function doSearch(preserveResults = false) {
 
 // Process input before an explicit submit in the same Vue tick.
 watch(keyword, () => {
+  stoppedMode.value = null
+  phBlocked.value = ''
   searchId.value++
   completedLocalSearch = undefined
   phSearchPending.value = false
@@ -376,13 +423,16 @@ watch(keyword, () => {
   phController?.abort(); phController=null; phLoading.value=false; phTmdbLoading.value=false; phError.value=''; phTmdbError.value=''; phMerged.value={}; phTmdbItems.value=[]; phSearched.value=false
   results.value = []
   if (searchTimer.value) clearTimeout(searchTimer.value)
-  selectedKey.value = undefined; keyboardSelection = false
+  selectedKey.value = undefined; keyboardSelection.value = false
   if (keyword.value.trim().length < 2) { searching.value = false; return }
   if (searchMode.value === 'panhub') { phSearchPending.value = true; searchTimer.value = setTimeout(doSearch, 300); return }
-  searching.value = true; searchTimer.value = setTimeout(doSearch, 300)
+  searching.value = localScope.value === 'available'
+  if (searching.value) searchTimer.value = setTimeout(doSearch, 300)
 }, { flush: 'sync' })
 
 watch(searchMode, async mode => {
+  stoppedMode.value = null
+  phBlocked.value = ''
   searchController?.abort()
   if (searchTimer.value) clearTimeout(searchTimer.value)
   const query = keyword.value.trim()
@@ -402,7 +452,7 @@ watch(searchMode, async mode => {
   phSearchPending.value = false
   phLoading.value = false
   phTmdbLoading.value = false
-  if (query.length < 2) return
+  if (query.length < 2 || localScope.value !== 'available') return
   const completed = completedLocalSearch
   if (completed?.query === query && completed.sources === localSourceIdentity()) {
     await nextTick()
@@ -433,17 +483,20 @@ function openDocumentAI(result: GlobalSearchResult, initialPrompt = '') {
 }
 
 function handleKeyDown(event: KeyboardEvent) {
-  if (!isLocalMode() || event.isComposing) return
+  if (!isLocalMode() || event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest?.('dialog, [role="dialog"], [aria-modal="true"]')) return
   if (event.key === 'Escape') {
     searchBox.value?.blurInput?.()
-    keyboardSelection = false
+    keyboardSelection.value = false
     return
   }
-  if ((event.target as HTMLElement | null)?.closest?.('button, summary')) return
+  const resultButton = target?.closest?.('button.gs-result-open')
+  if (target?.closest?.('button, summary') && !resultButton) return
   const { rows, indices } = navigation.value
   const current = selectedKey.value ? indices.get(selectedKey.value) ?? -1 : -1
   if (event.key === 'Enter') {
-    if (current < 0 || (!keyboardSelection && event.target instanceof HTMLInputElement)) return
+    if (resultButton || current < 0 || (!keyboardSelection.value && target instanceof HTMLInputElement)) return
     event.preventDefault()
     event.stopPropagation()
     handleClick(rows[current]!.result)
@@ -452,16 +505,21 @@ function handleKeyDown(event: KeyboardEvent) {
   if (!rows.length || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
   event.preventDefault()
   const step = event.key === 'ArrowDown' ? 1 : -1
-  const next = current < 0 ? (step > 0 ? 0 : rows.length - 1) : (current + step + rows.length) % rows.length
+  const entering = target instanceof HTMLInputElement && !keyboardSelection.value
+  const next = current < 0 || entering ? (step > 0 ? 0 : rows.length - 1) : (current + step + rows.length) % rows.length
   const row = rows[next]!
   selectedKey.value = resultKey(row.result)
-  keyboardSelection = true
+  keyboardSelection.value = true
   windows.get(row.groupKey)?.reveal(row.index)
+  if (resultButton) nextTick(() => {
+    const buttons = resultsElement.value?.querySelectorAll<HTMLElement>('[data-result-key].selected .gs-result-open')
+    buttons?.[0]?.focus({ preventScroll: true })
+  })
 }
 
 function selectItem(item: GlobalSearchResult) {
   selectedKey.value = resultKey(item)
-  keyboardSelection = false
+  keyboardSelection.value = false
 }
 
 function getExtBadge(ext: string) {
@@ -498,6 +556,7 @@ function consumePendingPanHubSearch() {
 }
 
 onMounted(() => {
+  if (fileSources.sourceListState === 'idle') refreshSources()
   loadHistory()
   window.addEventListener('boxplayer:open-panhub-search', handleOpenPanHubSearch)
   consumePendingPanHubSearch()
@@ -521,14 +580,16 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   <div class="gs-page" @keydown.capture="handleKeyDown">
     <div class="gs-page-header">
       <div class="gs-page-tabs">
-        <button :class="['gs-page-tab', searchMode === 'local' ? 'active' : '']" @click="searchMode = 'local'">{{ t('search.mine') }}</button>
-        <button :class="['gs-page-tab', searchMode === 'panhub' ? 'active' : '']" @click="searchMode = 'panhub'">{{ t('search.aiSearch') }} <span class="gs-pro-badge">Pro</span></button>
+        <button type="button" :aria-pressed="searchMode === 'local'" :class="['gs-page-tab', searchMode === 'local' ? 'active' : '']" @click="searchMode = 'local'">{{ t('search.mine') }}</button>
+        <button type="button" :aria-pressed="searchMode === 'panhub'" :class="['gs-page-tab', searchMode === 'panhub' ? 'active' : '']" @click="searchMode = 'panhub'">{{ t('search.aiSearch') }} <span class="gs-pro-badge">Pro</span></button>
       </div>
 
+      <div v-if="$slots.actions" class="gs-header-actions"><slot name="actions" /></div>
       <PanHubSearchBox
-        ref="searchBox"
+        ref="searchBox" class="gs-search-field"
         v-model="keyword"
-        :loading="searchMode === 'local' ? searching : phLoading"
+        :search-enabled="isPanHubMode() || localScope === 'available'"
+        :loading="searchMode === 'local' ? searching : phLoading || phSearchPending"
         :searched="searchMode === 'local' ? searchFinished : phSearched"
         :placeholder="searchMode === 'panhub' ? t('search.placeholderPanHub') : t('search.placeholderLocal')"
         @search="onSearchBoxSubmit()"
@@ -536,11 +597,17 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
         @reset="searchMode === 'local' ? (keyword = '') : phReset()"
       />
 
-      <div v-if="showHistoryDrop && searchMode === 'local'" class="gs-history-drop">
-        <div class="gs-history-drop-header" @click="historyCollapsed = !historyCollapsed">
-          <ChevronRight :size="12" :stroke-width="2.5" class="gs-chevron" :class="{ open: !historyCollapsed }" />
-          <Clock :size="14" :stroke-width="1.5" />
-          <span>{{ t('search.history') }}</span>
+      <div v-if="isPanHubMode() && keyword.trim() && !hasInput" class="gs-key-guide" role="status">{{ t('search.minChars') }}</div>
+      <div v-else-if="isLocalMode() && navigation.rows.length" class="gs-key-guide">
+        <span>{{ t('search.keyboardGuide') }}</span>
+        <span class="sr-only" aria-live="polite" aria-atomic="true">{{ keyboardSelection && selectedKey ? navigation.rows[navigation.indices.get(selectedKey) ?? -1]?.result.name : '' }}</span>
+      </div>
+      <div v-if="showHistoryDrop && searchMode === 'local' && localScope === 'available'" class="gs-history-drop">
+        <div class="gs-history-drop-header">
+          <button type="button" class="gs-history-toggle" :aria-expanded="!historyCollapsed" @click="historyCollapsed = !historyCollapsed">
+          <ChevronRight :size="12" :stroke-width="1.75" class="gs-chevron" :class="{ open: !historyCollapsed }" />
+          <Clock :size="14" :stroke-width="1.75" />
+          <span>{{ t('search.history') }}</span></button>
           <button class="gs-history-clear" type="button" @click.stop="clearHistory">{{ t('common.clear') }}</button>
         </div>
         <div v-show="!historyCollapsed" class="gs-history-list">
@@ -564,23 +631,37 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
     </div>
 
     <div ref="scrollElement" class="gs-page-body" :class="{ 'gs-page-body-split': isLocalMode() && hasBoth }">
-      <template v-if="isLocalMode()">
+      <div v-if="stoppedMode === searchMode && hasInput" class="gs-search-notice gs-stopped-notice">
+        <span role="status">{{ t('search.stopped') }}</span>
+        <button type="button" @click="retrySearch">{{ t('search.searchAgain') }}</button>
+      </div>
+      <template v-if="isLocalMode() && localScope !== 'available'">
+        <ContentLoading v-if="localScope === 'loading'" class="gs-page-status" :label="t('search.checkSources')" />
+        <div v-else class="gs-page-empty gs-scope-state" :data-scope="localScope">
+          <h2>{{ t(localScope === 'error' ? 'search.checkSourcesFailed' : localScope === 'browseOnly' ? 'search.browseOnly' : 'search.noSources') }}</h2>
+          <p>{{ t(localScope === 'error' ? 'search.checkSourcesRetryHint' : localScope === 'browseOnly' ? 'search.browseOnlyHint' : 'search.noSourcesHint') }}</p>
+          <button v-if="localScope === 'error'" type="button" @click="refreshSources">{{ t('search.retry') }}</button>
+          <button v-else type="button" :disabled="openingSources" @click="manageSources">{{ t('search.addSource') }}</button>
+          <p v-if="openSourcesFailed" class="gs-source-action-error" role="status">{{ t('search.sourceManagerFailed') }}</p>
+        </div>
+      </template>
+      <template v-else-if="isLocalMode()">
       <div v-if="searchIssues.length && hasInput" class="gs-search-notice" role="status" aria-live="polite">
         <span>{{ t(results.length > 0 ? 'search.partialFailure' : 'search.unavailable') }}</span>
         <details><summary>{{ t('search.sourceStatus') }}</summary>
           <ul><li v-for="issue in searchIssues" :key="issue.accountId">{{ issue.name }}{{ issue.name ? ' · ' : '' }}{{ t(issue.reason === 'unsupported' ? 'search.unsupportedSource' : 'search.sourceFailed') }}</li></ul>
         </details>
-        <button type="button" :disabled="searching" @click="doSearch(true)">{{ t('search.retry') }}</button>
+        <button type="button" :disabled="searching" @click="retrySearch">{{ t('search.retry') }}</button>
       </div>
       <ContentLoading v-if="searching && hasInput && !results.length" class="gs-page-status" :label="t('search.searching')" />
       <div v-else-if="!hasInput && !showHistoryDrop" class="gs-page-empty">
         <Search :size="64" :stroke-width="1" class="gs-page-empty-icon" />
-        <div class="gs-page-empty-text">{{ t('search.startHint') }}</div>
+        <div class="gs-page-empty-text">{{ t(keyword.trim() ? 'search.minChars' : 'search.startHint') }}</div>
         <div class="gs-page-empty-sub">{{ t('search.startSub') }}</div>
       </div>
       <div
         v-else-if="hasInput && searchFinished && !searchIssues.length && !results.length"
-        class="gs-page-status"
+        class="gs-page-status" role="status"
       >
         {{ t('search.noResults', { keyword }) }}
       </div>
@@ -597,7 +678,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
               </div>
               <div v-for="group in section.groups" :key="group.key" :class="section.key === 'cloud' ? 'gs-page-group' : 'gs-ms-group'">
                 <button type="button" class="gs-page-group-title" :aria-expanded="!collapsedGroups.has(group.key)" @click="toggleGroup(group.key)">
-                  <ChevronRight :size="12" :stroke-width="2.5" class="gs-chevron" :class="{ open: !collapsedGroups.has(group.key) }" />
+                  <ChevronRight :size="12" :stroke-width="1.75" class="gs-chevron" :class="{ open: !collapsedGroups.has(group.key) }" />
                   {{ group.title }} ({{ group.items.length }})
                 </button>
                 <GlobalSearchResultWindow
@@ -617,7 +698,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
                         <component :is="item.isDir ? Folder : File" :size="hasBoth ? 18 : 20" :stroke-width="1.5" />
                       </div>
                       <div class="gs-page-result-body">
-                        <div class="gs-page-result-name">{{ item.name }}</div>
+                        <button type="button" class="gs-page-result-name gs-result-open" :tabindex="selectedKey === resultKey(item) ? 0 : -1" @focus="selectItem(item)" @click.stop="handleClick(item)">{{ item.name }}</button>
                         <div v-if="item.path" class="gs-page-result-path">{{ item.path }}</div>
                         <div class="gs-page-result-meta">
                           <span v-if="item.ext" class="gs-page-ext">{{ getExtBadge(item.ext) }}</span>
@@ -631,13 +712,13 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
                     <div v-else class="gs-ms-card" :class="{ selected: selectedKey === resultKey(item) }" :data-result-key="resultKey(item)"
                       @click="handleClick(item)" @pointermove="selectItem(item)">
                       <div class="gs-ms-poster-wrap">
-                        <img v-if="item.poster" :src="item.poster" class="gs-ms-poster" loading="lazy" @error="($event.target as HTMLImageElement).style.display='none'" />
+                        <img v-if="item.poster" alt="" :src="item.poster" class="gs-ms-poster" loading="lazy" @error="($event.target as HTMLImageElement).style.display='none'" />
                         <div v-else class="gs-ms-poster-fallback">
                           <component :is="mediaKindIcon(item.itemType)" :size="hasBoth ? 24 : 28" :stroke-width="1.3" />
                         </div>
                         <div class="gs-ms-type-badge">{{ mediaKindLabel(item.itemType) }}</div>
                       </div>
-                      <div class="gs-ms-title">{{ item.name }}</div>
+                      <button type="button" class="gs-ms-title gs-result-open" :tabindex="selectedKey === resultKey(item) ? 0 : -1" @focus="selectItem(item)" @click.stop="handleClick(item)">{{ item.name }}</button>
                       <div class="gs-ms-source">{{ item.providerName }}</div>
                     </div>
                   </template>
@@ -653,17 +734,21 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
           <header class="ph-hero"><div class="ph-hero-badge">{{ t('search.panHubBadge') }}</div><h1 class="ph-hero-title"><span class="ph-hero-title-line">{{ t('search.panHubTitle1') }}</span><span class="ph-hero-title-line ph-hero-title-accent">{{ t('search.panHubTitle2') }}</span></h1><p class="ph-hero-desc">{{ t('search.panHubDesc') }}</p><ul class="ph-hero-features"><li class="ph-hero-feature">{{ t('search.featureAggregate') }}</li><li class="ph-hero-feature">{{ t('search.featureAgent') }}</li><li class="ph-hero-feature">{{ t('search.featureFollow') }}</li><li class="ph-hero-feature">{{ t('search.featureMissing') }}</li></ul></header>
 <aside class="ph-hero-aside"><PanHubHotSearches :api-base="PANHUB_API_BASE" @select="phHotSelect" /></aside>
         </div>
-        <div v-if="phError" class="ph-error"><span class="ph-error-icon">⚠️</span>{{ phError }}</div>
-        <div v-if="phSearched && !phLoading" class="ph-stats-bar">
+        <div v-if="phBlocked" class="gs-search-notice gs-public-notice"><span role="status">{{ phBlocked }}</span></div>
+        <div v-else-if="phError" class="gs-search-notice gs-public-notice">
+          <span role="status">{{ phError }}</span>
+          <button type="button" @click="retrySearch">{{ t('search.retry') }}</button>
+        </div>
+        <div v-if="phSearched && !phLoading && ((!phError && !phBlocked && !stoppedMode) || phHasResults)" class="ph-stats-bar">
           <div class="ph-stats-main"><span class="ph-stat-item"><span class="ph-stat-label">{{ t('search.results') }}</span><span class="ph-stat-value">{{ phTotal }}</span></span><span class="ph-stat-item"><span class="ph-stat-label">{{ t('search.elapsed') }}</span><span class="ph-stat-value">{{ phFmt(phElapsedMs) }}</span></span></div>
           <div v-if="phTotal>0" class="ph-stats-filters"><button :class="['ph-filter-pill',{active:phFilterPlatform==='all'}]" type="button" @click="phFilterPlatform='all'">{{ t('search.all') }} ({{phTotal}})</button><button v-for="p in phPlatforms" :key="p.key" :class="['ph-filter-pill',{active:phFilterPlatform===p.key}]" type="button" @click="phFilterPlatform=phFilterPlatform===p.key?'all':p.key">{{p.name}}({{p.count}})</button></div>
           <div v-if="phTotal>0" class="ph-stats-sort"><SortMenuButton :sort="phSortField" :descending="phSortType.endsWith('-desc')" :options="phSortOptions" @select="choosePhSort" @toggle="togglePhSort"/></div>
 
         </div>
         <ContentLoading v-if="phLoading" class="ph-status-msg" :label="t('search.searchingPanHub')" />
-        <PanHubMediaResults v-if="phSearched" :keyword="keyword" :items="phTmdbItems" :loading="phTmdbLoading" :error="phTmdbError" :states="acquisitionStates" @acquire="phAcquire" />
-        <section v-if="phHasResults" class="ph-results-section"><div class="ph-results-grid"><PanHubResultGroup :merged="phMerged" :platform-info="PH_PLATFORM_INFO" :filter-platform="phFilterPlatform" :sort-type="phSortType" @copy="phCopy" @magnet="phConfirmMagnetDownload" /></div></section>
-        <section v-else-if="phSearched&&!phLoading&&!phHasResults" class="ph-empty-section"><div class="ph-empty-card"><div class="ph-empty-icon">🔍</div><h3>{{ t('search.noPanHubTitle') }}</h3><p>{{ t('search.noPanHubDesc') }}</p></div></section>
+        <PanHubMediaResults v-if="phSearched && (phTmdbLoading || phTmdbItems.length || phTmdbError || (!phError && !phBlocked && !stoppedMode))" :keyword="keyword" :items="phTmdbItems" :loading="phTmdbLoading" :error="phTmdbError" :states="acquisitionStates" @acquire="phAcquire" />
+        <section v-if="phHasResults" class="ph-results-section"><div class="ph-results-grid"><PanHubResultGroup :key="keyword" :merged="phMerged" :platform-info="PH_PLATFORM_INFO" :filter-platform="phFilterPlatform" :sort-type="phSortType" @magnet="phConfirmMagnetDownload" /></div></section>
+        <section v-else-if="phSearched && !phLoading && !phError && !phBlocked && !stoppedMode" class="ph-empty-section" role="status"><div class="ph-empty-card"><div class="ph-empty-icon">🔍</div><h3>{{ t('search.noPanHubTitle') }}</h3><p>{{ t('search.noPanHubDesc') }}</p></div></section>
       <section v-if="showPublicDiscovery" class="ph-douban-section">
         <PanHubTrending :api-base="PANHUB_API_BASE" :states="acquisitionStates" @select="phHotSelect" @acquire="phAcquire" />
       </section>
@@ -676,6 +761,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 
 <style scoped>
 .gs-page {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -685,17 +771,37 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 }
 
 .gs-page-header {
-  padding: 24px 48px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 320px) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 8px;
+  padding: 24px var(--bp-space-page-x, 28px) 12px;
   flex-shrink: 0;
 }
 .gs-page-tabs {
+  grid-area: 1 / 2;
+  justify-self: center;
+  width: 100%;
   display: flex;
   gap: 0;
   max-width: 320px;
-  margin: 0 auto 16px;
+  margin: 0;
   padding: 3px;
   background: var(--color-fill-2);
   border-radius: 10px;
+}
+.gs-header-actions { grid-area: 1 / 3; justify-self: end; }
+.gs-search-field { grid-row: 2; grid-column: 1 / -1; }
+.gs-key-guide, .gs-history-drop { grid-column: 1 / -1; }
+.gs-key-guide { color: var(--color-text-2); width: 100%; max-width: 720px; justify-self: center; font-size: 12px; }
+.gs-history-toggle { display: inline-flex; align-items: center; gap: 6px; flex: 1; color: inherit; font: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.gs-result-open { display: block; max-width: 100%; text-align: start; border: 0; padding: 0; background: none; cursor: pointer; }
+.gs-result-open:focus-visible, .gs-history-toggle:focus-visible, .gs-page-tab:focus-visible { outline: 2px solid rgb(var(--primary-6)); outline-offset: 2px; }
+.gs-page-body > :is(.gs-stopped-notice, .gs-public-notice) { margin: 4px clamp(16px, 5%, 48px) 12px; }
+@container (max-width: 690px) {
+  .gs-page-header { grid-template-columns: minmax(0, 1fr); padding-inline: 16px; }
+  .gs-page-tabs { grid-area: 1 / 1; }
+  .gs-header-actions { grid-area: 3 / 1; }
 }
 .gs-page-tab {
   display: inline-flex;
@@ -836,6 +942,13 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   text-align: center;
 }
 
+.gs-scope-state { gap: 8px; }
+.gs-scope-state h2 { margin: 0; color: var(--color-text-1); font-size: 18px; font-weight: 600; }
+.gs-scope-state p { max-width: min(100%, 34rem); margin: 0; color: var(--color-text-2); line-height: 1.6; text-wrap: balance; }
+.gs-scope-state button { margin-top: 8px; min-height: 36px; padding: 4px 14px; border: 1px solid var(--color-border-2); border-radius: 8px; background: var(--color-fill-2); color: var(--color-text-1); cursor: pointer; font: inherit; }
+.gs-scope-state button:hover { background: var(--color-fill-3); }
+.gs-scope-state button:focus-visible { outline: 2px solid rgb(var(--primary-6)); outline-offset: 2px; }
+.gs-scope-state .gs-source-action-error { margin-top: 4px; }
 .gs-page-empty-icon {
   color: var(--color-text-4);
   opacity: 0.3;
@@ -880,7 +993,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 .gs-page-results {
   max-width: 900px;
   margin: 0 auto;
-  padding: 16px 48px 32px;
+  padding: 16px var(--bp-space-page-x, 28px) 32px;
 }
 
 .gs-page-results.gs-split-mode {
@@ -1081,7 +1194,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
   transition: opacity 0.15s;
 }
 
-.gs-document-ai { display:inline-flex; flex:0 0 auto; align-items:center; gap:4px; margin-left:auto; padding:5px 8px; border:1px solid rgba(120,98,232,.35); border-radius:7px; color:#705ce2; background:transparent; cursor:pointer; font:inherit; font-size:11px; font-weight:650; }.gs-document-ai:hover { border-color:#8067ed; background:rgba(120,98,232,.1); }
+.gs-document-ai { display:inline-flex; flex:0 0 auto; align-items:center; gap:4px; margin-left:auto; padding:5px 8px; border:1px solid color-mix(in srgb, var(--bp-brand-primary) 40%, transparent); border-radius:var(--bp-radius-sm); color:var(--bp-brand-primary); background:transparent; cursor:pointer; font:inherit; font-size:11px; font-weight:600; }.gs-document-ai:hover { border-color:var(--bp-brand-primary); background:var(--bp-brand-tint); }
 
 .gs-page-result-item:hover .gs-page-result-go {
   opacity: 1;
@@ -1294,10 +1407,10 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 }
 
 /* PanHub */
-.ph-hero-row{display:flex;align-items:stretch;gap:0;position:relative;background:linear-gradient(145deg,rgba(var(--primary-6),.12) 0%,rgba(var(--primary-6),.04) 35%,rgba(var(--warning-6),.06) 70%,rgba(var(--primary-6),.08) 100%);border-radius:20px;box-shadow:0 4px 20px -4px rgba(var(--primary-6),.15);overflow:hidden;margin:0 48px}
+.ph-hero-row{display:flex;align-items:stretch;gap:0;position:relative;background:linear-gradient(145deg,rgba(var(--primary-6),.12) 0%,rgba(var(--primary-6),.04) 35%,rgba(var(--warning-6),.06) 70%,rgba(var(--primary-6),.08) 100%);border-radius:20px;box-shadow:0 4px 20px -4px rgba(var(--primary-6),.15);overflow:hidden;margin:0 var(--bp-space-page-x, 28px)}
 .ph-hero{flex:1;min-width:0;padding:24px 28px;text-align:left;position:relative;z-index:1}
-.ph-hero-badge{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:rgb(var(--primary-6));margin-bottom:10px;padding:6px 12px;background:rgba(var(--primary-6),.12);border:1px solid rgba(var(--primary-6),.25);border-radius:8px}
-.ph-hero-title{font-size:36px;font-weight:800;margin:0 0 10px;color:var(--color-text-1);letter-spacing:-.04em;line-height:1.1;max-width:560px}
+.ph-hero-badge{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:rgb(var(--primary-6));margin-bottom:10px;padding:6px 12px;background:rgba(var(--primary-6),.12);border:1px solid rgba(var(--primary-6),.25);border-radius:8px}
+.ph-hero-title{font-size:36px;font-weight:700;margin:0 0 10px;color:var(--color-text-1);letter-spacing:-.04em;line-height:1.1;max-width:560px}
 .ph-hero-title-line{display:block}
 .ph-hero-title-accent{color:rgb(var(--primary-6))}
 .ph-hero-desc{font-size:14px;color:var(--color-text-3);margin:0 0 16px;line-height:1.65;max-width:520px}
@@ -1307,7 +1420,7 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 
 .ph-hero-aside{flex-shrink:0;width:340px}
 .ph-hero-aside :deep(.ph-hot){background:transparent;border:none;box-shadow:none}
-.ph-stats-bar{margin:0 48px;background:var(--color-bg-2);border:1px solid var(--color-border-2);border-radius:12px;padding:16px 20px;display:flex;flex-direction:column;gap:14px}
+.ph-stats-bar{margin:0 var(--bp-space-page-x, 28px);background:var(--color-bg-2);border:1px solid var(--color-border-2);border-radius:12px;padding:16px 20px;display:flex;flex-direction:column;gap:14px}
 .ph-stats-main{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .ph-stat-item{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--color-fill-1);border-radius:8px;border:1px solid var(--color-border-2)}
 .ph-stat-label{font-size:13px;color:var(--color-text-4);font-weight:500}
@@ -1319,17 +1432,17 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 .ph-filter-pill.active{background:rgb(var(--primary-6));color:#fff;border-color:transparent}
 .ph-sort-select{padding:8px 14px;border:1px solid var(--color-border-2);background:var(--color-fill-1);border-radius:8px;font-size:13px;font-weight:500;color:var(--color-text-2);cursor:pointer;outline:none;min-width:140px}
 .ph-sort-select:focus{border-color:rgb(var(--primary-6));box-shadow:0 0 0 3px rgba(var(--primary-6),.12)}
-.ph-status-msg{display:flex;align-items:center;justify-content:center;gap:10px;padding:60px 48px;font-size:14px;color:var(--color-text-3)}
-.ph-error{display:flex;align-items:center;gap:8px;margin:12px 48px 0;padding:12px 16px;background:rgba(var(--danger-6),.1);border:1px solid rgba(var(--danger-6),.3);border-radius:8px;color:rgb(var(--danger-6));font-weight:500;font-size:13px}
+.ph-status-msg{display:flex;align-items:center;justify-content:center;gap:10px;padding:60px var(--bp-space-page-x, 28px);font-size:14px;color:var(--color-text-3)}
+.ph-error{display:flex;align-items:center;gap:8px;margin:12px var(--bp-space-page-x, 28px) 0;padding:12px 16px;background:rgba(var(--danger-6),.1);border:1px solid rgba(var(--danger-6),.3);border-radius:8px;color:rgb(var(--danger-6));font-weight:500;font-size:13px}
 .ph-error-icon{font-size:16px}
-.ph-results-section{padding:0 48px 32px}
+.ph-results-section{padding:0 var(--bp-space-page-x, 28px) 32px}
 .ph-results-grid{display:grid;grid-template-columns:1fr;gap:16px}
 .ph-empty-section{display:flex;justify-content:center;padding:48px 24px}
 .ph-empty-card{background:var(--color-bg-2);border:1px solid var(--color-border-2);border-radius:16px;padding:32px;text-align:center;max-width:400px}
 .ph-empty-icon{font-size:48px;margin-bottom:16px;opacity:.6}
 .ph-empty-card h3{margin:0 0 8px;font-size:20px;color:var(--color-text-1)}
 .ph-empty-card p{margin:0;font-size:14px;color:var(--color-text-3);line-height:1.6}
-.ph-douban-section{padding:0 48px 32px}
+.ph-douban-section{padding:0 var(--bp-space-page-x, 28px) 32px}
 
 @media (max-width: 720px) {
   .gs-page-header {
@@ -1355,240 +1468,235 @@ defineExpose({setQuery:(value:string)=>{keyword.value=value}})
 </style>
 
 <style>
-/* ===== Mineradio dark-theme alignment for Global Search ===== */
-body[arco-theme='dark'] .gs-page {
-  color: var(--app-mineradio-ink);
+/* ===== Global Search dark-theme alignment with --bp-* tokens ===== */
+:root.dark .gs-page {
+  color: var(--bp-text-primary);
   background: transparent;
 }
 
-body[arco-theme='dark'] .gs-page-tabs {
-  background: rgba(255,255,255,.055);
-  border: 1px solid rgba(255,255,255,.075);
-  border-radius: 14px;
-  backdrop-filter: blur(18px) saturate(1.2);
+:root.dark .gs-page-tabs {
+  background: var(--bp-surface-subtle);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
 }
 
-body[arco-theme='dark'] .gs-page-tab {
-  color: rgba(255,255,255,.60);
-  border-radius: 10px;
+:root.dark .gs-page-tab {
+  color: var(--bp-text-secondary);
+  border-radius: var(--bp-radius-sm);
   background: transparent;
 }
 
-body[arco-theme='dark'] .gs-page-tab:hover:not(.active) {
-  color: rgba(255,255,255,.82);
+:root.dark .gs-page-tab:hover:not(.active) {
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-page-tab.active {
-  color: #fff;
-  background: rgba(255,255,255,.085);
-  box-shadow: inset 0 0 0 1px rgba(0,245,212,.22), 0 10px 28px rgba(0,245,212,.055);
+:root.dark .gs-page-tab.active {
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-elevated);
+  box-shadow: inset 0 0 0 1px var(--bp-brand-primary);
 }
 
-body[arco-theme='dark'] .gs-page-search {
-  background: rgba(255,255,255,.055);
-  border: 1px solid rgba(255,255,255,.075);
-  border-radius: 16px;
-  backdrop-filter: blur(18px) saturate(1.2);
+:root.dark .gs-page-search {
+  background: var(--bp-surface-subtle);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-pill);
 }
 
-body[arco-theme='dark'] .gs-page-search:focus-within {
-  border-color: rgba(0,245,212,.22);
-  box-shadow: 0 0 0 3px rgba(0,245,212,.08);
+:root.dark .gs-page-search:focus-within {
+  border-color: var(--bp-brand-primary);
+  box-shadow: 0 0 0 2px var(--bp-brand-tint);
 }
 
-body[arco-theme='dark'] .gs-page-input {
-  color: #fff;
+:root.dark .gs-page-input {
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-page-input::placeholder {
-  color: rgba(255,255,255,.36);
+:root.dark .gs-page-input::placeholder {
+  color: var(--bp-text-tertiary);
 }
 
-body[arco-theme='dark'] .gs-page-search-icon,
-body[arco-theme='dark'] .gs-page-clear {
-  color: rgba(255,255,255,.42);
+:root.dark .gs-page-search-icon,
+:root.dark .gs-page-clear {
+  color: var(--bp-text-secondary);
 }
 
-body[arco-theme='dark'] .gs-page-clear:hover {
-  background: rgba(255,255,255,.08);
-  color: #fff;
+:root.dark .gs-page-clear:hover {
+  background: var(--bp-surface-hover);
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-page-empty-icon {
-  color: rgba(255,255,255,.25);
+:root.dark .gs-page-empty-icon {
+  color: var(--bp-text-tertiary);
 }
 
-body[arco-theme='dark'] .gs-page-empty-text {
-  color: rgba(255,255,255,.72);
+:root.dark .gs-page-empty-text {
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-page-empty-sub {
-  color: rgba(255,255,255,.40);
+:root.dark .gs-page-empty-sub,
+:root.dark .gs-page-status {
+  color: var(--bp-text-secondary);
 }
 
-body[arco-theme='dark'] .gs-page-status {
-  color: rgba(255,255,255,.55);
+:root.dark .gs-spinner {
+  border-color: var(--bp-border-subtle);
+  border-top-color: var(--bp-brand-primary);
 }
 
-body[arco-theme='dark'] .gs-spinner {
-  border-color: rgba(255,255,255,.15);
-  border-top-color: var(--app-mineradio-accent);
+:root.dark .gs-section-header {
+  color: var(--bp-text-primary);
+  border-bottom-color: var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .gs-section-header {
-  color: rgba(255,255,255,.92);
-  border-bottom-color: rgba(255,255,255,.07);
+:root.dark .gs-section-count {
+  color: var(--bp-brand-primary);
 }
 
-body[arco-theme='dark'] .gs-section-count {
-  color: var(--app-mineradio-accent);
+:root.dark .gs-page-group-title {
+  color: var(--bp-text-secondary);
+  border-bottom-color: var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .gs-page-group-title {
-  color: rgba(255,255,255,.60);
-  border-bottom-color: rgba(255,255,255,.06);
+:root.dark .gs-page-group-title:hover {
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-page-group-title:hover {
-  color: rgba(255,255,255,.85);
-}
-
-body[arco-theme='dark'] .gs-page-result-item {
+:root.dark .gs-page-result-item {
   border: 1px solid transparent;
-  border-radius: 13px;
+  border-radius: var(--bp-radius-md);
   background: transparent;
   transition: background .15s, border-color .15s;
 }
 
-body[arco-theme='dark'] .gs-page-result-item:hover,
-body[arco-theme='dark'] .gs-page-result-item.selected {
-  background: rgba(255,255,255,.075);
-  border-color: rgba(244,210,138,.18);
-  box-shadow: 0 10px 28px rgba(0,0,0,.18);
+:root.dark .gs-page-result-item:hover,
+:root.dark .gs-page-result-item.selected {
+  background: var(--bp-surface-hover);
+  border-color: var(--bp-border-subtle);
+  box-shadow: var(--bp-elevation-sm);
 }
 
-body[arco-theme='dark'] .gs-page-result-name {
-  color: rgba(255,255,255,.92);
+:root.dark .gs-page-result-name {
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-page-result-meta,
-body[arco-theme='dark'] .gs-page-result-path {
-  color: rgba(255,255,255,.42);
+:root.dark .gs-page-result-meta,
+:root.dark .gs-page-result-path {
+  color: var(--bp-text-secondary);
 }
 
-body[arco-theme='dark'] .gs-page-ext {
-  color: rgba(255,255,255,.72);
-  background: rgba(255,255,255,.06);
+:root.dark .gs-page-ext {
+  color: var(--bp-text-secondary);
+  background: var(--bp-surface-subtle);
 }
 
-body[arco-theme='dark'] .gs-page-source {
-  color: var(--app-mineradio-accent);
-  background: rgba(0,245,212,.10);
+:root.dark .gs-page-source {
+  color: var(--bp-brand-primary);
+  background: var(--bp-brand-tint);
 }
 
-body[arco-theme='dark'] .gs-page-result-go {
-  color: rgba(255,255,255,.42);
+:root.dark .gs-page-result-go {
+  color: var(--bp-text-tertiary);
 }
 
-body[arco-theme='dark'] .gs-ms-card {
-  border: 1px solid rgba(255,255,255,.075);
-  border-radius: 14px;
-  background: rgba(255,255,255,.042);
+:root.dark .gs-ms-card {
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-surface-elevated);
   transition: background .15s, transform .15s, border-color .15s, box-shadow .15s;
 }
 
-body[arco-theme='dark'] .gs-ms-card:hover {
+:root.dark .gs-ms-card:hover {
   transform: translateY(-2px);
-  background: rgba(255,255,255,.068);
-  border-color: rgba(0,245,212,.20);
-  box-shadow: 0 14px 38px rgba(0,0,0,.26);
+  background: var(--bp-surface-hover);
+  border-color: var(--bp-brand-primary);
+  box-shadow: var(--bp-elevation-overlay);
 }
 
-body[arco-theme='dark'] .gs-ms-poster-wrap {
-  background: rgba(255,255,255,.055);
-  border: 1px solid rgba(255,255,255,.06);
+:root.dark .gs-ms-poster-wrap {
+  background: var(--bp-surface-subtle);
+  border: 1px solid var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .gs-ms-poster-fallback {
-  color: rgba(255,255,255,.30);
-  background: rgba(255,255,255,.04);
+:root.dark .gs-ms-poster-fallback {
+  color: var(--bp-text-tertiary);
+  background: var(--bp-surface-subtle);
 }
 
-body[arco-theme='dark'] .gs-ms-type-badge {
-  background: rgba(0,0,0,.65);
+:root.dark .gs-ms-type-badge {
+  background: var(--bp-surface-player);
   backdrop-filter: blur(4px);
 }
 
-body[arco-theme='dark'] .gs-ms-title {
-  color: rgba(255,255,255,.90);
+:root.dark .gs-ms-title {
+  color: var(--bp-text-primary);
 }
 
-body[arco-theme='dark'] .gs-ms-source {
-  color: rgba(255,255,255,.40);
+:root.dark .gs-ms-source {
+  color: var(--bp-text-secondary);
 }
 
-body[arco-theme='dark'] .gs-split-left {
-  border-right-color: rgba(255,255,255,.07);
+:root.dark .gs-split-left {
+  border-right-color: var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .gs-history-drop {
-  background: rgba(255,255,255,.055);
-  border: 1px solid rgba(255,255,255,.075);
-  border-radius: 14px;
-  backdrop-filter: blur(18px) saturate(1.2);
+:root.dark .gs-history-drop {
+  background: var(--bp-surface-overlay);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  box-shadow: var(--bp-elevation-overlay);
 }
 
-body[arco-theme='dark'] .gs-history-drop-header {
-  color: rgba(255,255,255,.60);
+:root.dark .gs-history-drop-header {
+  color: var(--bp-text-secondary);
 }
 
-body[arco-theme='dark'] .gs-history-item {
-  color: rgba(255,255,255,.72);
-  background: rgba(255,255,255,.055);
-  border: 1px solid rgba(255,255,255,.06);
+:root.dark .gs-history-item {
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-subtle);
+  border: 1px solid var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .gs-history-item:hover {
-  background: rgba(255,255,255,.085);
+:root.dark .gs-history-item:hover {
+  background: var(--bp-surface-hover);
 }
 
-body[arco-theme='dark'] .gs-history-item-icon {
-  color: rgba(255,255,255,.40);
+:root.dark .gs-history-item-icon {
+  color: var(--bp-text-tertiary);
 }
 
-body[arco-theme='dark'] .gs-history-item-del:hover {
-  color: #ff8f9d;
-  background: rgba(255,143,157,.12);
+:root.dark .gs-history-item-del:hover {
+  color: var(--bp-status-danger);
+  background: var(--bp-status-danger-bg);
 }
 
-body[arco-theme='dark'] .gs-chevron {
-  color: rgba(255,255,255,.40);
+:root.dark .gs-chevron {
+  color: var(--bp-text-tertiary);
 }
 
-body[arco-theme='dark'] .gs-pro-badge {
-  box-shadow: 0 2px 8px rgba(245,158,11,.32);
+:root.dark .gs-pro-badge {
+  box-shadow: var(--bp-elevation-sm);
 }
 
-body[arco-theme='dark'] .ph-results-section {
+:root.dark .ph-results-section {
   padding-top: 18px;
 }
 
-body[arco-theme='dark'] .ph-stats-bar {
-  background: rgba(255,255,255,.045);
-  border-color: rgba(255,255,255,.085);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+:root.dark .ph-stats-bar {
+  background: var(--bp-surface-elevated);
+  border-color: var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .ph-stat-item,
-body[arco-theme='dark'] .ph-filter-pill,
-body[arco-theme='dark'] .ph-sort-select {
-  background: rgba(255,255,255,.055);
-  border-color: rgba(255,255,255,.075);
+:root.dark .ph-stat-item,
+:root.dark .ph-filter-pill,
+:root.dark .ph-sort-select {
+  background: var(--bp-surface-subtle);
+  border-color: var(--bp-border-subtle);
 }
 
-body[arco-theme='dark'] .ph-filter-pill.active {
-  background: rgba(105,121,255,.92);
-  border-color: rgba(158,169,255,.45);
+:root.dark .ph-filter-pill.active {
+  background: var(--bp-brand-primary);
+  border-color: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary);
 }
 </style>
 

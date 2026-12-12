@@ -75,7 +75,7 @@ it('shows playback errors without a selection prompt and keeps the toolbar file 
   await flushPromises()
   expect(window.get('.soia-playback-error[role="alert"]').text()).toBe('Video could not be opened')
   expect(window.find('.soia-empty').exists()).toBe(false)
-  await window.get('button[title="Open File"]').trigger('click')
+  await window.get('button[aria-label="打开文件"]').trigger('click')
   expect(native.openFile).toHaveBeenCalledOnce()
 })
 

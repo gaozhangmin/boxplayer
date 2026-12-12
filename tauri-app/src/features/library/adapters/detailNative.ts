@@ -1,5 +1,5 @@
 import {useVideoCatalog} from '../catalog'
-import {nativeCall} from '@/platform/native'
+import {asAppError, nativeCall} from '@/platform/native'
 import {message} from '@/features/files/adapters/sourceServices'
 export interface IAliGetFileModel {file_id:string;drive_id:string;name:string;parent_file_id:string;ext:string;description:string;media_play_cursor?:string;user_id?:string;[key:string]:unknown}
 export interface IPageVideoPlaylistEntry {user_id:string;drive_id:string;file_id:string;parent_file_id:string;file_name:string;html:string;ext:string;description:string;play_cursor:number;encType:string}
@@ -21,7 +21,7 @@ export async function menuOpenFile(file:IAliGetFileModel,_label:string,options:{
    await catalog.play(item, queue)
   }
  } catch (error) {
-  message.error(String(error))
+  message.error(asAppError(error).message)
  }
 }
 export async function downloadFile(id:string){const item=useVideoCatalog().items.find(item=>item.id===id);if(!item||item.local)throw new Error('此文件不支持远端下载');return nativeCall<boolean>('source_download',{accountId:item.sourceId,fileId:item.fileId,name:item.fileName})}

@@ -341,10 +341,10 @@ function clearSelection() {
 }
 .na-hash-pill {
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--secondary);
   color: var(--muted-text);
-  font-family: ui-monospace, monospace;
+  font-family: var(--bp-font-mono);
   font-size: 10px;
 }
 .na-status-pill {
@@ -411,7 +411,7 @@ function clearSelection() {
   align-items: flex-start;
   gap: 8px;
   padding: 7px 8px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--secondary) 40%, var(--background));
   font-size: 12px;
@@ -450,15 +450,15 @@ function clearSelection() {
 }
 .na-risk-badge {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--bp-radius-xs);
   font-size: 10px;
-  font-weight: 700;
-  background: color-mix(in srgb, #2563eb 14%, var(--background));
-  color: #1d4ed8;
+  font-weight: var(--bp-weight-bold);
+  background: var(--bp-brand-tint);
+  color: var(--bp-brand-primary);
 }
 .na-risk-badge[data-risk='L3'] {
-  background: color-mix(in srgb, #d97706 16%, var(--background));
-  color: #b45309;
+  background: var(--bp-status-warning-bg);
+  color: var(--bp-status-warning);
 }
 .na-rcpt-badge {
   margin-left: auto;
@@ -489,7 +489,7 @@ function clearSelection() {
   align-items: center;
   gap: 6px;
   padding: 7px 9px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid color-mix(in srgb, #d97706 40%, var(--border));
   background: color-mix(in srgb, #d97706 10%, var(--background));
   font-size: 11px;

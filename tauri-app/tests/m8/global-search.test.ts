@@ -127,3 +127,20 @@ it('limits intermediate snapshots across a burst of fast pages', async () => {
  expect(update.mock.calls.length).toBeLessThan(10)
  expect(update).toHaveBeenLastCalledWith(result)
 })
+
+
+it('plans the same supported sources as the actual drivers, including Ali search and excluding membership',async()=>{
+ const {planGlobalSearchSources}=await import('@/features/media/electron/utils/globalSearch')
+ const drivers=await import('@/features/sources/drivers')
+ const actual=await vi.importActual<typeof drivers>('@/features/sources/drivers')
+ const stub=vi.spyOn(drivers,'driver').mockImplementation(actual.driver)
+ const withProvider=(providerId:Account['providerId']):Account=>({...account(providerId),providerId})
+ const accounts=['boxplayer','aliyun','alipan-open','smb','webdav','onedrive','jellyfin','emby','plex'].map(id=>withProvider(id as Account['providerId']))
+ try{
+  const rows=planGlobalSearchSources(accounts)
+  expect(rows.filter(r=>r.searchable).map(r=>r.account.id)).toEqual(['aliyun','alipan-open','onedrive','jellyfin','emby','plex'])
+  expect(rows.filter(r=>!r.searchable).map(r=>r.account.id)).toEqual(['smb','webdav'])
+  expect(planGlobalSearchSources(accounts,{includeMediaServers:false,platforms:['plex','onedrive']}).map(r=>r.account.id)).toEqual(['onedrive'])
+  expect(planGlobalSearchSources(accounts,{targets:[{userId:'jellyfin',driveId:'root'}]}).map(r=>r.account.id)).toEqual(['jellyfin'])
+ }finally{stub.mockRestore()}
+})

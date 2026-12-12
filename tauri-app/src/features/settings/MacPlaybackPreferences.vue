@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronDown } from 'lucide-vue-next'
+import { ChevronDown, Crown } from 'lucide-vue-next'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { useSettingsStore } from '@/stores/settings'
 import { useFileSourcesStore } from '@/stores/fileSources'
-import { asAppError, isNative } from '@/platform/native'
-import { defaultPlaybackPreferences, type PlaybackPreferences } from '@/platform/contracts'
+import { asAppError, isNative, nativeCall, openFile, openWebsite, openWindow } from '@/platform/native'
+import { defaultPlaybackPreferences, type PlaybackPreferences, type SubtitleAiStatus, type SubtitleTranslationMode } from '@/platform/contracts'
 import ServerPlaybackSettings from '@/features/sources/ServerPlaybackSettings.vue'
 import SystemFontPicker from './SystemFontPicker.vue'
 import { trackLanguageChoices } from './trackLanguages'
@@ -23,6 +23,72 @@ const serverAccount = computed(() => serverAccounts.value.find(account => accoun
 
 const audioLanguageOptions = computed(() => trackLanguageChoices(preferences.value.audioLanguage, en.value))
 const subtitleLanguageOptions = computed(() => trackLanguageChoices(preferences.value.subtitleLanguage, en.value))
+
+const aiSubtitleDefaultLangLabel = computed(() => {
+  const raw = (preferences.value.subtitleLanguage || settings.value.metadataLanguage || 'zh-CN').toLowerCase()
+  if (raw.startsWith('zh-hant') || raw === 'zh-tw' || raw === 'zh-hk') return text('繁體中文', 'Traditional Chinese')
+  if (raw.startsWith('zh') || raw === 'chi' || raw === 'zho') return text('简体中文', 'Simplified Chinese')
+  if (raw.startsWith('en') || raw === 'eng') return text('英语', 'English')
+  if (raw.startsWith('ja') || raw === 'jpn') return text('日语', 'Japanese')
+  if (raw.startsWith('ko') || raw === 'kor') return text('韩语', 'Korean')
+  if (raw.startsWith('fr') || raw === 'fre' || raw === 'fra') return text('法语', 'French')
+  if (raw.startsWith('de') || raw === 'ger' || raw === 'deu') return text('德语', 'German')
+  if (raw.startsWith('es') || raw === 'spa') return text('西班牙语', 'Spanish')
+  if (raw.startsWith('ru') || raw === 'rus') return text('俄语', 'Russian')
+  return text('简体中文', 'Simplified Chinese')
+})
+const aiTargetLanguageOptions = computed(() => [
+  { value: '', label: en.value ? `Follow default (${aiSubtitleDefaultLangLabel.value})` : `跟随默认（${aiSubtitleDefaultLangLabel.value}）` },
+  { value: 'zh-CN', label: '简体中文' },
+  { value: 'zh-TW', label: '繁體中文' },
+  { value: 'en-US', label: 'English' },
+  { value: 'ja-JP', label: '日本語' },
+  { value: 'ko-KR', label: '한국어' },
+  { value: 'fr-FR', label: 'Français' },
+  { value: 'de-DE', label: 'Deutsch' },
+  { value: 'es-ES', label: 'Español' },
+  { value: 'ru-RU', label: 'Русский' },
+])
+const aiDisplayModeOptions = computed<Array<{ value: SubtitleTranslationMode; label: string }>>(() => [
+  { value: 'bilingual', label: text('双语（译文+原文）', 'Bilingual (Translated + Original)') },
+  { value: 'translatedOnly', label: text('仅译文', 'Translated only') },
+  { value: 'originalOnly', label: text('仅原文', 'Original only') },
+])
+const aiProGate = ref<{ visible: boolean; signedIn: boolean; message: string }>({ visible: false, signedIn: true, message: '' })
+
+async function toggleAiSubtitleEnabled(next: boolean) {
+  aiProGate.value = { visible: false, signedIn: true, message: '' }
+  if (!next) {
+    await save('aiSubtitleEnabled', false)
+    return
+  }
+  if (isNative()) {
+    try {
+      const aiStatus = await nativeCall<SubtitleAiStatus | undefined>('player_subtitle_ai_status')
+      if (aiStatus && !aiStatus.isPro) {
+        aiProGate.value = {
+          visible: true,
+          signedIn: aiStatus.signedIn,
+          message: aiStatus.signedIn
+            ? text('AI 字幕翻译为 BoxPlayer Pro 专属功能，请升级 Pro 后使用', 'AI subtitle translation requires BoxPlayer Pro.')
+            : text('AI 字幕翻译为 BoxPlayer Pro 专属功能，请先登录 BoxPlayer 账号', 'Please sign in to your BoxPlayer account to use AI subtitle translation.'),
+        }
+        return
+      }
+    } catch {
+      // Fall through when status preflight is unavailable.
+    }
+  }
+  await save('aiSubtitleEnabled', true)
+}
+
+function openAiSignIn() {
+  void openWindow('settings', 'account').catch(() => openWebsite('pro'))
+}
+
+function openAiUpgradePro() {
+  void openWebsite('desktop-pro').catch(() => openWebsite('pro'))
+}
 
 const AUTO_HIDE_PRESETS = [0, 2.5, 3, 5, 10, 15, 20, 30, 40, 50, 60]
 const autoHideOptions = computed(() => {
@@ -97,6 +163,27 @@ async function fontChange(value: string) {
   }
   await save('subtitleFont', trimmed)
 }
+async function chooseCustomPlayerPath() {
+  error.value = ''; status.value = ''
+  if (disabled.value || !isNative()) return
+  try {
+    const picked = await openFile()
+    if (!picked) return
+    await save('customPlayerPath', picked)
+  } catch (cause) {
+    error.value = asAppError(cause).message
+  }
+}
+async function customPlayerPathChange(event: Event) {
+  const target = event.target as HTMLInputElement
+  const trimmed = target.value.trim()
+  if (new TextEncoder().encode(trimmed).length > 1024 || /\p{Cc}/u.test(trimmed)) {
+    error.value = text('播放器路径无效', 'Invalid player path'); status.value = ''
+    restore(target, 'customPlayerPath')
+    return
+  }
+  await save('customPlayerPath', trimmed, target)
+}
 let sourcesLoaded = false, sourcesLoading = false
 async function loadSources() {
   if (sourcesLoaded || sourcesLoading || !isNative()) return
@@ -105,6 +192,7 @@ async function loadSources() {
 }
 watch(() => props.mode, mode => {
   error.value = ''; status.value = ''; serverOpen.value = false
+  aiProGate.value = { visible: false, signedIn: true, message: '' }
   if (mode === 'player') void loadSources()
 }, { immediate: true })
 </script>
@@ -116,6 +204,51 @@ watch(() => props.mode, mode => {
 
     <!-- PLAYBACK (matches macOS MacVideoPlayerSettingsView + Interface controls) -->
     <template v-if="mode === 'player'">
+      <section class="settings-section">
+        <h2>{{ text('播放方式', 'Playback engine') }}</h2>
+        <div class="settings-card">
+          <label class="setting-row">
+            <span>{{ text('播放器', 'Player') }}</span>
+            <span class="settings-select">
+              <select
+                :value="preferences.playerEngine ?? 'mpv'"
+                data-testid="playback-playerEngine"
+                @change="save('playerEngine', ($event.target as HTMLSelectElement).value as 'mpv' | 'custom', $event.target as HTMLSelectElement)"
+              >
+                <option value="mpv">{{ text('内置 MPV 播放器', 'Built-in MPV Player') }}</option>
+                <option value="custom">{{ text('自定义播放软件', 'Custom Player App') }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+          <div v-if="(preferences.playerEngine ?? 'mpv') === 'custom'" class="setting-row playback-custom-player-row">
+            <span>{{ text('播放器路径', 'Player path') }}</span>
+            <span class="playback-custom-player-controls">
+              <input
+                type="text"
+                :value="preferences.customPlayerPath ?? ''"
+                :placeholder="text('例如 /Applications/IINA.app 或播放器可执行文件', 'e.g. /Applications/IINA.app or player binary')"
+                data-testid="playback-customPlayerPath"
+                @change="customPlayerPathChange"
+              />
+              <button
+                type="button"
+                class="playback-server-open"
+                data-testid="playback-customPlayerBrowse"
+                :disabled="disabled || !isNative()"
+                @click="chooseCustomPlayerPath"
+              >
+                {{ text('选择', 'Browse') }}
+              </button>
+            </span>
+          </div>
+        </div>
+        <p v-if="(preferences.playerEngine ?? 'mpv') === 'custom' && !(preferences.customPlayerPath || '').trim()" class="settings-card-note playback-custom-player-warning" role="alert" data-testid="playback-customPlayerWarning">
+          {{ text('尚未选择自定义播放器路径：请先选择第三方播放器，或切回「内置 MPV 播放器」，否则播放视频时会无法启动。', 'Custom player path is not set yet. Choose an external player or switch back to Built-in MPV Player before playing.') }}
+        </p>
+        <p class="settings-card-note">{{ text('选择自定义播放软件后，打开本地或网盘视频时将直接拉起指定的第三方播放器（如 IINA、VLC、PotPlayer）。', 'When set to Custom Player App, opening local or cloud videos launches your configured external player directly.') }}</p>
+      </section>
+
       <section class="settings-section">
         <h2>{{ text('播放控制', 'Playback controls') }}</h2>
         <div class="settings-card">
@@ -328,6 +461,7 @@ watch(() => props.mode, mode => {
                 type="color"
                 :value="preferences.subtitleColor"
                 data-testid="playback-subtitleColor"
+                :aria-label="text('自定义字幕颜色', 'Custom subtitle color')"
                 @change="colorChange(($event.target as HTMLInputElement).value, $event.target as HTMLInputElement)"
               />
             </div>
@@ -348,6 +482,66 @@ watch(() => props.mode, mode => {
         </div>
         <p class="settings-card-note">{{ text('字体、字号、颜色、位置及字幕延迟均会实时更新当前播放会话。', 'Font, size, color, position and subtitle delay update the current playback session immediately.') }}</p>
       </section>
+
+      <section class="settings-section">
+        <h2>{{ text('AI 字幕翻译', 'AI subtitle translation') }}</h2>
+        <div class="settings-card">
+          <label class="setting-row">
+            <span class="ai-setting-title">
+              <span>{{ text('自动翻译字幕', 'Auto-translate subtitles') }}</span>
+              <span class="ai-pro-pill" title="BoxPlayer Pro">
+                <Crown :size="11" />
+                PRO
+              </span>
+            </span>
+            <SwitchRoot class="settings-switch" :disabled="disabled" :model-value="preferences.aiSubtitleEnabled ?? false"
+                        data-testid="playback-aiSubtitleEnabled" @update:model-value="toggleAiSubtitleEnabled($event)">
+              <SwitchThumb class="settings-switch-thumb" />
+            </SwitchRoot>
+          </label>
+          <div v-if="aiProGate.visible" class="ai-settings-pro-gate" role="alert" data-testid="playback-ai-pro-gate">
+            <p>{{ aiProGate.message }}</p>
+            <div class="ai-settings-pro-actions">
+              <button v-if="!aiProGate.signedIn" type="button" class="playback-server-open" data-glass-control="off" @click="openAiSignIn">{{ text('登录账号', 'Sign in') }}</button>
+              <button type="button" class="playback-server-open primary" data-glass-control="off" @click="openAiUpgradePro">{{ text('升级 BoxPlayer Pro', 'Upgrade to Pro') }}</button>
+            </div>
+          </div>
+          <label class="setting-row">
+            <span>{{ text('显示模式', 'Display mode') }}</span>
+            <span class="settings-select playback-lang-select">
+              <select
+                :value="preferences.aiSubtitleMode ?? 'bilingual'"
+                data-testid="playback-aiSubtitleMode"
+                @change="save('aiSubtitleMode', ($event.target as HTMLSelectElement).value as SubtitleTranslationMode, $event.target as HTMLSelectElement)"
+              >
+                <option v-for="option in aiDisplayModeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+          <label v-if="(preferences.aiSubtitleMode ?? 'bilingual') === 'bilingual'" class="setting-row" data-testid="playback-aiSubtitleTopRow">
+            <span>{{ text('译文显示在上方', 'Show translation on top') }}</span>
+            <SwitchRoot class="settings-switch" :disabled="disabled" :model-value="preferences.aiSubtitleTranslatedOnTop ?? true"
+                        data-testid="playback-aiSubtitleTranslatedOnTop" @update:model-value="save('aiSubtitleTranslatedOnTop', $event)">
+              <SwitchThumb class="settings-switch-thumb" />
+            </SwitchRoot>
+          </label>
+          <label class="setting-row">
+            <span>{{ text('目标语言', 'Target language') }}</span>
+            <span class="settings-select playback-lang-select">
+              <select
+                :value="preferences.aiSubtitleTargetLang ?? ''"
+                data-testid="playback-aiSubtitleTargetLang"
+                @change="save('aiSubtitleTargetLang', ($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)"
+              >
+                <option v-for="option in aiTargetLanguageOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+        </div>
+        <p class="settings-card-note">{{ text('开启后打开视频时将自动翻译外挂或可提取的文本字幕，选项与播放器内 AI 字幕菜单保持同步。', 'Automatically translates external or extractable text subtitles on playback. Stays synced with the in-player AI subtitle menu.') }}</p>
+      </section>
     </template>
   </div>
 </template>
@@ -363,6 +557,15 @@ watch(() => props.mode, mode => {
 .mac-playback-preferences input:not([type=color]){padding:6px 8px;border:1px solid var(--control-border,var(--border));border-radius:6px;background:var(--background);color:var(--foreground);min-width:0;max-width:100%}
 .mac-playback-preferences input[type=color]{width:38px;height:28px;padding:2px;border:1px solid var(--control-border,var(--border));border-radius:6px;background:transparent;cursor:pointer}
 .playback-server-open{padding:7px 10px;border:1px solid var(--border);border-radius:7px;background:var(--secondary);color:inherit;white-space:nowrap;cursor:pointer}
-.mac-playback-preferences [role=alert]{color:#c33;font-size:12px}
+.playback-server-open.primary{border-color:transparent;background:var(--primary);color:var(--primary-foreground,#fff)}
+.playback-custom-player-controls{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:340px;flex:1;justify-content:flex-end}
+.playback-custom-player-controls input{flex:1;min-width:140px}
+.ai-setting-title{display:inline-flex;align-items:center;gap:6px}
+.ai-pro-pill{display:inline-flex;align-items:center;gap:3px;padding:2px 6px;border-radius:999px;font-size:10px;font-weight:700;background:color-mix(in srgb,#f59e0b 20%,transparent);color:#f59e0b;border:1px solid color-mix(in srgb,#f59e0b 35%,transparent)}
+.ai-settings-pro-gate{padding:10px 16px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px;font-size:12px}
+.ai-settings-pro-gate p{margin:0;color:var(--muted-foreground)}
+.ai-settings-pro-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mac-playback-preferences [role=alert]{color:var(--bp-status-danger-text,#ef4444);font-size:12px}
+.playback-custom-player-warning{margin-top:8px}
 .mac-playback-preferences [role=status]{color:var(--primary);font-size:12px}
 </style>

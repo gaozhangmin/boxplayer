@@ -12,7 +12,7 @@ withDefaults(defineProps<{ kind?: 'film' | 'music' | 'book' | 'resume' }>(), { k
   <span v-else class="media-poster-placeholder-icon media-category-placeholder" aria-hidden="true"><Music v-if="kind === 'music'" /><BookOpen v-else /></span>
 </template>
 <style>
-.resume-poster-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; background: #777 center / cover no-repeat; pointer-events: none; }
+.resume-poster-placeholder { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--bp-surface-subtle) center / cover no-repeat; pointer-events: none; }
 .media-poster-placeholder-icon {
   position: static !important;
   inset: auto !important;
@@ -37,7 +37,7 @@ withDefaults(defineProps<{ kind?: 'film' | 'music' | 'book' | 'resume' }>(), { k
 .thumbnail-placeholder:has(> .media-poster-placeholder-icon),
 .artwork:has(> .media-poster-placeholder-icon),
 .local-file-art:has(> .media-poster-placeholder-icon) {
-  background: #232625 !important;
+  background: var(--bp-surface-subtle) !important;
 }
 .media-card-placeholder:has(> .media-poster-placeholder-icon)::before { display: none !important; }
 </style>

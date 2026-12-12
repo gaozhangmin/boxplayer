@@ -662,7 +662,7 @@ const onRowItemDragEnter = (ev: any) => {
   if (dragingRowItem.value) {
     ev.stopPropagation()
     ev.preventDefault()
-    ev.target.style.outline = '2px dotted #637dff'
+    ev.target.style.outline = '2px dotted var(--bp-brand-primary)'
     ev.target.style.background = 'rgba(var(--primary-6),0.3)'
     ev.dataTransfer.dropEffect = 'move'
   }
@@ -1555,10 +1555,12 @@ const onPanDragEnd = (ev: any) => {
 }
 
 .gengduo {
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
-  display: inline-block;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .arco-btn-text.arco-btn-disabled.gengduo {
@@ -1571,14 +1573,14 @@ const onPanDragEnd = (ev: any) => {
 }
 
 .arco-btn.gengduo {
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   margin: 0;
   padding: 0;
   background: transparent;
   border-color: transparent;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .arco-btn.gengduo .iconfont {
@@ -1587,14 +1589,14 @@ const onPanDragEnd = (ev: any) => {
 }
 
 .arco-btn.label {
-  width: 24px;
-  height: 24px;
-  min-height: 24px;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   margin: 0;
   padding: 0;
   background: transparent;
   border-color: transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: default;
 }
 
@@ -1647,7 +1649,7 @@ const onPanDragEnd = (ev: any) => {
   display: flex;
   align-items: flex-end;
   justify-content: flex-end;
-  background-image: linear-gradient(to top, rgba(120, 115, 245, 0.3) 0%, rgba(120, 115, 245, 0.06) 22%, rgba(236, 119, 171, 0.01) 80%);
+  background-image: linear-gradient(to top, color-mix(in srgb, var(--bp-brand-primary) 24%, transparent) 0%, color-mix(in srgb, var(--bp-brand-primary) 5%, transparent) 22%, transparent 80%);
 }
 
 #PanRightShowUpload .ShowUpload {
@@ -1660,14 +1662,16 @@ const onPanDragEnd = (ev: any) => {
 
 #PanRightShowUpload .ShowUpload .ShowUploadTitle {
   margin: 0 auto;
-  padding: 4px;
-  background: rgba(255, 255, 255, 0.7);
-  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--bp-surface-overlay, rgba(255, 255, 255, 0.88));
+  color: var(--bp-text-primary);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: 8px;
 }
 
 #PanRightShowUpload .ShowUpload .link {
   overflow: hidden;
-  color: #1976d2;
+  color: var(--bp-brand-primary);
   font-size: 14px;
   white-space: nowrap !important;
   text-overflow: ellipsis;
@@ -1675,7 +1679,7 @@ const onPanDragEnd = (ev: any) => {
 }
 
 #PanRightShowUpload .ShowUpload .iconfont {
-  color: rgb(120, 115, 245);
+  color: var(--bp-brand-primary);
 }
 
 .fileorder .arco-btn-size-small {

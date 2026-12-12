@@ -2,7 +2,7 @@
 import { Minus, Square, X } from 'lucide-vue-next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Button } from '@/components/ui/button'
-import { isNative } from '@/platform/native'
+import { asAppError, isNative } from '@/platform/native'
 import { useI18n } from '@/lib/i18n'
 import { toast } from 'vue-sonner'
 withDefaults(defineProps<{ controls?: boolean; standaloneTitleBar?: boolean }>(), { controls: true })
@@ -16,11 +16,11 @@ async function action(kind: 'minimize' | 'maximize' | 'close') {
     if (kind === 'minimize') await win.minimize()
     if (kind === 'maximize') await win.toggleMaximize()
     if (kind === 'close') await win.close()
-  } catch (error) { toast.error(String(error)) }
+  } catch (error) { toast.error(asAppError(error).message) }
 }
 async function drag(event: MouseEvent) {
   if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,select,a')) return
-  if (isNative()) { try { await getCurrentWindow().startDragging() } catch (error) { toast.error(String(error)) } }
+  if (isNative()) { try { await getCurrentWindow().startDragging() } catch (error) { toast.error(asAppError(error).message) } }
 }
 </script>
 <template>

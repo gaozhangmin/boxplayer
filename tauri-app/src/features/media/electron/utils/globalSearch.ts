@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import { driver } from '@/features/sources/drivers'
-import { providers, type Account, type SourceEntry } from '@/features/sources/contracts'
+import { providers, type Account, type SourceEntry, type SourceDriver } from '@/features/sources/contracts'
 import { json } from '@/features/sources/transport'
 import { aliDirectoryEntry } from '@/features/files/drive/aliDirectoryModel'
 
@@ -47,6 +47,23 @@ function isMediaServer(account: Account) {
   return ['jellyfin', 'emby', 'plex'].includes(account.providerId)
 }
 
+const usesAliSearch = (account: Account) => account.providerId === 'aliyun' || account.providerId === 'alipan-open'
+
+// Local folders live in FileSourcesSnapshot, not the account search engine. Keep
+// scope UI, API filtering, and optional-driver support on the same query plan.
+export function planGlobalSearchSources(accounts: readonly Account[], opts: Pick<SearchOptions, 'platforms'|'targets'|'includeMediaServers'> = {}) {
+  return accounts.filter(account =>
+    account.providerId !== 'boxplayer'
+    && (!opts.platforms?.length || opts.platforms.includes(account.providerId))
+    && (!opts.targets?.length || opts.targets.some(target => target.userId === account.id))
+    && (opts.includeMediaServers !== false || !isMediaServer(account))
+  ).map(account => {
+    let protocol: SourceDriver | undefined
+    try { protocol = driver(account) } catch { /* Unknown drivers are browse-only here. */ }
+    return {account, protocol, searchable: !!protocol && (usesAliSearch(account) || typeof protocol.search === 'function')}
+  })
+}
+
 function result(account: Account, row: SourceEntry): GlobalSearchResult {
   const model = row.electronModel as Record<string, unknown> | undefined
   const server = isMediaServer(account)
@@ -77,14 +94,14 @@ function checkCancellation(signal?: AbortSignal) {
 
 async function searchAccount(
   account: Account,
+  protocol: SourceDriver,
   keyword: string,
   targets: SearchOptions['targets'],
   signal: AbortSignal,
   onPage: (entries: SourceEntry[]) => void,
 ) {
   checkCancellation(signal)
-  const protocol = driver(account)
-  if (account.providerId === 'aliyun' || account.providerId === 'alipan-open') {
+  if (usesAliSearch(account)) {
     const roots = await protocol.list(account, '', undefined, signal)
     checkCancellation(signal)
     const allowed = new Set(targets?.filter(target => target.userId === account.id).map(target => target.driveId))
@@ -138,18 +155,14 @@ export async function searchAllDrives(keyword: string, opts: SearchOptions = {})
   if (query.length < 2) return []
   checkCancellation(opts.signal)
   const store = useFileSourcesStore()
-  const sources = store.accounts.filter(account =>
-    account.providerId !== 'boxplayer'
-    && (!opts.platforms?.length || opts.platforms.includes(account.providerId))
-    && (!opts.targets?.length || opts.targets.some(target => target.userId === account.id))
-    && (opts.includeMediaServers !== false || !isMediaServer(account))
-  ).map(account => ({
-    account,
-    identity: JSON.stringify(account),
+  const plan = planGlobalSearchSources(store.accounts, opts)
+  const sources = plan.filter(source => source.searchable).map(source => ({
+    account: source.account, protocol: source.protocol!,
+    identity: JSON.stringify(source.account),
     controller: new AbortController(),
   }))
   const hits = new Map<string, Map<string, GlobalSearchResult>>()
-  const issues = new Map<string, SearchSourceIssue>()
+  const issues = new Map<string, SearchSourceIssue>(plan.filter(source => !source.searchable).map(({account}) => [account.id, {accountId:account.id,name:account.name,reason:'unsupported'}]))
   let snapshot: GlobalSearchResult[] = []
   let dirty = false
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -168,7 +181,7 @@ export async function searchAllDrives(keyword: string, opts: SearchOptions = {})
     if (!opts.onUpdate || opts.signal?.aborted) return
     // Show the first page at once and combine bursts of subsequent pages into one UI update.
     if (immediate || !snapshot.length) flush()
-    else timer ??= setTimeout(flush, 16)
+    else timer ??= setTimeout(flush, 64)
   }
 
   const stopWatching = watch(
@@ -199,11 +212,11 @@ export async function searchAllDrives(keyword: string, opts: SearchOptions = {})
     await Promise.all(Array.from({length: Math.min(3, sources.length)}, async () => {
       while (next < sources.length) {
         checkCancellation(opts.signal)
-        const { account, controller } = sources[next++]!
+        const { account, protocol, controller } = sources[next++]!
         const signal = controller.signal
         if (signal.aborted) continue
         try {
-          await searchAccount(account, query, opts.targets, signal, entries => {
+          await searchAccount(account, protocol, query, opts.targets, signal, entries => {
             let sourceHits = hits.get(account.id)
             let changed = false
             for (const entry of entries) {

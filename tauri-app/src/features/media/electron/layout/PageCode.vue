@@ -3,6 +3,7 @@ import AliFile from '../aliapi/file'
 import { KeyboardState, useAppStore, useKeyboardStore } from '../store'
 import message from '../utils/message'
 import { onMounted, ref } from 'vue'
+import { BpIcon } from '@/components/bp'
 import { TestAlt, TestKey } from '../utils/keyboardhelper'
 
 const keyboardStore = useKeyboardStore()
@@ -86,28 +87,28 @@ const loadCode = () => {
 </script>
 
 <template>
-  <a-layout style="height: 100vh" draggable="false">
+  <a-layout style="height: 100vh; background: var(--bp-surface-canvas)" draggable="false">
     <a-layout-header id="xbyhead" draggable="false">
       <div id="xbyhead2" class="q-electron-drag">
         <a-button type="text" tabindex="-1">
-          <IconFont name="icondebug" v-if="format" />
-          <IconFont name="iconfile-txt" v-else />
+          <BpIcon name="Code2" :size="17" v-if="format" />
+          <BpIcon name="iconfile-txt" :size="18" v-else />
         </a-button>
         <div class="title">{{ appStore.pageCode?.file_name || '文档在线预览' }}</div>
         <div class="flexauto"></div>
 
         <a-button type='text' tabindex='-1' title='最小化 Alt+M' @click='handleMinClick'>
-          <IconFont name="iconzuixiaohua" />
+          <BpIcon name="Minus" :size="16" />
         </a-button>
         <a-button type='text' tabindex='-1' title='最大化 Alt+Enter' @click='handleMaxClick'>
-          <IconFont name="iconfullscreen" />
+          <BpIcon name="Square" :size="14" />
         </a-button>
         <a-button type='text' tabindex='-1' title='关闭 Alt+F4' @click='handleHideClick'>
-          <IconFont name="iconclose" />
+          <BpIcon name="close" :size="16" />
         </a-button>
       </div>
     </a-layout-header>
-    <a-layout-content style="height: calc(100vh - 42px)">
+    <a-layout-content style="height: calc(100vh - 42px); background: var(--bp-surface-canvas)">
       <div id="doc-preview" class="doc-preview" style="width: 100%; height: 100%; overflow: auto">
         <div ref="codeBlock" class="fullwidthcode">
           <pre v-if="format" :class="'line-numbers ' + lang + ' format'">
@@ -128,7 +129,8 @@ const loadCode = () => {
 
 .fullwidthcode .format {
   font-size: 14px;
-  background-color: #1e1e1e66;
+  font-family: var(--bp-font-mono, monospace);
+  background-color: var(--bp-surface-elevated);
   user-select: text;
   -webkit-user-drag: auto;
   width: fit-content;
@@ -138,8 +140,9 @@ const loadCode = () => {
 
 .fullwidthcode .noformat {
   font-size: 14px;
-  color: rgb(217, 217, 217);
-  background-color: #1e1e1e66;
+  font-family: var(--bp-font-mono, monospace);
+  color: var(--bp-text-primary);
+  background-color: var(--bp-surface-elevated);
   user-select: text;
   -webkit-user-drag: auto;
   width: 100%;

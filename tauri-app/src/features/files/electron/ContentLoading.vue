@@ -1,19 +1,32 @@
 <script setup lang="ts">
-import MediaLoadingIndicator from './MediaLoadingIndicator.vue'
+import BpLoading from '@/components/bp/BpLoading.vue'
 
-withDefaults(defineProps<{ size?: number; label?: string }>(), { size: 36 })
+withDefaults(
+  defineProps<{
+    size?: 'sm' | 'md' | 'lg' | number
+    label?: string
+  }>(),
+  {
+    size: 'lg',
+    label: undefined,
+  },
+)
 </script>
 
 <template>
   <div class="content-loading">
-    <MediaLoadingIndicator :size="size" :label="label" />
+    <BpLoading :size="size" :label="label" />
   </div>
 </template>
 
 <style scoped>
 .content-loading {
-  display: grid;
-  place-items: center;
-  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  width: 100%;
+  padding: var(--bp-space-6);
 }
 </style>

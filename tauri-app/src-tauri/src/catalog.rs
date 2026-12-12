@@ -87,7 +87,17 @@ pub(crate) fn community_identity(
         "SELECT MIN(item.value) FROM video_catalog, json_each(video_catalog.body, '$.items') AS item
          WHERE video_catalog.id=1 AND json_extract(item.value, '$.sourceId')=?1
          AND json_extract(item.value, '$.fileId')=?2
-         HAVING COUNT(*)=1 AND json_type(MIN(item.value), '$.communityTvdbId')='text'",
+         HAVING COUNT(*)=1 AND (
+             json_type(MIN(item.value), '$.communityTvdbId')='text'
+             OR (
+                 json_extract(MIN(item.value), '$.type')='movie'
+                 AND (
+                     json_type(MIN(item.value), '$.tmdbId') IN ('integer', 'text')
+                     OR json_type(MIN(item.value), '$.imdbId')='text'
+                     OR json_type(MIN(item.value), '$.originalMetadata.imdbId')='text'
+                 )
+             )
+         )",
         params![source_id, file_id], |row| row.get(0),
     ).optional().map_err(|_| error("CATALOG_STORAGE", "无法读取媒体库"))?;
     row.map(|body| serde_json::from_str(&body)

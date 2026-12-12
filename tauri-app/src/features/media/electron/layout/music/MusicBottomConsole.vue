@@ -117,31 +117,31 @@ const statusText = computed(() => {
           </div>
         </div>
         <button :class="['ctrl-btn', 'heart-btn', isFav ? 'liked' : '']" :disabled="!total" :title="tt('music.like')" @click="emit('toggle-fav')">
-          <Heart class="heart-svg" :size="21" :stroke-width="1.8" :fill="isFav ? 'currentColor' : 'none'" />
+          <Heart class="heart-svg" :size="20" :stroke-width="1.75" :fill="isFav ? 'currentColor' : 'none'" />
         </button>
-        <button class="ctrl-btn" :disabled="!total" :title="tt('music.collectToPlaylist')" @click="emit('collect')"><Plus :size="21"/></button>
+        <button class="ctrl-btn" :disabled="!total" :title="tt('music.collectToPlaylist')" @click="emit('collect')"><Plus :size="20" :stroke-width="1.75" /></button>
       </div>
 
       <div class="control-cluster transport">
         <button id="play-mode-btn" :class="['ctrl-btn', modeOn ? 'active' : '']" :data-mode="mode" :title="modeLabel" @click="emit('cycle-mode')">
-          <Shuffle v-if="mode === 'shuffle'" id="play-mode-icon" :size="21" :stroke-width="1.9" />
-          <Repeat1 v-else-if="mode === 'loop-one'" id="play-mode-icon" :size="21" :stroke-width="1.9" />
-          <Repeat v-else-if="mode === 'loop-list'" id="play-mode-icon" :size="21" :stroke-width="1.9" />
-          <List v-else id="play-mode-icon" :size="21" :stroke-width="1.9" />
+          <Shuffle v-if="mode === 'shuffle'" id="play-mode-icon" :size="20" :stroke-width="1.75" />
+          <Repeat1 v-else-if="mode === 'loop-one'" id="play-mode-icon" :size="20" :stroke-width="1.75" />
+          <Repeat v-else-if="mode === 'loop-list'" id="play-mode-icon" :size="20" :stroke-width="1.75" />
+          <List v-else id="play-mode-icon" :size="20" :stroke-width="1.75" />
         </button>
         <button class="ctrl-btn" :title="tt('music.previousTrack')" @click="emit('prev')">
-          <SkipBack :size="22" :stroke-width="1.8" />
+          <SkipBack :size="22" :stroke-width="1.75" />
         </button>
         <button id="play-btn" class="ctrl-btn" :title="tt('music.playPause')" @click="emit('toggle-play')">
           <Pause v-if="playing" :size="24" fill="currentColor" :stroke-width="0" />
           <Play v-else :size="24" fill="currentColor" :stroke-width="0" style="margin-left:3px" />
         </button>
         <button class="ctrl-btn" :title="tt('music.nextTrack')" @click="emit('next')">
-          <SkipForward :size="22" :stroke-width="1.8" />
+          <SkipForward :size="22" :stroke-width="1.75" />
         </button>
 
         <button id="mini-queue-btn" :class="['ctrl-btn', showPanel ? 'active' : '']" :title="tt('music.playlist')" @click="emit('toggle-panel')">
-          <List :size="21" :stroke-width="1.8" />
+          <List :size="20" :stroke-width="1.75" />
         </button>
       </div>
 
@@ -152,8 +152,8 @@ const statusText = computed(() => {
         <SoundEffectBtn class="sound-effect-btn" />
         <div :class="['volume-control', {muted: muted || vol === 0, open: volumeOpen}]" @focusout="closeVolumeOnBlur" @keydown.esc.stop="volumeOpen = false">
           <button class="ctrl-btn" aria-label="音量 / 静音" :aria-expanded="volumeOpen" @click="volumeOpen = !volumeOpen">
-            <VolumeX v-if="muted || vol === 0" :size="21" :stroke-width="1.8" />
-            <Volume2 v-else :size="21" :stroke-width="1.8" />
+            <VolumeX v-if="muted || vol === 0" :size="20" :stroke-width="1.75" />
+            <Volume2 v-else :size="20" :stroke-width="1.75" />
           </button>
           <div v-if="volumeOpen" class="volume-popover" role="group" aria-label="音量与淡入淡出">
             <div class="volume-row"><input type="range" aria-label="音量" min="0" max="1" step="0.01" :value="muted ? 0 : vol" @input="emit('volume', Number(($event.target as HTMLInputElement).value))"/><button class="volume-value" :aria-label="muted ? '取消静音' : '静音'" @click="emit('toggle-mute')">{{ Math.round((muted ? 0 : vol) * 100) }}%</button></div>
@@ -161,9 +161,9 @@ const statusText = computed(() => {
             <label class="volume-row"><span>淡出</span><input type="range" aria-label="音乐淡出秒数" min="0" max="3" step="0.05" :value="(fadeOutMs ?? 420)/1000" @input="emit('fade-out', Number(($event.target as HTMLInputElement).value)*1000)"/><output>{{ ((fadeOutMs ?? 420)/1000).toFixed(2) }}s</output></label>
           </div>
         </div>
-        <button class="ctrl-btn" :class="{active:autoHide}" aria-label="控制条自动隐藏" :aria-pressed="autoHide" @click="emit('auto-hide')"><Filter :size="19"/></button>
-        <button class="ctrl-btn" :class="{active:immersive}" aria-label="全沉浸式" :aria-pressed="immersive" @click="emit('immersive')"><Scan :size="20"/></button>
-        <button class="ctrl-btn" aria-label="全屏" @click="emit('fullscreen')"><Maximize :size="19"/></button>
+        <button class="ctrl-btn" :class="{active:autoHide}" aria-label="控制条自动隐藏" :aria-pressed="autoHide" @click="emit('auto-hide')"><Filter :size="19" :stroke-width="1.75" /></button>
+        <button class="ctrl-btn" :class="{active:immersive}" aria-label="全沉浸式" :aria-pressed="immersive" @click="emit('immersive')"><Scan :size="20" :stroke-width="1.75" /></button>
+        <button class="ctrl-btn" aria-label="全屏" @click="emit('fullscreen')"><Maximize :size="19" :stroke-width="1.75" /></button>
         <div id="time-display" :class="{ 'is-loading': loading && !errMsg }" :aria-live="loading && !errMsg ? 'polite' : 'off'">
           <template v-if="loading && !errMsg">
             <MediaLoadingIndicator :size="18" />
@@ -174,14 +174,14 @@ const statusText = computed(() => {
     </div>
 
   </div>
-  <button class="mineradio-fx-fab" :class="{active:showFxPanel}" :aria-label="tt('music.visualConsole')" :aria-expanded="showFxPanel" @click="emit('toggle-fx')"><SlidersHorizontal :size="22"/></button>
+  <button class="mineradio-fx-fab" :class="{active:showFxPanel}" :aria-label="tt('music.visualConsole')" :aria-expanded="showFxPanel" @click="emit('toggle-fx')"><SlidersHorizontal :size="20" :stroke-width="1.75" /></button>
 </template>
 
 <style scoped lang="less">
 .stage-glass-refraction{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;opacity:.84;filter:blur(.45px) saturate(1.8) brightness(1.16)}
 .controls{position:relative;z-index:1}
 .mineradio-fx-fab{position:absolute;z-index:33;right:22px;bottom:132px;width:54px;height:54px;border-radius:50%;border:1px solid #ffffff38;background:#17191a78;backdrop-filter:blur(20px);color:#eee;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 8px #ffffff20,0 8px 25px #0006;cursor:pointer}
-.mineradio-fx-fab.active{background:#303943b0}.file-quality{display:inline-flex;margin-left:6px;font-size:9px;padding:1px 4px;border:1px solid #ffffff35;border-radius:3px;color:#bfd0dc;vertical-align:middle}.lyrics-word-icon{font-size:20px;font-weight:650}.control-title{padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.mineradio-fx-fab.active{background:var(--bp-brand-tint-strong, rgba(243,144,63,.24));border-color:var(--bp-brand-primary, #f3903f);color:var(--bp-brand-primary, #f3903f)}.file-quality{display:inline-flex;margin-left:6px;font-size:11px;padding:1px 5px;border:1px solid #ffffff35;border-radius:4px;color:#d4d4d8;vertical-align:middle}.lyrics-word-icon{font-size:20px;font-weight:600}.control-title{padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
 
 .bottom-handle {
   position: absolute;
@@ -250,13 +250,13 @@ const statusText = computed(() => {
 .progress-bar:hover {
   height: 5px;
   background: rgba(255,255,255,.14);
-  box-shadow: 0 0 18px rgba(0,245,212,.10), inset 0 1px 1px rgba(255,255,255,.18);
+  box-shadow: 0 0 18px rgba(243,144,63,.16), inset 0 1px 1px rgba(255,255,255,.18);
 }
 .progress-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(255,255,255,.92), rgba(0,245,212,.74));
-  box-shadow: 0 0 16px rgba(0,245,212,.18);
+  background: linear-gradient(90deg, rgba(255,255,255,.92), var(--bp-brand-primary, #f3903f));
+  box-shadow: 0 0 16px rgba(243,144,63,.22);
   transition: width .12s linear;
 }
 .progress-thumb {
@@ -265,8 +265,8 @@ const statusText = computed(() => {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: radial-gradient(circle at 34% 28%, #fff 0, #fff 28%, rgba(194,235,255,.86) 74%);
-  box-shadow: 0 0 0 1px rgba(255,255,255,.34), 0 0 18px rgba(178,229,255,.28);
+  background: radial-gradient(circle at 34% 28%, #fff 0, #fff 40%, var(--bp-brand-primary, #f3903f) 100%);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.34), 0 0 14px rgba(243,144,63,.35);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(.72);
@@ -286,7 +286,7 @@ const statusText = computed(() => {
   height: 3px;
   border-radius: 50%;
   background: rgba(255,255,255,.9);
-  box-shadow: 0 0 10px rgba(255,68,88,.42);
+  box-shadow: 0 0 10px rgba(243,144,63,.45);
   opacity: 0;
   transform: translate(-50%, -50%);
 }
@@ -380,7 +380,7 @@ const statusText = computed(() => {
 .control-title:hover,
 .control-artist:hover {
   color: #fff;
-  text-shadow: 0 0 16px rgba(0,245,212,.20);
+  text-shadow: 0 0 16px rgba(243,144,63,.24);
 }
 .ctrl-btn {
   position: relative;
@@ -392,7 +392,7 @@ const statusText = computed(() => {
   justify-content: center;
   padding: 0;
   border: 0;
-  border-radius: 11px;
+  border-radius: var(--bp-radius-md);
   color: rgba(255,255,255,.70);
   background: transparent;
   cursor: pointer;
@@ -402,15 +402,15 @@ const statusText = computed(() => {
   color: #fff;
   background: rgba(255,255,255,.045);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
-  text-shadow: 0 0 10px rgba(0,245,212,.12);
+  text-shadow: 0 0 10px rgba(243,144,63,.16);
   transform: translateY(-1px);
 }
 .ctrl-btn:active {
   transform: translateY(0) scale(.96);
 }
 .ctrl-btn.active {
-  color: rgba(210,244,241,.90);
-  text-shadow: 0 0 12px rgba(0,245,212,.16);
+  color: var(--bp-brand-primary, #f3903f);
+  text-shadow: 0 0 12px rgba(243,144,63,.2);
 }
 .ctrl-btn.liked {
   color: #ff7a90;
@@ -430,7 +430,7 @@ const statusText = computed(() => {
   width: 36px;
   height: 36px;
   padding: 0;
-  border-radius: 11px;
+  border-radius: var(--bp-radius-md);
   color: rgba(255,255,255,.70);
   background: transparent;
   transition: color .18s, transform .18s, text-shadow .18s, background .18s, box-shadow .18s;
@@ -439,7 +439,7 @@ const statusText = computed(() => {
   color: #fff;
   background: rgba(255,255,255,.045);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
-  text-shadow: 0 0 10px rgba(0,245,212,.12);
+  text-shadow: 0 0 10px rgba(243,144,63,.16);
   transform: translateY(-1px);
 }
 .heart-svg {
@@ -453,8 +453,8 @@ const statusText = computed(() => {
 }
 #play-mode-btn[data-mode="shuffle"],
 #play-mode-btn[data-mode="loop-one"] {
-  color: rgba(210,244,241,.90);
-  text-shadow: 0 0 12px rgba(0,245,212,.15);
+  color: var(--bp-brand-primary, #f3903f);
+  text-shadow: 0 0 12px rgba(243,144,63,.2);
 }
 #play-btn {
   width: 58px;
@@ -467,7 +467,7 @@ const statusText = computed(() => {
 }
 #play-btn:hover {
   background: rgba(255,255,255,.055);
-  box-shadow: inset 0 0 2px 1px rgba(255,255,255,.42), inset 0 0 12px 5px rgba(255,255,255,.17), 0 12px 34px rgba(0,0,0,.22), 0 0 18px rgba(0,245,212,.10);
+  box-shadow: inset 0 0 2px 1px rgba(255,255,255,.42), inset 0 0 12px 5px rgba(255,255,255,.17), 0 12px 34px rgba(0,0,0,.22), 0 0 18px rgba(243,144,63,.18);
   transform: translateY(-1px) scale(1.012);
 }
 #time-display {
@@ -499,12 +499,12 @@ const statusText = computed(() => {
   width: auto;
   min-width: 56px;
   padding: 0 11px;
-  border-radius: 13px;
+  border-radius: var(--bp-radius-md);
   color: rgba(237,245,255,.82);
   background: rgba(255,255,255,.038);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .2px;
 }
 #quality-btn-label {
@@ -526,7 +526,7 @@ const statusText = computed(() => {
   gap: 6px;
   padding: 8px;
   border: 1px solid rgba(157,184,207,.24);
-  border-radius: 14px;
+  border-radius: var(--bp-radius-md);
   background: var(--app-overlay-bg);
   box-shadow: 0 18px 48px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.08);
   backdrop-filter: none;
@@ -550,12 +550,12 @@ const statusText = computed(() => {
   gap: 10px;
   padding: 7px 10px;
   border: 1px solid rgba(255,255,255,.08);
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   color: rgba(255,255,255,.70);
   background: rgba(255,255,255,.045);
   font: inherit;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .1px;
   text-align: left;
   cursor: pointer;
@@ -567,9 +567,9 @@ const statusText = computed(() => {
   white-space: nowrap;
 }
 .quality-option small {
-  color: rgba(255,255,255,.42);
-  font-size: 9.5px;
-  font-weight: 700;
+  color: rgba(255,255,255,.55);
+  font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -622,7 +622,7 @@ const statusText = computed(() => {
   gap: 9px;
   padding: 0 12px;
   border: 1px solid rgba(255,255,255,.09);
-  border-radius: 14px;
+  border-radius: var(--bp-radius-md);
   background: var(--app-overlay-bg);
   box-shadow: 0 18px 48px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.07);
   backdrop-filter: none;
@@ -732,7 +732,7 @@ const statusText = computed(() => {
 @media (max-width: 620px) {
   .bottom-bar {
     width: calc(100vw - 20px);
-    border-radius: 28px;
+    border-radius: var(--bp-radius-sheet);
   }
   .controls {
     grid-template-columns: 1fr;
@@ -760,7 +760,7 @@ const statusText = computed(() => {
     width: min(780px, calc(100vw - 42px));
     gap: 5px;
     padding: 6px 14px 8px;
-    border-radius: 28px;
+    border-radius: var(--bp-radius-sheet);
   }
   .progress-bar {
     width: calc(100% - 78px);
@@ -777,7 +777,7 @@ const statusText = computed(() => {
   .control-cover {
     width: 34px;
     height: 34px;
-    border-radius: 9px;
+    border-radius: var(--bp-radius-sm);
   }
   .control-meta {
     max-width: 150px;
@@ -813,8 +813,8 @@ const statusText = computed(() => {
 
 <style scoped>
 .bottom-bar{width:min(1360px,calc(100% - 32px))!important}.controls{grid-template-columns:minmax(130px,1fr) max-content max-content}.control-cluster.modes{gap:6px}.control-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-@container music-player (max-width:1100px){.controls{grid-template-columns:minmax(100px,1fr) auto}.control-cluster.transport{grid-column:2}.control-cluster.modes{grid-column:1 / -1;justify-content:center;height:36px}.control-cluster.actions{min-width:0}.bottom-bar{border-radius:32px;gap:2px}.mineradio-fx-fab{bottom:172px}}
-@container music-library (max-width:1100px){.controls{grid-template-columns:minmax(100px,1fr) auto}.control-cluster.transport{grid-column:2}.control-cluster.modes{grid-column:1 / -1;justify-content:center;height:36px}.control-cluster.actions{min-width:0}.bottom-bar{border-radius:32px;gap:2px}.mineradio-fx-fab{bottom:172px}}
+@container music-player (max-width:1100px){.controls{grid-template-columns:minmax(100px,1fr) auto}.control-cluster.transport{grid-column:2}.control-cluster.modes{grid-column:1 / -1;justify-content:center;height:36px}.control-cluster.actions{min-width:0}.bottom-bar{border-radius:var(--bp-radius-sheet);gap:2px}.mineradio-fx-fab{bottom:172px}}
+@container music-library (max-width:1100px){.controls{grid-template-columns:minmax(100px,1fr) auto}.control-cluster.transport{grid-column:2}.control-cluster.modes{grid-column:1 / -1;justify-content:center;height:36px}.control-cluster.actions{min-width:0}.bottom-bar{border-radius:var(--bp-radius-sheet);gap:2px}.mineradio-fx-fab{bottom:172px}}
 @container music-player (max-width:560px){.controls{grid-template-columns:1fr}.control-cluster{grid-column:1!important;justify-content:center!important}.control-cluster.modes{flex-wrap:wrap;height:auto}.control-track{display:none}.bottom-bar{padding-bottom:12px}.mineradio-fx-fab{bottom:232px}}
 @container music-library (max-width:560px){.controls{grid-template-columns:1fr}.control-cluster{grid-column:1!important;justify-content:center!important}.control-cluster.modes{flex-wrap:wrap;height:auto}.control-track{display:none}.bottom-bar{padding-bottom:12px}.mineradio-fx-fab{bottom:232px}}
 </style>

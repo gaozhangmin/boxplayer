@@ -45,9 +45,9 @@ withDefaults(defineProps<{ sidebarVisible?: boolean }>(), { sidebarVisible: true
     <a-layout-content class="xbyright">
       <a-tabs type="text" :direction="'horizontal'" class="hidetabs" :justify="true" :active-key="appStore.GetAppTabMenu">
         <a-tab-pane key="DowningRight" title="1"><DownDowning :active="appStore.GetAppTabMenu === 'DowningRight'" /></a-tab-pane>
-        <a-tab-pane key="DownedRight" title="2"><DownDowned /></a-tab-pane>
-        <a-tab-pane key="UploadingRight" title="3"><DownUploading /></a-tab-pane>
-        <a-tab-pane key="UploadedRight" title="4"><DownUploaded /></a-tab-pane>
+        <a-tab-pane key="DownedRight" title="2"><DownDowned :active="appStore.GetAppTabMenu === 'DownedRight'" /></a-tab-pane>
+        <a-tab-pane key="UploadingRight" title="3"><DownUploading :active="appStore.GetAppTabMenu === 'UploadingRight'" /></a-tab-pane>
+        <a-tab-pane key="UploadedRight" title="4"><DownUploaded :active="appStore.GetAppTabMenu === 'UploadedRight'" /></a-tab-pane>
 
 
       </a-tabs>

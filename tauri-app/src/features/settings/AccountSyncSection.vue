@@ -442,8 +442,8 @@ onUnmounted(() => { unlistenAccount?.() })
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
-  background: rgba(255, 136, 0, 0.14);
-  color: #ff8800;
+  background: var(--bp-status-warning-bg);
+  color: var(--bp-status-warning);
 }
 .account-sync-action-row {
   width: 100%;
@@ -479,7 +479,7 @@ onUnmounted(() => { unlistenAccount?.() })
 }
 .account-sync-warning {
   margin-top: 8px !important;
-  color: #ff8800;
+  color: var(--bp-status-warning);
 }
 .account-sync-field {
   display: flex;
@@ -513,8 +513,8 @@ onUnmounted(() => { unlistenAccount?.() })
   font-size: 12px;
 }
 .account-sync-mode-tabs button.active {
-  color: var(--text);
-  border-color: var(--accent, #22c55e);
+  color: var(--bp-text-primary, var(--text));
+  border-color: var(--bp-brand-primary);
 }
 .account-sync-dialog-actions {
   display: flex;
@@ -534,6 +534,6 @@ onUnmounted(() => { unlistenAccount?.() })
 .account-sync-error {
   margin: 12px 0 0;
   font-size: 12px;
-  color: #ef4444;
+  color: var(--bp-status-danger);
 }
 </style>

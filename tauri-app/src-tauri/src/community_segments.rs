@@ -9,7 +9,12 @@ const MAX_DURATION_MS: u64 = 86_400_000;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lookup {
+    #[serde(default)]
     tvdb_id: u64,
+    #[serde(default)]
+    tmdb_id: Option<u64>,
+    #[serde(default)]
+    imdb_id: Option<String>,
     duration_ms: u64,
     season: Option<u32>,
     episode: Option<u32>,
@@ -17,15 +22,42 @@ pub struct Lookup {
     mapping: Option<String>,
 }
 
+fn normalized_imdb_id(value: Option<&str>) -> Option<String> {
+    let trimmed = value?.trim().to_ascii_lowercase();
+    let digits = trimmed.strip_prefix("tt")?;
+    (!digits.is_empty() && digits.len() <= 12 && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(trimmed)
+}
+
 impl Lookup {
     fn url(&self) -> Option<Url> {
-        if self.tvdb_id == 0 || !(1..=MAX_DURATION_MS).contains(&self.duration_ms) {
+        if !(1..=MAX_DURATION_MS).contains(&self.duration_ms) {
             return None;
         }
         let mut endpoint = Url::parse("https://api.theintrodb.org/v4/media").ok()?;
+        let is_tv = matches!(
+            (self.season, self.episode, self.mapping.as_deref()),
+            (Some(_), Some(_), Some(_))
+        );
+        if self.tvdb_id > 0 {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("tvdb_id", &self.tvdb_id.to_string());
+        } else if !is_tv {
+            if let Some(tmdb_id) = self.tmdb_id.filter(|id| *id > 0) {
+                endpoint
+                    .query_pairs_mut()
+                    .append_pair("tmdb_id", &tmdb_id.to_string());
+            } else if let Some(imdb_id) = normalized_imdb_id(self.imdb_id.as_deref()) {
+                endpoint.query_pairs_mut().append_pair("imdb_id", &imdb_id);
+            } else {
+                return None;
+            }
+        } else {
+            return None;
+        }
         let mut query = endpoint.query_pairs_mut();
         query
-            .append_pair("tvdb_id", &self.tvdb_id.to_string())
             .append_pair("duration_ms", &self.duration_ms.to_string())
             .append_pair("details", "true")
             .append_pair("merge_unknown", "false");
@@ -88,7 +120,8 @@ impl Response {
         } else {
             "movie"
         };
-        if self.tvdb_id != lookup.tvdb_id
+        if self.tvdb_id == 0
+            || (lookup.tvdb_id > 0 && self.tvdb_id != lookup.tvdb_id)
             || self.media_type != expected_type
             || self.season != lookup.season
             || self.episode != lookup.episode
@@ -165,24 +198,114 @@ pub async fn catalog_community_segment_lookup(
     let metadata = tauri::async_runtime::spawn_blocking(move || {
         crate::catalog::community_identity(&library, &source_id, &file_id)
     }).await.map_err(|_| AppError::new("CATALOG_STORAGE", "无法读取媒体库", true))??;
-    let Some(lookup) = metadata.as_ref().and_then(|item| catalog_lookup(item, duration_ms)) else {
+    let Some(lookups) = metadata.as_ref().map(|item| catalog_lookups(item, duration_ms)) else {
         return Ok(Vec::new());
     };
-    lookup_segments(&state, lookup).await
+    for lookup in lookups {
+        let segments = lookup_segments(&state, lookup).await?;
+        if !segments.is_empty() {
+            return Ok(segments);
+        }
+    }
+    Ok(Vec::new())
 }
 
-fn catalog_lookup(item: &serde_json::Value, duration_ms: u64) -> Option<Lookup> {
-    let tvdb_id = item["communityTvdbId"].as_str()?.parse().ok().filter(|id| *id > 0)?;
-    let (season, episode, mapping) = match item["type"].as_str()? {
-        "movie" => (None, None, None),
-        "tv" => (
-            Some(u32::try_from(item["seasonNumber"].as_u64()?).ok()?),
-            Some(u32::try_from(item["episodeNumber"].as_u64()?).ok().filter(|number| *number > 0)?),
-            Some("default".into()),
-        ),
-        _ => return None,
+fn positive_u64(value: &serde_json::Value) -> Option<u64> {
+    if let Some(num) = value.as_u64() {
+        return (num > 0).then_some(num);
+    }
+    value
+        .as_str()
+        .map(str::trim)
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|num| *num > 0)
+}
+
+fn catalog_lookups(item: &serde_json::Value, duration_ms: u64) -> Vec<Lookup> {
+    let media_type = match item["type"].as_str() {
+        Some(value) => value,
+        None => return Vec::new(),
     };
-    Some(Lookup { tvdb_id, duration_ms, season, episode, episode_id: None, mapping })
+    if let Some(tvdb_id) = item["communityTvdbId"]
+        .as_str()
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|id| *id > 0)
+    {
+        return match media_type {
+            "movie" => vec![Lookup {
+                tvdb_id,
+                tmdb_id: None,
+                imdb_id: None,
+                duration_ms,
+                season: None,
+                episode: None,
+                episode_id: None,
+                mapping: None,
+            }],
+            "tv" => {
+                let Some(season) = item["seasonNumber"].as_u64().and_then(|v| u32::try_from(v).ok()) else {
+                    return Vec::new();
+                };
+                let Some(episode) = item["episodeNumber"]
+                    .as_u64()
+                    .and_then(|v| u32::try_from(v).ok())
+                    .filter(|number| *number > 0)
+                else {
+                    return Vec::new();
+                };
+                vec![Lookup {
+                    tvdb_id,
+                    tmdb_id: None,
+                    imdb_id: None,
+                    duration_ms,
+                    season: Some(season),
+                    episode: Some(episode),
+                    episode_id: None,
+                    mapping: Some("default".into()),
+                }]
+            }
+            _ => Vec::new(),
+        };
+    }
+    if media_type != "movie" {
+        return Vec::new();
+    }
+    let mut lookups = Vec::new();
+    if let Some(tmdb_id) = positive_u64(&item["tmdbId"]) {
+        lookups.push(Lookup {
+            tvdb_id: 0,
+            tmdb_id: Some(tmdb_id),
+            imdb_id: None,
+            duration_ms,
+            season: None,
+            episode: None,
+            episode_id: None,
+            mapping: None,
+        });
+    }
+    let imdb = normalized_imdb_id(
+        item["imdbId"]
+            .as_str()
+            .or_else(|| item["originalMetadata"]["imdbId"].as_str()),
+    );
+    if let Some(imdb_id) = imdb {
+        lookups.push(Lookup {
+            tvdb_id: 0,
+            tmdb_id: None,
+            imdb_id: Some(imdb_id),
+            duration_ms,
+            season: None,
+            episode: None,
+            episode_id: None,
+            mapping: None,
+        });
+    }
+    lookups
+}
+
+#[cfg(test)]
+fn catalog_lookup(item: &serde_json::Value, duration_ms: u64) -> Option<Lookup> {
+    catalog_lookups(item, duration_ms).into_iter().next()
 }
 
 async fn lookup_segments(state: &ShellState, lookup: Lookup) -> Result<Vec<Segment>, AppError> {
@@ -248,7 +371,17 @@ mod tests {
         assert_eq!(lookup.season, Some(3));
         assert_eq!(lookup.episode, Some(2));
         assert!(crate::catalog::community_identity(&library, "other", "wrong").unwrap().is_none());
-        assert!(catalog_lookup(&serde_json::json!({"type":"movie","tmdbId":42}), 120_000).is_none());
+        let movie_lookups = catalog_lookups(
+            &serde_json::json!({"type":"movie","tmdbId":42,"imdbId":"tt0133093"}),
+            120_000,
+        );
+        assert_eq!(movie_lookups.len(), 2);
+        assert_eq!(movie_lookups[0].tmdb_id, Some(42));
+        assert!(movie_lookups[0].url().unwrap().query_pairs().any(|(k, v)| k == "tmdb_id" && v == "42"));
+        assert_eq!(movie_lookups[1].imdb_id.as_deref(), Some("tt0133093"));
+        assert!(movie_lookups[1].url().unwrap().query_pairs().any(|(k, v)| k == "imdb_id" && v == "tt0133093"));
+        assert!(catalog_lookup(&serde_json::json!({"type":"movie","tmdbId":-42}), 120_000).is_none());
+        assert!(catalog_lookup(&serde_json::json!({"type":"tv","tmdbId":42,"seasonNumber":3,"episodeNumber":1}), 120_000).is_none());
         assert!(catalog_lookup(&serde_json::json!({"type":"tv","communityTvdbId":"42","seasonNumber":3}), 120_000).is_none());
         saved.items.push(serde_json::json!({"id":"3","sourceId":"other","fileId":"video","type":"movie","communityTvdbId":"32"}));
         crate::catalog::save(&library, saved.revision, saved).unwrap();
@@ -259,6 +392,8 @@ mod tests {
     fn validates_group_and_media_identity_and_preserves_open_credits() {
         let mut lookup = Lookup {
             tvdb_id: 81189,
+            tmdb_id: None,
+            imdb_id: None,
             duration_ms: 3_471_930,
             season: Some(1),
             episode: Some(1),

@@ -17,8 +17,8 @@
     background: rgba(var(--primary-6), 0.15) !important;
 }
 
-body[arco-theme='dark'] .source-drive-dialog .ant-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
-    background: rgba(var(--primary-6), 0.5) !important;
+:root.dark .source-drive-dialog .ant-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+    background: var(--bp-brand-tint-strong) !important;
 }
 
 .source-drive-dialog .ant-tree .ant-tree-node-content-wrapper:hover {
@@ -126,16 +126,16 @@ body[arco-theme='dark'] .source-drive-dialog .ant-tree .ant-tree-node-content-wr
     box-shadow: 0 0 0 2px rgb(var(--primary-6));
 }
 
-body[arco-theme='dark'] .source-drive-dialog .ant-tree-switcher_close .ant-tree-switcher-icon {
-    color: rgba(255, 255, 255, 0.4);
+:root.dark .source-drive-dialog .ant-tree-switcher_close .ant-tree-switcher-icon {
+    color: var(--bp-text-tertiary);
 }
 
-body[arco-theme='dark'] .source-drive-dialog .ant-tree-treenode:hover .ant-tree-switcher_close .ant-tree-switcher-icon {
-    color: rgba(255, 255, 255, 0.6);
+:root.dark .source-drive-dialog .ant-tree-treenode:hover .ant-tree-switcher_close .ant-tree-switcher-icon {
+    color: var(--bp-text-secondary);
 }
 
-body[arco-theme='dark'] .source-drive-dialog .ant-tree-switcher_open .ant-tree-switcher-icon {
-    color: rgba(255, 255, 255, 0.6);
+:root.dark .source-drive-dialog .ant-tree-switcher_open .ant-tree-switcher-icon {
+    color: var(--bp-text-secondary);
 }
 
 .source-drive-dialog .ant-tree-list-scrollbar[style] {
@@ -143,13 +143,13 @@ body[arco-theme='dark'] .source-drive-dialog .ant-tree-switcher_open .ant-tree-s
 }
 
 .source-drive-dialog .ant-tree-list-scrollbar-thumb[style],
-body[arco-theme='dark'] .source-drive-dialog .ant-tree-list-scrollbar-thumb[style] {
-    background: rgb(201, 201, 202) !important;
+:root.dark .source-drive-dialog .ant-tree-list-scrollbar-thumb[style] {
+    background: var(--bp-border-strong) !important;
 }
 
 .source-drive-dialog .ant-tree-list-scrollbar-thumb:hover[style],
-body[arco-theme='dark'] .source-drive-dialog .ant-tree-list-scrollbar-thumb:hover[style] {
-    background: rgb(162, 162, 163) !important;
+:root.dark .source-drive-dialog .ant-tree-list-scrollbar-thumb:hover[style] {
+    background: var(--bp-text-tertiary) !important;
 }
 
 .source-drive-dialog .ant-tree-checkbox-inner::after,

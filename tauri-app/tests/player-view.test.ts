@@ -25,7 +25,7 @@ it.each([
     await flushPromises()
     const header = wrapper.get('.top-bar')
     const title = header.get('input')
-    await header.get('button[title="Open File"]').trigger('mousedown', { button: 0 })
+    await header.get('button[aria-label="打开文件"]').trigger('mousedown', { button: 0 })
     await title.trigger('mousedown', { button: 2 })
     await title.trigger('mousedown', { button: 0, ctrlKey: true })
     expect(dragCalls()).toHaveLength(0)
@@ -66,7 +66,7 @@ it('shows a buffering overlay over the current frame and preserves the pause con
     expect(wrapper.find('.soia-loading').exists()).toBe(true)
     expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
     expect(wrapper.get('.soia-container').classes()).not.toContain('video-background')
-    await wrapper.get('button[title="暂停"]').trigger('click')
+    await wrapper.get('button[aria-label="暂停"]').trigger('click')
     expect(native.playerControl).toHaveBeenCalledWith(ready.sessionId, 'pause', 1, undefined)
 
     listener({ payload: { ...ready, state: 'paused', buffering: true, sequence: 3 } })
@@ -108,12 +108,12 @@ it('sends play controls with the current session and rejects an older event', as
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 3, sessionId: 'session-b' } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 2, sessionId: 'stale' } }); await flushPromises()
-  await wrapper.get('button[title="播放"]').trigger('click'); await flushPromises()
+  await wrapper.get('button[aria-label="播放"]').trigger('click'); await flushPromises()
   expect(native.playerControl).toHaveBeenCalledWith('session-b', 'pause', 0, undefined)
   expect((wrapper.get('input.top-bar__input').element as HTMLInputElement).value).toBe('~/Videos/video.mp4')
   expect(wrapper.find('.electron-playing').exists()).toBe(true)
   expect(wrapper.get('.electron-playback-progress').text()).toContain('−00:08')
-  expect(wrapper.findAll('button[aria-label="Cast"]')).toHaveLength(1)
+  expect(wrapper.findAll('button[aria-label="投屏"]')).toHaveLength(1)
 
   const option = (name: string) => wrapper.findAll('.electron-options-menu button').find(button => button.text() === name)!
   const gear = () => wrapper.get('button[aria-label="播放选项"]')
@@ -123,7 +123,7 @@ it('sends play controls with the current session and rejects an older event', as
   for (const name of ['宽高比', '裁剪', '旋转', '画面缩放', '单片循环', '硬件解码', '反交错', 'HDR 色调映射', '亮度']) {
     expect(panel.text()).toContain(name)
   }
-  await panel.findAll('label').find(row => row.text() === '单片循环')!.get('input').setValue(true)
+  await panel.findAll('label').find(row => row.text() === '单片循环')!.get('[role="switch"]').trigger('click')
   expect(native.playerControl).toHaveBeenCalledWith('session-b', 'loop', 1, undefined)
   const tab = (name: string) => panel.findAll('nav button').find(button => button.text() === name)!
   await tab('音频').trigger('click')
@@ -496,10 +496,10 @@ it('sends a separate ten-second step for each click before native progress chang
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
   try {
     await flushPromises()
-    const forward = wrapper.get('button[title="快进 10 秒"]')
+    const forward = wrapper.get('button[aria-label="快进 10 秒"]')
     await forward.trigger('click')
     await forward.trigger('click')
-    await wrapper.get('button[title="后退 10 秒"]').trigger('click')
+    await wrapper.get('button[aria-label="后退 10 秒"]').trigger('click')
 
     expect(vi.mocked(native.playerControl).mock.calls).toEqual(
       [10, 10, -10].map(step => [playing.sessionId, 'seekRelative', step, undefined, playing]),
@@ -507,4 +507,30 @@ it('sends a separate ten-second step for each click before native progress chang
   } finally {
     wrapper.unmount()
   }
+})
+
+it('submits the edited player address rather than opening a file picker and keeps failures editable',async()=>{
+ const view=mount(Player,{global:{plugins:[createPinia()]}})
+ try{
+  await flushPromises()
+  listener({payload:{...initial,sequence:9,state:'idle'}});await flushPromises()
+  const input=view.get<HTMLInputElement>('.top-bar__input')
+  await input.setValue('https://fixture.invalid/demo.mkv')
+  vi.mocked(native.nativeCall).mockRejectedValueOnce({code:'OFFLINE',message:'离线测试',retryable:true})
+  await view.get('.top-bar__row').trigger('submit');await flushPromises()
+  expect(native.nativeCall).toHaveBeenCalledWith('player_open_video_url',{address:'https://fixture.invalid/demo.mkv'})
+  expect(input.element.value).toBe('https://fixture.invalid/demo.mkv')
+  expect(view.get('.soia-notice').text()).toContain('离线测试')
+  await view.get('.top-bar__row').trigger('submit');await flushPromises()
+  expect(view.find('.soia-notice').exists()).toBe(false)
+ }finally{view.unmount()}
+})
+it('does not let a focused modal transmit seek commands to the video beneath it',async()=>{
+ const view=mount(Player,{attachTo:document.body,global:{plugins:[createPinia()]}})
+ try{
+  await flushPromises();await view.get('button[aria-label="播放选项"]').trigger('click')
+  await view.findAll('.electron-options-menu button').find(b=>b.text().includes('跳过片头片尾'))!.trigger('click')
+  await view.get('dialog button').trigger('keydown',{key:'ArrowRight',code:'ArrowRight'});await flushPromises()
+  expect(vi.mocked(native.playerControl).mock.calls.some(c=>c[1]==='seekForward')).toBe(false)
+ }finally{view.unmount()}
 })

@@ -16,6 +16,7 @@ export const useSettingsStore = defineStore('settings', () => {
   }
   function initialize(): Promise<void> {
     if (starting) return starting
+    error.value = ''
     starting = (async () => {
       if (!isNative()) { ready.value = true; return }
       try {

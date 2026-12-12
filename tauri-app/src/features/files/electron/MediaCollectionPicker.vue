@@ -64,13 +64,13 @@ defineEmits<{
 .collection-create, .collection-row { display: flex; align-items: center; width: 100%; box-sizing: border-box; border-radius: 9px; background: var(--color-fill-3); margin-bottom: 12px; min-height: 52px }
 button { border: 0; cursor: pointer; background: transparent; color: var(--color-text-1); padding: 12px }
 button:disabled { cursor: default; opacity: .6 }
-.collection-create { gap: 12px; color: #ff8800 }
+.collection-create { gap: 12px; color: var(--bp-brand-primary) }
 .collection-choice { display: flex; gap: 12px; align-items: center; flex: 1; min-width: 0; text-align: left }
 .collection-choice svg { flex-shrink: 0 }
 .collection-label { flex: 1; overflow-wrap: anywhere }
 .collection-count { white-space: nowrap; font-size: 12px }
 .collection-list { overflow: visible }
-.selected { color: #ff8800 }
+.selected { color: var(--bp-brand-primary) }
 .collection-name-form { display: flex; flex-direction: column; gap: 12px }
 p[role=alert] { color: rgb(var(--danger-6)) }
 :global(.arco-modal.media-collection-picker) {
@@ -83,8 +83,8 @@ p[role=alert] { color: rgb(var(--danger-6)) }
   border-radius: 28px !important;
   overflow: hidden;
 }
-:global(body[arco-theme='dark'] .arco-modal.media-collection-picker) {
-  background: var(--app-overlay-bg) !important;
+:global(:root.dark .arco-modal.media-collection-picker) {
+  background: var(--bp-surface-overlay) !important;
   backdrop-filter: none !important;
 }
 :global(.arco-modal.media-collection-picker .arco-modal-header) {
@@ -128,8 +128,8 @@ p[role=alert] { color: rgb(var(--danger-6)) }
   height: 36px;
 }
 :global(.arco-modal.media-collection-picker .arco-modal-close-btn .arco-icon) { position: static }
-:global(body[arco-theme='dark'] .media-collection-picker .collection-create),
-:global(body[arco-theme='dark'] .media-collection-picker .collection-row) { background: #333 !important }
+:global(:root.dark .media-collection-picker .collection-create),
+:global(:root.dark .media-collection-picker .collection-row) { background: var(--bp-surface-subtle) !important }
 @media (max-width: 600px) {
   .collection-body { padding-right: 24px; padding-left: 24px }
 }

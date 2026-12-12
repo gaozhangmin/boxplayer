@@ -24,6 +24,15 @@ it('shares concurrent snapshots and retries after a failed read',async()=>{
  expect(await snapshot()).toBe(next)
  expect(nativeCall).toHaveBeenLastCalledWith('transfer_snapshot_if_changed',{sequence:2,revision:1,shutdownAt:null})
 })
+it('a post-mutation history refresh waits for an older in-flight sample, then reads again',async()=>{
+ const api=createNativeTransferControllers();let resolve!:(v:unknown)=>void
+ const old={sequence:20,config:{revision:1},uploads:[],downloads:[{...task,status:'completed'}]}
+ const fresh={...old,sequence:21,downloads:[]}
+ vi.mocked(nativeCall).mockImplementationOnce(()=>new Promise(r=>{resolve=r})).mockResolvedValueOnce(fresh)
+ const before=api.downed.read(),after=api.downed.read(true);await Promise.resolve()
+ resolve(old);expect((await before).rows).toHaveLength(1);expect((await after).rows).toHaveLength(0)
+ expect(nativeCall).toHaveBeenCalledTimes(2)
+})
 it('projects original task rows with no resolved URL or headers',()=>{const row=downloadRow(task);expect(row.Info.name).toBe('video.mp4');expect(row.Down.DownProcess).toBe(50);expect(row.Down.IsDowning).toBe(true);expect(row.Down.DownUrl).toBe('');expect(row.Info.downloadHeaders).toBeUndefined();expect(downloadRow({...task,status:'completed'}).Down.IsCompleted).toBe(true)})
 it('binds original downloading/history commands to the native task identity',async()=>{vi.mocked(nativeCall).mockResolvedValue({sequence:3,config:{revision:1},uploads:[],downloads:[task,{...task,id:'done',status:'completed'}]});const controllers=createNativeTransferControllers();expect((await controllers.downloading.read()).map(row=>row.DownID)).toEqual(['task']);expect((await controllers.downed.read()).count).toBe(1);await controllers.downloading.command('pause',['task'],false);expect(nativeCall).toHaveBeenLastCalledWith('transfer_command',{command:'pause',ids:['task'],all:false});await controllers.downed.remove('done',false);expect(nativeCall).toHaveBeenLastCalledWith('transfer_remove_completed',{id:'done',removeFiles:false})})
 it('recursively submits stable source identities and paths without resolving any URL in the pane',async()=>{fixtures.list.mockResolvedValue({entries:[{id:'child',name:'video.mp4',isDirectory:false,size:6,playable:true}]});vi.mocked(nativeCall).mockImplementation(async command=>command==='transfer_destination_allowed'?true:command==='transfer_download_create'?['task']:null as never);const executor=createNativeTransferExecutor();expect(await executor.submit({kind:'download',account,parent:'root',destination:'/fixture',files:[{id:'folder',name:'Movie',isDirectory:true}]},()=>{})).toBe(true);expect(nativeCall).toHaveBeenCalledWith('transfer_download_create',{input:{accountId:'account',destination:'/fixture',files:[{id:'child',path:['Movie','video.mp4'],size:6}]}})})

@@ -71,6 +71,12 @@ impl MediaByteRange {
     }
 }
 
+fn retry_after_delay(headers: &HeaderMap) -> Option<Duration> {
+    let raw = headers.get("retry-after")?.to_str().ok()?.trim();
+    let seconds = raw.parse::<u64>().ok()?;
+    Some(Duration::from_secs(seconds.min(5)))
+}
+
 fn strong_etag(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all("etag").iter();
     let value = values.next()?.to_str().ok()?;
@@ -965,8 +971,11 @@ impl Gateway {
                     let resumed_range = MediaByteRange { start: offset, ..range };
                     headers.insert("range".into(), format!("bytes={offset}-{}", range.end));
                     let deadline = tokio::time::Instant::now() + MEDIA_RANGE_RECOVERY_WINDOW;
+                    let mut extra_wait = Duration::ZERO;
                     for delay in retry_delays.by_ref() {
-                        let retry_at = tokio::time::Instant::now() + delay;
+                        let wait = delay.max(extra_wait);
+                        extra_wait = Duration::ZERO;
+                        let retry_at = tokio::time::Instant::now() + wait;
                         if retry_at >= deadline || resource.hls.generation() != generation {
                             break;
                         }
@@ -981,7 +990,16 @@ impl Gateway {
                             Ok(Err(_)) => continue,
                             Err(_) => break,
                         };
-                        if matches!(next.status(), StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT) {
+                        if matches!(
+                            next.status(),
+                            StatusCode::TOO_MANY_REQUESTS
+                                | StatusCode::BAD_GATEWAY
+                                | StatusCode::SERVICE_UNAVAILABLE
+                                | StatusCode::GATEWAY_TIMEOUT
+                        ) {
+                            if next.status() == StatusCode::TOO_MANY_REQUESTS {
+                                extra_wait = retry_after_delay(next.headers()).unwrap_or(Duration::ZERO);
+                            }
                             continue;
                         }
                         if next.status() != StatusCode::PARTIAL_CONTENT || next.url() != &response_url
@@ -1054,9 +1072,9 @@ async fn proxy(
     let retryable = match &result {
         Ok(response) => response.status().is_success() || matches!(
             response.status(),
-            StatusCode::REQUEST_TIMEOUT | StatusCode::INTERNAL_SERVER_ERROR
-                | StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE
-                | StatusCode::GATEWAY_TIMEOUT
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+                | StatusCode::INTERNAL_SERVER_ERROR | StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
         ),
         Err(error) => matches!(error.code, "HTTP_NETWORK" | "TIMEOUT" | "HLS_BODY"),
     };
@@ -1130,6 +1148,9 @@ pub fn provider_headers(provider: &str, url: &str, headers: &mut Headers) {
     if provider == "baidu" && (host.ends_with(".baidupcs.com") || host == "pan.baidu.com") {
         default_header("user-agent", "pan.baidu.com");
         default_header("referer", "https://pan.baidu.com/");
+    }
+    if provider == "123" {
+        default_header("user-agent", "BoxPlayer/6.0");
     }
     if matches!(provider, "aliyun" | "alipan-open")
         && (host.ends_with(".aliyundrive.com") || host.ends_with(".alipan.com"))

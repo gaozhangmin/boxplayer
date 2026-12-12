@@ -57,12 +57,11 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
 }
 
 .home-section-header span {
-  color: var(--app-mineradio-ink, #e8ecef);
-  opacity: 0.48;
+  color: var(--bp-text-secondary);
   font-size: 12px;
   font-weight: 600;
   line-height: 36px;
@@ -71,15 +70,15 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .see-all-button {
   display: inline-flex;
   align-items: center;
-  height: 36px;
+  height: var(--bp-btn-md);
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--app-mineradio-ink, #e8ecef);
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-primary);
   font-size: 12px;
   font-weight: 600;
-  line-height: 36px;
+  line-height: var(--bp-btn-md);
   cursor: pointer;
   white-space: nowrap;
   backdrop-filter: blur(12px);
@@ -88,8 +87,8 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 }
 
 .see-all-button:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--bp-surface-hover);
+  border-color: var(--bp-border-strong);
 }
 
 .see-all-button:active {
@@ -107,7 +106,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .section-error-card {
   min-width: 280px;
   padding: 18px;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
   border: 1px solid rgba(239, 68, 68, 0.16);
   background: rgba(255, 255, 255, 0.04);
   display: flex;
@@ -118,7 +117,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .section-error-card :deep(.arco-btn) {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.08);
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.2);
   backdrop-filter: blur(18px) saturate(135%);
 }
@@ -126,18 +125,18 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .section-error-card :deep(.arco-btn:hover) {
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.14);
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   box-shadow: 0 16px 34px rgba(0, 0, 0, 0.22);
 }
 
 .section-error-title {
   font-size: 14px;
   font-weight: 700;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
 }
 
 .section-error-text {
-  color: var(--app-mineradio-ink, #e8ecef); opacity: 0.56;
+  color: var(--bp-text-primary); opacity: 0.56;
   font-size: 13px;
   line-height: 1.6;
 }
@@ -168,7 +167,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .home-card-context-menu {
   min-width: 184px;
   padding: 7px;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
   background: var(--app-overlay-bg);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 18px 42px rgba(45, 35, 25, 0.2);
@@ -183,9 +182,9 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   gap: 10px;
   padding: 0 12px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--bp-radius-md);
   background: transparent;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   font-size: 16px;
   line-height: 1;
   text-align: left;
@@ -202,7 +201,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 19px;
+  font-size: 20px;
   color: rgba(18, 18, 18, 0.9);
 }
 
@@ -223,31 +222,31 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   background: rgba(24, 24, 24, 0.12);
 }
 
-[arco-theme='dark'] .home-card-context-menu {
-  background: var(--app-overlay-bg);
-  border-color: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.38);
+:global(:root.dark) .home-card-context-menu {
+  background: var(--bp-surface-overlay);
+  border-color: var(--bp-border-subtle);
+  box-shadow: var(--bp-elevation-overlay);
 }
 
-[arco-theme='dark'] .home-card-context-item {
-  color: rgba(238, 243, 250, 0.94);
+:global(:root.dark) .home-card-context-item {
+  color: var(--bp-text-primary);
 }
 
-[arco-theme='dark'] .home-card-context-item:hover {
-  background: rgba(255, 255, 255, 0.08);
+:global(:root.dark) .home-card-context-item:hover {
+  background: var(--bp-surface-hover);
 }
 
-[arco-theme='dark'] .home-card-context-icon {
-  color: rgba(238, 243, 250, 0.92);
+:global(:root.dark) .home-card-context-icon {
+  color: var(--bp-text-secondary);
 }
 
-[arco-theme='dark'] .context-icon-filled {
-  background: rgba(238, 243, 250, 0.94);
-  color: rgba(18, 22, 30, 0.96);
+:global(:root.dark) .context-icon-filled {
+  background: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary);
 }
 
-[arco-theme='dark'] .home-card-context-divider {
-  background: rgba(255, 255, 255, 0.12);
+:global(:root.dark) .home-card-context-divider {
+  background: var(--bp-border-subtle);
 }
 
 .poster-tile-landscape {
@@ -261,7 +260,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .poster-image {
   position: relative;
   overflow: hidden;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.06);
   box-shadow: 0 20px 40px rgba(15, 23, 42, 0.1);
@@ -286,7 +285,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
 .poster-skeleton-image {
   width: 320px;
   height: 180px;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
 }
 
 .poster-tile-portrait .poster-image {
@@ -389,7 +388,7 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   margin: 0 0 6px;
   font-size: 17px;
   font-weight: 700;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   line-height: 1.4;
   min-height: 1.4em;
   max-height: 1.4em;
@@ -453,63 +452,59 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   }
 }
 
-[arco-theme='dark'] .home-section-header h4,
-[arco-theme='dark'] .poster-row-header h4,
-[arco-theme='dark'] .poster-meta h5 {
-  color: rgba(244, 247, 252, 0.96);
+:global(:root.dark) .home-section-header h4,
+:global(:root.dark) .poster-row-header h4,
+:global(:root.dark) .poster-meta h5 {
+  color: var(--bp-text-primary);
 }
 
-[arco-theme='dark'] .home-section-header,
-[arco-theme='dark'] .poster-row-header {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+:global(:root.dark) .home-section-header,
+:global(:root.dark) .poster-row-header {
+  text-shadow: none;
 }
 
-[arco-theme='dark'] .home-section-header span,
-[arco-theme='dark'] .poster-row-header p,
-[arco-theme='dark'] .poster-meta p,
-[arco-theme='dark'] .poster-empty,
-[arco-theme='dark'] .row-action {
-  color: rgba(191, 201, 216, 0.72);
+:global(:root.dark) .home-section-header span,
+:global(:root.dark) .poster-row-header p,
+:global(:root.dark) .poster-meta p,
+:global(:root.dark) .poster-empty,
+:global(:root.dark) .row-action {
+  color: var(--bp-text-secondary);
 }
 
-[arco-theme='dark'] .row-error {
-  border-color: rgba(248, 113, 113, 0.22);
-  background: rgba(248, 113, 113, 0.08);
+:global(:root.dark) .row-error {
+  border-color: var(--bp-border-subtle);
+  background: var(--bp-status-danger-bg);
 }
 
-[arco-theme='dark'] .row-error strong {
-  color: rgba(252, 165, 165, 0.96);
+:global(:root.dark) .row-error strong,
+:global(:root.dark) .row-error p {
+  color: var(--bp-status-danger);
 }
 
-[arco-theme='dark'] .row-error p {
-  color: rgba(254, 202, 202, 0.76);
+:global(:root.dark) .poster-image {
+  background: var(--bp-surface-subtle);
+  border-color: var(--bp-border-subtle);
+  box-shadow: var(--bp-elevation-sm);
 }
 
-[arco-theme='dark'] .poster-image {
-  background: linear-gradient(135deg, rgba(36, 44, 58, 0.96), rgba(18, 24, 34, 0.94));
-  border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.28);
+:global(:root.dark) .poster-tile:hover .poster-image {
+  border-color: var(--bp-brand-primary);
+  box-shadow: var(--bp-elevation-overlay);
 }
 
-[arco-theme='dark'] .poster-tile:hover .poster-image {
-  border-color: rgba(64, 156, 255, 0.2);
-  box-shadow: 0 24px 44px rgba(0, 0, 0, 0.36);
+:global(:root.dark) .poster-placeholder,
+:global(:root.dark) .skeleton-block {
+  background: var(--bp-surface-subtle);
 }
 
-[arco-theme='dark'] .poster-placeholder,
-[arco-theme='dark'] .skeleton-block {
-  background: linear-gradient(90deg, rgba(54, 64, 80, 0.9), rgba(72, 84, 102, 0.96), rgba(54, 64, 80, 0.9));
+:global(:root.dark) .section-error-card :deep(.arco-btn) {
+  background: var(--bp-surface-subtle);
+  border-color: var(--bp-border-subtle);
+  color: var(--bp-text-primary);
 }
 
-[arco-theme='dark'] .section-error-card :deep(.arco-btn) {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.08);
-  color: rgba(233, 239, 247, 0.92);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
-}
-
-[arco-theme='dark'] .section-error-card {
-  background: rgba(248, 113, 113, 0.08);
-  border-color: rgba(248, 113, 113, 0.22);
+:global(:root.dark) .section-error-card {
+  background: var(--bp-status-danger-bg);
+  border-color: var(--bp-border-subtle);
 }
 </style><style scoped>.poster-image :deep(img){position:absolute;inset:0}.poster-row{gap:24px}.see-all-button{color:var(--primary)}</style>

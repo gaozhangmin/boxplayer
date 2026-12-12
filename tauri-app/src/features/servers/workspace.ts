@@ -78,7 +78,7 @@ export function isServerPlaylistCandidate(item: ServerItem) {
 }
 
 export type Category = 'all' | 'movies' | 'shows' | 'collections' | 'playlists' | 'resume' | 'nextup' | 'latest' | 'favorites' | 'music'
-export interface BrowseRoute { kind: 'home' | 'root' | 'category' | 'children' | 'detail' | 'search' | 'person'; title: string; id?: string; category?: Category; query?: string; favoriteType?: string; facet?: 'genre' | 'studio' | 'year' | 'certification' | 'rating' | 'network'; value?: string; personId?: string; libraryId?: string }
+export interface BrowseRoute { kind: 'home' | 'root' | 'category' | 'children' | 'detail' | 'search' | 'person'; title: string; id?: string; category?: Category; query?: string; favoriteType?: string; facet?: 'genre' | 'studio' | 'year' | 'certification' | 'rating' | 'network'; value?: string; personId?: string; libraryId?: string; seriesId?: string }
 export const categories: { id: Category; title: string }[] = [
   { id: 'all', title: '所有视频' }, { id: 'movies', title: '电影' }, { id: 'shows', title: '电视剧' },
   { id: 'collections', title: '合集' }, { id: 'playlists', title: '播放列表' },
@@ -265,7 +265,22 @@ async function readServerPage(account: Account, route: BrowseRoute, options: Bro
     if (route.personId) q.set('PersonIds', route.personId)
     for (const [key, value] of Object.entries({ Genres: options.genre, Studios: options.studio, Years: options.year, OfficialRatings: options.certification, MinCommunityRating: options.minRating, MaxCommunityRating: options.maxRating, IsPlayed: options.watched === 'yes' ? 'true' : options.watched === 'no' ? 'false' : undefined })) if (value) q.set(key, value)
   }
-  const data = await json<Record<string, any>>(account, 'GET', endpoint(account, root ? path : `${path}?${q}`), undefined, JSON.parse, {}, options.signal)
+  let data: Record<string, any> | undefined
+  if (!plex && route.kind === 'children' && route.seriesId && route.id) {
+    const epQuery = new URLSearchParams(q)
+    epQuery.delete('ParentId')
+    epQuery.set('UserId', account.userId!)
+    epQuery.set('SeasonId', serverItemId(route.id))
+    try {
+      const epData = await json<Record<string, any>>(account, 'GET', endpoint(account, `Shows/${enc(serverItemId(route.seriesId))}/Episodes?${epQuery}`), undefined, JSON.parse, {}, options.signal)
+      if (Array.isArray(epData?.Items) && epData.Items.length > 0) data = epData
+    } catch (cause) {
+      if (options.signal?.aborted) throw cause
+    }
+  }
+  if (!data) {
+    data = await json<Record<string, any>>(account, 'GET', endpoint(account, root ? path : `${path}?${q}`), undefined, JSON.parse, {}, options.signal)
+  }
   const container = plex ? data.MediaContainer : data
   if (!container || typeof container !== 'object') throw new Error('服务器列表响应无效')
   const rows = plex ? root ? container.Directory : container.Metadata ?? (container.Hub ? container.Hub.flatMap((hub: any) => hub.Metadata || []) : []) : container.Items

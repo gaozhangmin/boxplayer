@@ -22,4 +22,4 @@ const removeFolderFavorite=()=>emit('remove'),renameFolder=()=>emit('rename')
             </template>
 </template></a-dropdown></div></template>
 <style scoped>.round-button{display:grid;place-items:center;border:1px solid var(--color-border-2);background:var(--color-fill-1);border-radius:50%;width:36px;height:36px;flex-shrink:0}
-.more-button{display:flex;align-items:center;justify-content:center;gap:2px;width:48px;border-radius:22px}.electron-files-toolbar{display:flex;align-items:center;gap:12px}</style>
+.more-button{display:flex;align-items:center;justify-content:center;gap:2px;width:48px;border-radius:var(--bp-radius-pill)}.electron-files-toolbar{display:flex;align-items:center;gap:12px}</style>

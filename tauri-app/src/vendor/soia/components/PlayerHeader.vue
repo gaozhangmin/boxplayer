@@ -3,6 +3,10 @@ import { isTauri } from "@/features/player/soia/native";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { readText, writeText } from "@/features/player/soia/clipboard";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { Copy, FolderOpen, Info, ListMusic, Minus, Play, Square, X } from "lucide-vue-next";
+import BpSwitch from "@/components/bp/BpSwitch.vue";
+import BpTooltip from "@/components/bp/BpTooltip.vue";
+import { useI18n } from "@/lib/i18n";
 import ContextMenu from "./ContextMenu.vue";
 import CastDevicePopover from "./CastDevicePopover.vue";
 import type { MediaInfo } from "../mock/mediaInfo";
@@ -14,6 +18,8 @@ import type { BoxPlayer } from "../types/media";
 import { applyRenderingSettings, loadUiState } from "../composables/useUiStateStore";
 import { getPathDisplayName } from "../utils/getPathDisplayName";
 import { getPlaybackDisplayPathWithHomePrefix } from "../utils/playbackDisplay";
+
+const { t } = useI18n();
 
 const props = defineProps<{
     isMacOs: boolean;
@@ -379,26 +385,26 @@ const hasUrlContextMenuSelection = computed(
 
 const urlContextMenuItems = computed(() => {
     const items: ContextMenuItem[] = [
-        { id: "copy", label: "Copy" },
+        { id: "copy", label: t('playerCopy') },
     ];
 
     if (!isUrlInputLocked.value) {
         items.push(
             {
                 id: "cut",
-                label: "Cut",
+                label: t('playerCut'),
                 disabled: !hasUrlContextMenuSelection.value,
             },
-            { id: "paste", label: "Paste" },
+            { id: "paste", label: t('playerPaste') },
             {
                 id: "delete",
-                label: "Delete",
+                label: t('playerDelete'),
                 disabled: !hasUrlContextMenuSelection.value,
             },
         );
     }
 
-    items.push({ id: "select-all", label: "Select All" });
+    items.push({ id: "select-all", label: t('playerSelectAll') });
     return items;
 });
 
@@ -708,20 +714,12 @@ const applyPlaybackShaderState = async (enabled: boolean): Promise<boolean> => {
     return true;
 };
 
-const onPlaybackShaderToggle = async (event: Event) => {
-    const input = event.target as HTMLInputElement;
-    const nextEnabled = input.checked;
+const onPlaybackShaderToggle = async (nextEnabled: boolean) => {
     if (isPlaybackShaderToggleBusy.value) return;
-    if (!canTogglePlaybackShader.value) {
-        input.checked = isPlaybackShaderEnabled.value;
-        return;
-    }
+    if (!canTogglePlaybackShader.value) return;
 
     isPlaybackShaderToggleBusy.value = true;
-    const ok = await applyPlaybackShaderState(nextEnabled);
-    if (!ok) {
-        input.checked = isPlaybackShaderEnabled.value;
-    }
+    await applyPlaybackShaderState(nextEnabled);
     isPlaybackShaderToggleBusy.value = false;
 };
 
@@ -880,49 +878,34 @@ watch(
     >
         <form class="top-bar__row" @submit.prevent="emit('load-file')">
             <div class="top-bar__content">
-                <button
-                    v-if="!props.compactModeEnabled || props.isFileLoaded"
-                    class="icon-button top-bar__info"
-                    :class="{ 'top-bar__info--active': props.isInfoOpen }"
-                    type="button"
-                    title="Info (I)"
-                    :disabled="!props.isFileLoaded"
-                    :aria-disabled="!props.isFileLoaded"
-                    :aria-pressed="props.isInfoOpen"
-                    @click="emit('toggle-info')"
-                >
-                    <svg
-                        class="icon-outline"
-                        xmlns="http://www.w3.org/2000/svg"
-                        height="24px"
-                        viewBox="0 -960 960 960"
-                        width="24px"
-                        fill="currentColor"
+                <BpTooltip :title="`${t('playerInfo')} (I)`" placement="bottom" :delay="250">
+                    <span v-if="!props.compactModeEnabled || props.isFileLoaded" class="top-bar__tooltip-anchor">
+                        <button
+                            class="icon-button top-bar__info"
+                            :class="{ 'top-bar__info--active': props.isInfoOpen }"
+                            type="button"
+                            :aria-label="`${t('playerInfo')} (I)`"
+                            :disabled="!props.isFileLoaded"
+                            :aria-disabled="!props.isFileLoaded"
+                            :aria-pressed="props.isInfoOpen"
+                            @click="emit('toggle-info')"
+                        >
+                            <Info :size="20" :stroke-width="1.75" aria-hidden="true" />
+                        </button>
+                    </span>
+                </BpTooltip>
+                <BpTooltip v-if="!props.playbackActionsInFooter && !props.hidePlaylist" :title="t('playerPlaylist')" placement="bottom" :delay="250">
+                    <button
+                        class="icon-button top-bar__playlist"
+                        :class="{ 'top-bar__playlist--active': props.isPlaylistOpen }"
+                        type="button"
+                        :aria-label="t('playerPlaylist')"
+                        :aria-pressed="props.isPlaylistOpen"
+                        @click="emit('toggle-playlist')"
                     >
-                        <path
-                            d="M440-280h80v-240h-80v240Zm68.5-331.5Q520-623 520-640t-11.5-28.5Q497-680 480-680t-28.5 11.5Q440-657 440-640t11.5 28.5Q463-600 480-600t28.5-11.5ZM480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z"
-                        />
-                    </svg>
-                </button>
-                <button
-                    v-if="!props.playbackActionsInFooter && !props.hidePlaylist"
-                    class="icon-button top-bar__playlist"
-                    :class="{ 'top-bar__playlist--active': props.isPlaylistOpen }"
-                    type="button"
-                    title="Playlist"
-                    :aria-pressed="props.isPlaylistOpen"
-                    @click="emit('toggle-playlist')"
-                >
-                    <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                    >
-                        <path
-                            d="M4 6h12v2H4V6zm0 5h12v2H4v-2zm0 5h8v2H4v-2zm14-6h2v6.17l1.59-1.58L23 16l-4 4-4-4 1.41-1.41L18 16.17V10z"
-                        />
-                    </svg>
-                </button>
+                        <ListMusic :size="20" :stroke-width="1.75" aria-hidden="true" />
+                    </button>
+                </BpTooltip>
                 <input
                     ref="urlInputRef"
                     class="top-bar__input"
@@ -933,7 +916,7 @@ watch(
                     }"
                     :value="displayUrlInputValue"
                     :readonly="isUrlInputLocked"
-                    placeholder="Enter a video URL or select files..."
+                    :placeholder="t('playerUrlPlaceholder')"
                     @mousedown.capture="onUrlInputMouseDown"
                     @touchstart="onUrlInputTouchStart"
                     @contextmenu="onUrlInputContextMenu"
@@ -962,50 +945,28 @@ watch(
                 />
                 <slot name="playback-brand" />
 
-                <button
-                    v-if="props.isUrlModified"
-                    class="icon-button top-bar__action"
-                    type="submit"
-                    title="Play"
-                    :disabled="props.isLoading"
-                    :aria-disabled="props.isLoading"
-                >
-                    <svg
-                        class="icon-outline icon-outline-play"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
+                <BpTooltip v-if="props.isUrlModified" :title="t('playerPlayUrl')" placement="bottom" :delay="250">
+                    <button
+                        class="icon-button top-bar__action"
+                        type="submit"
+                        :aria-label="t('playerPlayUrl')"
+                        :disabled="props.isLoading"
+                        :aria-disabled="props.isLoading"
                     >
-                        <path d="M8 5v14l11-7z" />
-                    </svg>
-                </button>
+                        <Play :size="20" :stroke-width="1.75" aria-hidden="true" />
+                    </button>
+                </BpTooltip>
 
-                <button
-                    v-else
-                    class="icon-button top-bar__action"
-                    type="button"
-                    @click="emit('open-file-picker')"
-                    title="Open File"
-                >
-                    <svg
-                        class="icon-outline"
-                        xmlns="http://www.w3.org/2000/svg"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
+                <BpTooltip v-else :title="t('playerOpenFile')" placement="bottom" :delay="250">
+                    <button
+                        class="icon-button top-bar__action"
+                        type="button"
+                        :aria-label="t('playerOpenFile')"
+                        @click="emit('open-file-picker')"
                     >
-                        <path
-                            d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
-                        ></path>
-                    </svg>
-                </button>
+                        <FolderOpen :size="20" :stroke-width="1.75" aria-hidden="true" />
+                    </button>
+                </BpTooltip>
 
                 <div
                     v-if="showDesktopCompactControls"
@@ -1015,102 +976,31 @@ watch(
                     <button
                         class="top-bar__window-control top-bar__window-control--minimize"
                         type="button"
-                        title="Minimize"
-                        aria-label="Minimize window"
+                        :aria-label="t('playerMinimize')"
                         @click.stop="onWindowMinimize"
                     >
-                        <svg viewBox="0 0 10 10" aria-hidden="true">
-                            <line
-                                x1="1.6"
-                                y1="5.3"
-                                x2="8.4"
-                                y2="5.3"
-                                stroke="currentColor"
-                                stroke-width="1.2"
-                                stroke-linecap="round"
-                            />
-                        </svg>
+                        <Minus :size="14" :stroke-width="1.75" aria-hidden="true" />
                     </button>
                     <button
                         class="top-bar__window-control top-bar__window-control--maximize"
                         type="button"
-                        :title="isWindowMaximized ? 'Restore' : 'Maximize'"
                         :aria-label="
                             isWindowMaximized
-                                ? 'Restore window'
-                                : 'Maximize window'
+                                ? t('playerRestoreWin')
+                                : t('playerMaximizeWin')
                         "
                         @click.stop="onWindowToggleMaximize"
                     >
-                        <svg
-                            v-if="!isWindowMaximized"
-                            viewBox="0 0 10 10"
-                            aria-hidden="true"
-                        >
-                            <rect
-                                x="1.6"
-                                y="1.6"
-                                width="6.8"
-                                height="6.8"
-                                rx="0.8"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1.1"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
-                        <svg v-else viewBox="0 0 10 10" aria-hidden="true">
-                            <rect
-                                x="3"
-                                y="1.6"
-                                width="5.4"
-                                height="5.4"
-                                rx="0.7"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1"
-                                stroke-linejoin="round"
-                            />
-                            <rect
-                                x="1.6"
-                                y="3"
-                                width="5.4"
-                                height="5.4"
-                                rx="0.7"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="1"
-                                stroke-linejoin="round"
-                            />
-                        </svg>
+                        <Square v-if="!isWindowMaximized" :size="12" :stroke-width="1.75" aria-hidden="true" />
+                        <Copy v-else :size="12" :stroke-width="1.75" aria-hidden="true" />
                     </button>
                     <button
                         class="top-bar__window-control top-bar__window-control--close"
                         type="button"
-                        title="Close"
-                        aria-label="Close window"
+                        :aria-label="t('playerClose')"
                         @click.stop="onWindowClose"
                     >
-                        <svg viewBox="0 0 10 10" aria-hidden="true">
-                            <line
-                                x1="2.1"
-                                y1="2.1"
-                                x2="7.9"
-                                y2="7.9"
-                                stroke="currentColor"
-                                stroke-width="1.2"
-                                stroke-linecap="round"
-                            />
-                            <line
-                                x1="7.9"
-                                y1="2.1"
-                                x2="2.1"
-                                y2="7.9"
-                                stroke="currentColor"
-                                stroke-width="1.2"
-                                stroke-linecap="round"
-                            />
-                        </svg>
+                        <X :size="14" :stroke-width="1.75" aria-hidden="true" />
                     </button>
                 </div>
             </div>
@@ -1118,7 +1008,7 @@ watch(
                 v-if="props.isInfoOpen && props.info"
                 class="top-bar__info-panel ui-surface"
             >
-                <div class="info-panel__title">Playback Info (I)</div>
+                <div class="info-panel__title">{{ t('playerInfoPanelTitle') }}</div>
                 <div class="info-panel__meta">{{ props.info.title }}</div>
 
                 <div class="info-panel__section">
@@ -1138,21 +1028,16 @@ watch(
                         }"
                     >
                         <span>{{ shaderLine }}</span>
-                        <label class="info-panel__shader-toggle">
-                            <input
-                                class="info-panel__shader-toggle-input"
-                                type="checkbox"
-                                :checked="isPlaybackShaderEnabled"
-                                :disabled="
-                                    !canTogglePlaybackShader ||
-                                    isPlaybackShaderToggleBusy
-                                "
-                                @change="onPlaybackShaderToggle"
-                            />
-                            <span class="info-panel__shader-toggle-track">
-                                <span class="info-panel__shader-toggle-thumb"></span>
-                            </span>
-                        </label>
+                        <BpSwitch
+                            class="info-panel__shader-toggle"
+                            :model-value="isPlaybackShaderEnabled"
+                            :disabled="
+                                !canTogglePlaybackShader ||
+                                isPlaybackShaderToggleBusy
+                            "
+                            aria-label="Shader"
+                            @update:model-value="onPlaybackShaderToggle"
+                        />
                     </div>
                 </div>
 
@@ -1225,20 +1110,36 @@ watch(
     --top-bar-action-padding: 4px;
     --top-bar-action-margin-top: 0px;
     --top-bar-info-size: 32px;
-    --top-bar-info-margin-top: 6px;
+    --top-bar-info-margin-top: 2px;
     --top-bar-info-margin-left: 0px;
-    --top-bar-info-svg-size: 80%;
-    --top-bar-info-icon-scale: 0.9;
-    --top-bar-playlist-size: 36px;
-    --top-bar-playlist-margin-top: 4px;
-    --top-bar-playlist-svg-size: 90%;
+    --top-bar-info-svg-size: 20px;
+    --top-bar-info-icon-scale: 1;
+    --top-bar-playlist-size: 32px;
+    --top-bar-playlist-margin-top: 2px;
+    --top-bar-playlist-svg-size: 20px;
     --top-bar-info-panel-top: 48px;
     --top-bar-info-panel-left: 8px;
     padding: 0 12px 8px 0;
+    color: #fff;
     background: transparent;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
     transition: opacity 0.3s;
     z-index: 100;
     pointer-events: auto;
+}
+.top-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 80px;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.68), transparent);
+    pointer-events: none;
+    z-index: -1;
+}
+.top-bar__tooltip-anchor {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .top-bar--compact {
@@ -1249,17 +1150,17 @@ watch(
     --top-bar-input-font-size: 0.88em;
     --top-bar-input-line-height: 1.2;
     --top-bar-input-margin-top: -2px;
-    --top-bar-action-size: 28px;
+    --top-bar-action-size: 32px;
     --top-bar-action-padding: 3px;
     --top-bar-action-margin-top: -1px;
-    --top-bar-info-size: 30px;
+    --top-bar-info-size: 32px;
     --top-bar-info-margin-top: -1px;
     --top-bar-info-margin-left: 0px;
-    --top-bar-info-svg-size: 86%;
-    --top-bar-info-icon-scale: 0.96;
-    --top-bar-playlist-size: 31px;
+    --top-bar-info-svg-size: 20px;
+    --top-bar-info-icon-scale: 1;
+    --top-bar-playlist-size: 32px;
     --top-bar-playlist-margin-top: -1px;
-    --top-bar-playlist-svg-size: 96%;
+    --top-bar-playlist-svg-size: 20px;
     --top-bar-playlist-svg-offset-y: 0px;
     --top-bar-info-panel-top: 42px;
     --top-bar-info-panel-left: 8px;
@@ -1341,13 +1242,13 @@ watch(
 }
 
 .top-bar__input--loading {
-    border-bottom-color: rgba(57, 108, 216, 0.45);
+    border-bottom-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 55%, transparent);
     background-image:
         linear-gradient(
             90deg,
-            rgba(57, 108, 216, 0) 0%,
-            rgba(57, 108, 216, 1) 50%,
-            rgba(57, 108, 216, 0) 100%
+            transparent 0%,
+            var(--bp-brand-primary, #f3903f) 50%,
+            transparent 100%
         );
     background-size: 40% 2px;
     background-repeat: no-repeat;
@@ -1437,7 +1338,7 @@ watch(
     transform: scale(0.95);
 }
 .top-bar__info--active {
-    color: #8fb3ff;
+    color: var(--bp-brand-primary, #f3903f);
 }
 .top-bar__info:disabled,
 .top-bar__info[aria-disabled="true"] {
@@ -1479,7 +1380,7 @@ watch(
 }
 
 .top-bar__playlist--active {
-    color: #8fb3ff;
+    color: var(--bp-brand-primary, #f3903f);
 }
 
 .top-bar__window-controls {
@@ -1513,8 +1414,8 @@ watch(
 }
 
 .top-bar__window-control svg {
-    width: 22px;
-    height: 22px;
+    width: 14px;
+    height: 14px;
 }
 
 .top-bar__window-control--minimize:hover,
@@ -1584,7 +1485,7 @@ watch(
 }
 
 .info-panel__value--shader {
-    color: rgba(248, 220, 140, 0.95);
+    color: var(--bp-brand-primary, #f3903f);
 }
 
 .info-panel__value--shader-disabled {
@@ -1717,18 +1618,18 @@ watch(
 :root[data-theme="light"] .top-bar__action,
 :root[data-theme="light"] .top-bar__info,
 :root[data-theme="light"] .top-bar__playlist {
-    color: rgba(28, 38, 52, 0.9);
+    color: rgba(255, 255, 255, 0.92);
 }
 
 :root[data-theme="light"] .top-bar__action:hover,
 :root[data-theme="light"] .top-bar__info:hover,
 :root[data-theme="light"] .top-bar__playlist:hover {
-    color: rgba(18, 28, 40, 1);
+    color: #fff;
 }
 
 :root[data-theme="light"] .top-bar__info--active,
 :root[data-theme="light"] .top-bar__playlist--active {
-    color: #2f65c9;
+    color: var(--bp-brand-primary, #f3903f);
 }
 
 :root[data-theme="light"] .top-bar__window-controls {

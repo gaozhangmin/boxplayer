@@ -110,6 +110,6 @@ async function loadNativeSegments(account: Account, itemId: string, mediaSourceI
 }
 
 export function activeServerSegment(segments: ServerSegment[], position: number, duration: number): ServerSegment | undefined {
-  if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return
+  if (!Array.isArray(segments) || !Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return
   return segments.find(segment => position >= segment.start && position < segment.end && segment.end <= duration + 0.5)
 }

@@ -1,5 +1,6 @@
 import { Modal } from '@arco-design/web-vue'
 import { h } from 'vue'
+import {canDeleteLocalFile,captureRemovalPlan,type RemovalScope} from '../../completedRemovalPlan'
 import fuzzysort from 'fuzzysort'
 import { defineStore } from 'pinia'
 import type {IStateDownFile} from './downloadTaskModels'
@@ -11,6 +12,7 @@ import { t } from '@/features/files/electron/i18n'
 type Item = IStateDownFile
 type State = DownState
 const KEY = 'DownID'
+const openRemoval = new WeakSet<object>()
 
 export interface DownState {
 
@@ -91,12 +93,12 @@ const useDownStore = defineStore('source-drive-downed', {
       }
       this.$patch({
         ListSelected: newSelected,
-        ListFocusKey: '',
-        ListSelectKey: '',
-        ListSearchKey: '',
         ListDataCount: count
       })
       this.mRefreshListDataShow(true)
+      const visible = new Set(this.ListDataShow.map(row => row.DownID))
+      if (!visible.has(this.ListFocusKey)) this.ListFocusKey = ''
+      if (!visible.has(this.ListSelectKey)) this.ListSelectKey = ''
     },
 
     mSearchListData(value: string) {
@@ -215,26 +217,43 @@ const useDownStore = defineStore('source-drive-downed', {
      * 删除下载完成，修改为“待删除”状态，并从列表中删除 <br/>
      * @param downedIDList
      */
-    async mDeleteDowned(downedIDList: string[]) {
-      const selected = this.ListDataRaw.filter(item => downedIDList.includes(item.DownID))
-      if (!selected.length) return
-      let removeFiles = false
-      const confirmed = await new Promise<boolean>(resolve => {
-        Modal.confirm({
-          title: '删除已完成下载',
-          content: () => h('div', [
-            h('p', '默认仅移除下载记录。勾选后将永久删除本地文件，无法撤销。'),
-            h('label', [h('input', { type: 'checkbox', onChange: (e: Event) => { removeFiles = (e.target as HTMLInputElement).checked } }), ' 同时从本地彻底移除文件'])
-          ]),
-          onOk: () => resolve(true), onCancel: () => resolve(false)
+    async mDeleteDowned(downedIDList: string[],scope:RemovalScope='picked') {
+      if(openRemoval.has(this))return
+      const requested=new Set(downedIDList)
+      const selected=this.ListDataRaw.filter(item=>requested.has(item.DownID))
+      if(!selected.length || selected.length!==requested.size)return
+      const ids=selected.map(row=>row.DownID),plan=captureRemovalPlan(this,selected,scope)
+      const total=this.ListDataRaw.length, count=selected.length
+      const eligible=selected.filter(canDeleteLocalFile).length
+      const scopeLabel=t(scope==='all'?'transfer.confirmAll':scope==='filtered'?'transfer.confirmFiltered':'transfer.confirmPicked',
+        {count,total,filter:plan.filter})
+      const preview=selected.slice(0,3).map(row=>row.Info.name).join('、')+(count>3?'…':'')
+      openRemoval.add(this)
+      try{
+        let removeFiles=false
+        const confirmed=await new Promise<boolean>(resolve=>{
+          Modal.confirm({
+            title:t('transfer.removeCompletedTitle'),okText:t('transfer.confirmRemoval'),cancelText:t('transfer.cancelRemoval'),escToClose:true,maskClosable:false,
+            content:()=>h('div',[
+              h('p',{class:'download-removal-scope'},scopeLabel),
+              h('p',{class:'download-removal-preview',style:{overflowWrap:'anywhere'}},preview),
+              h('p',t('transfer.recordsOnly')),
+              eligible>0?h('label',[h('input',{type:'checkbox',onChange:(e:Event)=>{removeFiles=(e.target as HTMLInputElement).checked}}),
+                ' '+t('transfer.alsoDeleteFileCount',{count:eligible})]):null,
+              eligible>0&&eligible<count?h('p',t('transfer.protectedWhenChecked',{count:count-eligible})):null,
+            ]),
+            onOk:()=>resolve(true),onCancel:()=>resolve(false),onClose:()=>resolve(false),
+          })
         })
-      })
-      if (!confirmed) return
-      await completedDownloadActions(this).remove(selected.map(item => item.DownID),removeFiles)
+        if(confirmed)await completedDownloadActions(this).remove(ids,removeFiles,plan)
+      }finally{openRemoval.delete(this)}
     },
 
     async mDeleteAllDowned() {
-      await this.mDeleteDowned(this.ListDataRaw.map(item => item.DownID))
+      // In a filtered list the bulk button names, confirms and affects only visible matches.
+      const filtered=!!this.ListSearchKey
+      const rows=filtered?this.ListDataShow:this.ListDataRaw
+      await this.mDeleteDowned(rows.map(item=>item.DownID),filtered?'filtered':'all')
     },
 
     /**

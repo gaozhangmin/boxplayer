@@ -99,9 +99,9 @@ export function usePlayer() {
     })
   }
 
-  async function control(action: string, value?: number, trackId?: number) {
+  async function control(action: string, value?: number, trackId?: number, failurePrefix = '') {
     const current = snapshot.value
-    if (disposed || !current?.sessionId) return
+    if (disposed || !current?.sessionId) return false
     const revision = ++controlRevision
     const timeline = targetsTimeline(action)
     const isCurrent = () => {
@@ -114,11 +114,13 @@ export function usePlayer() {
     try {
       if (timeline) await playerControl(current.sessionId, action, value, trackId, current)
       else await playerControl(current.sessionId, action, value, trackId)
-      if (!isCurrent()) return
+      if (!isCurrent()) return false
       error.value = ''
       await refresh()
+      return isCurrent()
     } catch (cause) {
-      if (isCurrent()) error.value = asAppError(cause).message
+      if (isCurrent()) error.value = failurePrefix + asAppError(cause).message
+      return false
     }
   }
 

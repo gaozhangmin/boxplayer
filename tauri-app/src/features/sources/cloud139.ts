@@ -61,12 +61,14 @@ function position(account:Account,parent:string,cursor?:string):Position{
  throw Error('移动云盘分页位置无效')
 }
 export const cloud139: SourceDriver = {
-  async list(account, parent, cursor) {
+  async list(account, parent, cursor, signal) {
     if (account.providerId !== '139') throw new Error('移动云盘来源不匹配')
+    signal?.throwIfAborted()
     parent=cloud139Id(parent,true)
     const signature=owner(account),check=()=>{const actual=useFileSourcesStore().accounts.find(item=>item.id===account.id);if(!actual||actual.providerId!=='139'||owner(actual)!==signature)throw Error('移动云盘来源账号已移除或身份已变化')}
     check();const page=position(account,parent,cursor)
     const finish=(data:Item,mode:'new'|'old',next:string|number|undefined)=>{
+      signal?.throwIfAborted()
       check();const rows=entries(data,account,parent),ids=rows.map(row=>row.id)
       if(new Set(ids).size!==ids.length||ids.some(id=>page.ids.includes(id)))throw Error('移动云盘列表重复文件标识')
       const seen=next===undefined?page.seen:[...page.seen,String(next)]
@@ -75,14 +77,14 @@ export const cloud139: SourceDriver = {
     }
     if(page.mode==='new'){
       try{
-        const data=await cloud139Call(account,personalUrls(account.baseUrl,'/file/list'),{imageThumbnailStyleList:['Small','Large'],orderBy:'updated_at',orderDirection:'DESC',pageInfo:{pageCursor:page.value,pageSize:100},parentFileId:parent})
+        const data=await cloud139Call(account,personalUrls(account.baseUrl,'/file/list'),{imageThumbnailStyleList:['Small','Large'],orderBy:'updated_at',orderDirection:'DESC',pageInfo:{pageCursor:page.value,pageSize:100},parentFileId:parent},undefined,undefined,signal)
         const raw=object(data.data??data),info=object(raw.pageInfo),next=info.nextPageCursor??info.nextCursor??raw.nextPageCursor??raw.nextCursor
         if(next!==undefined&&typeof next!=='string')throw Error('移动云盘分页游标无效')
         return finish(data,'new',next||undefined)
       }catch(error){if(!(error instanceof MissingRoute)||cursor)throw error}
     }
     const offset=page.mode==='old'?Number(page.value):1
-    const data=await cloud139Call(account,['https://yun.139.com/orchestration/personalCloud/catalog/v1.0/getDisk'],{catalogID:parent==='/'?'root':parent,sortDirection:1,startNumber:offset,endNumber:offset+99,filterType:0,catalogSortType:0,contentSortType:0,commonAccountInfo:{account:account.userId,accountType:1}})
+    const data=await cloud139Call(account,['https://yun.139.com/orchestration/personalCloud/catalog/v1.0/getDisk'],{catalogID:parent==='/'?'root':parent,sortDirection:1,startNumber:offset,endNumber:offset+99,filterType:0,catalogSortType:0,contentSortType:0,commonAccountInfo:{account:account.userId,accountType:1}},undefined,undefined,signal)
     check();const count=entries(data,account,parent).length
     return finish(data,'old',count>=100?offset+100:undefined)
   },

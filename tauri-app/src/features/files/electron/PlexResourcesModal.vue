@@ -144,8 +144,8 @@ const handleConfirm = () => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 181, 71, 0.16);
-  color: #b45309;
+  background: var(--bp-status-warning-bg);
+  color: var(--bp-status-warning);
   font-size: 18px;
   flex-shrink: 0;
 }
@@ -157,36 +157,36 @@ const handleConfirm = () => {
 .plex-resource-name {
   font-size: 17px;
   font-weight: 700;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   line-height: 1.4;
 }
 
 .plex-resource-subtitle {
   margin-top: 2px;
   font-size: 13px;
-  color: #6b7280;
+  color: var(--bp-text-secondary);
 }
 
 .plex-resource-check {
-  color: #1677ff;
+  color: var(--bp-brand-primary);
   font-size: 18px;
   flex-shrink: 0;
 }
 
-[arco-theme='dark'] .plex-resource-empty {
-  color: rgba(201, 209, 223, 0.72);
+:root.dark .plex-resource-empty {
+  color: var(--bp-text-secondary);
 }
 
-[arco-theme='dark'] .plex-resource-row {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: linear-gradient(180deg, rgba(28, 32, 42, 0.96), rgba(20, 24, 33, 0.94));
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.22);
+:root.dark .plex-resource-row {
+  border-color: var(--bp-border-subtle);
+  background: var(--bp-surface-elevated);
+  box-shadow: var(--bp-elevation-sm);
 }
 
-[arco-theme='dark'] .plex-resource-row:hover,
-[arco-theme='dark'] .plex-resource-row.selected {
-  border-color: rgba(64, 156, 255, 0.42);
-  box-shadow: 0 14px 30px rgba(23, 92, 211, 0.24);
+:root.dark .plex-resource-row:hover,
+:root.dark .plex-resource-row.selected {
+  border-color: var(--bp-brand-primary);
+  box-shadow: 0 0 0 1px var(--bp-brand-primary);
 }
 
 [arco-theme='dark'] .plex-resource-icon {

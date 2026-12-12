@@ -8,11 +8,11 @@ import NativeServerRegistry from '@/features/files/adapters/NativeServerRegistry
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {useFilesPorts,type FilesPorts} from '@/features/files/adapters/filesPorts'
 import {readPreferences,writePreferences} from '@/features/servers/preferences'
-import {nativeCall} from '@/platform/native'
+import {nativeCall,isNative} from '@/platform/native'
 const mocks=vi.hoisted(()=>({scanFolder:vi.fn(async()=>{}),removeFolder:vi.fn(async()=>{}),load:vi.fn(async()=>{}),refreshIfChanged:vi.fn(async()=>{}),playMany:vi.fn(async()=>{})}))
 vi.mock('@/features/library/catalog',()=>({useVideoCatalog:()=>({...mocks,items:[]})}))
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),nativeCall:vi.fn(),isNative:vi.fn(()=>false),localSources:vi.fn(async()=>[])}))
-beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks();setActivePinia(createPinia());vi.mocked(nativeCall).mockImplementation(async command=>command==='account_list'?[]:null as never)})
+beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value)});vi.clearAllMocks();vi.mocked(isNative).mockReturnValue(false);setActivePinia(createPinia());vi.mocked(nativeCall).mockImplementation(async command=>command==='account_list'?[]:null as never)})
 const tick=async()=>{await flushPromises();await flushPromises()}
 it('keeps the original provider order and name step before starting OAuth',async()=>{
  const wrapper=mount(AddFileSourceModal,{props:{visible:true,deviceName:'Mac',sources:[]},attachTo:document.body});await tick();const view=new DOMWrapper(document.body)
@@ -98,7 +98,7 @@ it('keeps Aliyun open between web login and the second authorization and renews 
 
 it('removes a registered local folder only from the app through its context menu',async()=>{
  const {localSources,isNative}=await import('@/platform/native')
- vi.mocked(isNative).mockReturnValueOnce(true)
+ vi.mocked(isNative).mockReturnValue(true)
  vi.mocked(nativeCall).mockImplementation(async command=>['account_list','accounts_list'].includes(command)?[]:null as never)
  vi.mocked(localSources).mockResolvedValue([])
  const sources=useFileSourcesStore();sources.replaceSnapshot({localFolders:[{id:'local-remove',name:'Local fixture'}],drives:[],mediaServers:[],hasDirectURLs:false})

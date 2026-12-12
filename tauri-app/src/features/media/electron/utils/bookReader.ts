@@ -111,6 +111,37 @@ export interface BookReaderHandle {
   _contentBuffer: ArrayBuffer
 }
 
+/** ReaderKit consumes the class API, while the bundled PDF.js v3 exposes the same task as a function. */
+export function createReaderTextLayer<T>(renderTextLayer: (options: T) => { promise: Promise<unknown> }) {
+  return class ReaderTextLayer {
+    constructor(private readonly options: T) {}
+    render() { return renderTextLayer(this.options).promise }
+  }
+}
+
+export async function getReaderCover(
+  format: string,
+  rendition: { book?: { getCover?: () => Promise<Blob | null> }; getMetadata?: () => Promise<{ cover?: string }> },
+): Promise<string | null> {
+  // A plain-text book does not contain artwork. EPUB's optional getCover may legitimately return null.
+  if (format === 'TXT') return null
+  try {
+    if (format === 'EPUB' && rendition.book?.getCover) {
+      const cover = await rendition.book.getCover()
+      if (!cover) return null
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+        reader.onerror = reader.onabort = () => resolve(null)
+        reader.readAsDataURL(cover)
+      })
+    }
+    return (await rendition.getMetadata?.())?.cover || null
+  } catch {
+    return null
+  }
+}
+
 async function configurePdfJsWorker() {
   const pdfjsLib = await import('pdfjs-dist')
   const pdfjs = pdfjsLib as any
@@ -121,6 +152,7 @@ async function configurePdfJsWorker() {
   scope.pdfjsLib = {
     ...(scope.pdfjsLib || {}),
     ...pdfjs,
+    TextLayer: pdfjs.TextLayer ?? createReaderTextLayer(pdfjs.renderTextLayer),
     GlobalWorkerOptions: pdfjs?.GlobalWorkerOptions
   }
 }
@@ -553,14 +585,7 @@ export async function createBookReader(options: BookReaderOptions, cachedContent
     getVisibleText: async () => getVisibleText(rendition),
     getAudioText: async () => getAudioText(rendition),
     getPlainText: async () => (getFormat(options.ext) === 'PDF' ? extractPdfText(content) : getAudioText(rendition)),
-    getBookCover: async () => {
-      try {
-        const meta = await rendition.getMetadata?.()
-        return meta?.cover || null
-      } catch {
-        return null
-      }
-    },
+    getBookCover: () => getReaderCover(readerOptions.format, rendition),
     getBookAIContextSource: async (book: IBookItem,signal?:AbortSignal) => {
       signal?.throwIfAborted()
       const chapters = flattenChapters(rendition.getChapter?.() || [])

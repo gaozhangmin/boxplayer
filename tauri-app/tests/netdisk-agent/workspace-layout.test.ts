@@ -89,7 +89,7 @@ it('keeps complete approval controls, schedule alerts, Diff identifiers and comp
       return compileStyle({ source: style, filename: name, id: (component as any).__scopeId, scoped: true }).code
     }).join('\n')
     const shared = readFileSync(resolve('src/styles/glass-controls.css'), 'utf8')
-    const base = '*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif}:root{--border:#ccc;--background:#fff;--secondary:#eee;--foreground:#222;--primary:#287b4e;--muted-text:#888}#host{height:900px;margin-left:200px}'
+    const base = '*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif}:root{--border:#ccc;--background:#fff;--secondary:#eee;--foreground:#222;--primary:#bf560a;--muted-text:#888}#host{height:900px;margin-left:200px}'
     for (const backup of [false, true]) writeFileSync(path + (backup ? '.before' : '') + '.html', `<style>${base}\n${shared}\n${cssFor(backup)}</style><div id="host">${wrapper.html()}</div>`)
   }
   wrapper.unmount()

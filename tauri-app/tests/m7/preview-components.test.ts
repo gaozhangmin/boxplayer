@@ -24,3 +24,15 @@ it('loads bounded native file content through the original code page',async()=>{
  vi.stubGlobal('fetch',vi.fn(async()=>new Response('{"milestone":"M7"}')));useAppStore().pageCode={file_name:'sample.json',code_ext:'json',user_id:'fixture',drive_id:'fixture',file_id:'sample.json',file_size:20} as any
  view=mount(PageCode);await flushPromises();expect(view.text()).toContain('"milestone":"M7"')
 })
+
+it('explains a corrupt Word file without parser jargon and retries the same file in place',async()=>{
+ const bytes=new Uint8Array(await readFile('tests/assets/m7/sample.docx'))
+ const read=vi.fn().mockResolvedValueOnce(new Response('not a zip file')).mockResolvedValueOnce(new Response(bytes))
+ vi.stubGlobal('fetch',read)
+ useAppStore().pageDocx={file_name:'retry.docx',preview_url:'http://127.0.0.1:18479/fixture',user_id:'fixture',drive_id:'fixture',file_id:'retry.docx'} as any
+ view=mount(PageDocx,{attachTo:document.body})
+ await vi.waitFor(()=>expect(view!.get('[role=alert]').text()).toContain('格式为 .docx'))
+ expect(view.text()).not.toContain('central directory')
+ await view.get('.document-recovery button').trigger('click')
+ await vi.waitFor(()=>expect(view!.text()).toContain('BoxPlayer M7 DOCX fixture'));expect(read).toHaveBeenCalledTimes(2)
+})

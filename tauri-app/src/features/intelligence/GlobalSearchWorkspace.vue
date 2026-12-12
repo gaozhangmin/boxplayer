@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {ref,watch,nextTick} from 'vue'
 import {Sparkles} from 'lucide-vue-next'
+import { t } from '@/features/media/electron/i18n'
 import PageGlobalSearch from '@/features/media/electron/layout/PageGlobalSearch.vue'
 import {useAgentStore} from '@/features/netdisk-agent/state/useAgentStore'
 const props=defineProps<{query?:string}>()
@@ -43,18 +44,16 @@ function handoffToAgent(){
 </script>
 <template>
   <div ref="root" class="gs-workspace-host">
-    <div class="gs-handoff-bar">
+    <PageGlobalSearch ref="page"><template #actions>
       <button type="button" class="gs-handoff-btn" data-testid="global-search-handoff-btn" @click="handoffToAgent">
         <Sparkles :size="13" />
-        <span>让助手继续处理</span>
+        <span>{{ t('search.agentHandoff') }}</span>
       </button>
-    </div>
-    <PageGlobalSearch ref="page"/>
+    </template></PageGlobalSearch>
   </div>
 </template>
 <style scoped>
 .gs-workspace-host{position:relative;display:flex;flex-direction:column;height:100%;min-height:0}
-.gs-handoff-bar{position:absolute;top:12px;right:18px;z-index:20}
 .gs-handoff-btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:1px solid var(--border);border-radius:999px;background:var(--background);color:var(--foreground);font-size:12px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.08);cursor:pointer}
 .gs-handoff-btn:hover{border-color:var(--primary);color:var(--primary)}
 </style>

@@ -24,8 +24,7 @@ export interface ServerHomeShelfDisplay {
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import HomeShelfViewport from '../library/electron/HomeShelfViewport.vue'
-import UnifiedMediaRow from '../library/electron/UnifiedMediaRow.vue'
+import ServerHomeShelfItem from './ServerHomeShelfItem.vue'
 
 const props = defineProps<{
   rows: ServerHomeRow[]
@@ -52,17 +51,11 @@ const shownRows = computed<ServerHomeRow[]>(previous => {
 </script>
 
 <template>
-  <HomeShelfViewport
+  <ServerHomeShelfItem
     v-for="row in shownRows"
     :key="row.key"
-    v-memo="[row, display, portrait, row.needsPreview && !row.items.length]"
-    report-viewport
-    :snapshot="display.snapshot(row.key)"
-    :landscape="row.key === 'resume' || !portrait"
-    :reserve-height="row.needsPreview && !row.items.length"
-    @visible="visible => display.visibility(row, visible, false)"
-    @in-viewport="visible => display.visibility(row, visible, true)"
-  >
-    <UnifiedMediaRow :row="display.row(row)" :retrying="row.loading" />
-  </HomeShelfViewport>
+    :row="row"
+    :portrait="portrait"
+    :display="display"
+  />
 </template>

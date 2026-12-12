@@ -37,7 +37,9 @@ it('keeps real information cards selectable by mouse and keyboard, with inspecti
   await alternate.trigger('keydown', { key: ' ' })
   expect(wrapper.emitted('select')).toEqual([[cards[2]], [cards[2]], [cards[2]]])
   await alternate.trigger('dblclick')
-  expect(wrapper.emitted('inspect')).toEqual([[cards[2]]])
+  await wrapper.get('button[aria-label="查看English AAC stereo详情"]').trigger('click')
+  expect(wrapper.emitted('inspect')).toEqual([[cards[2]], [cards[2]]])
+  expect(wrapper.emitted('select')).toHaveLength(3)
   await wrapper.setProps({ cards: cards.map(card => ({ ...card, selected: card.kind === 'audio' ? card.id === 'audio-2' : card.selected })) })
   expect(wrapper.get('.detail-media-card-audio').attributes('aria-pressed')).toBe('false')
   expect(alternate.attributes('aria-pressed')).toBe('true')
@@ -72,6 +74,22 @@ it('passes the newly selected audio stream through the real server detail playba
   expect(audio[1]!.attributes('aria-pressed')).toBe('true')
   await wrapper.get('[data-test-play]').trigger('click')
   expect(wrapper.emitted('play')?.[0]).toEqual([item, { audio: { ordinal: 1, index: 2 } }])
+})
+it('uses the selected audio on the current episode’s play overlay, without leaking that selection to a different episode',async()=>{
+ const episode=(id:string,n:number)=>normalizeItem({Id:id,Type:'Episode',Name:id,IndexNumber:n,MediaSources:[{Id:id+'-version',MediaStreams:[
+  {Type:'Video',Index:0,Codec:'h264'},{Type:'Audio',Index:n,Language:'eng',Codec:'aac',IsDefault:true},{Type:'Audio',Index:n+5,Language:'zho',Codec:'aac'},
+ ]}]},false)
+ const a=episode('First',1),b=episode('Second',2)
+ const view=mount(ServerDetail,{props:{item:a,episodes:[a,b],account:{id:'ux-local',providerId:'emby',name:'Fixture',baseUrl:'https://fixture.invalid',authOrigins:[]},children:[],similar:[],menuEntries:[]},
+ global:{plugins:[createPinia()],stubs:{MediaDetailPage:{template:'<main><slot/></main>'},ServerArtwork:true,MediaSourceRatings:true}}})
+ wrappers.push(view)
+ const audio=view.findAll('[data-media-kind="audio"]')
+ await audio[1]!.trigger('click')
+ await view.get('button[aria-label="播放 First"]').trigger('click')
+ await view.get('button[aria-label="播放 Second"]').trigger('click')
+ expect(view.emitted('play')).toEqual([[a,{audio:{ordinal:1,index:6}}],[b]])
+ await view.get('button[aria-label="选择 Second"]').trigger('click')
+ expect(view.get('button[aria-label="选择 Second"]').attributes('aria-pressed')).toBe('true')
 })
 it('exports real mounted cards with the production detail, server and global CSS for browser geometry checks', async () => {
   const wrapper = render({ file: { source: 'Fixture server', name: 'Fixture.mp4', path: '/fixture/Fixture.mp4' } })

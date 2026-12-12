@@ -61,6 +61,11 @@ function playDetail(){
  for(const card of streamCards.value)if(selectedCards.value[card.kind]===card.id)tracks[card.kind]=card.choice
  emit('play',displayed.value,tracks)
 }
+// The play overlay on the current episode must honor the same selected tracks as the main play button.
+function playEpisode(episode:ServerItem) {
+ if (episode.id===displayed.value.id) playDetail()
+ else emit('play',episode)
+}
 function selectVersion(id:string){selectedVersion.value=id;setServerPlaybackSource(props.account.id,displayed.value.id,id)}
 
 const detailBackdropUrl=computed(()=>props.item.backdropPath),detailLogoUrl=computed(()=>props.item.logoPath)
@@ -76,9 +81,16 @@ const detailTechnicalLine=computed(()=>[displayed.value.duration?Math.round(disp
 const detailMetaBadges=computed(()=>[displayed.value.sortValues?.officialRating].filter(Boolean))
 const detailGenreLine=computed(()=>displayed.value.genres.join(' / ')),currentOverviewText=computed(()=>displayed.value.overview)
 const seasons = computed(() => props.children.filter(item => item.kind === 'season'))
-const selectedSeason = computed(() => seasons.value.find(item => item.id === props.selectedSeasonId))
-const episodeItems=computed(()=>[...(props.episodes||props.children.filter(item=>item.kind==='episode'))]
-  .sort((a,b)=>(a.episode??Infinity)-(b.episode??Infinity)))
+const selectedSeason = computed(() => seasons.value.find(item => item.id === props.selectedSeasonId) || seasons.value[0])
+const childEpisodes = computed(() => props.children.filter(item => item.kind === 'episode'))
+const episodeItems=computed(()=>{
+  const list = props.episodes?.length
+    ? props.episodes
+    : props.episodes === undefined || (!props.seasonLoading && childEpisodes.value.length)
+      ? childEpisodes.value
+      : []
+  return [...list].sort((a,b)=>(a.episode??Infinity)-(b.episode??Infinity))
+})
 function primaryArtwork(id:string) {
   return props.account.providerId === 'plex' ? undefined : `Items/${encodeURIComponent(id)}/Images/Primary?maxWidth=400`
 }
@@ -192,7 +204,33 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
 
     <section v-if="children.length||episodeItems.length" class="episodes-section">
       <div v-if="seasons.length" class="season-tabs">
-        <button v-for="season in seasons" :key="season.id" type="button" class="tag-item clickable" :aria-pressed="selectedSeasonId === season.id" @click="emit('season',season)">{{season.name}}</button>
+        <ElectronTrigger>
+          <button
+            type="button"
+            class="tag-item clickable season-picker-trigger"
+            aria-haspopup="menu"
+            :aria-pressed="Boolean(selectedSeason)"
+          >
+            <span>{{ selectedSeason?.name || seasons[0]?.name }}</span>
+            <ChevronDown :size="14" />
+          </button>
+          <template #content>
+            <div class="server-detail-menu season-picker-menu">
+              <button
+                v-for="season in seasons"
+                :key="season.id"
+                type="button"
+                class="detail-version-option"
+                :class="{ active: selectedSeason?.id === season.id }"
+                :aria-pressed="selectedSeason?.id === season.id"
+                @click="emit('season', season)"
+              >
+                <span>{{ season.name }}</span>
+                <span v-if="selectedSeason?.id === season.id" class="detail-version-check">当前</span>
+              </button>
+            </div>
+          </template>
+        </ElectronTrigger>
       </div>
       <MediaLoadingIndicator v-if="seasonLoading" :size="24" />
       <p v-else-if="seasonError" class="season-status" role="alert">
@@ -200,17 +238,17 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
         <button v-if="selectedSeason" type="button" class="tag-item clickable" @click="emit('season', selectedSeason)">{{ t('retry') }}</button>
       </p>
       <div v-if="episodeItems.length" class="episodes-grid">
-        <div v-for="episode in episodeItems" :key="episode.id" class="episode-card" :class="{active:selectedEpisode?.id===episode.id}" role="button" tabindex="0" @click="selectedEpisode=episode" @keydown.enter="selectedEpisode=episode" @contextmenu.prevent="emit('action','menu',episode)">
+        <div v-for="episode in episodeItems" :key="episode.id" class="episode-card" :class="{active:selectedEpisode?.id===episode.id}" @click="selectedEpisode=episode" @contextmenu.prevent="emit('action','menu',episode)">
           <div class="episode-thumbnail"><WatchedIndicator corner :watched="episode.watched"/>
-            <ServerArtwork :account="account" :path="episode.backdropPath||episode.imagePath||primaryArtwork(episode.id)" :alt="episode.name"/>
-            <button type="button" class="episode-play-overlay" :aria-label="'播放 '+episode.name" @click.stop="emit('play',episode)">
+            <ServerArtwork :account="account" :path="episode.backdropPath||episode.imagePath||primaryArtwork(episode.id)" :alt="episode.name" defer-until-visible/>
+            <button type="button" class="episode-play-overlay" :aria-label="'播放 '+episode.name" @click.stop="playEpisode(episode)">
               <Play :size="20" fill="currentColor"/>
             </button>
             <progress v-if="episode.progress" class="detail-episode-progress" :value="episode.progress" max="100" aria-label="播放进度" />
           </div>
-          <div class="episode-info">
-            <div class="episode-title">{{ episode.episode != null ? `E${episode.episode} · ` : '' }}{{ episode.name }}</div>
-          </div>
+          <button type="button" class="episode-info episode-select" :aria-label="'选择 '+episode.name" :aria-pressed="selectedEpisode?.id===episode.id" @click.stop="selectedEpisode=episode">
+            <span class="episode-title">{{ episode.episode != null ? `E${episode.episode} · ` : '' }}{{ episode.name }}</span>
+          </button>
         </div>
       </div>
     </section>
@@ -221,7 +259,7 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
       <div class="cast-list">
         <button v-for="person in item.people" :key="person.id+person.role" class="cast-card" @click="emit('person',person)">
           <div class="cast-avatar">
-            <ServerArtwork :account="account" :path="person.imagePath||primaryArtwork(person.id)" alt=""><template #fallback><div class="cast-avatar-placeholder" aria-hidden="true"><UserRound :size="32" /></div></template></ServerArtwork>
+            <ServerArtwork :account="account" :path="person.imagePath||primaryArtwork(person.id)" alt="" defer-until-visible><template #fallback><div class="cast-avatar-placeholder" aria-hidden="true"><UserRound :size="32" /></div></template></ServerArtwork>
           </div>
           <div class="cast-name">{{person.name}}</div>
           <div class="cast-role">{{person.role}}</div>
@@ -233,7 +271,7 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
       <div class="episodes-grid">
         <button v-for="clip in section.items" :key="clip.id" class="episode-card" type="button" :disabled="busy" @click="emit('playExtra', clip)">
           <div class="episode-thumbnail">
-            <ServerArtwork :account="account" :path="clip.imagePath" :alt="clip.name" />
+            <ServerArtwork :account="account" :path="clip.imagePath" :alt="clip.name" defer-until-visible />
           </div>
           <div class="episode-info episode-title">{{ clip.name }}</div>
         </button>
@@ -246,7 +284,7 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
       <div class="episodes-grid collection-poster-rail">
         <button v-for="item in similar" :key="item.id" class="episode-card collection-poster-card" @click="emit('select',item)">
           <div class="episode-thumbnail">
-            <ServerArtwork :account="account" :path="item.imagePath" :alt="item.name"/>
+            <ServerArtwork :account="account" :path="item.imagePath" :alt="item.name" defer-until-visible/>
             <WatchedIndicator corner :watched="item.watched"/>
             <PosterRatingBadge :rating="item.rating" :is-movie="item.kind==='movie'"/>
           </div>
@@ -329,8 +367,29 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
   background: var(--primary);
   color: var(--primary-foreground);
 }
+.season-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.season-picker-menu .detail-version-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.season-picker-menu .detail-version-option.active {
+  color: var(--primary);
+  font-weight: 600;
+}
+.season-picker-menu .detail-version-check {
+  font-size: 12px;
+  opacity: 0.78;
+}
 .season-status {
   color: var(--scraped-detail-muted);
   margin: 0 0 12px;
 }
 </style>
+
+<style scoped>.episode-select { display: block; width: 100%; text-align: start; background: transparent; border: 0; font: inherit; color: inherit; cursor: pointer; }.episode-select:focus-visible { outline: 2px solid var(--bp-border-focus); outline-offset: -2px; }</style>

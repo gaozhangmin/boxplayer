@@ -58,5 +58,5 @@ function run(action: string) { window.dispatchEvent(new CustomEvent('boxplayer:l
 <style scoped>
 .library-object-actions{display:flex;flex-direction:column;min-width:210px;padding:4px}
 button{display:flex;align-items:center;gap:10px;border:0;background:transparent;color:inherit;padding:10px 14px;text-align:left;cursor:pointer;font:inherit}
-button svg{color:#ff8800}button:hover{background:var(--color-fill-2)}button.destructive,button.destructive svg{color:#f53f3f}
+button svg{color:var(--bp-brand-primary)}button:hover{background:var(--bp-surface-hover)}button.destructive,button.destructive svg{color:var(--bp-status-danger)}
 </style>

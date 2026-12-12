@@ -4,7 +4,9 @@ import { nativeCall } from '@/platform/native'
 import type { ServerSegment } from './serverSegments'
 
 type Lookup = {
-  tvdbId: number
+  tvdbId?: number
+  tmdbId?: number
+  imdbId?: string
   durationMs: number
   season?: number
   episode?: number
@@ -49,9 +51,37 @@ function jellyfinTvdbId(item: JellyfinItem) {
     .map(([, value]) => positiveId(value)))
 }
 
+function jellyfinTmdbId(item: JellyfinItem) {
+  return uniqueId(Object.entries(item.ProviderIds ?? {}).filter(([name]) => name.toLowerCase() === 'tmdb')
+    .map(([, value]) => positiveId(value)))
+}
+
+function validImdbId(value?: string) {
+  const trimmed = value?.trim().toLowerCase()
+  return trimmed && /^tt\d{1,12}$/.test(trimmed) ? trimmed : undefined
+}
+
+function jellyfinImdbId(item: JellyfinItem) {
+  const valid = [...new Set(Object.entries(item.ProviderIds ?? {}).filter(([name]) => name.toLowerCase() === 'imdb')
+    .map(([, value]) => validImdbId(value)).filter((id): id is string => Boolean(id)))]
+  return valid.length === 1 ? valid[0] : undefined
+}
+
 function plexTvdbId(item: PlexItem) {
   if (!Array.isArray(item.Guid)) return
   return uniqueId(item.Guid.map(guid => positiveId(guid?.id?.match(/^tvdb:\/\/(\d+)$/)?.[1])))
+}
+
+function plexTmdbId(item: PlexItem) {
+  if (!Array.isArray(item.Guid)) return
+  return uniqueId(item.Guid.map(guid => positiveId(guid?.id?.match(/^tmdb:\/\/(\d+)$/)?.[1])))
+}
+
+function plexImdbId(item: PlexItem) {
+  if (!Array.isArray(item.Guid)) return
+  const valid = [...new Set(item.Guid.map(guid => validImdbId(guid?.id?.match(/^imdb:\/\/(tt\d+)$/i)?.[1]))
+    .filter((id): id is string => Boolean(id)))]
+  return valid.length === 1 ? valid[0] : undefined
 }
 
 export function episodeOrder(value?: string) {
@@ -69,8 +99,8 @@ function episodeNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff
 }
 
-async function jellyfinLookup(account: Account, itemId: string, versionId: string, signal: AbortSignal): Promise<Lookup | undefined> {
-  if (!account.userId) return
+async function jellyfinLookup(account: Account, itemId: string, versionId: string, signal: AbortSignal): Promise<Lookup[]> {
+  if (!account.userId) return []
   async function item(id: string) {
     if (signal.aborted || !/^[a-zA-Z0-9_-]{1,256}$/.test(id)) return
     const path = `Users/${encodeURIComponent(account.userId!)}/Items/${encodeURIComponent(id)}?Fields=ProviderIds,MediaSources`
@@ -78,23 +108,31 @@ async function jellyfinLookup(account: Account, itemId: string, versionId: strin
     return result?.Id === id ? result : undefined
   }
   const detail = await item(itemId)
-  if (!detail || (detail.Type !== 'Movie' && detail.Type !== 'Episode') || !Array.isArray(detail.MediaSources)) return
+  if (!detail || (detail.Type !== 'Movie' && detail.Type !== 'Episode') || !Array.isArray(detail.MediaSources)) return []
   const versions = detail.MediaSources.filter(version => version?.Id === versionId)
   const ticks = versions.length === 1 ? versions[0]?.RunTimeTicks : undefined
-  if (ticks === undefined || !Number.isSafeInteger(ticks) || ticks <= 0) return
+  if (ticks === undefined || !Number.isSafeInteger(ticks) || ticks <= 0) return []
   const durationMs = Math.floor(ticks / 10_000)
   const id = jellyfinTvdbId(detail)
-  if (detail.Type === 'Movie') return id ? { tvdbId: id, durationMs } : undefined
+  if (detail.Type === 'Movie') {
+    if (id) return [{ tvdbId: id, durationMs }]
+    const movieLookups: Lookup[] = []
+    const tmdbId = jellyfinTmdbId(detail)
+    if (tmdbId) movieLookups.push({ tmdbId, durationMs })
+    const imdbId = jellyfinImdbId(detail)
+    if (imdbId) movieLookups.push({ imdbId, durationMs })
+    return movieLookups
+  }
   const { SeriesId, ParentIndexNumber: season, IndexNumber: episode, IndexNumberEnd: end } = detail
-  if (!SeriesId || !episodeNumber(season) || !episodeNumber(episode) || (end ?? episode) !== episode) return
+  if (!SeriesId || !episodeNumber(season) || !episodeNumber(episode) || (end ?? episode) !== episode) return []
   const series = await item(SeriesId)
-  if (series?.Type !== 'Series') return
+  if (series?.Type !== 'Series') return []
   const tvdbId = jellyfinTvdbId(series)
   const mapping = episodeOrder(series.DisplayOrder)
-  if (tvdbId && mapping) return { tvdbId, durationMs, season, episode, episodeId: id, mapping }
+  return tvdbId && mapping ? [{ tvdbId, durationMs, season, episode, episodeId: id, mapping }] : []
 }
 
-async function plexLookup(account: Account, itemId: string, versionId: string, signal: AbortSignal): Promise<Lookup | undefined> {
+async function plexLookup(account: Account, itemId: string, versionId: string, signal: AbortSignal): Promise<Lookup[]> {
   async function item(id: string) {
     if (signal.aborted || !/^\d{1,19}$/.test(id)) return
     const result = await json<{ MediaContainer?: { Metadata?: PlexItem[] } }>(
@@ -104,24 +142,36 @@ async function plexLookup(account: Account, itemId: string, versionId: string, s
     if (Array.isArray(rows) && rows.length === 1 && String(rows[0]?.ratingKey) === id) return rows[0]
   }
   const detail = await item(itemId)
-  if (!detail || !Array.isArray(detail.Media)) return
+  if (!detail || !Array.isArray(detail.Media)) return []
   const versions = detail.Media.filter(media => Array.isArray(media?.Part) && media.Part.length === 1 && media.Part[0]?.key
     && String(media.id ?? media.Part[0].key) === versionId)
   const durationMs = versions.length === 1 ? versions[0]?.Part?.[0]?.duration ?? versions[0]?.duration : undefined
+  if (durationMs === undefined || !Number.isSafeInteger(durationMs) || durationMs <= 0) return []
   const id = plexTvdbId(detail)
-  if (!id || durationMs === undefined || !Number.isSafeInteger(durationMs) || durationMs <= 0) return
-  if (detail.type === 'movie') return { tvdbId: id, durationMs }
+  if (detail.type === 'movie') {
+    if (id) return [{ tvdbId: id, durationMs }]
+    const movieLookups: Lookup[] = []
+    const tmdbId = plexTmdbId(detail)
+    if (tmdbId) movieLookups.push({ tmdbId, durationMs })
+    const imdbId = plexImdbId(detail)
+    if (imdbId) movieLookups.push({ imdbId, durationMs })
+    return movieLookups
+  }
   const { index: episode, parentIndex: season, grandparentRatingKey: showKey } = detail
-  if (detail.type !== 'episode' || !episodeNumber(season) || !episodeNumber(episode) || !showKey) return
+  if (!id || detail.type !== 'episode' || !episodeNumber(season) || !episodeNumber(episode) || !showKey) return []
   const show = await item(String(showKey))
   const tvdbId = show?.type === 'show' ? plexTvdbId(show) : undefined
-  if (tvdbId) return { tvdbId, durationMs, season, episode, episodeId: id, mapping: 'default' }
+  return tvdbId ? [{ tvdbId, durationMs, season, episode, episodeId: id, mapping: 'default' }] : []
 }
 
 export async function loadCommunitySegments(account: Account, itemId: string, versionId: string, signal: AbortSignal) {
-  const lookup = account.providerId === 'plex'
+  const lookups = account.providerId === 'plex'
     ? await plexLookup(account, itemId, versionId, signal)
     : await jellyfinLookup(account, itemId, versionId, signal)
-  if (!lookup || signal.aborted) return []
-  return nativeCall<ServerSegment[]>('community_segment_lookup', { lookup })
+  for (const lookup of lookups) {
+    if (signal.aborted) return []
+    const segments = await nativeCall<ServerSegment[]>('community_segment_lookup', { lookup })
+    if (segments.length > 0) return segments
+  }
+  return []
 }

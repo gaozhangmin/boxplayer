@@ -1,32 +1,36 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { t } from '../i18n'
 import { Search, X, RotateCcw, Sparkles, Pause } from 'lucide-vue-next'
 
-const props = defineProps<{ modelValue: string; loading: boolean; searched: boolean; placeholder?: string; aiEnabled?: boolean; showAiToggle?: boolean }>()
+const props = defineProps<{ modelValue: string; loading: boolean; searched: boolean; placeholder?: string; searchEnabled?: boolean; aiEnabled?: boolean; showAiToggle?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; search: []; reset: []; pause: []; 'toggle-ai': [] }>()
 const isFocused = ref(false)
 const inputEl = ref<HTMLInputElement|null>(null)
 
-function handleSearch() { (document.activeElement as HTMLElement)?.blur(); emit('search') }
-function handleKeydown(e: KeyboardEvent) { if(!e.isComposing&&e.key==='Enter'){e.preventDefault();e.stopPropagation();handleSearch()} }
-function handleReset() { emit('update:modelValue',''); emit('reset') }
-defineExpose({ focusInput: () => inputEl.value?.focus(), blurInput: () => inputEl.value?.blur() })
+const text = computed({ get: () => props.modelValue, set: value => emit('update:modelValue', value) })
+const canSubmit = computed(() => props.searchEnabled !== false && text.value.trim().length >= 2)
+function focusInput() { inputEl.value?.focus({ preventScroll: true }) }
+function handleSearch() { if (props.searchEnabled !== false && (inputEl.value?.value ?? text.value).trim().length >= 2) { focusInput(); emit('search') } }
+function handleKeydown(e: KeyboardEvent) { if(!e.isComposing&&e.keyCode!==229&&e.key==='Enter'){e.preventDefault();e.stopPropagation();handleSearch()} }
+function handleReset() { emit('update:modelValue',''); emit('reset'); focusInput() }
+defineExpose({ focusInput, blurInput: () => inputEl.value?.blur() })
 </script>
 
 <template>
   <div class="ph-box" :class="{focused:isFocused}">
     <Search :size="20" :stroke-width="1.8" class="ph-box-icon" />
-    <input ref="inputEl" :value="modelValue" type="text" class="ph-box-input" :placeholder="placeholder||'搜索全网网盘资源...'" autocomplete="off" spellcheck="false"
-      @input="emit('update:modelValue',($event.target as HTMLInputElement).value)" @keydown="handleKeydown" @focus="isFocused=true" @blur="isFocused=false" />
+    <input ref="inputEl" v-model="text" type="text" :aria-label="placeholder || t('common.search')" class="ph-box-input" :placeholder="placeholder||'搜索全网网盘资源...'" autocomplete="off" spellcheck="false"
+      @keydown="handleKeydown" @focus="isFocused=true" @blur="isFocused=false" />
     <div class="ph-box-actions">
-      <button v-if="modelValue&&!loading&&!searched" class="ph-box-btn" type="button" title="清除" @click="emit('update:modelValue','');inputEl?.focus()"><X :size="16" :stroke-width="2" /></button>
-      <button v-if="loading" class="ph-box-btn ph-box-btn-stop" type="button" title="停止搜索" @click="emit('pause')"><Pause :size="15" :stroke-width="2.5" /></button>
-      <button v-if="searched&&!loading" class="ph-box-btn ph-box-btn-reset" type="button" title="重置" @click="handleReset"><RotateCcw :size="16" :stroke-width="1.5" /></button>
+      <button v-if="modelValue&&!loading&&!searched" class="ph-box-btn" type="button" :title="t('common.clear')" @click="emit('update:modelValue','');inputEl?.focus()"><X :size="16" :stroke-width="2" /></button>
+      <button v-if="loading" class="ph-box-btn ph-box-btn-stop" type="button" :title="t('search.stop')" @click="emit('pause')"><Pause :size="15" :stroke-width="2.5" /></button>
+      <button v-if="searched&&!loading" class="ph-box-btn ph-box-btn-reset" type="button" :title="t('search.clearQuery')" @click="handleReset"><RotateCcw :size="16" :stroke-width="1.5" /></button>
       <button v-if="showAiToggle" class="ph-box-btn ph-box-btn-ai" :class="{ active: aiEnabled }" type="button" :title="aiEnabled ? '关闭 AI 搜索（Pro）' : '开启 AI 搜索（Pro）'" @click="emit('toggle-ai')">
         <Sparkles :size="15" :stroke-width="1.8" />
         <span class="ph-pro-corner">Pro</span>
       </button>
-      <button class="ph-box-btn ph-box-btn-search" type="button" title="搜索" :disabled="!modelValue.trim()" @click="handleSearch"><Search :size="16" :stroke-width="2" /></button>
+      <button class="ph-box-btn ph-box-btn-search" type="button" :title="t('common.search')" :disabled="!canSubmit" @click="handleSearch"><Search :size="16" :stroke-width="2" /></button>
     </div>
   </div>
 </template>
@@ -41,6 +45,7 @@ defineExpose({ focusInput: () => inputEl.value?.focus(), blurInput: () => inputE
 .ph-box-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;color:var(--color-text-3);background:var(--color-fill-1);border:0;border-radius:8px;cursor:pointer;transition:background .15s,color .15s}
 .ph-box-btn{position:relative}
 .ph-box-btn:hover:not(:disabled){background:var(--color-fill-2);color:var(--color-text-2)}
+.ph-box-btn:focus-visible{outline:2px solid rgb(var(--primary-6));outline-offset:2px}
 .ph-box-btn:disabled{opacity:.4;cursor:default}
 .ph-box-btn-search{color:#fff;background:rgb(var(--primary-6))}
 .ph-box-btn-search:hover:not(:disabled){background:rgb(var(--primary-5));color:#fff}

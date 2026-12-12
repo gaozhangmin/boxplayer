@@ -2,7 +2,8 @@
 import {intelligenceFetch as fetch} from '@/features/intelligence/streamFetch'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import useSettingStore from './settingstore'
-import IconFont from '../components/IconFont.vue'
+import BpSwitch from '@/components/bp/BpSwitch.vue'
+import BpTextField from '@/components/bp/BpTextField.vue'
 import { migrateSoleSavedBYOKAsDefault, testAIConnection } from '../utils/bookAI'
 import message from '../utils/message'
 import { fetchOpenRouterModels } from '../services/ai/providers/OpenRouterProvider'
@@ -12,6 +13,7 @@ import { isPro, isLoggedIn as nativeLoggedIn } from '../utils/usageLimit'
 import { openExternal } from '../utils/electronhelper'
 import { buildProPurchaseUrlForCurrentSession } from '../utils/boxplayerAuth'
 import { t } from '../i18n'
+import { ChevronDown, ChevronUp } from 'lucide-vue-next'
 import { loadProviderConfig, saveProviderConfig, removeProviderConfig } from '../utils/aiProviderConfig'
 
 const tn = (key: Parameters<typeof t>[0], name: string) => t(key).replace('{name}', name)
@@ -340,26 +342,29 @@ async function runConnectionTest() {
     <div class='settinghead'>{{ t('settings.ai.reedySearch') }}</div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.enableReedy') }}</span>
-      <a-switch v-model:model-value='aiReedyEnabled' />
+      <BpSwitch :aria-label="t('settings.ai.enableReedy')" v-model='aiReedyEnabled' />
       <span class='ai-hint'>{{ t('settings.ai.reedyHint') }}</span>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.spoilerProtection') }}</span>
-      <a-switch v-model:model-value='aiSpoilerProtection' />
+      <BpSwitch :aria-label="t('settings.ai.spoilerProtection')" v-model='aiSpoilerProtection' />
       <span class='ai-hint'>{{ t('settings.ai.spoilerHint') }}</span>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.contextChunks') }}</span>
-      <a-input-number v-model:model-value='aiMaxContextChunks' :min='1' :max='12' style='width:90px' />
-      <span style='margin-left:24px'>{{ t('settings.ai.indexingMode') }}</span>
-      <a-select v-model:model-value='aiIndexingMode' style='width:130px'>
-        <a-option value='on-demand'>{{ t('settings.ai.onDemand') }}</a-option>
-        <a-option value='background'>{{ t('settings.ai.background') }}</a-option>
-      </a-select>
+      <a-input-number :input-attrs="{ 'aria-label': t('settings.ai.contextChunks') }" v-model:model-value='aiMaxContextChunks' :min='1' :max='12' style='width:90px'>
+        <template #plus><ChevronUp :size="12" aria-hidden="true"/><span class="ai-control-name">{{ t('settings.ai.contextChunks') }} +1</span></template>
+        <template #minus><ChevronDown :size="12" aria-hidden="true"/><span class="ai-control-name">{{ t('settings.ai.contextChunks') }} −1</span></template>
+      </a-input-number>
+      <label style='margin-left:24px' for="ai-indexingMode">{{ t('settings.ai.indexingMode') }}</label>
+      <select class="ai-native-select" id="ai-indexingMode" :aria-label="t('settings.ai.indexingMode')" v-model='aiIndexingMode' style='width:130px'>
+        <option value='on-demand'>{{ t('settings.ai.onDemand') }}</option>
+        <option value='background'>{{ t('settings.ai.background') }}</option>
+      </select>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.agentRuntime') }}</span>
-      <a-switch v-model:model-value='aiReedyRuntime' :checked-value="'agent'" :unchecked-value="'mvp'" :disabled='!aiReedyEnabled' />
+      <BpSwitch :aria-label="t('settings.ai.agentRuntime')" :model-value="aiReedyRuntime === 'agent'" :disabled='!aiReedyEnabled' @update:model-value="aiReedyRuntime = $event ? 'agent' : 'mvp'" />
       <span class='ai-hint'>{{ aiReedyRuntime === 'agent' ? t('settings.ai.agentModeHint') : t('settings.ai.toolModeHint') }}</span>
     </div>
     <div class='ai-footnote'>{{ t('settings.ai.agentFootnote') }}</div>
@@ -369,7 +374,7 @@ async function runConnectionTest() {
     <div class='settinghead'>{{ t('settings.ai.mediaScraping') }}</div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.enableMediaScraping') }}</span>
-      <a-switch v-model:model-value='aiMediaScrapeEnabled' />
+      <BpSwitch :aria-label="t('settings.ai.enableMediaScraping')" v-model='aiMediaScrapeEnabled' />
       <span class='ai-hint'>{{ t('settings.ai.mediaScrapingHint') }}</span>
     </div>
   </div>
@@ -377,57 +382,62 @@ async function runConnectionTest() {
   <div class='settingcard'>
     <div class='settinghead'>{{ t('settings.ai.mediaAcquisitionPrefs') }}</div>
     <div class='settingrow'>
-      <span class='ai-reedy-label'>{{ t('settings.ai.resourceQuality') }}</span>
-      <a-select v-model:model-value='mediaAcquisitionPreferredQuality' style='width:150px'>
-        <a-option value='auto'>{{ t('settings.ai.qualityAuto') }}</a-option>
-        <a-option value='2160p'>{{ t('settings.ai.quality4k') }}</a-option>
-        <a-option value='1080p'>{{ t('settings.ai.quality1080p') }}</a-option>
-        <a-option value='720p'>{{ t('settings.ai.quality720p') }}</a-option>
-        <a-option value='480p'>{{ t('settings.ai.quality480p') }}</a-option>
-      </a-select>
+      <label class='ai-reedy-label' for="ai-resourceQuality">{{ t('settings.ai.resourceQuality') }}</label>
+      <select class="ai-native-select" id="ai-resourceQuality" :aria-label="t('settings.ai.resourceQuality')" v-model='mediaAcquisitionPreferredQuality' style='width:150px'>
+        <option value='auto'>{{ t('settings.ai.qualityAuto') }}</option>
+        <option value='2160p'>{{ t('settings.ai.quality4k') }}</option>
+        <option value='1080p'>{{ t('settings.ai.quality1080p') }}</option>
+        <option value='720p'>{{ t('settings.ai.quality720p') }}</option>
+        <option value='480p'>{{ t('settings.ai.quality480p') }}</option>
+      </select>
       <span class='ai-hint'>{{ t('settings.ai.resourceQualityHint') }}</span>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.fetchSubtitles') }}</span>
-      <a-switch v-model:model-value='mediaAcquisitionFetchSubtitles' />
+      <BpSwitch :aria-label="t('settings.ai.fetchSubtitles')" v-model='mediaAcquisitionFetchSubtitles' />
       <span class='ai-hint'>{{ t('settings.ai.fetchSubtitlesHint') }}</span>
     </div>
     <div class='settingrow' :class='{ disabled: !mediaAcquisitionFetchSubtitles }'>
-      <span class='ai-reedy-label'>{{ t('settings.ai.subtitleLanguage') }}</span>
-      <a-select v-model:model-value='mediaAcquisitionSubtitleLanguage' :disabled='!mediaAcquisitionFetchSubtitles' style='width:150px'>
-        <a-option value='zh-CN'>{{ t('settings.ai.langChineseDefault') }}</a-option>
-        <a-option value='zh-Hant'>{{ t('settings.ai.langTraditionalChinese') }}</a-option>
-        <a-option value='en'>{{ t('settings.ai.langEnglish') }}</a-option>
-        <a-option value='ja'>{{ t('settings.ai.langJapanese') }}</a-option>
-        <a-option value='ko'>{{ t('settings.ai.langKorean') }}</a-option>
-        <a-option value='auto'>{{ t('settings.ai.langAny') }}</a-option>
-      </a-select>
+      <label class='ai-reedy-label' for="ai-subtitleLanguage">{{ t('settings.ai.subtitleLanguage') }}</label>
+      <select class="ai-native-select" id="ai-subtitleLanguage" :aria-label="t('settings.ai.subtitleLanguage')" v-model='mediaAcquisitionSubtitleLanguage' :disabled='!mediaAcquisitionFetchSubtitles' style='width:150px'>
+        <option value='zh-CN'>{{ t('settings.ai.langChineseDefault') }}</option>
+        <option value='zh-Hant'>{{ t('settings.ai.langTraditionalChinese') }}</option>
+        <option value='en'>{{ t('settings.ai.langEnglish') }}</option>
+        <option value='ja'>{{ t('settings.ai.langJapanese') }}</option>
+        <option value='ko'>{{ t('settings.ai.langKorean') }}</option>
+        <option value='auto'>{{ t('settings.ai.langAny') }}</option>
+      </select>
       <span class='ai-hint'>{{ t('settings.ai.subtitleLanguageHint') }}</span>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.autoChineseSubtitles') }}</span>
-      <a-switch v-model:model-value='mediaAcquisitionAssrtEnabled' :disabled='!mediaAcquisitionFetchSubtitles' />
+      <BpSwitch :aria-label="t('settings.ai.autoChineseSubtitles')" v-model='mediaAcquisitionAssrtEnabled' :disabled='!mediaAcquisitionFetchSubtitles' />
       <span class='ai-hint'>{{ t('settings.ai.autoChineseSubtitlesHint') }}</span>
     </div>
     <div class='settingrow' :class='{ disabled: !mediaAcquisitionAssrtEnabled || !mediaAcquisitionFetchSubtitles }'>
       <span class='ai-reedy-label'>ASSRT Token</span>
-      <a-input-password v-model:model-value='mediaAcquisitionAssrtToken' :disabled='!mediaAcquisitionAssrtEnabled || !mediaAcquisitionFetchSubtitles' allow-clear :placeholder="t('settings.ai.assrtTokenPlaceholder')" style='width:320px' />
+      <BpTextField type="password" aria-label="ASSRT Token" v-model='mediaAcquisitionAssrtToken' :disabled='!mediaAcquisitionAssrtEnabled || !mediaAcquisitionFetchSubtitles' clearable :placeholder="t('settings.ai.assrtTokenPlaceholder')" style='width:320px' />
       <span class='ai-hint'>{{ t('settings.ai.assrtTokenHint') }}</span>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.patrolTimes') }}</span>
-      <a-input v-model:model-value='mediaAcquisitionPatrolTimes' placeholder='06:00,21:00' style='width:220px' />
+      <BpTextField :aria-label="t('settings.ai.patrolTimes')" v-model='mediaAcquisitionPatrolTimes' placeholder='06:00,21:00' style='width:220px' />
       <span class='ai-hint'>{{ t('settings.ai.patrolTimesHint') }}</span>
     </div>
     <div class='settingrow'>
       <span class='ai-reedy-label'>{{ t('settings.ai.autoScanHistorical') }}</span>
-      <a-switch v-model:model-value='mediaAcquisitionAutoScanHistorical' />
+      <BpSwitch :aria-label="t('settings.ai.autoScanHistorical')" v-model='mediaAcquisitionAutoScanHistorical' />
       <span class='ai-hint'>{{ t('settings.ai.autoScanHistoricalHint') }}</span>
     </div>
   </div>
 </template>
 
 <style scoped>
+.ai-control-name{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.ai-native-select{max-width:100%;height:32px;padding:0 8px;border:1px solid var(--color-border-2);border-radius:var(--border-radius-small,4px);background:var(--color-fill-2);color:var(--color-text-1);font:inherit}
+.ai-native-select:disabled{color:var(--color-text-3)}
+.ai-native-select:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+
 /* ── empty state ── */
 .ai-empty {
   display: flex;
@@ -505,8 +515,8 @@ async function runConnectionTest() {
 }
 .ai-provider-model {
   font-size: 12px;
-  color: var(--color-text-3);
-  font-family: monospace;
+  color: var(--bp-text-secondary);
+  font-family: var(--bp-font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -527,8 +537,8 @@ async function runConnectionTest() {
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 700;
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.12);
+  color: var(--bp-status-warning);
+  background: var(--bp-status-warning-bg);
   border-radius: 999px;
   line-height: 1.3;
   flex-shrink: 0;
@@ -537,8 +547,8 @@ async function runConnectionTest() {
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--color-text-4);
-  background: var(--color-fill-2);
+  color: var(--bp-text-tertiary);
+  background: var(--bp-surface-subtle);
   border-radius: 999px;
   line-height: 1.3;
   flex-shrink: 0;
@@ -547,8 +557,8 @@ async function runConnectionTest() {
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 700;
-  color: rgb(var(--primary-6));
-  background: rgba(var(--primary-6), 0.08);
+  color: var(--bp-brand-primary);
+  background: var(--bp-brand-tint);
   border-radius: 999px;
   line-height: 1.3;
   flex-shrink: 0;
@@ -557,25 +567,25 @@ async function runConnectionTest() {
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 700;
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.25);
+  color: var(--bp-status-warning);
+  background: var(--bp-status-warning-bg);
+  border: 1px solid color-mix(in srgb, var(--bp-status-warning) 30%, transparent);
   border-radius: 999px;
   line-height: 1.3;
   flex-shrink: 0;
 }
 .ai-btn-upgrade {
-  color: #b45309 !important;
-  background: rgba(245, 158, 11, 0.1) !important;
+  color: var(--bp-status-warning) !important;
+  background: var(--bp-status-warning-bg) !important;
   font-weight: 700 !important;
 }
 .ai-btn-upgrade:hover {
-  background: rgba(245, 158, 11, 0.2) !important;
+  background: color-mix(in srgb, var(--bp-status-warning) 20%, transparent) !important;
 }
 .ai-key-preview {
-  font-family: monospace;
+  font-family: var(--bp-font-mono);
   font-size: 11px;
-  color: var(--color-text-4);
+  color: var(--bp-text-tertiary);
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;

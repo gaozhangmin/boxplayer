@@ -103,7 +103,31 @@ export const google:SourceDriver={
  async resolve(account,item){return media(account,item.id,`${googleApi}/files/${seg(item.id)}?alt=media&supportsAllDrives=true`)}
 }
 interface Cloud123Result<T>{code:number;message:string;data:T}
-function unwrap123<T>(data:Cloud123Result<T>,stage:'目录列表'|'下载地址'):T{if(data.code!==0)throw new Error(`123 ${stage}请求失败（${data.code}）`);return data.data}
+interface Cloud123TranscodeItem{url?:string;resolution?:string;height?:number;status?:number}
+function unwrap123<T>(data:Cloud123Result<T>,stage:'目录列表'|'下载地址'|'转码播放地址'):T{
+ if(data.code!==0){
+  const reason=data.code===5113?'：123网盘自用下载流量不足，请检查 123 网盘流量配额':data.code===429?'：请求过于频繁，请稍后重试':''
+  throw new Error(`123 ${stage}请求失败（${data.code}）${reason}`)
+ }
+ return data.data
+}
+function pick123DownloadUrl(data:{downloadUrl?:unknown;download_url?:unknown;url?:unknown}|undefined|null):string{
+ for(const value of [data?.downloadUrl,data?.download_url,data?.url]){if(typeof value==='string'&&value.trim())return value.trim()}
+ return ''
+}
+async function resolve123Transcode(account:Account,fileId:string,signal?:AbortSignal):Promise<ResolvedMedia|null>{
+ const data=unwrap123(await json<Cloud123Result<{list?:Cloud123TranscodeItem[]}>>(account,'GET',`https://open-api.123pan.com/api/v1/video/transcode/list?fileId=${seg(fileId)}`,undefined,JSON.parse,{Platform:'open_platform'},signal),'转码播放地址')
+ const rows=(Array.isArray(data?.list)?data.list:[]).map(row=>{
+  if(!row||typeof row!=='object'||typeof row.url!=='string')return null
+  if(typeof row.status==='number'&&row.status!==255)return null
+  try{
+   const resolved=media(account,fileId,row.url.trim())
+   const height=typeof row.height==='number'&&Number.isFinite(row.height)?row.height:Number.parseInt(String(row.resolution||'').replace(/\D+/g,''),10)||0
+   return {resolved,height}
+  }catch{return null}
+ }).filter((row):row is {resolved:ResolvedMedia;height:number}=>row!==null).sort((a,b)=>b.height-a.height)
+ return rows[0]?.resolved??null
+}
 export const cloud123:SourceDriver={
  async list(account,parent,cursor,signal){
   const q=new URLSearchParams({parentFileId:cloud123Id(parent||'0',true),limit:'100',trashed:'0'});if(cursor)q.set('lastFileId',cloud123Id(cursor,true))
@@ -114,7 +138,25 @@ export const cloud123:SourceDriver={
   if(new Set(entries.map(row=>row.id)).size!==entries.length)throw Error('123 目录返回重复文件')
   return{entries,nextCursor:last>=0?String(last):undefined}
  },
- async resolve(account,item,signal){const data=unwrap123(await json<Cloud123Result<{downloadUrl:string}>>(account,'GET',`https://open-api.123pan.com/api/v1/file/download_info?fileId=${seg(item.id)}`,undefined,JSON.parse,{Platform:'open_platform'},signal),'下载地址');return media(account,item.id,data.downloadUrl)}
+ async resolve(account,item,signal){
+  let primaryError:unknown
+  try{
+   const data=unwrap123(await json<Cloud123Result<{downloadUrl?:string;download_url?:string;url?:string}>>(account,'GET',`https://open-api.123pan.com/api/v1/file/download_info?fileId=${seg(item.id)}`,undefined,JSON.parse,{Platform:'open_platform'},signal),'下载地址')
+   const url=pick123DownloadUrl(data)
+   if(url)return media(account,item.id,url)
+   primaryError=new Error('123 网盘未返回下载地址')
+  }catch(cause){
+   if(signal?.aborted)throw cause
+   primaryError=cause
+  }
+  try{
+   const fallback=await resolve123Transcode(account,item.id,signal)
+   if(fallback)return fallback
+  }catch(fallbackCause){
+   if(signal?.aborted)throw fallbackCause
+  }
+  throw primaryError
+ }
 }
 
 export const drive115:SourceDriver={
@@ -124,8 +166,8 @@ export const drive115:SourceDriver={
 }
 
 export const quark:SourceDriver={
- async list(account,parent,cursor){const {listQuark}=await import('@/features/files/drive/quarkListing');return listQuark(account,parent,cursor)},
- async search(account,query,cursor){const {searchQuark}=await import('@/features/files/drive/quarkListing');return searchQuark(account,query,cursor)},
+ async list(account,parent,cursor,signal){const {listQuark}=await import('@/features/files/drive/quarkListing');return listQuark(account,parent,cursor,signal)},
+ async search(account,query,cursor,signal){const {searchQuark}=await import('@/features/files/drive/quarkListing');return searchQuark(account,query,cursor,signal)},
  async resolve(account,item,signal){return resolveNativeMedia<ResolvedMedia>('resolve_protected_media',{accountId:account.id,fileId:item.id},signal)}
 }
 

@@ -1,39 +1,39 @@
 
-html.dark .media-server-workspace .workspace-header-card,
-html.dark .media-server-workspace .placeholder-card,
-html.dark .media-server-workspace .home-intro,
-html.dark .media-server-workspace .home-error,
-html.dark .media-server-workspace .home-loading,
-html.dark .media-server-workspace .empty-placeholder,
-html.dark .media-server-workspace .search-feedback-card,
-html.dark .media-server-workspace .detail-glass-panel,
-html.dark .media-server-workspace .detail-section-block,
-html.dark .media-server-workspace .detail-info-card,
-html.dark .media-server-workspace .detail-media-card,
-html.dark .media-server-workspace .detail-file-bar,
-html.dark .media-server-workspace .detail-episode-card,
-html.dark .media-server-workspace .detail-recommendation-card,
-html.dark .media-server-workspace .person-card,
-html.dark .media-server-workspace .person-about-card {
+:root.dark .media-server-workspace .workspace-header-card,
+:root.dark .media-server-workspace .placeholder-card,
+:root.dark .media-server-workspace .home-intro,
+:root.dark .media-server-workspace .home-error,
+:root.dark .media-server-workspace .home-loading,
+:root.dark .media-server-workspace .empty-placeholder,
+:root.dark .media-server-workspace .search-feedback-card,
+:root.dark .media-server-workspace .detail-glass-panel,
+:root.dark .media-server-workspace .detail-section-block,
+:root.dark .media-server-workspace .detail-info-card,
+:root.dark .media-server-workspace .detail-media-card,
+:root.dark .media-server-workspace .detail-file-bar,
+:root.dark .media-server-workspace .detail-episode-card,
+:root.dark .media-server-workspace .detail-recommendation-card,
+:root.dark .media-server-workspace .person-card,
+:root.dark .media-server-workspace .person-about-card {
   color: rgba(244, 247, 252, 0.96) !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
-  background: rgba(18, 24, 36, 0.72) !important;
+  background: var(--bp-surface-elevated) !important;
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.22) !important;
 }
 
-html.dark .media-server-workspace .workspace-toolbar,
-html.dark .media-server-workspace .workspace-tabs,
-html.dark .media-server-workspace .workspace-content,
-html.dark .media-server-workspace .placeholder-card,
-html.dark .media-server-workspace .home-intro,
-html.dark .media-server-workspace .detail-lower-content,
-html.dark .media-server-workspace .detail-section,
-html.dark .media-server-workspace .detail-section-header,
-html.dark .media-server-workspace .detail-section-episodes,
-html.dark .media-server-workspace .detail-media-card-rail,
-html.dark .media-server-workspace .home-page,
-html.dark .media-server-workspace .library-shell,
-html.dark .media-server-workspace .collection-shell {
+:root.dark .media-server-workspace .workspace-toolbar,
+:root.dark .media-server-workspace .workspace-tabs,
+:root.dark .media-server-workspace .workspace-content,
+:root.dark .media-server-workspace .placeholder-card,
+:root.dark .media-server-workspace .home-intro,
+:root.dark .media-server-workspace .detail-lower-content,
+:root.dark .media-server-workspace .detail-section,
+:root.dark .media-server-workspace .detail-section-header,
+:root.dark .media-server-workspace .detail-section-episodes,
+:root.dark .media-server-workspace .detail-media-card-rail,
+:root.dark .media-server-workspace .home-page,
+:root.dark .media-server-workspace .library-shell,
+:root.dark .media-server-workspace .collection-shell {
   background: transparent !important;
   background-color: transparent !important;
   border-color: transparent !important;
@@ -42,41 +42,41 @@ html.dark .media-server-workspace .collection-shell {
   -webkit-backdrop-filter: none !important;
 }
 
-html.dark .media-server-workspace .library-card,
-html.dark .media-server-workspace .library-card:not(.library-card-hero),
-html.dark .media-server-workspace .detail-section,
-html.dark .media-server-workspace .person-shelf-card,
-html.dark .media-server-workspace .person-rail-card {
+:root.dark .media-server-workspace .library-card,
+:root.dark .media-server-workspace .library-card:not(.library-card-hero),
+:root.dark .media-server-workspace .detail-section,
+:root.dark .media-server-workspace .person-shelf-card,
+:root.dark .media-server-workspace .person-rail-card {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
 
-html.dark .media-server-workspace .workspace-toolbar,
-html.dark .media-server-workspace .listing-toggle-group,
-html.dark .media-server-workspace .home-settings-menu,
-html.dark .media-server-workspace .server-switch-menu,
-html.dark .media-server-workspace .home-library-manager-list {
+:root.dark .media-server-workspace .workspace-toolbar,
+:root.dark .media-server-workspace .listing-toggle-group,
+:root.dark .media-server-workspace .home-settings-menu,
+:root.dark .media-server-workspace .server-switch-menu,
+:root.dark .media-server-workspace .home-library-manager-list {
   background: rgba(255, 255, 255, 0.06) !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 
-html.dark .media-server-workspace .workspace-tab,
-html.dark .media-server-workspace .workspace-tab:hover,
-html.dark .media-server-workspace .workspace-tab.active {
+:root.dark .media-server-workspace .workspace-tab,
+:root.dark .media-server-workspace .workspace-tab:hover,
+:root.dark .media-server-workspace .workspace-tab.active {
   background: transparent !important;
   background-color: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
 
-html.dark .media-server-workspace .workspace-toolbar .arco-btn,
-html.dark .media-server-workspace .home-page .arco-btn,
-html.dark .media-server-workspace .search-shell-media-server .arco-btn,
-html.dark .media-server-workspace .library-shell .arco-btn,
-html.dark .media-server-workspace .collection-shell .arco-btn,
-html.dark .media-server-workspace .server-empty-shell .arco-btn {
+:root.dark .media-server-workspace .workspace-toolbar .arco-btn,
+:root.dark .media-server-workspace .home-page .arco-btn,
+:root.dark .media-server-workspace .search-shell-media-server .arco-btn,
+:root.dark .media-server-workspace .library-shell .arco-btn,
+:root.dark .media-server-workspace .collection-shell .arco-btn,
+:root.dark .media-server-workspace .server-empty-shell .arco-btn {
   min-height: 36px;
   height: 36px;
   padding: 0 12px;
@@ -88,87 +88,87 @@ html.dark .media-server-workspace .server-empty-shell .arco-btn {
   font-weight: 600;
 }
 
-html.dark .media-server-workspace .workspace-toolbar .arco-btn:hover,
-html.dark .media-server-workspace .home-page .arco-btn:hover,
-html.dark .media-server-workspace .search-shell-media-server .arco-btn:hover,
-html.dark .media-server-workspace .library-shell .arco-btn:hover,
-html.dark .media-server-workspace .collection-shell .arco-btn:hover,
-html.dark .media-server-workspace .server-empty-shell .arco-btn:hover {
+:root.dark .media-server-workspace .workspace-toolbar .arco-btn:hover,
+:root.dark .media-server-workspace .home-page .arco-btn:hover,
+:root.dark .media-server-workspace .search-shell-media-server .arco-btn:hover,
+:root.dark .media-server-workspace .library-shell .arco-btn:hover,
+:root.dark .media-server-workspace .collection-shell .arco-btn:hover,
+:root.dark .media-server-workspace .server-empty-shell .arco-btn:hover {
   color: rgba(255, 255, 255, 0.92) !important;
   background: rgba(255, 255, 255, 0.04) !important;
 }
 
-html.dark .media-server-workspace .workspace-toolbar .arco-btn-primary,
-html.dark .media-server-workspace .home-page .arco-btn-primary,
-html.dark .media-server-workspace .search-shell-media-server .arco-btn-primary,
-html.dark .media-server-workspace .library-shell .arco-btn-primary,
-html.dark .media-server-workspace .collection-shell .arco-btn-primary,
-html.dark .media-server-workspace .server-empty-shell .arco-btn-primary,
-html.dark .media-server-workspace .detail-primary-play {
+:root.dark .media-server-workspace .workspace-toolbar .arco-btn-primary,
+:root.dark .media-server-workspace .home-page .arco-btn-primary,
+:root.dark .media-server-workspace .search-shell-media-server .arco-btn-primary,
+:root.dark .media-server-workspace .library-shell .arco-btn-primary,
+:root.dark .media-server-workspace .collection-shell .arco-btn-primary,
+:root.dark .media-server-workspace .server-empty-shell .arco-btn-primary,
+:root.dark .media-server-workspace .detail-primary-play {
   color: #fff !important;
-  border-color: rgba(96, 165, 250, 0.38) !important;
-  background: linear-gradient(180deg, rgba(37, 99, 235, 0.96), rgba(59, 130, 246, 0.88)) !important;
+  border-color: var(--bp-brand-tint) !important;
+  background: var(--bp-brand-primary) !important;
   box-shadow: 0 22px 42px rgba(24, 70, 166, 0.32) !important;
 }
 
-html.dark .media-server-workspace .workspace-header h2,
-html.dark .media-server-workspace .workspace-header-card h2,
-html.dark .media-server-workspace .home-intro h2,
-html.dark .media-server-workspace .detail-section-title,
-html.dark .media-server-workspace .detail-section-header h4,
-html.dark .media-server-workspace .library-list-title,
-html.dark .media-server-workspace .person-shelf-title,
-html.dark .media-server-workspace .person-rail-title,
-html.dark .media-server-workspace .detail-main h3 {
+:root.dark .media-server-workspace .workspace-header h2,
+:root.dark .media-server-workspace .workspace-header-card h2,
+:root.dark .media-server-workspace .home-intro h2,
+:root.dark .media-server-workspace .detail-section-title,
+:root.dark .media-server-workspace .detail-section-header h4,
+:root.dark .media-server-workspace .library-list-title,
+:root.dark .media-server-workspace .person-shelf-title,
+:root.dark .media-server-workspace .person-rail-title,
+:root.dark .media-server-workspace .detail-main h3 {
   color: rgba(244, 247, 252, 0.96) !important;
 }
 
-html.dark .media-server-workspace .workspace-header p,
-html.dark .media-server-workspace .workspace-header-card p,
-html.dark .media-server-workspace .library-meta-line,
-html.dark .media-server-workspace .library-list-overview,
-html.dark .media-server-workspace .person-rail-subtitle,
-html.dark .media-server-workspace .person-rail-overview,
-html.dark .media-server-workspace .detail-overview,
-html.dark .media-server-workspace .detail-tech-line,
-html.dark .media-server-workspace .detail-file-meta,
-html.dark .media-server-workspace .detail-episode-overview {
+:root.dark .media-server-workspace .workspace-header p,
+:root.dark .media-server-workspace .workspace-header-card p,
+:root.dark .media-server-workspace .library-meta-line,
+:root.dark .media-server-workspace .library-list-overview,
+:root.dark .media-server-workspace .person-rail-subtitle,
+:root.dark .media-server-workspace .person-rail-overview,
+:root.dark .media-server-workspace .detail-overview,
+:root.dark .media-server-workspace .detail-tech-line,
+:root.dark .media-server-workspace .detail-file-meta,
+:root.dark .media-server-workspace .detail-episode-overview {
   color: rgba(191, 201, 216, 0.78) !important;
 }
 
-html.dark .media-server-workspace .workspace-tab,
-html.dark .media-server-workspace .detail-chip-button,
-html.dark .media-server-workspace .detail-chip-link,
-html.dark .media-server-workspace .listing-toggle-group button {
+:root.dark .media-server-workspace .workspace-tab,
+:root.dark .media-server-workspace .detail-chip-button,
+:root.dark .media-server-workspace .detail-chip-link,
+:root.dark .media-server-workspace .listing-toggle-group button {
   color: rgba(255, 255, 255, 0.68) !important;
   background: transparent !important;
   box-shadow: none !important;
 }
 
-html.dark .media-server-workspace .workspace-tab.active,
-html.dark .media-server-workspace .detail-chip-button.active,
-html.dark .media-server-workspace .detail-square-action.active,
-html.dark .media-server-workspace .person-mini-action.active,
-html.dark .media-server-workspace .detail-version-option.active,
-html.dark .media-server-workspace .server-switcher-chip.active,
-html.dark .media-server-workspace .listing-toggle-group button.active {
+:root.dark .media-server-workspace .workspace-tab.active,
+:root.dark .media-server-workspace .detail-chip-button.active,
+:root.dark .media-server-workspace .detail-square-action.active,
+:root.dark .media-server-workspace .person-mini-action.active,
+:root.dark .media-server-workspace .detail-version-option.active,
+:root.dark .media-server-workspace .server-switcher-chip.active,
+:root.dark .media-server-workspace .listing-toggle-group button.active {
   color: rgba(255, 255, 255, 0.92) !important;
   background: transparent !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 
-html.dark .media-server-workspace .workspace-toolbar,
-html.dark .media-server-workspace .workspace-tabs,
-html.dark .media-server-workspace .workspace-content,
-html.dark .media-server-workspace .home-intro,
-html.dark .media-server-workspace .detail-lower-content,
-html.dark .media-server-workspace .detail-section,
-html.dark .media-server-workspace .detail-section-header,
-html.dark .media-server-workspace .detail-section-episodes,
-html.dark .media-server-workspace .detail-media-card-rail,
-html.dark .media-server-workspace .home-page,
-html.dark .media-server-workspace .library-shell,
-html.dark .media-server-workspace .collection-shell {
+:root.dark .media-server-workspace .workspace-toolbar,
+:root.dark .media-server-workspace .workspace-tabs,
+:root.dark .media-server-workspace .workspace-content,
+:root.dark .media-server-workspace .home-intro,
+:root.dark .media-server-workspace .detail-lower-content,
+:root.dark .media-server-workspace .detail-section,
+:root.dark .media-server-workspace .detail-section-header,
+:root.dark .media-server-workspace .detail-section-episodes,
+:root.dark .media-server-workspace .detail-media-card-rail,
+:root.dark .media-server-workspace .home-page,
+:root.dark .media-server-workspace .library-shell,
+:root.dark .media-server-workspace .collection-shell {
   background: transparent !important;
   background-color: transparent !important;
   border-color: transparent !important;
@@ -177,9 +177,9 @@ html.dark .media-server-workspace .collection-shell {
   -webkit-backdrop-filter: none !important;
 }
 
-html.dark .media-server-workspace .workspace-tab,
-html.dark .media-server-workspace .workspace-tab:hover,
-html.dark .media-server-workspace .workspace-tab.active {
+:root.dark .media-server-workspace .workspace-tab,
+:root.dark .media-server-workspace .workspace-tab:hover,
+:root.dark .media-server-workspace .workspace-tab.active {
   background: transparent !important;
   background-color: transparent !important;
   border-color: transparent !important;
@@ -376,10 +376,10 @@ html:not(.dark) .server-switch-menu .server-option-check {
   color: rgba(17, 24, 39, 0.92) !important;
 }
 
-html.dark .home-library-manager-modal.detail-media-modal .arco-modal,
-html.dark .home-library-manager-modal.detail-media-modal .arco-modal-content,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal-content {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+:root.dark .home-library-manager-modal.detail-media-modal .arco-modal,
+:root.dark .home-library-manager-modal.detail-media-modal .arco-modal-content,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal-content {
+  color: var(--bp-text-primary) !important;
   border-color: var(--app-glass-line, rgba(255, 255, 255, 0.08)) !important;
   background: var(--app-overlay-bg) !important;
   box-shadow:
@@ -389,35 +389,35 @@ html.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal
   -webkit-backdrop-filter: none !important;
 }
 
-html.dark .home-library-manager-modal.detail-media-modal .arco-modal-header,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal-header {
+:root.dark .home-library-manager-modal.detail-media-modal .arco-modal-header,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal-header {
   border-bottom: 1px solid var(--app-glass-line, rgba(255, 255, 255, 0.06)) !important;
 }
 
-html.dark .home-library-manager-modal.detail-media-modal .arco-modal-title,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal-title {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+:root.dark .home-library-manager-modal.detail-media-modal .arco-modal-title,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .arco-modal-title {
+  color: var(--bp-text-primary) !important;
 }
 
-html.dark .home-library-manager-modal.detail-media-modal .home-library-manager-panel,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-panel {
+:root.dark .home-library-manager-modal.detail-media-modal .home-library-manager-panel,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-panel {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
 }
 
-html.dark .home-library-manager-modal.detail-media-modal .home-library-manager-list,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-list {
+:root.dark .home-library-manager-modal.detail-media-modal .home-library-manager-list,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-list {
   border-color: var(--app-glass-line, rgba(255, 255, 255, 0.06)) !important;
   background: rgba(255, 255, 255, 0.03) !important;
   box-shadow: none !important;
 }
 
-html.dark .home-library-manager-modal.detail-media-modal .home-library-manager-hint,
-html.dark .home-library-manager-modal.detail-media-modal .home-library-manager-item .arco-checkbox-label,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-hint,
-html.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-item .arco-checkbox-label {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+:root.dark .home-library-manager-modal.detail-media-modal .home-library-manager-hint,
+:root.dark .home-library-manager-modal.detail-media-modal .home-library-manager-item .arco-checkbox-label,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-hint,
+:root.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-library-manager-item .arco-checkbox-label {
+  color: var(--bp-text-primary) !important;
 }
 
 .media-server-workspace .workspace-tabs {
@@ -442,7 +442,7 @@ html.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-libra
   padding: 0 18px !important;
   border-radius: 11px !important;
   border: 0 !important;
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+  color: var(--bp-text-primary) !important;
   opacity: 0.62 !important;
   background: transparent !important;
   box-shadow: none !important;
@@ -454,7 +454,7 @@ html.dark .home-library-manager-modal-shell.detail-media-modal-shell .home-libra
 }
 
 .media-server-workspace .workspace-tab.active {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+  color: var(--bp-text-primary) !important;
   opacity: 1 !important;
   background: rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
@@ -476,7 +476,7 @@ html:not(.dark) .media-server-workspace .workspace-tab.active {
   background: rgba(15, 23, 42, 0.08) !important;
 }
 
-html.dark .media-server-workspace .workspace-tabs {
+:root.dark .media-server-workspace .workspace-tabs {
   border-color: rgba(255, 255, 255, 0.08) !important;
   background: rgba(255, 255, 255, 0.06) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
@@ -484,20 +484,20 @@ html.dark .media-server-workspace .workspace-tabs {
   -webkit-backdrop-filter: blur(14px) !important;
 }
 
-html.dark .media-server-workspace .workspace-tab {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+:root.dark .media-server-workspace .workspace-tab {
+  color: var(--bp-text-primary) !important;
   opacity: 0.62 !important;
   background: transparent !important;
   box-shadow: none !important;
 }
 
-html.dark .media-server-workspace .workspace-tab:hover {
+:root.dark .media-server-workspace .workspace-tab:hover {
   opacity: 0.82 !important;
   background: rgba(255, 255, 255, 0.05) !important;
 }
 
-html.dark .media-server-workspace .workspace-tab.active {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+:root.dark .media-server-workspace .workspace-tab.active {
+  color: var(--bp-text-primary) !important;
   opacity: 1 !important;
   background: rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
@@ -515,10 +515,10 @@ html.dark .media-server-workspace .workspace-tab.active {
   -webkit-backdrop-filter: none !important;
 }
 
-html.dark .media-server-workspace .workspace-content-search,
-html.dark .media-server-workspace .search-shell-media-server,
-html.dark .media-server-workspace .search-result-stack,
-html.dark .media-server-workspace .search-feedback-card,
+:root.dark .media-server-workspace .workspace-content-search,
+:root.dark .media-server-workspace .search-shell-media-server,
+:root.dark .media-server-workspace .search-result-stack,
+:root.dark .media-server-workspace .search-feedback-card,
 html:not(.dark) .media-server-workspace .workspace-content-search,
 html:not(.dark) .media-server-workspace .search-shell-media-server,
 html:not(.dark) .media-server-workspace .search-result-stack,
@@ -610,7 +610,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-file
 .media-server-workspace .detail-section-header h4 {
   font-size: 20px !important;
   line-height: 1.25 !important;
-  font-weight: 760 !important;
+  font-weight: 700 !important;
   letter-spacing: 0 !important;
 }
 
@@ -618,7 +618,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-file
   margin-bottom: 14px !important;
   font-size: 16px !important;
   line-height: 1.35 !important;
-  font-weight: 720 !important;
+  font-weight: 700 !important;
 }
 
 .media-server-workspace .detail-media-card-heading {
@@ -630,7 +630,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-file
   height: 30px !important;
   border-radius: 10px !important;
   font-size: 14px !important;
-  font-weight: 760 !important;
+  font-weight: 700 !important;
 }
 
 .media-server-workspace .detail-media-card {
@@ -702,7 +702,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-file
 }
 
 .media-server-workspace .detail-episode-card,
-html.dark .media-server-workspace .detail-episode-card,
+:root.dark .media-server-workspace .detail-episode-card,
 html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-episode-card {
   background: transparent !important;
   background-color: transparent !important;
@@ -781,29 +781,29 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-epis
 
 /* All media-server image fallbacks share the same dark surface, including
    home rows, library cards, detail posters, episode stills, and people. */
-html.dark .media-server-workspace .media-image-placeholder {
+:root.dark .media-server-workspace .media-image-placeholder {
   background:
     radial-gradient(circle at top, rgba(255, 255, 255, 0.08), transparent 54%),
-    linear-gradient(180deg, rgb(44, 52, 66) 0%, rgb(28, 34, 46) 100%) !important;
+    var(--bp-surface-elevated) !important;
 }
 
-html.dark .media-server-workspace .media-image-placeholder::before {
+:root.dark .media-server-workspace .media-image-placeholder::before {
   box-shadow: inset 0 0 0 1px rgba(203, 213, 225, 0.16) !important;
   filter: grayscale(1) brightness(1.18) contrast(0.9) !important;
   opacity: 0.72 !important;
 }
 
-html.dark .media-server-workspace .media-image-placeholder:has(> .media-poster-placeholder-icon) {
-  background: #232625 !important;
+:root.dark .media-server-workspace .media-image-placeholder:has(> .media-poster-placeholder-icon) {
+  background: var(--bp-surface-subtle) !important;
 }
 
 /* ── Cinematic media detail, matched to the compact Emby-style reference. ── */
 .media-server-workspace .detail-shell {
-  --detail-surface: #191919;
+  --detail-surface: var(--bp-surface-canvas);
   --detail-surface-soft: #242424;
   --detail-copy: rgba(255, 255, 255, 0.94);
   --detail-copy-muted: rgba(255, 255, 255, 0.66);
-  --detail-accent: #ff7a00;
+  --detail-accent: var(--bp-brand-primary);
   gap: 0 !important;
   min-height: 100%;
   color: var(--detail-copy) !important;
@@ -817,7 +817,7 @@ html.dark .media-server-workspace .media-image-placeholder:has(> .media-poster-p
 }
 
 .media-server-workspace .detail-backdrop-stage {
-  min-height: max(620px, calc(100vh - 140px)) !important;
+  min-height: clamp(620px, calc(100vh - 140px), 820px) !important;
   overflow: hidden !important;
   background: #242424 !important;
 }
@@ -834,18 +834,18 @@ html.dark .media-server-workspace .media-image-placeholder:has(> .media-poster-p
 }
 
 .media-server-workspace .detail-backdrop-fallback,
-html.dark .media-server-workspace .detail-backdrop-fallback,
+:root.dark .media-server-workspace .detail-backdrop-fallback,
 html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-backdrop-fallback {
   background:
     radial-gradient(circle at 34% 12%, rgba(76, 87, 104, 0.38), transparent 35%),
-    linear-gradient(180deg, #28303a 0%, #20252d 46%, #191919 100%) !important;
+    var(--bp-surface-canvas) !important;
 }
 
 .media-server-workspace .detail-backdrop-mask {
   top: 54px !important;
   background:
     linear-gradient(90deg, rgba(12, 12, 12, 0.18) 0%, rgba(12, 12, 12, 0.06) 45%, rgba(12, 12, 12, 0.16) 100%),
-    linear-gradient(180deg, rgba(12, 12, 12, 0.01) 0%, rgba(19, 19, 19, 0.03) 64%, rgba(25, 25, 25, 0.7) 87%, #191919 100%) !important;
+    linear-gradient(180deg, rgba(12, 12, 12, 0.01) 0%, rgba(19, 19, 19, 0.03) 64%, rgba(25, 25, 25, 0.7) 87%, var(--bp-surface-canvas) 100%) !important;
 }
 
 .media-server-workspace .detail-backdrop-bottom-haze {
@@ -855,7 +855,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   height: 32% !important;
   border-radius: 0 !important;
   filter: none !important;
-  background: linear-gradient(180deg, transparent 0%, rgba(25, 25, 25, 0.38) 54%, #191919 100%) !important;
+  background: linear-gradient(180deg, transparent 0%, rgba(25, 25, 25, 0.38) 54%, var(--bp-surface-canvas) 100%) !important;
 }
 
 .media-server-workspace .detail-top-back {
@@ -868,7 +868,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   align-items: center !important;
   justify-content: space-between !important;
   gap: 18px !important;
-  background: #191919 !important;
+  background: var(--bp-surface-canvas) !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04) !important;
 }
 
@@ -885,7 +885,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   font-size: 15px !important;
-  font-weight: 760 !important;
+  font-weight: 700 !important;
 }
 
 .media-server-workspace .detail-back-button > .iconfont-svg {
@@ -950,7 +950,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   margin-left: -7px;
   margin-top: -10px;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .media-server-workspace .detail-top-chevron {
@@ -1019,7 +1019,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   background: rgba(231, 231, 235, 0.72) !important;
   box-shadow: none !important;
   font-size: 14px !important;
-  font-weight: 780 !important;
+  font-weight: 700 !important;
 }
 
 .media-server-workspace .detail-primary-play:hover {
@@ -1115,7 +1115,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   top: 5px;
   right: 7px;
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .media-server-workspace .detail-hero-main {
@@ -1136,7 +1136,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   color: var(--detail-copy) !important;
   font-size: clamp(18px, 1.45vw, 28px) !important;
   line-height: 1.28 !important;
-  font-weight: 780 !important;
+  font-weight: 700 !important;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.52) !important;
 }
 
@@ -1148,7 +1148,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   color: rgba(255, 255, 255, 0.64);
   font-size: 13px;
   line-height: 1.45;
-  font-weight: 650;
+  font-weight: 600;
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
@@ -1221,7 +1221,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   color: rgba(255, 255, 255, 0.9) !important;
   font-size: 15px !important;
   line-height: 1.35 !important;
-  font-weight: 760 !important;
+  font-weight: 700 !important;
 }
 
 .media-server-workspace .detail-section-episodes > .detail-section-header h4::after {
@@ -1346,7 +1346,7 @@ html:not(.dark) .media-server-workspace:not(.server-detail-surface) .detail-back
   color: rgba(255, 255, 255, 0.86) !important;
   font-size: 12px !important;
   line-height: 1.35 !important;
-  font-weight: 650 !important;
+  font-weight: 600 !important;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

@@ -41,10 +41,24 @@ async function save(){const current=card.value;if(!current||awaitingShareDetails
  sources.rename(current.id,name);await sources.refresh()
  })}
 async function remove(){const current=card.value;if(!current)return;await run(async()=>{if(folder.value){await toggleFolderFavorite(sources,props.folderCatalog||catalog,current.sourceId,current.path,current.name,current.local);return}await nativeCall('account_remove',{accountId:current.sourceId});sources.preferences.favorites=sources.preferences.favorites.filter(f=>f.sourceId!==current.sourceId);await sources.refresh()})}
+function onMenuKeydown(event: KeyboardEvent) {
+  if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    const container = menuElement.value
+    if (!container) return
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    if (!buttons.length) return
+    event.preventDefault()
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const nextIndex = event.key === 'Home' ? 0
+      : event.key === 'End' ? buttons.length - 1
+      : (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+    buttons[nextIndex]?.focus()
+  }
+}
 </script>
 <template>
  <div v-if="card" class="source-menu-overlay" @click="!busy&&emit('close')" @keydown.esc="!busy&&emit('close')">
-  <div v-if="mode==='menu'" ref="menuElement" class="source-context-menu" role="menu" :style="{left:left+'px',top:top+'px'}" @click.stop>
+  <div v-if="mode==='menu'" ref="menuElement" class="source-context-menu" role="menu" :style="{left:left+'px',top:top+'px'}" @click.stop @keydown="onMenuKeydown">
    <template v-if="folder"><button role="menuitem" :disabled="busy" @click="play('play')"><Play :size="17"/>播放</button><button role="menuitem" :disabled="busy" @click="play('loop')"><RefreshCw :size="17"/>循环播放</button><button role="menuitem" :disabled="busy" @click="play('shuffle')"><Shuffle :size="17"/>随机播放</button><button role="menuitem" @click="mode='removeFavorite'"><Star :size="17"/>从收藏夹中移除</button><button role="menuitem" @click="edit('rename')"><Pencil :size="17"/>重命名收藏夹</button><button role="menuitem" @click="sources.preferences.hiddenOnHome[card.id]=!card.hiddenOnHome;emit('close')"><Eye :size="17"/>{{card.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'}}</button></template>
    <button v-else-if="!card.server" role="menuitem" :disabled="busy" @click="rootFavorite?mode='removeFavorite':edit('addFavorite')"><Star :size="17"/>{{rootFavorite?'从收藏夹中移除':'添加到收藏夹'}}</button>
    <button role="menuitem" @click="emit('reorder');emit('close')"><Move :size="17"/>重新排序</button>
@@ -55,7 +69,7 @@ async function remove(){const current=card.value;if(!current)return;await run(as
   <ElectronModal v-else :title="mode==='edit'?'编辑共享':mode==='rename'?'重命名收藏夹':mode==='cover'?'选择封面':mode==='addFavorite'?'添加到收藏夹':mode==='delete'?'删除':'从收藏夹中移除'" :busy="busy" @close="emit('close')"><form class="source-card-dialog" :class="{'source-editor':mode==='edit'}" :aria-label="mode==='endpoint'?'服务器线路':mode==='edit'?'编辑共享':mode==='cover'?'选择封面':mode==='rename'?'重命名':'移除收藏或来源'" @submit.prevent="mode==='addFavorite'?favorite(text.trim()||'所有文件'):mode==='delete'?remove():mode==='removeFavorite'?(folder?remove():favorite()):save()" @click.stop>
    <template v-if="mode==='delete'||mode==='removeFavorite'"><p>移除{{mode==='delete'?'来源':'收藏'}}及不再被其他收藏覆盖的媒体记录？不会删除文件。</p></template>
    <template v-else><label>{{mode==='cover'?'封面图片地址':mode==='addFavorite'?'收藏名称':'名称'}}<input v-if="mode!=='cover'||!isCoverDataUri(text)" v-model="text" :aria-label="mode==='cover'?'封面图片地址':mode==='rename'?'名称':mode==='addFavorite'?'收藏名称':'来源名称'" :disabled="busy" :required="mode!=='cover'&&mode!=='addFavorite'"/></label><template v-if="mode==='cover'"><img v-if="isCoverDataUri(text)" class="cover-preview" :src="text" alt="已选择的封面"/><button type="button" :disabled="busy" @click="chooseCover">选择图片</button><button type="button" :disabled="busy" @click="text=''">恢复默认</button></template><label v-if="mode==='edit'&&['webdav','alist','smb','nfs','ftp'].includes(account?.providerId||'')">服务器地址<input v-model="address" aria-label="服务器地址" :disabled="busy"/></label><template v-if="mode==='edit'&&['webdav','smb','nfs','ftp'].includes(account?.providerId||'')"><label>用户名<input v-model="connectionUser" aria-label="共享用户名" :disabled="busy" autocomplete="off"/></label><label>密码<input v-model="connectionPassword" type="password" placeholder="保留已保存的密码" aria-label="共享密码" :disabled="busy" autocomplete="new-password"/></label><label>挂载路径<input v-model="connectionRoot" aria-label="挂载路径" :disabled="busy"/></label><ShareBackupAdvanced v-model="backupAddresses" :disabled="busy||awaitingShareDetails" /></template></template>
-   <p v-if="error" role="alert">{{error}}</p><div class="source-dialog-footer"><button type="button" :disabled="busy" @click="emit('close')">取消</button><button class="primary" type="submit" :disabled="busy||awaitingShareDetails">{{mode==='delete'?'确认删除':mode==='removeFavorite'?'移除':'保存'}}</button></div>
+   <p v-if="error" role="alert">{{error}}</p><div class="source-dialog-footer"><button type="button" :disabled="busy" @click="emit('close')">取消</button><button :class="mode==='delete'?'danger':'primary'" type="submit" :disabled="busy||awaitingShareDetails">{{mode==='delete'?'确认删除':mode==='removeFavorite'?'移除':'保存'}}</button></div>
   </form></ElectronModal>
  </div>
 </template>
@@ -64,5 +78,5 @@ async function remove(){const current=card.value;if(!current)return;await run(as
 </style>
 
 <style scoped>
-.source-menu-overlay:has(.source-context-menu) .source-context-menu{width:auto;min-width:145px;padding:5px;border-radius:12px}.source-context-menu button{min-height:25px;font-size:13px;padding:3px 8px;gap:7px;border-radius:5px}.source-context-menu button svg{color:var(--primary)}.source-card-dialog{position:static;transform:none;width:auto;max-width:none;padding:0;border:0;border-radius:0;background:transparent}.source-card-dialog input{height:32px;padding:4px 12px;background:var(--secondary);border:1px solid transparent;border-radius:2px}.source-card-dialog input:focus{outline:1px solid var(--primary)}.source-dialog-footer{display:flex;justify-content:flex-end;gap:12px;margin:24px -20px -24px;padding:16px 20px;border-top:1px solid var(--border)}.source-dialog-footer button{height:32px;padding:0 15px;margin:0;border:0;border-radius:4px}.source-dialog-footer .primary{background:var(--primary);color:white}
+.source-menu-overlay:has(.source-context-menu) .source-context-menu{width:auto;min-width:145px;padding:5px;border-radius:12px}.source-context-menu button{min-height:25px;font-size:13px;padding:3px 8px;gap:7px;border-radius:5px}.source-context-menu button svg{color:var(--primary)}.source-card-dialog{position:static;transform:none;width:auto;max-width:none;padding:0;border:0;border-radius:0;background:transparent}.source-card-dialog input{height:32px;padding:4px 12px;background:var(--secondary);border:1px solid transparent;border-radius:2px}.source-card-dialog input:focus{outline:1px solid var(--primary)}.source-dialog-footer{display:flex;justify-content:flex-end;gap:12px;margin:24px -20px -24px;padding:16px 20px;border-top:1px solid var(--border)}.source-dialog-footer button{height:32px;padding:0 15px;margin:0;border:0;border-radius:4px}.source-dialog-footer .primary{background:var(--primary);color:white}.source-dialog-footer .danger{background:var(--destructive,#ef4444);color:white}
 </style>

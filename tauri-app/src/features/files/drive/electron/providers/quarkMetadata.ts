@@ -53,7 +53,8 @@ export const apiQuarkFileList = async (
   parentId = '0',
   size = 100,
   page = 1,
-  strict = false
+  strict = false,
+  signal?: AbortSignal
 ): Promise<{ items: QuarkFileItem[]; total: number }> => {
   const data = await quarkRequest(user_id, 'file/sort', {}, {
     pdir_fid: parentId === 'quark_root' ? '0' : parentId,
@@ -63,7 +64,7 @@ export const apiQuarkFileList = async (
     fetch_all_file: 1,
     fetch_risk_file_name: 1,
     _sort: 'file_name:asc'
-  })
+  }, false, signal)
   if (!data || isQuarkError(data)) {
     if (strict) throw new Error(data?.message || '夸克网盘请求失败')
     return { items: [], total: 0 }
@@ -96,7 +97,7 @@ export const apiQuarkTrashList = async (
   }
 }
 
-export const apiQuarkSearch = async (user_id: string, keyword: string, size = 200, silent = false): Promise<QuarkFileItem[]> => {
+export const apiQuarkSearch = async (user_id: string, keyword: string, size = 200, silent = false, signal?: AbortSignal): Promise<QuarkFileItem[]> => {
   if (!keyword) return []
   const data = await quarkRequest(user_id, 'file/search', {}, {
     q: keyword,
@@ -105,7 +106,7 @@ export const apiQuarkSearch = async (user_id: string, keyword: string, size = 20
     _fetch_total: 1,
     _sort: 'file_type:desc,updated_at:desc',
     _is_hl: 1
-  }, silent)
+  }, silent, signal)
   return data && !isQuarkError(data) ? getListFromResponse(data) : []
 }
 

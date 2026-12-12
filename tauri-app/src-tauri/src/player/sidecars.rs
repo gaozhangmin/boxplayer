@@ -208,6 +208,13 @@ impl Sidecars {
             .or_else(|| if property == "sid" { self.primary.clone() } else { self.secondary.clone() })
     }
 
+    pub(super) fn external_file_id(&self, track_id: i64) -> Option<&str> {
+        self.installed
+            .iter()
+            .find(|(id, _)| *id == track_id)
+            .map(|(_, item)| item.file_id.as_str())
+    }
+
     pub(super) fn remember_local(&mut self, mpv: &Mpv, location: String, file_id: String) {
         let subtitle = Prepared {
             source: Source { location, gateway: None },

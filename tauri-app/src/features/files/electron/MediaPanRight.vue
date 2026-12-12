@@ -36,11 +36,44 @@ const fileInContinueWatching=computed(()=>{const item=menuFile.value&&props.medi
 const browserSubtitle=(file:BrowserFile)=>props.media.get(file.file_id)?.overview||[file.timeStr,file.sizeStr].filter(Boolean).join(' - ')
 const menuOpenFile=(file:BrowserFile)=>emit('openFile',file)
 const menuFile = ref<BrowserFile>()
-const closeFileMenu = (event: Event) => { if (event instanceof KeyboardEvent ? event.key === 'Escape' : !(event.target as HTMLElement)?.closest('.file-browser-context-menu')) menuFile.value = undefined }
+let menuTriggerElement: HTMLElement | null = null
+const closeFileMenu = (event: Event) => {
+  if (event instanceof KeyboardEvent ? event.key === 'Escape' : !(event.target as HTMLElement)?.closest('.file-browser-context-menu')) {
+    if (menuFile.value) {
+      menuFile.value = undefined
+      if (menuTriggerElement?.isConnected) {
+        menuTriggerElement.focus({ preventScroll: true })
+      }
+      menuTriggerElement = null
+    }
+  }
+}
 onMounted(() => { document.addEventListener('keydown', closeFileMenu); document.addEventListener('click', closeFileMenu) })
 onUnmounted(() => { document.removeEventListener('keydown', closeFileMenu); document.removeEventListener('click', closeFileMenu) })
 const menuPosition = ref({ x: 0, y: 0 })
-const openFileMenu = (event: MouseEvent, file: BrowserFile) => { menuFile.value = file; menuPosition.value = { x: event.clientX, y: event.clientY } }
+const openFileMenu = (event: MouseEvent, file: BrowserFile) => {
+  menuFile.value = file
+  menuTriggerElement = (event.currentTarget as HTMLElement) || (event.target as HTMLElement)?.closest('[tabindex], button')
+  const maxX = typeof window !== 'undefined' ? window.innerWidth - 190 : 800
+  const maxY = typeof window !== 'undefined' ? window.innerHeight - 340 : 600
+  menuPosition.value = {
+    x: Math.max(8, Math.min(event.clientX, maxX)),
+    y: Math.max(8, Math.min(event.clientY, maxY))
+  }
+}
+function onContextMenuKeydown(event: KeyboardEvent) {
+  if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    const container = event.currentTarget as HTMLElement
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+    if (!buttons.length) return
+    event.preventDefault()
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    const nextIndex = event.key === 'Home' ? 0
+      : event.key === 'End' ? buttons.length - 1
+      : (index + (event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
+    buttons[nextIndex]?.focus()
+  }
+}
 const fileMenuActions = computed<Array<{ id: string; icon: typeof Play; label: Parameters<typeof t>[0]; disabled?: boolean }>>(() => !menuFile.value ? [] : menuFile.value.isDir ? [
   { id: 'play', icon: Play, label: 'unified.play' }, { id: 'loop', icon: RefreshCw, label: 'unified.loopPlay' }, { id: 'shuffle', icon: Shuffle, label: 'unified.shufflePlay' }, { id: 'favorite', icon: Star, label: library.folders.some(folder => folder.userId === browserTree.user_id && folder.driveId === menuFile.value?.drive_id && folder.fileId === menuFile.value?.file_id && folder.isFavorite !== false && (!isFileSourceRoot(menuFile.value!) || folder.isDriveRootFavorite)) ? 'unified.removeFavoriteFolder' : 'unified.addToFavorites' }
 ] : [
@@ -120,11 +153,11 @@ const handleOpenFile = (file: BrowserFile | undefined) => {
         </template>
       </template>
     </div>
-    <div v-if="menuFile" class="file-browser-context-menu" :style="{ left: menuPosition.x + 'px', top: menuPosition.y + 'px' }" role="menu"><button v-for="action in fileMenuActions" :key="action.id" type="button" role="menuitem" :disabled="action.disabled" @click="runFileAction(action.id)"><component :is="action.icon" :size="16" /><span>{{ t(action.label) }}</span></button></div></div></template>
+    <div v-if="menuFile" class="file-browser-context-menu" :style="{ left: menuPosition.x + 'px', top: menuPosition.y + 'px' }" role="menu" @keydown="onContextMenuKeydown"><button v-for="action in fileMenuActions" :key="action.id" type="button" role="menuitem" :disabled="action.disabled" @click="runFileAction(action.id)"><component :is="action.icon" :size="16" /><span>{{ t(action.label) }}</span></button></div></div></template>
 <style scoped>
 .folder-browser{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(174px,100%),1fr));gap:24px 20px;padding:20px;align-content:start}
 .folder-browser-windowed{overflow-anchor:none}
 .folder-browser-spacer{grid-column:1 / -1;flex-shrink:0;pointer-events:none}
 .folder-browser-list{display:flex;flex-direction:column;gap:0;padding:0 16px}
-.file-browser-context-menu{position:fixed;z-index:2100;padding:5px;min-width:174px;background: var(--app-overlay-bg);border:1px solid var(--color-border-2);border-radius:12px;box-shadow:0 8px 24px #0004}.file-browser-context-menu button{display:flex;align-items:center;gap:7px;width:100%;border:0;border-radius:5px;background:transparent;padding:5px 9px;text-align:left;color:var(--color-text-1);font-size:13px;cursor:pointer}.file-browser-context-menu button svg{color:#ff8b25}.file-browser-context-menu button:hover:not(:disabled){background:var(--color-fill-2)}.file-browser-context-menu button:disabled{opacity:.4;cursor:not-allowed}body[arco-theme=dark] .file-browser-context-menu{background: var(--app-overlay-bg)}
+.file-browser-context-menu{position:fixed;z-index:var(--bp-z-menu);padding:6px;min-width:196px;background:var(--bp-surface-overlay);border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-md);box-shadow:var(--bp-elevation-overlay)}.file-browser-context-menu button{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;border:0;border-radius:var(--bp-radius-sm);background:transparent;padding:0 12px;text-align:left;color:var(--bp-text-primary);font-size:13px;cursor:pointer}.file-browser-context-menu button svg{color:var(--bp-text-secondary)}.file-browser-context-menu button:hover:not(:disabled){background:var(--bp-surface-hover)}.file-browser-context-menu button:hover:not(:disabled) svg{color:var(--bp-brand-primary)}.file-browser-context-menu button:disabled{opacity:var(--bp-disabled-opacity);cursor:not-allowed}
 </style>

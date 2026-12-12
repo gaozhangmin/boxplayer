@@ -83,4 +83,16 @@ describe('playback media refresh', () => {
       ['media_refresh_complete', { requestId: request.requestId, media: null }],
     ])
   })
+
+  it('forwards provider failure message when resolution throws before cancellation', async () => {
+    resolve.mockRejectedValueOnce(new Error('123 下载地址请求失败（5113）'))
+    const stop = await listenForMediaRefresh({ accounts: [account], refresh })
+    emit('media:refresh-request', request)
+    await vi.waitFor(() => expect(nativeCall).toHaveBeenCalledWith('media_refresh_complete', {
+      requestId: request.requestId,
+      media: null,
+      error: '123 下载地址请求失败（5113）',
+    }))
+    stop()
+  })
 })

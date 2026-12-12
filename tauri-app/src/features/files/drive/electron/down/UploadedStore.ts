@@ -71,8 +71,11 @@ const useUploadedStore = defineStore('source-drive-uploaded', {
         key = list[i][KEY]
         if (oldSelected.has(key)) newSelected.add(key)
       }
-      this.$patch({ ListSelected: newSelected, ListFocusKey: 0, ListSelectKey: 0, ListSearchKey: '', ListDataCount: count })
+      this.$patch({ ListSelected: newSelected, ListDataCount: count })
       this.mRefreshListDataShow(true)
+      const visible = new Set(this.ListDataShow.map(row => row.TaskID))
+      if (!visible.has(this.ListFocusKey)) this.ListFocusKey = 0
+      if (!visible.has(this.ListSelectKey)) this.ListSelectKey = 0
     },
 
     mGetOrder(order: number, list: Item[]) {

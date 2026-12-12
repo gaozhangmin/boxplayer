@@ -5,7 +5,7 @@ import Main from '@/entries/main/App.vue'
 import Sources from '@/entries/sources/App.vue'
 import SourceWindowEntry from '@/features/files/adapters/SourceWindowEntry.vue'
 import {openWindow,isNative} from '@/platform/native'
-vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:vi.fn(()=>false),nativeCall:vi.fn(),openWindow:vi.fn().mockResolvedValue(undefined)}))
+vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:vi.fn(()=>false),nativeCall:vi.fn().mockResolvedValue(undefined),openWindow:vi.fn().mockResolvedValue(undefined)}))
 vi.mock('vue-sonner',()=>({Toaster:{template:'<div/>'},toast:{info:vi.fn(),error:vi.fn()}}))
 beforeEach(()=>{vi.mocked(isNative).mockReturnValue(false);const saved=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>saved.get(key)??null,setItem:(key:string,value:string)=>saved.set(key,value),removeItem:(key:string)=>saved.delete(key)});vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}})})
 afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals();vi.clearAllMocks()})
@@ -58,4 +58,63 @@ it('shares collapsed navigation state across source and transfer views and prese
  await wrapper.get('button[aria-label="展开侧边栏"]').trigger('click');await flushPromises()
  expect(wrapper.get('.file-source-layout').classes()).not.toContain('is-sidebar-collapsed')
  wrapper.unmount()
+})
+
+it.each(['local', 'smb', 'google', 'jellyfin'])('restores keyboard focus and list position after leaving the %s source form', async key => {
+ const wrapper = mount(Sources, { attachTo: document.body, global: { plugins: [createPinia()] } })
+ try {
+   await flushPromises()
+   const select = () => wrapper.get<HTMLButtonElement>('[data-source-choice="' + key + '"]')
+   const pick = wrapper.get<HTMLElement>('.source-picker')
+   pick.element.scrollTop = 134
+   select().element.focus()
+   await select().trigger('click'); await flushPromises()
+   const back = wrapper.get<HTMLButtonElement>('button.file-source-back,button.sheet-back')
+   expect(document.activeElement).toBe(back.element)
+   await back.trigger('click'); await flushPromises()
+   expect(document.activeElement).toBe(select().element)
+   expect(wrapper.get<HTMLElement>('.source-picker').element.scrollTop).toBe(134)
+ } finally { wrapper.unmount() }
+})
+
+it('moves queue focus and selection together, leaving composing or modified arrows untouched', async () => {
+ const wrapper = mount(Sources, { attachTo: document.body, global: { plugins: [createPinia()] } })
+ try {
+   await flushPromises()
+   await wrapper.get('.file-source-navigation button[aria-label="传输文件"]').trigger('click'); await flushPromises()
+   const tabs = wrapper.findAll<HTMLButtonElement>('.transfer-tab')
+   tabs[0].element.focus()
+   expect(tabs[0].attributes('aria-current')).toBe('page')
+   await tabs[0].trigger('keydown', { key: 'ArrowDown', metaKey: true })
+   await tabs[0].trigger('keydown', { key: 'ArrowDown', isComposing: true })
+   expect(document.activeElement).toBe(tabs[0].element)
+   for (const [from, key, to] of [[0, 'ArrowDown', 1], [1, 'End', 3], [3, 'ArrowDown', 0], [0, 'ArrowUp', 3], [3, 'Home', 0]] as const) {
+     await tabs[from].trigger('keydown', { key }); await flushPromises()
+     expect(document.activeElement).toBe(tabs[to].element)
+     expect(tabs.filter(tab => tab.attributes('aria-current') === 'page')).toEqual([tabs[to]])
+   }
+ } finally { wrapper.unmount() }
+})
+
+it('supports Cmd+F search focus, Cmd+, settings shortcut, and Alt+Left/Escape back navigation in Main', async () => {
+  const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [createPinia()], stubs: { LibraryWorkspace: { template: '<div/>' } } } })
+  try {
+    await flushPromises()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('.search-box input').element)
+
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', metaKey: true, bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(openWindow).toHaveBeenCalledWith('settings')
+
+    await wrapper.get('button[aria-label="文件与来源"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.files-with-agent-shell').exists()).toBe(true)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(wrapper.find('.files-with-agent-shell').exists()).toBe(false)
+  } finally { wrapper.unmount() }
 })

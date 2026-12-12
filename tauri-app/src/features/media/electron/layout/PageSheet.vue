@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
+import { BpIcon } from '@/components/bp'
 import {nativeFetch as fetch} from '@/features/media/nativeHttp'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import * as XLSX from 'xlsx'
 import { KeyboardState, useAppStore, useKeyboardStore } from '../store'
 import { TestAlt, TestKey } from '../utils/keyboardhelper'
-import message from '../utils/message'
+import { useI18n } from '@/lib/i18n'
 
 type SheetRows = Array<Array<string | number | boolean | null>>
 
@@ -23,6 +24,7 @@ keyboardStore.$subscribe((_m: any, state: KeyboardState) => {
 const appStore = useAppStore()
 const loading = ref(true)
 const errorText = ref('')
+const {t} = useI18n()
 const sheetNames = ref<string[]>([])
 const activeSheet = ref('')
 const rows = ref<SheetRows>([])
@@ -81,10 +83,12 @@ const loadSheet = async () => {
   }
   loading.value = true
   errorText.value = ''
+  let parsing = false
   try {
     const response = await fetch(url)
     if (!response.ok) throw new Error(`表格文件下载失败：${response.status}`)
     const arrayBuffer = await response.arrayBuffer()
+    parsing = true
     const workbook = XLSX.read(arrayBuffer, { type: 'array' })
     sheetNames.value = workbook.SheetNames
     const firstSheet = workbook.SheetNames[0] || ''
@@ -92,8 +96,7 @@ const loadSheet = async () => {
     renderSheet(workbook, firstSheet)
     ;(window as any).__boxplayerSheetWorkbook = workbook
   } catch (err: any) {
-    errorText.value = err?.message || '表格预览失败'
-    message.error(errorText.value)
+    errorText.value = parsing ? '无法读取这个表格。请确认文件下载完整且格式受支持。' : err?.message || '表格文件读取失败，请重试。'
   } finally {
     loading.value = false
   }
@@ -119,11 +122,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <a-layout style="height: 100vh; background: #f2f4f7" draggable="false">
+  <a-layout style="height: 100vh; background: var(--bp-surface-canvas, #f2f4f7)" draggable="false">
     <a-layout-header id="xbyhead" draggable="false">
       <div id="xbyhead2" class="q-electron-drag">
         <a-button type="text" tabindex="-1">
-          <IconFont name="iconfile-xsl" />
+          <BpIcon name="iconfile-xsl" :size="18" />
         </a-button>
         <div class="title">{{ appStore.pageSheet?.file_name || '表格预览' }}</div>
         <div class="sheet-tabs q-electron-drag--exception">
@@ -139,20 +142,20 @@ onBeforeUnmount(() => {
         </div>
         <div class="flexauto"></div>
         <a-button type='text' tabindex='-1' title='最小化 Alt+M' @click='handleMinClick'>
-          <IconFont name="iconzuixiaohua" />
+          <BpIcon name="Minus" :size="16" />
         </a-button>
         <a-button type='text' tabindex='-1' title='最大化 Alt+Enter' @click='handleMaxClick'>
-          <IconFont name="iconfullscreen" />
+          <BpIcon name="Square" :size="14" />
         </a-button>
         <a-button type='text' tabindex='-1' title='关闭 Alt+F4' @click='handleHideClick'>
-          <IconFont name="iconclose" />
+          <BpIcon name="close" :size="16" />
         </a-button>
       </div>
     </a-layout-header>
-    <a-layout-content style="height: calc(100vh - 42px); background: #f2f4f7">
+    <a-layout-content style="height: calc(100vh - 42px); background: var(--bp-surface-canvas, #f2f4f7)">
       <div class="sheet-preview-shell">
         <ContentLoading v-if="loading" class="sheet-loading" :size="32" />
-        <a-empty v-if="!loading && errorText" class="sheet-error" :description="errorText" />
+        <div v-if="!loading && errorText" class="sheet-error document-recovery"><p role="alert">{{errorText}}</p><button type="button" @click="loadSheet">{{t('retry')}}</button></div>
         <div v-if="!loading && !errorText" class="sheet-grid-wrap">
           <div v-if="truncated" class="sheet-limit">文件较大，只显示前 {{ MAX_ROWS }} 行、前 {{ MAX_COLS }} 列</div>
           <table class="sheet-grid">
@@ -208,7 +211,7 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   overflow: auto;
-  background: #fff;
+  background: var(--bp-surface-elevated, #fff);
 }
 
 .sheet-limit {
@@ -216,9 +219,9 @@ onBeforeUnmount(() => {
   top: 0;
   z-index: 3;
   padding: 6px 10px;
-  color: #7a4d00;
-  background: #fff7e6;
-  border-bottom: 1px solid #ffd591;
+  color: var(--bp-status-warning, #7a4d00);
+  background: var(--bp-status-warning-bg, #fff7e6);
+  border-bottom: 1px solid var(--bp-border-subtle);
   font-size: 12px;
 }
 
@@ -226,7 +229,7 @@ onBeforeUnmount(() => {
   border-collapse: collapse;
   min-width: 100%;
   font-size: 12px;
-  color: #1f2937;
+  color: var(--bp-text-primary, #1f2937);
 }
 
 .sheet-grid th,
@@ -235,7 +238,7 @@ onBeforeUnmount(() => {
   max-width: 320px;
   height: 28px;
   padding: 4px 8px;
-  border: 1px solid #d9dee8;
+  border: 1px solid var(--bp-border-subtle, #d9dee8);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -246,8 +249,8 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   z-index: 2;
-  background: #eef2f7;
-  color: #5b6472;
+  background: var(--bp-surface-subtle, #eef2f7);
+  color: var(--bp-text-secondary, #5b6472);
   font-weight: 500;
 }
 
@@ -258,13 +261,19 @@ onBeforeUnmount(() => {
   min-width: 44px;
   width: 44px;
   max-width: 44px;
-  background: #eef2f7;
-  color: #5b6472;
+  background: var(--bp-surface-subtle, #eef2f7);
+  color: var(--bp-text-secondary, #5b6472);
   text-align: center;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .sheet-grid thead .sheet-row-index {
   z-index: 4;
 }
+</style>
+
+<style scoped>
+.document-recovery { display:flex; align-items:center; flex-direction:column; gap:10px; text-align:center; overflow-wrap:anywhere; }
+.document-recovery p { margin:0; }.document-recovery button { padding:6px 15px; background:var(--secondary,#e3e8ee); color:var(--foreground,#20242a); border:1px solid var(--border,#cbd0d5); border-radius:7px; font:inherit; cursor:pointer; }
 </style>

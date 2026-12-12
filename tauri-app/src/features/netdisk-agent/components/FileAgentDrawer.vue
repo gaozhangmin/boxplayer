@@ -5,6 +5,7 @@ import { useAgentContextBridge } from '../state/useAgentContextBridge'
 import { useAgentStore } from '../state/useAgentStore'
 import type { AgentQuickChip } from '../types'
 import AgentComposer from './AgentComposer.vue'
+import { useAgentActionFeedback } from './useAgentActionFeedback'
 import AgentContextPills from './AgentContextPills.vue'
 import AgentMessageStream from './AgentMessageStream.vue'
 import AgentRecipeBar from './AgentRecipeBar.vue'
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   close: []
 }>()
 
+const { actionError, reportAction } = useAgentActionFeedback()
 const store = useAgentStore()
 const bridge = useAgentContextBridge()
 const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
@@ -150,7 +152,7 @@ onUnmounted(() => {
             class="na-icon-btn"
             title="新建对话"
             data-testid="drawer-new-session"
-            @click="store.createSession({ preferredMode: 'drawer' })"
+            @click="reportAction('新建会话', () => store.createSession({ preferredMode: 'drawer' }))"
           >
             <Plus :size="14" />
           </button>
@@ -159,7 +161,7 @@ onUnmounted(() => {
             class="na-expand-btn"
             :title="overlayOnly ? '在主窗网盘助手中继续处理' : '展开完整网盘助手工作区'"
             data-testid="drawer-expand-workspace"
-            @click="handleExpandWorkspace"
+            @click="reportAction('打开工作区', handleExpandWorkspace)"
           >
             <ExternalLink v-if="overlayOnly" :size="13" />
             <Maximize2 v-else :size="13" />
@@ -185,13 +187,13 @@ onUnmounted(() => {
         :disabled="!overlayOnly && store.isRunning"
         :hide-lock="overlayOnly"
         @toggle-lock="store.toggleContextLock()"
-        @select-chip="handleSelectChip"
+        @select-chip="chip => reportAction('执行快捷操作', () => handleSelectChip(chip))"
       />
 
       <AgentRecipeBar
         compact
         :overlay-only="overlayOnly"
-        @handoff-recipe="handoffFromOverlay($event)"
+        @handoff-recipe="prompt => reportAction('移交任务', () => handoffFromOverlay(prompt))"
       />
 
       <div v-if="overlayOnly" class="na-overlay-info">
@@ -221,6 +223,7 @@ onUnmounted(() => {
         />
       </template>
 
+      <p v-if="actionError" role="alert" class="na-action-error" data-testid="agent-action-error">{{ actionError }}</p>
       <AgentComposer
         v-if="overlayOnly"
         v-model="overlayDraft"
@@ -228,7 +231,7 @@ onUnmounted(() => {
         :running="false"
         placeholder="输入要交接给主窗助手处理的任务..."
         submit-label="发往主窗"
-        @submit="handleSend"
+        @submit="reportAction('发送消息', handleSend)"
       />
       <AgentComposer
         v-else
@@ -238,7 +241,7 @@ onUnmounted(() => {
         :selected-provider-override="store.activeProviderOverrideId"
         :running="store.isRunning"
         @update:selected-provider-override="val => store.setSessionProviderOverride(val)"
-        @submit="handleSend"
+        @submit="reportAction('发送消息', handleSend)"
         @stop="store.stopActiveRun()"
       />
     </aside>
@@ -250,6 +253,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.na-action-error{margin:4px 12px;padding-left:8px;border-left:2px solid var(--color-danger-light-4,#c63b39);color:var(--foreground);font-size:13px;line-height:1.4}
 .na-overlay-backdrop {
   position: fixed;
   inset: 0;

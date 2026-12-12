@@ -1,10 +1,37 @@
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import ElectronModal from '@/components/dialog/ElectronModal.vue'
-import { computed, ref } from 'vue'
+import { t } from '@/features/files/electron/i18n'
+import { useMediaShareCopy } from '@/features/files/useMediaShareCopy'
 import type { ServerItem } from './workspace'
-const props = defineProps<{ item: ServerItem }>(), emit = defineEmits<{ close: [] }>()
-const result = ref(''), error = ref(''), busy = ref(false)
+
+const props = defineProps<{ item: ServerItem }>()
+const emit = defineEmits<{ close: [] }>()
 const text = computed(() => [props.item.name, props.item.year, props.item.overview].filter(Boolean).join('\n'))
-async function copy() { busy.value = true; error.value = ''; try { await navigator.clipboard.writeText(text.value); result.value = text.value; } catch { error.value = '复制失败，请选择下方文本手动复制。' } finally { busy.value = false } }
+const field = ref<HTMLTextAreaElement>()
+const { phase, copy, reset } = useMediaShareCopy()
+watch(() => [props.item.id, text.value], reset, { flush: 'sync' })
 </script>
-<template><ElectronModal title="分享" :width="480" :busy="busy" @close="emit('close')"><div class="media-share"><strong>{{item.name}}</strong><p>分享媒体名称、年份和简介。</p><button :disabled="busy" @click="copy">复制媒体介绍</button><p>此来源不支持公开文件链接，可复制媒体介绍。</p><template v-if="result"><textarea :value="result" aria-label="媒体分享信息" readonly rows="4"/><button :disabled="busy" @click="copy">复制分享内容</button></template><p v-if="error" role="alert">{{error}}</p></div></ElectronModal></template><style scoped>.media-share{display:flex;flex-direction:column;gap:12px}.media-share p{margin:0;color:var(--muted-text)}button,textarea{padding:6px 12px;background:var(--secondary);border-radius:4px}textarea{width:100%}[role=alert]{color:#ef6868}</style>
+<template>
+  <ElectronModal :title="t('fileContext.share')" :width="480" @close="emit('close')">
+    <div class="media-share">
+      <strong>{{ item.name }}</strong>
+      <p>{{ t('mediaShare.noFileLink') }}</p>
+      <button type="button" @click="copy('details', text, () => field || null)">{{ t('mediaShare.copyInfo') }}</button>
+      <label v-if="phase === 'copied' || phase === 'manual'">
+        <span>{{ t('mediaShare.detailsField') }}</span>
+        <textarea ref="field" :value="text" readonly rows="4" />
+      </label>
+      <p v-if="phase === 'manual'" role="alert">{{ t('mediaShare.manual') }}</p>
+      <p v-else-if="phase === 'copied'" role="status">{{ t('mediaShare.copied') }}</p>
+    </div>
+  </ElectronModal>
+</template>
+<style scoped>
+.media-share, label { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+label { gap: 4px; }
+.media-share p { margin: 0; color: var(--muted-text); }
+button, textarea { padding: 6px 12px; background: var(--secondary); border-radius: 4px; }
+textarea { box-sizing: border-box; width: 100%; }
+.media-share [role="alert"] { color: var(--destructive, var(--foreground)); }
+</style>

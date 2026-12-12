@@ -1135,10 +1135,15 @@ pub(crate) fn transfer_remove_completed(
     remove_files: bool,
 ) -> Result<bool, AppError> {
     task_window(&window)?;
-    let task = state.transfers.downloads.get(&id)?;
+    remove_completed_record(&state.transfers.downloads, &id, remove_files)
+}
+
+fn remove_completed_record(downloads: &Downloads, id: &str, remove_files: bool) -> Result<bool, AppError> {
+    let task = downloads.get(id)?;
     if task.status != Status::Completed {
         return Err(error("TRANSFER_STATE", "下载尚未完成"));
     }
+    let mut file_removed = false;
     // Original UI supplies its existing per-operation confirmation. Refuse to delete a replaced file.
     if remove_files && task.destination.exists() && task.is_directory {
         let metadata = task.destination.symlink_metadata().map_err(AppError::io)?;
@@ -1148,6 +1153,7 @@ pub(crate) fn transfer_remove_completed(
             return Err(error("TRANSFER_CHANGED", "下载文件夹已变化，未删除"));
         }
         std::fs::remove_dir(&task.destination).map_err(AppError::io)?;
+        file_removed = true;
     } else if remove_files && task.destination.exists() {
         use sha2::{Digest, Sha256};
         use std::io::Read;
@@ -1165,8 +1171,12 @@ pub(crate) fn transfer_remove_completed(
             return Err(error("TRANSFER_CHANGED", "已下载文件已变化，未删除文件"));
         }
         std::fs::remove_file(&task.destination).map_err(AppError::io)?;
+        file_removed = true;
     }
-    state.transfers.downloads.forget(&id)?;
+    downloads.forget(id).map_err(|cause| if file_removed {
+        AppError::new("TRANSFER_FILE_REMOVED_RECORD_UNKNOWN",
+            "本地文件已删除，但未确认下载记录是否已移除。请刷新后检查；若记录仍在，仅移除记录。", false)
+    } else { cause })?;
     Ok(true)
 }
 
@@ -1190,6 +1200,31 @@ mod tests {
 
     use super::*;
     use std::sync::atomic::AtomicUsize;
+    #[test]
+    fn failed_history_write_distinguishes_a_removed_file_from_an_untouched_one() {
+        use sha2::{Digest, Sha256};
+        let folder = tempfile::tempdir().unwrap();
+        let dl = Downloads::open(&folder.path().join("state")).unwrap();
+        let file = folder.path().join("clip");
+        let mut task = dl.enqueue("qa", "qa", "a", &file, 3, None).unwrap();
+        std::fs::write(&file, b"abc").unwrap();
+        task.status = Status::Completed; task.offset = 3;
+        task.actual_sha256 = Some(format!("{:x}", Sha256::digest(b"abc")));
+        dl.save(&task).unwrap();
+        dl.database.lock().unwrap().execute_batch("CREATE TRIGGER qa_keep BEFORE DELETE ON transfer_tasks BEGIN SELECT RAISE(ABORT,'qa'); END;").unwrap();
+        assert_eq!(remove_completed_record(&dl,&task.id,false).unwrap_err().code, "TRANSFER_STORAGE");
+        assert_eq!(std::fs::read(&file).unwrap(), b"abc");
+        let failure = remove_completed_record(&dl,&task.id,true).unwrap_err();
+        assert_eq!(failure.code, "TRANSFER_FILE_REMOVED_RECORD_UNKNOWN");
+        assert!(!failure.retryable);
+        assert!(!file.exists());
+        assert!(dl.get(&task.id).is_ok());
+        dl.database.lock().unwrap().execute_batch("DROP TRIGGER qa_keep").unwrap();
+        // A replacement at the same path must survive a record-only recovery.
+        std::fs::write(&file, b"replacement").unwrap();
+        assert!(remove_completed_record(&dl,&task.id,false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), b"replacement");
+    }
     #[test]
     fn system_summary_refreshes_when_transfer_sequence_changes() {
         let directory = tempfile::tempdir().unwrap();

@@ -2428,7 +2428,11 @@ pub fn export_scraped_media_chunks_with_sources(
             work_key: work_key.clone(),
             kind,
             tmdb_id,
-            tvdb_id: item.get("tvdbId").and_then(|v| v.as_str()).map(str::to_owned),
+            tvdb_id: item
+                .get("tvdbId")
+                .or_else(|| item.get("communityTvdbId"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
             imdb_id: item
                 .get("imdbId")
                 .and_then(|v| v.as_str())
@@ -2895,6 +2899,28 @@ fn build_tauri_item_from_work_and_binding(
             obj.remove("seasonNumber");
             obj.remove("episodeNumber");
         }
+        if !obj.contains_key("imdbId") {
+            if let Some(imdb) = work
+                .imdb_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| s.starts_with("tt") && s[2..].chars().all(|c| c.is_ascii_digit()) && !s[2..].is_empty())
+            {
+                obj.insert("imdbId".into(), Value::String(imdb.to_owned()));
+            }
+        }
+        if !obj.contains_key("communityTvdbId")
+            && (!is_tv || episode_for_item.unwrap_or(0) > 0)
+        {
+            if let Some(tvdb) = work
+                .tvdb_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| s.parse::<u64>().is_ok_and(|id| id > 0))
+            {
+                obj.insert("communityTvdbId".into(), Value::String(tvdb.to_owned()));
+            }
+        }
         return Value::Object(obj);
     }
 
@@ -2954,6 +2980,24 @@ fn build_tauri_item_from_work_and_binding(
     }
     if let Some(tid) = tmdb_num {
         item.insert("tmdbId".into(), json!(tid));
+    }
+    if let Some(imdb) = work
+        .imdb_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with("tt") && s[2..].chars().all(|c| c.is_ascii_digit()) && !s[2..].is_empty())
+    {
+        item.insert("imdbId".into(), Value::String(imdb.to_owned()));
+    }
+    if !is_tv || episode_for_item.unwrap_or(0) > 0 {
+        if let Some(tvdb) = work
+            .tvdb_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.parse::<u64>().is_ok_and(|id| id > 0))
+        {
+            item.insert("communityTvdbId".into(), Value::String(tvdb.to_owned()));
+        }
     }
     if is_tv {
         if let Some(tid) = tmdb_num {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { Captions, Heart, Search, Settings, SlidersHorizontal } from "lucide-vue-next";
 import type { ContextMenuItem } from "../composables/usePlaybackContextMenu";
 
 const props = defineProps<{
@@ -282,65 +283,11 @@ onUnmounted(() => {
                             class="context-menu__icon"
                             aria-hidden="true"
                         >
-                            <svg
-                                v-if="child.icon === 'heart'"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <path
-                                    d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78Z"
-                                />
-                            </svg>
-                            <svg
-                                v-else-if="child.icon === 'subtitle'"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <path d="M4 5h16" />
-                                <path d="M4 19h16" />
-                                <path d="M7 9h4" />
-                                <path d="M13 9h4" />
-                                <path d="M7 15h2" />
-                                <path d="M11 15h6" />
-                            </svg>
-                            <svg
-                                v-else-if="child.icon === 'settings'"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                            >
-                                <circle cx="12" cy="12" r="3" />
-                                <path
-                                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.65 1.65 0 0 0 15 19.4a1.65 1.65 0 0 0-1 .6 1.65 1.65 0 0 0-.4 1.1V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-.4-1.1 1.65 1.65 0 0 0-1-.6 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-.6-1 1.65 1.65 0 0 0-1.1-.4H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.1-.4 1.65 1.65 0 0 0 .6-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-.6 1.65 1.65 0 0 0 .4-1.1V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 .4 1.1 1.65 1.65 0 0 0 1 .6 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 .6 1 1.65 1.65 0 0 0 1.1.4H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.1.4 1.65 1.65 0 0 0-.6 1Z"
-                                />
-                            </svg>
-                            <svg
-                                v-else-if="child.icon === 'subtitle-advanced-settings'"
-                                viewBox="0 0 24 24"
-                                fill="currentColor"
-                            >
-                                <path
-                                    d="M5 7q-.83 0-1.415-.585Q3 5.83 3 5q0-.83.585-1.415Q4.17 3 5 3q.83 0 1.415.585Q7 4.17 7 5q0 .83-.585 1.415Q5.83 7 5 7Zm0-2ZM2 6V4H1v2h1Zm21 0V4H8v2h15Zm-8 8q-.83 0-1.415-.585Q13 12.83 13 12q0-.83.585-1.415Q14.17 10 15 10q.83 0 1.415.585Q17 11.17 17 12q0 .83-.585 1.415Q15.83 14 15 14Zm0-2ZM12 13v-2H1v2h11Zm11 0v-2h-5v2h5ZM8 21q-.83 0-1.415-.585Q6 19.83 6 19q0-.83.585-1.415Q7.17 17 8 17q.83 0 1.415.585Q10 18.17 10 19q0 .83-.585 1.415Q8.83 21 8 21Zm0-2ZM5 20v-2H1v2h4Zm18 0v-2H11v2h12Z"
-                                />
-                            </svg>
-                            <svg
-                                v-else-if="child.icon === 'subtitle-search'"
-                                viewBox="0 -960 960 960"
-                                fill="currentColor"
-                            >
-                                <path d="M784-120 532-372q-30 24-69 38t-83 14q-109 0-184.5-75.5T120-580q0-109 75.5-184.5T380-840q109 0 184.5 75.5T640-580q0 44-14 83t-38 69l252 252-56 56ZM380-400q75 0 127.5-52.5T560-580q0-75-52.5-127.5T380-760q-75 0-127.5 52.5T200-580q0 75 52.5 127.5T380-400Z" />
-                            </svg>
+                            <Heart v-if="child.icon === 'heart'" :size="14" :stroke-width="1.75" />
+                            <Captions v-else-if="child.icon === 'subtitle'" :size="14" :stroke-width="1.75" />
+                            <Settings v-else-if="child.icon === 'settings'" :size="14" :stroke-width="1.75" />
+                            <SlidersHorizontal v-else-if="child.icon === 'subtitle-advanced-settings'" :size="14" :stroke-width="1.75" />
+                            <Search v-else-if="child.icon === 'subtitle-search'" :size="14" :stroke-width="1.75" />
                         </span>
                         {{ child.label }}
                     </button>
@@ -369,9 +316,9 @@ onUnmounted(() => {
         0 7px 18px rgba(33, 45, 60, 0.12),
         inset 0 1px 0 rgba(255, 255, 255, 0.95);
     --context-menu-item-color: rgba(33, 45, 60, 0.9);
-    --context-menu-item-hover-bg: rgba(57, 108, 216, 0.9);
-    --context-menu-item-hover-color: #fff;
-    --context-menu-item-active-bg: rgba(73, 122, 211, 0.9);
+    --context-menu-item-hover-bg: var(--bp-brand-primary, #bf560a);
+    --context-menu-item-hover-color: var(--bp-brand-on-primary, #fff);
+    --context-menu-item-active-bg: var(--bp-brand-primary-pressed, #a44807);
     --context-menu-item-disabled-color: rgba(33, 45, 60, 0.36);
 }
 
@@ -394,9 +341,9 @@ onUnmounted(() => {
         inset 0 1px 0 rgba(255, 255, 255, 0.18),
         inset 0 0 0 1px rgba(255, 255, 255, 0.04);
     --context-menu-item-color: rgba(255, 255, 255, 0.9);
-    --context-menu-item-hover-bg: rgba(86, 137, 232, 0.86);
-    --context-menu-item-hover-color: #fff;
-    --context-menu-item-active-bg: rgba(73, 122, 211, 0.9);
+    --context-menu-item-hover-bg: var(--bp-brand-primary, #f3903f);
+    --context-menu-item-hover-color: var(--bp-brand-on-primary, #1a0d02);
+    --context-menu-item-active-bg: var(--bp-brand-primary-pressed, #e07e2c);
     --context-menu-item-disabled-color: rgba(255, 255, 255, 0.34);
 }
 

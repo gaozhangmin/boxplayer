@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { X } from 'lucide-vue-next'
 import {traktStatus,traktAccount,loadTraktStatus,loadTraktAccount,disconnectTrakt,setTraktSettings,openTraktPage,loadTraktPlayback,traktError,type PlaybackProgress} from './client'
 import { useTraktWebLogin } from './useTraktWebLogin'
 const props=withDefaults(defineProps<{visible?:boolean}>(),{visible:true})
@@ -21,7 +22,7 @@ defineExpose({refresh:()=>perform(refresh),sync:()=>perform(sync)})
 </script>
 <template>
  <div v-if="visible" class="trakt-mask" @click.self="close"><section class="trakt-account" role="dialog" aria-modal="true" aria-labelledby="trakt-title" @keydown.esc="close">
-  <button class="close" aria-label="关闭 Trakt" @click="close">×</button>
+  <button class="close" aria-label="关闭 Trakt" @click="close"><X :size="16" :stroke-width="1.75" /></button>
   <template v-if="traktStatus.connected">
    <div class="avatar"><img v-if="traktAccount?.avatar&&!avatarFailed" :src="traktAccount.avatar" alt="Trakt 账户头像" referrerpolicy="no-referrer" @error="avatarFailed=true"/><span v-else aria-label="默认账户头像">{{(traktAccount?.name||'T').slice(0,1)}}</span></div>
    <span v-if="traktAccount?.vip" class="vip">Trakt VIP</span><button v-else class="vip" @click="perform(()=>openTraktPage('vip'))">开通 VIP ↗</button>
@@ -49,5 +50,5 @@ defineExpose({refresh:()=>perform(refresh),sync:()=>perform(sync)})
  </section></div>
 </template>
 <style scoped>
-.trakt-mask{position:fixed;inset:0;z-index:1000;background:#0008;display:grid;place-items:center}.trakt-account{position:relative;box-sizing:border-box;width:min(384px,calc(100vw - 32px));max-height:90vh;overflow:auto;padding:28px 22px;border-radius:14px;background:var(--background,#202224);color:var(--foreground,#eee);display:flex;flex-direction:column;gap:16px}.close{position:absolute;right:10px;top:10px}.avatar{align-self:center;width:118px;height:118px;border-radius:50%;overflow:hidden;background:#383b40;display:grid;place-items:center;font-size:48px}.avatar img{width:100%;height:100%;object-fit:cover}.vip{align-self:center;font-size:12px}h2{margin:0;text-align:center;font-size:30px;overflow-wrap:anywhere}p{margin:0;line-height:1.5}.stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center}.stats div{display:flex;flex-direction:column;gap:8px}.stats strong{font-size:22px}label,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}.note{font-size:12px;opacity:.7}button,select{color:inherit;background:var(--muted,#303338);border:1px solid #8884;border-radius:7px;padding:8px;cursor:pointer}button:disabled{opacity:.5;cursor:default}.error{color:#f88}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #fa8500;outline-offset:2px}
+.trakt-mask{position:fixed;inset:0;z-index:1000;background:var(--bp-surface-scrim, #0008);display:grid;place-items:center}.trakt-account{position:relative;box-sizing:border-box;width:min(384px,calc(100vw - 32px));max-height:90vh;overflow:auto;padding:28px 22px;border-radius:var(--bp-radius-lg, 14px);background:var(--bp-surface-overlay, #202224);color:var(--bp-text-primary, #eee);border:1px solid var(--bp-border-subtle);display:flex;flex-direction:column;gap:16px}.close{position:absolute;right:14px;top:14px;width:32px;height:32px;display:grid;place-items:center;border:0;background:transparent;padding:0}.close:hover{background:var(--bp-surface-hover)}.avatar{align-self:center;width:118px;height:118px;border-radius:50%;overflow:hidden;background:var(--bp-surface-subtle, #383b40);display:grid;place-items:center;font-size:48px}.avatar img{width:100%;height:100%;object-fit:cover}.vip{align-self:center;font-size:12px}h2{margin:0;text-align:center;font-size:20px;font-weight:600;overflow-wrap:anywhere}p{margin:0;line-height:1.5}.stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center}.stats div{display:flex;flex-direction:column;gap:8px}.stats strong{font-size:22px;font-variant-numeric:tabular-nums}label,footer{display:flex;align-items:center;justify-content:space-between;gap:8px}.note{font-size:12px;color:var(--bp-text-secondary)}button,select{color:inherit;background:var(--bp-surface-subtle, #303338);border:1px solid var(--bp-border-strong);border-radius:var(--bp-radius-sm, 7px);padding:8px;cursor:pointer}button:disabled{opacity:.5;cursor:default}.error{color:var(--bp-status-danger)}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--bp-border-focus);outline-offset:2px}
 </style>

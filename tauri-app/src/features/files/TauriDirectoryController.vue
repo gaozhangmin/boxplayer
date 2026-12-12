@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { retryWithFocus } from '@/lib/retryFocus'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {openPdfTools} from '@/features/intelligence/pdfTools'
 import {openDocumentInsight,toDocumentInsightSource} from '@/features/media/electron/services/documents/insight'
@@ -18,6 +19,7 @@ import MediaPanRight from './electron/MediaPanRight.vue'
 import type {BrowserFile} from './electron/MediaPanRight.vue'
 import { t as fileText } from './electron/i18n'
 import {decodeLocal,encodeLocal,message} from './adapters/sourceServices'
+import { toast } from 'vue-sonner'
 import { computed, ref, watch, onUnmounted, onMounted } from 'vue'
 import { useVideoCatalog,type VideoItem } from '@/features/library/catalog'
 import { cachedArtwork } from '@/features/library/artworkCache'
@@ -95,18 +97,22 @@ function selectedFolderItems(): VideoItem[] {
   }]
  })
 }
-async function selectedWatched(value:boolean){try{const items=selectedFolderItems();await catalog.update(draft=>{for(const item of items){const stored=draft.items.find(value=>value.id===item.id);if(stored){stored.watched=value;stored.progress=value?100:0}else draft.items.push({...item,watched:value,progress:value?100:0})}})}catch(cause){error.value=asAppError(cause).message}}
+async function selectedWatched(value:boolean){try{const items=selectedFolderItems();await catalog.update(draft=>{for(const item of items){const stored=draft.items.find(value=>value.id===item.id);if(stored){stored.watched=value;stored.progress=value?100:0}else draft.items.push({...item,watched:value,progress:value?100:0})}})}catch(cause){message.error(asAppError(cause).message)}}
 async function playFolder(mode:'play'|'loop'|'shuffle'){
  const source=props.source?.sourceId;if(!source)return
+ const sequence=requestSequence
  const local=canBrowse.value;let rows:Array<LocalEntry|SourceEntry>=local?[...localEntries.value]:[...orderedRemoteEntries.value]
- try{if(!local&&remoteAccount.value&&cursor.value){let next=cursor.value;const seen=new Set<string>();while(next){if(seen.has(next)){error.value='来源分页重复，无法生成播放列表';return}seen.add(next);const page=await driver(remoteAccount.value).list(remoteAccount.value,remotePath.value,next);rows.push(...page.entries);if(rows.length>10000){error.value='目录过大，请缩小播放范围';return}next=page.nextCursor||''}}}catch(cause){error.value=asAppError(cause).message;return}
+ const seenIds=new Set(rows.map(row=>'relativePath'in row?row.relativePath:row.id))
+ const controller=new AbortController()
+ try{if(!local&&remoteAccount.value&&cursor.value){let next=cursor.value;const seen=new Set<string>();while(next){if(sequence!==requestSequence)return;if(seen.has(next)){message.error('来源分页重复，无法生成播放列表');return}seen.add(next);const page=await (remoteQuery.value&&driver(remoteAccount.value).search?driver(remoteAccount.value).search!(remoteAccount.value,remoteQuery.value,next,controller.signal):driver(remoteAccount.value).list(remoteAccount.value,remotePath.value,next,controller.signal));if(sequence!==requestSequence)return;for(const entry of page.entries){if(!seenIds.has(entry.id)){seenIds.add(entry.id);rows.push(entry)}}if(rows.length>10000){message.error('目录过大，请缩小播放范围');return}next=page.nextCursor||''}}}catch(cause){if(sequence===requestSequence)message.error(asAppError(cause).message);return}
+ if(sequence!==requestSequence)return
  const items=rows.filter(row=>row.playable&&!row.isDirectory).map(row=>({id:JSON.stringify([source,row.id]),sourceId:source,fileId:'relativePath'in row?row.relativePath:row.id,fileName:row.name,name:row.name,type:'unmatched' as const,local,addedAt:'',genres:[],size:row.size}))
- try{await catalog.playMany(items,mode)}catch(cause){error.value=asAppError(cause).message}
+ try{await catalog.playMany(items,mode)}catch(cause){message.error(asAppError(cause).message)}
 }
 const filePorts=useFilesPorts((event:string,...args:unknown[])=>{if(event==='selectSource')emit('selectSource',args[0] as string)})
 function currentFolderAction(action:string){if(!manageCurrentFavorite.value)return;const card=sources.cards.find(card=>card.id===(currentBookmark.value?.id||props.source?.sourceId));if(card)void filePorts.action((card.favorite||card.local?'folder:':card.server?'server:':'root:')+card.id,action)}
 const downloading=ref<string>()
-async function download(entry:SourceEntry){const account=remoteAccount.value;if(!account||downloading.value)return;downloading.value=entry.id;try{await nativeCall<boolean>('source_download',{accountId:account.id,fileId:entry.id,name:entry.name})}catch(cause){error.value=asAppError(cause).message}finally{downloading.value=undefined}}
+async function download(entry:SourceEntry){const account=remoteAccount.value;if(!account||downloading.value)return;downloading.value=entry.id;try{await nativeCall<boolean>('source_download',{accountId:account.id,fileId:entry.id,name:entry.name})}catch(cause){message.error(asAppError(cause).message)}finally{downloading.value=undefined}}
 const bookmarkBusy = ref(false)
 const favoritePrompt = ref<{ sourceId: string; path: string; name: string; local: boolean }>()
 
@@ -116,11 +122,29 @@ async function changeBookmark(sourceId: string, path: string, name: string, loca
     favoritePrompt.value = { sourceId, path, name, local }
     return
   }
+  const existing = sources.preferences.favorites.find(f => f.sourceId === sourceId && f.path === path)
+  const removedName = existing?.name || name
   bookmarkBusy.value = true
   try {
-    await toggleFolderFavorite(sources, props.folderCatalog || catalog, sourceId, path, name, local)
+    await toggleFolderFavorite(sources, props.folderCatalog || catalog, sourceId, path, removedName, local)
+    toast.success(`已从收藏夹移除“${removedName}”`, {
+      action: {
+        label: '撤销',
+        onClick: () => {
+          void (async () => {
+            try {
+              if (!sources.preferences.favorites.some(f => f.sourceId === sourceId && f.path === path)) {
+                await toggleFolderFavorite(sources, props.folderCatalog || catalog, sourceId, path, removedName, local)
+              }
+            } catch (restoreCause) {
+              message.error(asAppError(restoreCause).message)
+            }
+          })()
+        },
+      },
+    })
   } catch (cause) {
-    error.value = asAppError(cause).message
+    message.error(asAppError(cause).message)
   } finally {
     bookmarkBusy.value = false
   }
@@ -171,9 +195,17 @@ const presentationIndex = computed(() => {
   if (previous && !firstVersions.has(item.fileId)) firstVersions.set(item.fileId, previous)
   files.set(item.fileId, item)
   if (item.type === 'unmatched') continue
-  for (const path of new Set(['', ...(item.folderAncestors || []), ...(item.folderPath === undefined ? [] : [item.folderPath])])) {
-   const current = folders.get(path)
-   if (!current || (!current.poster && item.poster)) folders.set(path, item)
+  const rootFolder = folders.get('')
+  if (!rootFolder || (!rootFolder.poster && item.poster)) folders.set('', item)
+  if (item.folderAncestors) {
+   for (const ancestor of item.folderAncestors) {
+    const current = folders.get(ancestor)
+    if (!current || (!current.poster && item.poster)) folders.set(ancestor, item)
+   }
+  }
+  if (item.folderPath !== undefined) {
+   const current = folders.get(item.folderPath)
+   if (!current || (!current.poster && item.poster)) folders.set(item.folderPath, item)
   }
  }
  return { files, firstVersions, folders }
@@ -199,7 +231,10 @@ const browserSelected=computed(()=>selected.value.map(id=>canBrowse.value?encode
 const browserFavorites=computed(()=>browserFiles.value.filter(file=>isBookmarked(rawBrowserId(file.file_id))).map(file=>file.file_id))
 function selectBrowserFiles(ids:string[]){selected.value=ids.map(rawBrowserId)}
 async function openBrowserFile(file:BrowserFile){const id=rawBrowserId(file.file_id);if(canBrowse.value){const row=localEntries.value.find(row=>row.relativePath===id);if(row)await open(row)}else{const row=orderedRemoteEntries.value.find(row=>row.id===id);if(row)await openRemote(row)}}
-async function browserAction(action:string,file:BrowserFile){const id=rawBrowserId(file.file_id);selected.value=[id];if(action==='document-ai'||action==='pdf-tools'){const sourceId=props.source?.sourceId||'';const convert=(row:BrowserFile)=>toDocumentInsightSource({...row,file_id:rawBrowserId(row.file_id),drive_id:sourceId,user_id:sourceId},sourceId);const source=convert(file);if(source&&action==='pdf-tools'){openPdfTools(source);return}if(source)openDocumentInsight({sources:[source],availableSources:browserFiles.value.map(convert).filter((row):row is NonNullable<typeof row>=>!!row),scopeName:folderTitle.value});return}if(action==='select'){selection.value=true;return}if(action==='watched'){await selectedWatched(!browserMedia.value.get(file.file_id)?.watched);return}if(action==='playlist'||action==='series'){assignment.value={kind:action==='playlist'?'playlists':'series',name:'',names:[]};return}if(action==='favorite'){toggleFolder(id,file.name,canBrowse.value);return}if(action==='download'){const row=orderedRemoteEntries.value.find(row=>row.id===id);if(row)await download(row);return}if(['play','loop','shuffle'].includes(action)){if(file.isDir){selection.value=false;await openBrowserFile(file);if(!error.value)await playFolder(action as 'play'|'loop'|'shuffle');return}const item=await ensureBrowserMedia(file);await catalog.playMany([item],action as 'play'|'loop'|'shuffle');return}if(action==='continue'){const item=browserMedia.value.get(file.file_id);if(item)await catalog.update(draft=>{const target=draft.items.find(row=>row.id===item.id);if(target){const included=!target.continueHidden&&(target.continueAdded||Number(target.progress)>0);target.continueHidden=!!included;target.continueAdded=!included}});return}const item=await ensureBrowserMedia(file);if(action==='rating')window.dispatchEvent(new CustomEvent('boxplayer:personal-rating',{detail:{...item,type:item.type==='tv'?'tv':'movie'}}));else if(action==='metadata')editingMetadata.value={id:item.id,parentId:'',name:item.name,type:item.type,genres:item.genres,year:item.year,rating:item.rating,overview:item.overview,certification:item.certification,tmdbId:item.tmdbId,posterUrl:item.poster,backdropUrl:item.backdrop,seasons:[],driveFiles:[],addedAt:new Date(item.addedAt)};else if(action==='share')openMediaShare({id:item.id,title:item.name,year:item.year,overview:item.overview,files:[{id:item.fileId,name:item.fileName,userId:item.sourceId,driveId:item.local?'local':item.sourceId,driveServerId:item.sourceId} as never]})}
+async function browserAction(action:string,file:BrowserFile){const id=rawBrowserId(file.file_id);selected.value=[id];if(action==='document-ai'||action==='pdf-tools'){const sourceId=props.source?.sourceId||'';const convert=(row:BrowserFile)=>toDocumentInsightSource({...row,file_id:rawBrowserId(row.file_id),drive_id:sourceId,user_id:sourceId},sourceId);const source=convert(file);if(source&&action==='pdf-tools'){openPdfTools(source);return}if(source)openDocumentInsight({sources:[source],availableSources:browserFiles.value.map(convert).filter((row):row is NonNullable<typeof row>=>!!row),scopeName:folderTitle.value});return}if(action==='select'){selection.value=true;return}if(action==='watched'){await selectedWatched(!browserMedia.value.get(file.file_id)?.watched);return}if(action==='playlist'||action==='series'){assignment.value={kind:action==='playlist'?'playlists':'series',name:'',names:[]};return}if(action==='favorite'){toggleFolder(id,file.name,canBrowse.value);return}if(action==='download'){const row=orderedRemoteEntries.value.find(row=>row.id===id);if(row)await download(row);return}if(['play','loop','shuffle'].includes(action)){if(file.isDir){selection.value=false;await openBrowserFile(file);if(!error.value)await playFolder(action as 'play'|'loop'|'shuffle');return}try{const item=await ensureBrowserMedia(file);await catalog.playMany([item],action as 'play'|'loop'|'shuffle')}catch(cause){message.error(asAppError(cause).message)}return}if(action==='continue'){const item=browserMedia.value.get(file.file_id);if(item)await catalog.update(draft=>{const target=draft.items.find(row=>row.id===item.id);if(target){const included=!target.continueHidden&&(target.continueAdded||Number(target.progress)>0);target.continueHidden=!!included;target.continueAdded=!included}});return}const item=await ensureBrowserMedia(file);if(action==='rating')window.dispatchEvent(new CustomEvent('boxplayer:personal-rating',{detail:{...item,type:item.type==='tv'?'tv':'movie'}}));else if(action==='metadata')editingMetadata.value={id:item.id,parentId:'',name:item.name,type:item.type,genres:item.genres,year:item.year,rating:item.rating,overview:item.overview,certification:item.certification,tmdbId:item.tmdbId,posterUrl:item.poster,backdropUrl:item.backdrop,seasons:[],driveFiles:[],addedAt:new Date(item.addedAt)};else if(action==='share')openMediaShare({id:item.id,title:item.name,year:item.year,overview:item.overview,files:[{id:item.fileId,name:item.fileName,userId:item.sourceId,driveId:item.local?'local':item.sourceId,driveServerId:item.sourceId} as never]})}
+async function openCatalogMedia(item: VideoItem) {
+  try { await catalog.play(item) } catch (cause) { message.error(asAppError(cause).message) }
+}
 const editingMetadata=ref<MediaLibraryItem>()
 const metadataTarget=computed<MediaLibraryItem>(()=>editingMetadata.value||{id:'',parentId:'',name:'',type:'unmatched',genres:[],driveFiles:[],addedAt:new Date(0)})
 async function ensureBrowserMedia(file:BrowserFile){const existing=browserMedia.value.get(file.file_id);if(existing)return existing;const item:VideoItem={id:JSON.stringify([props.source?.sourceId,rawBrowserId(file.file_id)]),sourceId:props.source?.sourceId||'',fileId:rawBrowserId(file.file_id),name:file.name,fileName:file.name,type:'unmatched',local:canBrowse.value,addedAt:new Date().toISOString(),genres:[],size:file.size,folderPath:canBrowse.value?listing.value?.relativePath:remotePath.value};await catalog.update(draft=>{if(!draft.items.some(row=>row.id===item.id))draft.items.push(item)});return item}
@@ -221,10 +256,10 @@ const localHistory=ref<{listing:LocalListing;stale?:boolean}[]>([])
 const remoteQuery=ref('')
 const cursor=ref<string>()
 const directoryPage = ref<{ error?: string }>()
-const showDirectoryPager = computed(() => !canBrowse.value && !props.searchQuery && !!cursor.value)
+const showDirectoryPager = computed(() => !canBrowse.value && !!cursor.value)
 function loadNextDirectoryPage() {
  if (showDirectoryPager.value && !loading.value && cursor.value) {
-  void browseRemote(remotePath.value, cursor.value)
+  void browseRemote(remotePath.value, cursor.value, remoteQuery.value)
  }
 }
 const retryDirectory=ref<()=>Promise<void>>()
@@ -247,8 +282,14 @@ async function browseRemote(path='',next?:string,query='',title?:string,enterFol
   if (query && !protocol.search) throw new Error('此来源不支持搜索')
   const result = await (query ? protocol.search!(account, query, next, signal) : protocol.list(account, path, next, signal))
   if (sequence !== requestSequence) return
+  if (next && result.nextCursor && result.nextCursor === next) throw new Error('来源分页游标未推进，请重试')
   if (enterFolder) remoteHistory.value.push({ path: remotePath.value, query: remoteQuery.value, title: remoteTitle.value, entries: remoteEntries.value, cursor: cursor.value })
-  remoteEntries.value = next ? [...remoteEntries.value, ...result.entries] : result.entries
+  if (next) {
+   const seen = new Set(remoteEntries.value.map(entry => entry.id))
+   remoteEntries.value = [...remoteEntries.value, ...result.entries.filter(entry => !seen.has(entry.id))]
+  } else {
+   remoteEntries.value = result.entries
+  }
   cursor.value = result.nextCursor
   remotePath.value = path
   remoteQuery.value = query
@@ -436,18 +477,38 @@ watch(
   },
   { immediate: true, deep: true },
 )
+function onDirectoryKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (favoritePrompt.value) {
+      favoritePrompt.value = undefined
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (selection.value) {
+      if (selected.value.length > 0) {
+        selected.value = []
+      } else {
+        selection.value = false
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+  }
+}
 </script>
 <template>
-  <section ref="directoryElement" class="files-browser" :aria-label="t('files')">
+  <section ref="directoryElement" tabindex="-1" class="files-browser" :aria-label="t('files')" @keydown="onDirectoryKeydown">
     <Teleport v-if="toolbarReady" :to="toolbarTarget||'body'" :disabled="!toolbarTarget"><FilesFolderToolbar :mode="gridView?'grid':'list'" :descending="sources.preferences.descending" :sort="sources.preferences.sort" :filter="sources.preferences.filter" @sort="sources.preferences.sort=$event" @filter="sources.preferences.filter=$event;selected=[]" :selection="selection" :manage-favorite="manageCurrentFavorite" @mode="gridView=$event==='grid'" @direction="sources.preferences.descending=!sources.preferences.descending" @selection="selection=!selection;selected=[]" @play="playFolder" @remove="currentFolderAction('removeFavoriteFolder')" @rename="currentFolderAction('renameCollection')"/><SavedVideoPlaylists v-if="canBrowse && source?.sourceId" :source="{localSourceId:source.sourceId}" :rows="localEntries" :folder="listing?.relativePath" /><SavedVideoPlaylists v-else-if="supportsMountedPlaylists(remoteAccount)" :source="remoteAccount" :rows="orderedRemoteEntries" :folder="remotePath" /></Teleport>
     <div v-if="stagingBadgeSummary" class="na-dir-staging-banner" data-testid="dir-staging-banner">
       <span>网盘助手 Staging Diff：{{ stagingBadgeSummary }}</span>
       <button type="button" @click="agentStore.drawerOpen = true">查看审批 / 执行</button>
     </div>
     <div v-if="selection" class="poster-selection-bar"><span>已选择 {{selected.length}} 项</span><button @click="selection=false;selected=[]">取消</button></div>
-    <div v-if="error" class="browser-error" role="alert"><strong>无法显示文件</strong><span>{{error}}</span><button v-if="retryDirectory" data-glass-control="off" type="button" @click="retryDirectory()">{{t('retry')}}</button></div>
+    <div v-if="error" class="browser-error" role="alert"><strong>无法显示文件</strong><span>{{error}}</span><button v-if="retryDirectory" data-glass-control="off" type="button" @click="retryWithFocus($event, directoryElement, retryDirectory, '.local-file-card[tabindex]')">{{t('retry')}}</button></div>
     <ContentLoading v-else-if="loading && !directoryPage" class="files-loading" :label="t('loadingFiles')" />
-    <MediaEmptyFolder v-else-if="!error&&!browserFiles.length&&!showDirectoryPager"/><MediaPanRight v-else-if="browserFiles.length" :files="browserFiles" :media="browserMedia" :posters="browserPosters" :selected="browserSelected" :favorite-ids="browserFavorites" :favorite-browse="!!currentBookmark||canBrowse" :browse-mode="gridView?'grid':'list'" :browse-selection="selection" :descending="sources.preferences.descending" @enter-folder="openBrowserFile" @open-file="openBrowserFile" @open-media="item=>catalog.play(item)" @select="selectBrowserFiles" @file-action="browserAction"/>
+    <MediaEmptyFolder v-else-if="!error&&!browserFiles.length&&!showDirectoryPager"/><MediaPanRight v-else-if="browserFiles.length" :files="browserFiles" :media="browserMedia" :posters="browserPosters" :selected="browserSelected" :favorite-ids="browserFavorites" :favorite-browse="!!currentBookmark||canBrowse" :browse-mode="gridView?'grid':'list'" :browse-selection="selection" :descending="sources.preferences.descending" @enter-folder="openBrowserFile" @open-file="openBrowserFile" @open-media="openCatalogMedia" @select="selectBrowserFiles" @file-action="browserAction"/>
     <div v-if="showDirectoryPager && !error && (!loading || directoryPage)" class="directory-pagination" :aria-busy="loading">
       <span v-if="directoryPage?.error" role="alert">{{ directoryPage.error }}</span>
       <button type="button" :aria-disabled="loading" @click="loadNextDirectoryPage">

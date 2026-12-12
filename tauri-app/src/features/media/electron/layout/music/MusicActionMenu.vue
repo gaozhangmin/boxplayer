@@ -58,13 +58,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
       <div ref="menu" class="music-action-menu" role="menu" :aria-label="label" :style="style" @click.stop>
         <div v-if="top.length" class="music-menu-top">
           <button v-for="item in top" :key="item.key" role="menuitem" :class="{ active: item.active }" :disabled="item.disabled" @click="choose(item)">
-            <component :is="item.icon" :size="20" :fill="item.active ? 'currentColor' : 'none'" />
+            <component :is="item.icon" :size="20" :stroke-width="1.75" :fill="item.active ? 'currentColor' : 'none'" />
             <span>{{ item.label }}</span>
           </button>
         </div>
         <div v-for="(group, index) in groups" :key="index" class="music-menu-group">
           <button v-for="item in group" :key="item.key" role="menuitem" :class="{ danger: item.danger }" :disabled="item.disabled" @click="choose(item)">
-            <component :is="item.icon" :size="18" />
+            <component :is="item.icon" :size="18" :stroke-width="1.75" />
             <span>{{ item.label }}</span>
           </button>
         </div>
@@ -76,23 +76,25 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 <style>
 .music-menu-layer { position:fixed; inset:0; z-index:3000; }
 .music-action-menu {
-  --music-menu-bg: rgba(249, 249, 251, .94);
-  --music-menu-text: #1d1d1f;
-  --music-menu-muted: #6e6e73;
-  --music-menu-line: rgba(60, 60, 67, .14);
-  --music-menu-hover: rgba(60, 60, 67, .08);
-  --music-menu-accent: rgb(244, 102, 34);
-  position:fixed; width:264px; padding:6px 0; border-radius:16px; color:var(--music-menu-text); background:var(--music-menu-bg);
-  box-shadow:0 18px 50px rgba(0, 0, 0, .22), 0 0 0 .5px rgba(0, 0, 0, .12); backdrop-filter:blur(30px) saturate(180%);
-  font-family:-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif; font-size:14px;
+  --music-menu-bg: var(--bp-surface-overlay, rgba(249, 249, 251, .94));
+  --music-menu-text: var(--bp-text-primary, #1d1d1f);
+  --music-menu-muted: var(--bp-text-secondary, #6e6e73);
+  --music-menu-line: var(--bp-border-subtle, rgba(60, 60, 67, .14));
+  --music-menu-hover: var(--bp-surface-subtle, rgba(60, 60, 67, .08));
+  --music-menu-accent: var(--bp-brand-primary, #bf560a);
+  position:fixed; width:264px; padding:6px 0; border-radius:var(--bp-radius-lg, 16px); color:var(--music-menu-text); background:var(--music-menu-bg);
+  box-shadow: var(--bp-shadow-overlay, 0 18px 50px rgba(0, 0, 0, .22), 0 0 0 .5px rgba(0, 0, 0, .12)); backdrop-filter:blur(30px) saturate(180%);
+  font-family:var(--bp-font-sans); font-size:14px;
 }
+:root.dark .music-action-menu,
 body[arco-theme='dark'] .music-action-menu {
-  --music-menu-bg: rgba(36, 36, 38, .94);
-  --music-menu-text: #f5f5f7;
-  --music-menu-muted: #a1a1a6;
-  --music-menu-line: rgba(235, 235, 245, .14);
-  --music-menu-hover: rgba(235, 235, 245, .1);
-  box-shadow:0 18px 50px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .1);
+  --music-menu-bg: var(--bp-surface-overlay, rgba(36, 36, 38, .94));
+  --music-menu-text: var(--bp-text-primary, #f5f5f7);
+  --music-menu-muted: var(--bp-text-secondary, #a1a1a6);
+  --music-menu-line: var(--bp-border-subtle, rgba(235, 235, 245, .14));
+  --music-menu-hover: var(--bp-surface-subtle, rgba(235, 235, 245, .1));
+  --music-menu-accent: var(--bp-brand-primary, #f3903f);
+  box-shadow: var(--bp-shadow-overlay, 0 18px 50px rgba(0, 0, 0, .5), 0 0 0 .5px rgba(255, 255, 255, .1));
 }
 .music-action-menu button { display:flex; align-items:center; gap:12px; width:100%; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; text-align:left; }
 .music-action-menu button:disabled { opacity:.4; cursor:default; }
@@ -104,6 +106,6 @@ body[arco-theme='dark'] .music-action-menu {
 .music-menu-group + .music-menu-group { border-top:.5px solid var(--music-menu-line); }
 .music-menu-group button { padding:9px 18px; min-height:36px; }
 .music-menu-group button svg { color:var(--music-menu-muted); flex-shrink:0; }
-.music-menu-group button.danger, .music-menu-group button.danger svg { color:#ff3b30; }
+.music-menu-group button.danger, .music-menu-group button.danger svg { color: var(--bp-status-danger, #ff3b30); }
 .music-action-menu button:not(:disabled):hover { background:var(--music-menu-hover); }
 </style>

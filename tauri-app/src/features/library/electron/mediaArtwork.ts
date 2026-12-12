@@ -1,4 +1,4 @@
-import { cachedArtwork, originalArtwork } from '../artworkCache'
+import { cachedArtwork, normalizePublicArtworkUrl, originalArtwork } from '../artworkCache'
 
 const legacyArtworkOrigin = 'https://boxplayer-api-673444103572.europe-west1.run.app'
 const categoryArtworkOrigins = new Set([
@@ -25,10 +25,12 @@ export function categoryBannerArtwork(value?: string): string | undefined {
 /** Detail heroes must not stretch a thumbnail across a desktop/Retina window. */
 export function detailBackdropUrl(value?: string): string {
   if (!value) return ''
+  const unwrapped = originalArtwork(value) || value
+  const wasCached = unwrapped !== value
   try {
-    const url = new URL(value)
+    const url = new URL(normalizePublicArtworkUrl(unwrapped))
     if (url.hostname === 'image.tmdb.org') url.pathname = url.pathname.replace(/^\/t\/p\/w\d+\//, '/t/p/original/')
     else url.pathname = url.pathname.replace(/^(.*\/api\/tmdb\/image\/)w\d+\//, '$1original/')
-    return url.href
+    return wasCached ? (cachedArtwork(url.href) || url.href) : url.href
   } catch { return value }
 }

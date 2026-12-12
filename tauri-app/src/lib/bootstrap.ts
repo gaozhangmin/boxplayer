@@ -21,6 +21,7 @@ export async function mountApp(component: Component, configure?: (app:App)=>void
     if(dark)document.body.setAttribute('arco-theme','dark');else document.body.removeAttribute('arco-theme')
     document.documentElement.lang = settings.value.language
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+    try { localStorage.setItem('bp:theme', settings.value.theme) } catch {}
   }
   media.addEventListener('change', apply)
   watch(() => [settings.value.theme, settings.value.language], apply, { immediate: true })

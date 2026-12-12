@@ -21,7 +21,13 @@ it('keeps the Pro accent on its icon without recoloring the dark document', () =
   document.head.append(styleElement)
   try {
     const accentRules = Array.from(styleElement.sheet!.cssRules)
-      .filter((rule): rule is CSSStyleRule => 'selectorText' in rule && rule.cssText.includes('#e3ad67'))
+      .filter((rule): rule is CSSStyleRule =>
+        'selectorText' in rule
+        && typeof rule.selectorText === 'string'
+        && rule.selectorText.includes('.dark')
+        && rule.selectorText.includes('.settings-membership-icon.is-pro')
+        && rule.cssText.includes('var(--bp-brand-primary)'),
+      )
     expect(accentRules).toHaveLength(1)
     expect(icon.matches(accentRules[0].selectorText)).toBe(true)
     for (const element of ordinaryElements) {

@@ -2,6 +2,7 @@
 import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { computed, ref } from 'vue'
 import { Captions, Flag, Search, X } from 'lucide-vue-next'
+import BpSwitch from '@/components/bp/BpSwitch.vue'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
 import NumberRow from './PlaybackSubtitleNumberRow.vue'
 import {
@@ -63,7 +64,6 @@ function selectServerTrack(kind: 'audio' | 'subtitle', event: Event) {
 const name = (track: PlayerTrack) => [track.title || track.language || ('轨道 ' + track.id), track.codec].filter(Boolean).join(' · ')
 const value = (event: Event) => (event.target as HTMLInputElement | HTMLSelectElement).value
 const numeric = (event: Event) => Number(value(event))
-const checked = (event: Event) => (event.target as HTMLInputElement).checked
 const danmakuRows = [
   { key: 'delay', label: '延迟显示', min: -100, max: 100, step: .1, unit: 's' },
   { key: 'fontSize', label: '字体大小', min: 12, max: 80, step: 1 },
@@ -78,7 +78,7 @@ const danmakuRows = [
   <aside class="electron-playback-panel" aria-label="播放设置">
     <header class="electron-playback-panel-header">
       <strong>{{ tab === 'subtitle' ? '字幕设置' : tab === 'danmaku' ? '弹幕设置' : '播放设置' }}</strong>
-      <button type="button" aria-label="关闭设置" @click="emit('close')"><X :size="18" /></button>
+      <button type="button" aria-label="关闭设置" @click="emit('close')"><X :size="18" :stroke-width="1.75" /></button>
     </header>
     <nav class="electron-playback-tabs" aria-label="设置分类">
       <button v-for="(label, id) in tabs" :key="id" type="button" :aria-pressed="tab === id" @click="emit('tab', id)">{{ label }}</button>
@@ -99,20 +99,20 @@ const danmakuRows = [
       <section>
         <h3>播放</h3>
         <label><span>速度</span><select :value="snapshot.speed" @change="emit('speed', numeric($event))"><option v-for="speed in playbackSpeeds" :key="speed" :value="speed">{{ speed }}×</option></select></label>
-        <label><span>单片循环</span><input type="checkbox" :checked="loopOne" @change="emit('toggleLoop')" /></label>
+        <label><span>单片循环</span><BpSwitch :model-value="Boolean(loopOne)" aria-label="单片循环" @update:model-value="emit('toggleLoop')" /></label>
         <label v-if="snapshot.videoWidth && snapshot.videoHeight"><span>清晰度</span><output>{{ snapshot.videoWidth }} × {{ snapshot.videoHeight }}</output></label>
       </section>
       <section>
         <h3>视频处理</h3>
-        <label><span>硬件解码</span><input type="checkbox" :checked="tuning.hardwareDecode" @change="emit('tune', 'hardwareDecode', checked($event))" /></label>
-        <label><span>反交错</span><input type="checkbox" :checked="tuning.deinterlace" @change="emit('tune', 'deinterlace', checked($event))" /></label>
-        <label><span>HDR 色调映射</span><input type="checkbox" :checked="tuning.toneMapping" @change="emit('tune', 'toneMapping', checked($event))" /></label>
+        <label><span>硬件解码</span><BpSwitch :model-value="tuning.hardwareDecode" aria-label="硬件解码" @update:model-value="emit('tune', 'hardwareDecode', $event)" /></label>
+        <label><span>反交错</span><BpSwitch :model-value="tuning.deinterlace" aria-label="反交错" @update:model-value="emit('tune', 'deinterlace', $event)" /></label>
+        <label><span>HDR 色调映射</span><BpSwitch :model-value="tuning.toneMapping" aria-label="HDR 色调映射" @update:model-value="emit('tune', 'toneMapping', $event)" /></label>
       </section>
       <section>
         <h3>均衡器</h3>
         <label v-for="(label, key) in videoFilters" :key="key"><span>{{ label }} {{ tuning.filters[key] }}</span><input type="range" min="-100" max="100" step="1" :value="tuning.filters[key]" @change="emit('filter', key, numeric($event))" /></label>
       </section>
-      <section><h3>片头 / 片尾</h3><button class="electron-playback-action" type="button" @click="emit('skip')"><Flag :size="15" />跳过片头片尾设置</button></section>
+      <section><h3>片头 / 片尾</h3><button class="electron-playback-action" type="button" @click="emit('skip')"><Flag :size="15" :stroke-width="1.75" />跳过片头片尾设置</button></section>
     </div>
     <div v-else-if="tab === 'audio'" class="electron-playback-sections">
       <section>
@@ -152,7 +152,7 @@ const danmakuRows = [
         <SubtitleTrackSelect :snapshot="snapshot" @track="(kind, id) => emit('track', kind, id)" />
         <div class="electron-playback-choices">
           <button class="electron-playback-action" type="button" @click="emit('addSubtitle')">加载字幕…</button>
-          <button class="electron-playback-action" type="button" @click="emit('searchSubtitle')"><Captions :size="15" />在线查找</button>
+          <button class="electron-playback-action" type="button" @click="emit('searchSubtitle')"><Captions :size="15" :stroke-width="1.75" />在线查找</button>
         </div>
       </section>
       <section>
@@ -164,11 +164,11 @@ const danmakuRows = [
         <NumberRow label="大小缩放[主]" :value="tuning.subtitleScale" :min="25" :max="300" :step="5" unit="%" @change="emit('tune', 'subtitleScale', $event)" />
         <NumberRow label="不透明度" :disabled="bitmap[0]" :value="tuning.subtitles[0].opacity" :min="0" :max="100" :step="5" unit="%" @change="emit('style', 0, 'opacity', $event)" />
         <label><span>简繁中文转换</span><select :disabled="bitmap[0]" :value="tuning.subtitles[0].conversion" @change="emit('style', 0, 'conversion', numeric($event))"><option value="0">禁用</option><option value="1">转为简体</option><option value="2">转为繁体</option></select></label>
-        <label><span>PGS 字幕比例修正</span><input type="checkbox" :checked="tuning.pgsAspect" @change="emit('tune', 'pgsAspect', checked($event))" /></label>
+        <label><span>PGS 字幕比例修正</span><BpSwitch :model-value="tuning.pgsAspect" aria-label="PGS 字幕比例修正" @update:model-value="emit('tune', 'pgsAspect', $event)" /></label>
       </section>
       <section>
         <h3>自定义样式</h3>
-        <label><span>使用自定义样式</span><input type="checkbox" :checked="tuning.customSubtitle" @change="emit('tune', 'customSubtitle', checked($event))" /></label>
+        <label><span>使用自定义样式</span><BpSwitch :model-value="tuning.customSubtitle" aria-label="使用自定义样式" @update:model-value="emit('tune', 'customSubtitle', $event)" /></label>
         <fieldset v-if="!tuning.customSubtitle" :disabled="bitmap[0]">
           <label><span>字体</span><input type="text" :value="nativeFont" placeholder="系统字体" maxlength="128" @change="emit('nativeSubtitleStyle', 'font', value($event))" /></label>
           <NumberRow label="字号" :value="nativeSize ?? 55" :min="8" :max="120" :step="1" @change="emit('nativeSubtitleStyle', 'size', $event)" />
@@ -179,8 +179,8 @@ const danmakuRows = [
           <div class="electron-playback-choices"><button v-for="index in ([0, 1] as const)" :key="index" type="button" :aria-pressed="subtitleIndex === index" @click="subtitleIndex = index">{{ index === 0 ? '主字幕' : '副字幕' }}</button></div>
           <fieldset :disabled="bitmap[subtitleIndex]">
             <label><span>字体</span><select :value="style.font" @change="emit('style', subtitleIndex, 'font', value($event))"><option value="sans-serif">系统字体</option><option value="serif">衬线</option><option value="monospace">等宽</option></select></label>
-            <label><span>加粗</span><input type="checkbox" :checked="style.bold" @change="emit('style', subtitleIndex, 'bold', checked($event))" /></label>
-            <label><span>斜体</span><input type="checkbox" :checked="style.italic" @change="emit('style', subtitleIndex, 'italic', checked($event))" /></label>
+            <label><span>加粗</span><BpSwitch :model-value="style.bold" aria-label="加粗" @update:model-value="emit('style', subtitleIndex, 'bold', $event)" /></label>
+            <label><span>斜体</span><BpSwitch :model-value="style.italic" aria-label="斜体" @update:model-value="emit('style', subtitleIndex, 'italic', $event)" /></label>
             <label v-for="(label, key) in colors" :key="key"><span>{{ label }}</span><input type="color" :value="style[key].slice(0, 7)" @change="emit('style', subtitleIndex, key, value($event))" /></label>
             <NumberRow label="描边大小" :value="style.borderSize" :min="0" :max="10" :step=".1" :digits="1" @change="emit('style', subtitleIndex, 'borderSize', $event)" />
             <NumberRow label="阴影大小" :value="style.shadowSize" :min="0" :max="10" :step=".1" :digits="1" @change="emit('style', subtitleIndex, 'shadowSize', $event)" />
@@ -192,8 +192,8 @@ const danmakuRows = [
     </div>
     <div v-else class="electron-playback-sections">
       <section>
-        <button class="electron-playback-action" type="button" @click="emit('matchDanmaku')"><Search :size="15" />匹配当前视频弹幕</button>
-        <label><span>显示弹幕</span><input type="checkbox" :checked="danmakuEnabled" @change="emit('showDanmaku', checked($event))" /></label>
+        <button class="electron-playback-action" type="button" @click="emit('matchDanmaku')"><Search :size="15" :stroke-width="1.75" />匹配当前视频弹幕</button>
+        <label><span>显示弹幕</span><BpSwitch :model-value="danmakuEnabled" aria-label="显示弹幕" @update:model-value="emit('showDanmaku', $event)" /></label>
         <NumberRow v-for="row in danmakuRows" :key="row.key" :label="row.label" :value="danmaku[row.key]" :min="row.min" :max="row.max" :step="row.step" :unit="'unit' in row ? row.unit : ''" :digits="row.step < 1 ? 1 : 0" :editable="row.key === 'delay'" @change="emit('danmakuSetting', row.key, $event)" />
       </section>
     </div>

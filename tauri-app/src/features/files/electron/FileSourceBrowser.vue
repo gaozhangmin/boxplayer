@@ -36,7 +36,7 @@ function openLocalMenu(event:MouseEvent,entry:Entry){
 async function removeLocal(){
  const entry=pendingLocalRemoval.value;if(!entry?.path||removingLocal.value)return
  removingLocal.value=true
- try{await removeLocalFolderFromApp(entry.path);pendingLocalRemoval.value=undefined;await load(undefined,false)}catch(e){message.error(String(e))}finally{removingLocal.value=false}
+ try{await removeLocalFolderFromApp(entry.path);pendingLocalRemoval.value=undefined;await load(undefined,false)}catch(e){message.error(asAppError(e).message)}finally{removingLocal.value=false}
 }
 const pendingRemoval = ref<Entry>()
 const renameEntry = ref<Entry>(), favoriteName = ref(''), saving = ref(false)
@@ -61,7 +61,7 @@ function toggleFavorite(entry: Entry) {
       else await updateMediaServerFavoriteState(server, item.id, favorite, item)
       item.isFavorite = !favorite
     }
-    void apply().catch(e => message.error(String(e)))
+    void apply().catch(e => message.error(asAppError(e).message))
     return
   }
   const existing = folderMatch(entry)
@@ -111,7 +111,7 @@ const allFolders = computed<Entry | undefined>(() => {
   return folder ? { name: t('source.allFolders'), directory: true, folder } : undefined
 })
 function isVideo(entry: Entry) { return !entry.directory && (/\.(mp4|mkv|avi|mov|m4v|webm|ts|m2ts|wmv|flv|iso)$/i.test(entry.name) || entry.folder?.category === 'video' || !!entry.serverItem) }
-async function download(entry:Entry){try{if(entry.path)throw Error('本地文件无需下载');if(entry.serverItem&&props.source?.server)await downloadFolder({user_id:props.source.server.id,file_id:entry.serverItem.id} as IAliGetFileModel,entry.name);else if(entry.folder)await downloadFolder(entry.folder,entry.name)}catch(error){message.error(String(error))}}
+async function download(entry:Entry){try{if(entry.path)throw Error('本地文件无需下载');if(entry.serverItem&&props.source?.server)await downloadFolder({user_id:props.source.server.id,file_id:entry.serverItem.id} as IAliGetFileModel,entry.name);else if(entry.folder)await downloadFolder(entry.folder,entry.name)}catch(error){message.error(asAppError(error).message)}}
 let revision = 0
 onUnmounted(() => revision++)
 async function load(target?: { name: string; folder?: IAliGetFileModel; serverItem?: MediaServerCardItem; path?: string }, push = true) {
@@ -158,9 +158,19 @@ watch(() => [props.source?.server?.id, (props.source?.folder as any)?.user_id, p
   const source = props.source
   void load(source && !source.drives?.length ? { name: source.name, folder: source.folder } : undefined, false)
 }, { immediate: true })
+function onBrowserKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (pendingLocalRemoval.value || pendingRemoval.value || renameEntry.value || localMenu.value) return
+    if (history.value.length > 0) {
+      event.preventDefault()
+      event.stopPropagation()
+      back()
+    }
+  }
+}
 </script>
 <template>
-  <div class="share-browser">
+  <div class="share-browser" tabindex="-1" @keydown="onBrowserKeydown">
     <div v-if="!managerTarget || history.length" class="share-browser-toolbar"><button v-if="history.length" :aria-label="locale === 'en-US' ? 'Back' : '返回'" @click="back"><ArrowLeft :size="18" /></button><strong v-if="!managerTarget">{{ history.at(-1)?.name || source?.name || '本地文件夹' }}</strong></div>
     <div v-if="allFolders && !managerTarget" class="source-file-row"><Folder :size="22" /><span>{{ t('source.allFolders') }}</span><button class="source-star" :aria-label="isFavorite(allFolders) ? t('unified.removeFavoriteFolder') : t('unified.addToFavorites')" @click="toggleFavorite(allFolders)"><Star :size="20" :fill="isFavorite(allFolders) ? 'currentColor' : 'none'" /></button></div>
     <SourceDriveManager v-if="managerTarget" :key="managerTarget.sourceId" :source-id="managerTarget.sourceId" :initial-path="managerTarget.path" :local="managerTarget.local" :name="managerTarget.name" @favorite="favoriteManagedFolder"><template v-if="allFolders" #list-header><div class="source-file-row source-all-files"><span class="fileicon"><IconFont name="iconfile-folder" aria-hidden="true" /></span><span>{{ t('unified.allFiles') }}</span><button class="source-star" :aria-label="isFavorite(allFolders) ? t('unified.removeFavoriteFolder') : t('unified.addToFavorites')" @click="toggleFavorite(allFolders)"><Star :size="20" :fill="isFavorite(allFolders) ? 'currentColor' : 'none'" /></button></div></template></SourceDriveManager><ContentLoading v-else-if="loading" class="share-browser-status" />
@@ -174,7 +184,7 @@ watch(() => [props.source?.server?.id, (props.source?.folder as any)?.user_id, p
   </div>
 </template>
 <style scoped>
-.share-browser{padding:0 24px 24px;overflow:auto;flex:1;min-height:0}.share-browser-toolbar{display:flex;align-items:center;gap:12px;padding:8px 0 18px}.share-browser button{display:flex;align-items:center;gap:12px;border:0;background:transparent;color:var(--color-text-1);font:inherit;text-align:left;cursor:pointer}.share-browser-files button{width:100%;min-height:44px;border-bottom:1px solid var(--color-border-1);padding:8px 0}.share-browser-files button:disabled{opacity:1;cursor:default}.share-browser-files button span{overflow-wrap:anywhere}.share-browser-files svg{flex-shrink:0;color:#ff8a00}.source-all-files{display:flex;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--color-border-1);padding:8px 12px;box-sizing:border-box}.source-all-files>span:not(.fileicon){flex:1}.source-all-files>.fileicon{flex:none}.source-all-files>.source-star{margin-left:auto}
+.share-browser{padding:0 var(--bp-space-page-x, 28px) 24px;overflow:auto;flex:1;min-height:0}.share-browser-toolbar{display:flex;align-items:center;gap:12px;padding:8px 0 18px}.share-browser button{display:flex;align-items:center;gap:12px;border:0;background:transparent;color:var(--color-text-1);font:inherit;text-align:left;cursor:pointer}.share-browser-files button{width:100%;min-height:44px;border-bottom:1px solid var(--color-border-1);padding:8px 0}.share-browser-files button:disabled{opacity:1;cursor:default}.share-browser-files button span{overflow-wrap:anywhere}.share-browser-files svg{flex-shrink:0;color:var(--bp-brand-primary)}.source-all-files{display:flex;align-items:center;gap:12px;min-height:50px;border-bottom:1px solid var(--color-border-1);padding:8px 12px;box-sizing:border-box}.source-all-files>span:not(.fileicon){flex:1}.source-all-files>.fileicon{flex:none}.source-all-files>.source-star{margin-left:auto}
 .share-browser-status{padding:32px 0;display:flex;flex-direction:column;align-items:center;gap:16px;color:var(--color-text-3)}
 </style>
 
@@ -186,7 +196,7 @@ watch(() => [props.source?.server?.id, (props.source?.folder as any)?.user_id, p
 </style>
 
 <style scoped>
-.source-file-row{display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--color-border-1)}.source-file-row>span{flex:1}.share-browser-files .source-file-row button{width:auto;border:0;min-height:40px}.share-browser-files .source-file-row .source-file-name{flex:1;min-width:0}.source-file-row .source-star,.source-file-row .source-download{margin-left:auto;padding:8px;color:#ff8a00;flex-shrink:0}
+.source-file-row{display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--color-border-1)}.source-file-row>span{flex:1}.share-browser-files .source-file-row button{width:auto;border:0;min-height:40px}.share-browser-files .source-file-row .source-file-name{flex:1;min-width:0}.source-file-row .source-star,.source-file-row .source-download{margin-left:auto;padding:8px;color:var(--bp-brand-primary);flex-shrink:0}
 </style>
 
 <style scoped>

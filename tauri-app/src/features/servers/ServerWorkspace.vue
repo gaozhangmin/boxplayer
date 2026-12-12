@@ -3,6 +3,7 @@ const serverRootCache = new Map<string, ServerItem[]>()
 </script>
 
 <script setup lang="ts">
+import { retryWithFocus } from '@/lib/retryFocus'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {Grid2X2,List,ArrowUp,ArrowDown,MoreHorizontal,ChevronDown,Check,SquareCheck,ListFilter,Play,Repeat,Shuffle,Star} from 'lucide-vue-next'
 import ServerPlaylistPicker from './ServerPlaylistPicker.vue'
@@ -42,6 +43,7 @@ import { serverContainerRoute, serverItemRoute } from './itemRoute'
 import { createServerHomeRequestQueue, homePreviewOutOfView } from './homeRequests'
 import { createHomeArtwork } from './homeArtwork'
 const props = defineProps<{ account: Account; searchQuery?: string; searchRevision?: number; toolbarTarget?: string; initialRoute?: BrowseRoute; navigationRevision?: number }>()
+const serverRegion = ref<HTMLElement>()
 const toolbarReady=ref(!props.toolbarTarget)
 onMounted(()=>{toolbarReady.value=true})
 const emit = defineEmits<{ title: [title: string]; 'can-go-back': [value: boolean]; 'detail-active': [value: boolean]; 'go-back': []; navigate: [route: BrowseRoute]; 'preferences-change': [accountId: string, preferences: ServerPreferences]; 'account-updated': [account: Account]; 'download-queued': [itemId: string]; 'switch-account':[id:string] }>()
@@ -65,6 +67,7 @@ const homeStatistics=ref<Awaited<ReturnType<typeof serverHomeStatistics>>>()
 const seasonEpisodes=ref<ServerItem[]>(),selectedSeasonId=ref('')
 const seasonRequest = shallowRef<AbortController>()
 const seasonError = ref('')
+const detailChildrenRequest = shallowRef<AbortController>()
 const facets = ref<FacetEntry[]>([]), detailChildren = ref<ServerItem[]>([]), similar = ref<ServerItem[]>([]), childrenOffset = ref<number>(), detailError = ref('')
 const detail = ref<ServerItem>(), nextOffset = ref<number>(), total = ref<number>(), loading = ref(false), working = ref(false), error = ref(''), status = ref('')
 const options = ref<BrowseOptions>({ sort: 'sortName', descending: false }), seed = ref(Date.now()), selecting = ref(false), selected = ref<string[]>([]), manager = ref(false)
@@ -205,6 +208,8 @@ async function load(append = false) {
   if (!append) plexCatalogPager = undefined
   if (!append) {
     stopSeasonLoad()
+    detailChildrenRequest.value?.abort()
+    detailChildrenRequest.value = undefined
     seasonEpisodes.value = undefined
     selectedSeasonId.value = ''
     seasonError.value = ''
@@ -229,16 +234,16 @@ async function load(append = false) {
       libraries.value = []
       syncHomeRows()
       await discoverHomeLibraries(account, current, request)
-    } else if(target.kind==='search'&&!target.query?.trim()){const page=await browseServer(account,{kind:'category',category:'nextup',title:'推荐剧集'},{limit:20});if(current===generation){items.value=page.items;total.value=page.total}} else if (target.kind === 'detail') {
+    } else if(target.kind==='search'&&!target.query?.trim()){const page=await browseServer(account,{kind:'category',category:'nextup',title:'推荐剧集'},{limit:20,signal:controller.signal});if(current===generation){items.value=page.items;total.value=page.total}} else if (target.kind === 'detail') {
       const value = await serverDetail(account, target.id!); if (current !== generation) return; detail.value = value
       if (value.isDirectory) {
-        try { const page = await browseServer(account, { kind: 'children', id: value.id, title: value.name, libraryId: target.libraryId }); if (current === generation) { detailChildren.value = page.items; childrenOffset.value = page.nextOffset;const first=page.items.find(item=>item.kind==='season');if(first)void loadSeason(first) } } catch (e) { if (current === generation) detailError.value = message(e) }
+        try { const page = await browseServer(account, { kind: 'children', id: value.id, title: value.name, libraryId: target.libraryId }, { signal: controller.signal }); if (current === generation) { detailChildren.value = page.items; childrenOffset.value = page.nextOffset;const first=page.items.find(item=>item.kind==='season');if(first)void loadSeason(first,value.id) } } catch (e) { if (current === generation) detailError.value = message(e) }
       }
       try { const rows = await similarServerItems(account, value.id); if (current === generation) similar.value = rows } catch (e) { if (current === generation) detailError.value = message(e) }
     } else if (target.facet && !target.value) { const groups = await serverFacets(account, target); if (current === generation) facets.value = groups }
     else if (target.kind === 'person') {
       if (!append) try{const person=await serverDetail(account,target.personId!,'person');if(current===generation)detail.value=person}catch{if(current===generation)detail.value={id:target.personId!,name:target.title,kind:'person',isDirectory:false,playable:false,size:0,overview:'',watched:false,genres:[],studios:[]}}
-      const page = await browseServer(account, { ...target, kind: 'category', category: 'all', id: target.libraryId }, { ...options.value, offset }); if (current === generation) applyPage(page, append, offset)
+      const page = await browseServer(account, { ...target, kind: 'category', category: 'all', id: target.libraryId }, { ...options.value, offset, signal: controller.signal }); if (current === generation) applyPage(page, append, offset)
     }
     else {
       const browseOptions = { ...options.value, signal: controller.signal }
@@ -276,17 +281,19 @@ function stopSeasonLoad() {
   seasonRequest.value = undefined
 }
 
-async function loadSeason(item: ServerItem) {
+async function loadSeason(item: ServerItem, seriesId?: string) {
   stopSeasonLoad()
   const request = seasonRequest.value = new AbortController()
   const account = { ...props.account }
+  const resolvedSeriesId = seriesId || (['series', 'show'].includes(detail.value?.kind || '') ? detail.value?.id : item.parentId)
   selectedSeasonId.value = item.id
   seasonEpisodes.value = []
   seasonError.value = ''
   try {
     const page = await browseServer(account, {
       kind: 'children', id: item.id, title: item.name, libraryId: route.value.libraryId,
-    }, { signal: request.signal })
+      ...(resolvedSeriesId ? { seriesId: resolvedSeriesId } : {}),
+    }, { limit: 100, signal: request.signal })
     if (seasonRequest.value === request) seasonEpisodes.value = page.items
   } catch (cause) {
     if (seasonRequest.value === request) seasonError.value = message(cause)
@@ -294,7 +301,7 @@ async function loadSeason(item: ServerItem) {
     if (seasonRequest.value === request) seasonRequest.value = undefined
   }
 }
-async function moreDetailChildren() { const item = detail.value, offset = childrenOffset.value, account = { ...props.account }, current = generation; if (!item || offset == null || loading.value) return; loading.value = true; try { const page = await browseServer(account, { kind: 'children', id: item.id, title: item.name }, { offset }); if (current !== generation) return; const ids = new Set(detailChildren.value.map(i=>i.id)), fresh = page.items.filter(i=>!ids.has(i.id)); if (page.nextOffset != null && !fresh.length) throw new Error('服务器未推进分页'); detailChildren.value.push(...fresh); childrenOffset.value = page.nextOffset } catch(e) { if (current === generation) detailError.value = message(e) } finally { if (current === generation) loading.value = false } }
+async function moreDetailChildren() { const item = detail.value, offset = childrenOffset.value, account = { ...props.account }, current = generation; if (!item || offset == null || loading.value) return; detailChildrenRequest.value?.abort(); const request = detailChildrenRequest.value = new AbortController(); loading.value = true; detailError.value = ''; try { const page = await browseServer(account, { kind: 'children', id: item.id, title: item.name }, { offset, signal: request.signal }); if (current !== generation || detailChildrenRequest.value !== request) return; const ids = new Set(detailChildren.value.map(i=>i.id)), fresh = page.items.filter(i=>!ids.has(i.id)); if (page.nextOffset != null && (page.nextOffset <= offset || !fresh.length)) throw new Error('服务器未推进分页'); detailChildren.value.push(...fresh); childrenOffset.value = page.nextOffset } catch(e) { if (current === generation && detailChildrenRequest.value === request) detailError.value = message(e) } finally { if (detailChildrenRequest.value === request) detailChildrenRequest.value = undefined; if (current === generation) loading.value = false } }
 
 function openMenu(target: BrowseRoute, item?: ServerItem, favorite?: Favorite,toolbar=false) { menu.value = { target, item,toolbar, favorite: favorite || preferences.value.favorites.find(f => f.key === routeKey(target)) } }
 const serverSearch=ref(route.value.query || props.searchQuery || '')
@@ -372,7 +379,7 @@ async function updateItem(item: ServerItem, action: 'watched' | 'favorite', watc
   const account = { ...props.account }
   const value=action==='favorite'?!item.favorite:watched??!item.watched
   await safely(async () => {
-   if(action==='favorite'){favoritePending.value=true;favoriteFeedbackClosed.value=false;try{await serverFavorite(account,item.id,value)}finally{favoritePending.value=false}}else await setWatched(account,item.id,value)
+   if(action==='favorite'){await serverFavorite(account,item.id,value)}else await setWatched(account,item.id,value)
    if(!isCurrentAccount(account))return
    const rows=[item,...items.value,...libraries.value,...detailChildren.value,...(seasonEpisodes.value||[]),...similar.value,...homeRows.value.flatMap(row=>row.items),...(detail.value?[detail.value]:[])]
    const descendantIds=new Set<string>();if(action==='watched'&&['show','series','season'].includes(item.kind)){descendantIds.add(item.id);for(let pass=0;pass<rows.length;pass++)for(const row of rows)if(row.parentId&&descendantIds.has(row.parentId))descendantIds.add(row.id);if(detail.value?.id===item.id){for(const row of [...detailChildren.value,...(seasonEpisodes.value||[])])descendantIds.add(row.id)}}
@@ -441,12 +448,47 @@ watch([() => props.account.id, () => props.account.providerId, () => props.accou
 }, { immediate: true })
 function syncPreferences(event: Event) { if (event instanceof CustomEvent && event.detail !== props.account.id || event instanceof StorageEvent && event.key !== preferenceKey(props.account.id)) return; const value = readPreferences(props.account.id); if (JSON.stringify(value) === JSON.stringify(preferences.value)) return; preferences.value = value; if (route.value.kind === 'home') void load() }
 window.addEventListener('boxplayer:server-home-changed', syncPreferences); window.addEventListener('storage', syncPreferences)
-onBeforeUnmount(() => { alive = false; generation++; operation++; activeLoad?.abort(); stopSeasonLoad(); plexCatalogPager = undefined; window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
+onBeforeUnmount(() => { alive = false; generation++; operation++; activeLoad?.abort(); stopSeasonLoad(); detailChildrenRequest.value?.abort(); detailChildrenRequest.value = undefined; plexCatalogPager = undefined; window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
+function onWorkspaceKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    if (sortMenu.value) {
+      sortMenu.value = undefined
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (menu.value) {
+      menu.value = undefined
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (selecting.value) {
+      if (selected.value.length > 0) {
+        selected.value = []
+      } else {
+        selecting.value = false
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (history.value.length > 0) {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      if (target?.closest('.electron-modal, [role="dialog"], [aria-modal="true"]')) return
+      event.preventDefault()
+      event.stopPropagation()
+      goBack()
+      return
+    }
+  }
+}
 defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate({ kind: 'root', title: '媒体库' }), openCategory: (category: Category, title?: string) => navigate(categoryRoute(category, title || categories.find(c => c.id === category)?.title || category)), playServerCategory, favoriteSelectedLibraries, openFavorite: (favorite: Favorite) => navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route), getPreferences: () => JSON.parse(JSON.stringify(preferences.value)) as ServerPreferences })
 </script>
 
 <template>
-<section class="server-workspace" :class="{ 'server-workspace-detail': detailActive }" :aria-busy="loading || working" @click.capture="captureMenu" @contextmenu.capture="captureMenu">
+<section ref="serverRegion" tabindex="-1" :aria-label="title" class="server-workspace" :class="{ 'server-workspace-detail': detailActive }" :aria-busy="loading || working" @click.capture="captureMenu" @contextmenu.capture="captureMenu" @keydown="onWorkspaceKeydown">
   <AnchoredMenu v-if="sortMenu" compact :x="sortMenu.x" :y="sortMenu.y" label="服务器排序" @close="sortMenu=undefined"><div class="server-sort-menu"><button v-for="(value,id) in sortFields" :key="id" role="menuitemradio" :aria-checked="options.sort===id" @click="chooseSort(id)"><ArrowDown v-if="options.descending" :size="13" :style="{visibility:options.sort===id?'visible':'hidden'}"/><ArrowUp v-else :size="13" :style="{visibility:options.sort===id?'visible':'hidden'}"/><span>{{value[0]}}</span></button></div></AnchoredMenu>
   <Teleport v-if="toolbarReady" :disabled="!toolbarTarget" :to="toolbarTarget || 'body'"><div v-if="!['detail','person'].includes(route.kind)" class="server-toolbar" @click.capture="captureMenu">
     <template v-if="route.kind==='home'"><button class="round-button" aria-label="媒体管理" @click="manager=true"><List :size="18"/></button><button class="round-button" aria-label="横版海报" @click="changePreference({portrait:false})"><Grid2X2 :size="18"/></button><button class="round-button" aria-label="竖版海报" @click="changePreference({portrait:true})"><List :size="18"/></button><ServerSwitcher :account="account" @select="emit('switch-account',$event)"/></template>
@@ -460,14 +502,14 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   <h1 v-if="!toolbarTarget && !detailActive">{{ title }}</h1>
   <div v-if="pageLoadFailed" class="server-load-error" role="alert">
     <span>{{ error }}</span>
-    <button type="button" class="server-load-retry" :disabled="loading" @click="retryPageLoad()">重试</button>
+    <button type="button" class="server-load-retry" :disabled="loading" @click="retryWithFocus($event, serverRegion, retryPageLoad, '.library-card[tabindex]')">重试</button>
   </div>
   <p v-else-if="error" role="alert">{{ error }} <button :disabled="loading" @click="load()">重试</button></p>
   <p v-if="status && route.kind !== 'detail'" role="status">{{ status }}</p>
   <ContentLoading v-if="loading && !detailActive && nextOffset === undefined && (route.kind !== 'home' || !homeRows.length)" class="server-load-indicator" />
   <div v-if="route.kind === 'home'" class="server-home">
     <nav class="workspace-tabs"><button :class="{active:route.kind==='home'}" @click="navigate({kind:'home',title:account.name})">主屏幕</button><button @click="navigate({kind:'search',title:'搜索',query:''})">搜索</button><button @click="navigate({kind:'root',title:'媒体库'})">媒体库</button></nav>
-    <section v-if="preferences.favorites.some(f => !f.hiddenOnHome)"><h2>收藏夹</h2><div class="category-grid"><article v-for="favorite in preferences.favorites.filter(f => !f.hiddenOnHome)" :key="favorite.key"><button @click="navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route)" @contextmenu.prevent="openMenu(favorite.route, undefined, favorite)"><span v-if="favorite.cover" class="favorite-art"><ServerArtwork :account="account" :path="favorite.cover" :alt="favorite.title" /></span>{{ favorite.title }}</button><button :aria-label="favorite.title + '菜单'" @click="openMenu(favorite.route, undefined, favorite)">⋯</button></article></div></section>
+    <section v-if="preferences.favorites.some(f => !f.hiddenOnHome)"><h2>收藏夹</h2><div class="category-grid"><article v-for="favorite in preferences.favorites.filter(f => !f.hiddenOnHome)" :key="favorite.key"><button @click="navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route)" @contextmenu.prevent="openMenu(favorite.route, undefined, favorite)"><span v-if="favorite.cover" class="favorite-art"><ServerArtwork :account="account" :path="favorite.cover" :alt="favorite.title" /></span>{{ favorite.title }}</button><button :aria-label="favorite.title + '菜单'" @click="openMenu(favorite.route, undefined, favorite)"><MoreHorizontal :size="16" :stroke-width="1.75" /></button></article></div></section>
     <!-- Keep preview state in each shelf. A new Home load still re-observes the replacement rows. -->
     <ServerWorkspaceHomeShelf v-for="row in homeRows" :key="generation + ':' + row.key"
       :row="row" :account="account" :portrait="preferences.portrait" :read-artwork="homeArtwork.read"
@@ -495,7 +537,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   </ServerDetail>
   <template v-else>
     <ServerPersonPage v-if="route.kind==='person'&&detail" :person="detail" :account="account" :items="visibleItems" @back="goBack" @select="select" @favorite="updateItem(detail,'favorite')" @more="openPersonSection"/><p v-if="route.kind==='person'&&detailError" role="alert">{{detailError}}</p>
-    <div v-if="route.facet && !route.value" class="category-grid"><div v-for="group in facets" :key="group.value"><button @click="navigate({ ...route, value: group.value, title: group.label })" @contextmenu.prevent="openMenu({ ...route, value: group.value, title: group.label })">{{ group.label }} <span v-if="group.count != null">({{ group.count }})</span></button><button :aria-label="group.value + '菜单'" @click="openMenu({ ...route, value: group.value, title: group.label })">⋯</button></div></div>
+    <div v-if="route.facet && !route.value" class="category-grid"><div v-for="group in facets" :key="group.value"><button @click="navigate({ ...route, value: group.value, title: group.label })" @contextmenu.prevent="openMenu({ ...route, value: group.value, title: group.label })">{{ group.label }} <span v-if="group.count != null">({{ group.count }})</span></button><button :aria-label="group.value + '菜单'" @click="openMenu({ ...route, value: group.value, title: group.label })"><MoreHorizontal :size="16" :stroke-width="1.75" /></button></div></div>
     <div v-if="route.kind==='search'" class="search-shell search-shell-media-server"><form @submit.prevent="navigate({...route,query:serverSearch})"><input v-model="serverSearch" class="search-input search-input-hero" aria-label="搜索服务器" placeholder="搜索电影、电视剧和演职人员" type="search"/></form><ServerPosterRow v-for="section in searchSections" :key="section.key" :title="section.title" :items="section.items" :account="account" :landscape="section.key==='episode'" @select="select" @context="(event,item)=>{captureMenu(event);openMenu(itemRoute(item),item)}"/></div>
     <ul v-if="route.category === 'music' && visibleItems.length" class="server-music-tracks">
       <li v-for="track in visibleItems" :key="track.id">{{ track.name }}</li>
@@ -516,7 +558,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
     </p>
   </template>
   <AnchoredMenu v-if="menu" :x="menuAnchor.x" :y="menuAnchor.y" :label="menu.target.title+'菜单'" @close="menu=undefined">
-    <template v-if="menu.target.kind === 'root'"><button role="menuitem" @click="selecting = !selecting; selected = []; menu = undefined">{{ selecting ? '完成选择' : '选择' }}</button><button role="menuitem" @click="options.sort = 'title'; options.descending = !options.descending; menu = undefined; load()">排序方式: 名称</button><button role="menuitem" :disabled="!selecting" @click="favoriteSelectedLibraries(); menu = undefined">添加到收藏夹</button><button role="menuitem" disabled>启用密码锁</button></template>
+    <template v-if="menu.target.kind === 'root'"><button v-if="menu.toolbar" role="menuitem" @click="menu=undefined; navigate({kind:'home',title:account.name})">此服务器主屏幕</button><button role="menuitem" @click="selecting = !selecting; selected = []; menu = undefined">{{ selecting ? '完成选择' : '选择' }}</button><button role="menuitem" @click="options.sort = 'title'; options.descending = !options.descending; menu = undefined; load()">排序方式: 名称</button><button role="menuitem" :disabled="!selecting" @click="favoriteSelectedLibraries(); menu = undefined">添加到收藏夹</button><button role="menuitem" disabled>启用密码锁</button></template>
     <template v-else-if="menu.toolbar&&!menu.item"><button role="menuitem" :disabled="working || (!selecting && (!['category','children'].includes(route.kind) || route.category === 'music' || !visibleItems.length || (route.facet && !route.value)))" @click="selecting = !selecting; selected = []; menu = undefined"><SquareCheck :size="14"/>{{ selecting ? '完成选择' : '选择' }}</button><button role="menuitem" @click="cycleToolbarSort"><ArrowDown v-if="options.descending" :size="14"/><ArrowUp v-else :size="14"/>排序方式: {{{title:'片名',addedAt:'添加日期',premiereDate:'上映日期'}[toolbarBrowseSort]}}</button><button v-for="id in ['play','loop','shuffle']" :key="id" role="menuitem" disabled><component :is="id==='play'?Play:id==='loop'?Repeat:Shuffle" :size="14"/>{{{play:'播放',loop:'循环播放',shuffle:'随机播放'}[id]}}</button><template v-if="menu.favorite"><button role="menuitem" @click="mutateFavorite(menu!.favorite!)">从收藏夹中移除</button><button role="menuitem" @click="prompt={kind:'rename',route:menu!.target,favorite:menu!.favorite,value:menu!.favorite!.title};menu=undefined">重命名收藏夹</button><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!,{hiddenOnHome:!menu!.favorite!.hiddenOnHome}))">{{menu.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'}}</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><button v-else role="menuitem" @click="askFavorite(menu!.target)"><Star :size="14"/>添加到收藏夹</button></template>
     <template v-else-if="menu.item&&!['folder','collectionfolder','userview'].includes(menu.item.kind)"><MediaPosterMenu server :tv="['series','show','season'].includes(menu.item.kind)" :watched="menu.item.watched" :favorite="menu.item.favorite" :disabled="[...(menu.item.kind==='season'?['rating' as const]:[]),...(!isServerPlaylistCandidate(menu.item)?['playlist' as const]:[])]" @action="action=>{const item=menu!.item!;menu=undefined;detailAction(action,item)}"/></template>
     <template v-else><button v-for="mode in (['play','loop','shuffle'] as const)" :key="mode" role="menuitem" :disabled="working" @click="play(menu.target,mode,menu.item);menu=undefined">{{{play:'播放',loop:'循环播放',shuffle:'随机播放'}[mode]}}</button><template v-if="menu.favorite?.content"><button role="menuitem" @click="toggleContentFavorite">收藏</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><template v-else-if="menu.favorite"><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!))">从收藏夹中移除</button><button role="menuitem" @click="prompt={kind:'rename',route:menu.target,favorite:menu.favorite,value:menu.favorite.title};menu=undefined">重命名收藏夹</button><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!,{hiddenOnHome:!menu!.favorite!.hiddenOnHome}))">{{menu.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'}}</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><button v-else role="menuitem" @click="askFavorite(menu.target,menu.item)">添加到收藏夹</button></template>
@@ -524,7 +566,7 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   </AnchoredMenu>
   <ServerHomeManager v-if="manager" :choices="choices" :visible="preferences.home" @close="manager=false" @save="keys=>{changePreference({home:keys});manager=false;if(route.kind==='home')void load()}"/>
   <ElectronModal v-if="prompt" :title="prompt.kind==='delete'?'确认删除':prompt.kind==='cover'?'选择封面':prompt.kind==='rename'?'重命名收藏夹':'添加到收藏夹'" :busy="working" @close="prompt=undefined;favoriteQueue=[]" @submit.prevent="submitPrompt"><form class="server-prompt-form" :aria-label="prompt.kind === 'delete' ? '确认删除' : '收藏夹设置'"><p v-if="prompt.kind === 'delete'">{{ prompt.value }}：此操作会删除服务器中的内容。</p><div v-if="prompt.kind === 'cover'"><button type="button" :disabled="working" @click="chooseCoverImage">选择图片</button><button type="button" :disabled="working" @click="prompt.value = ''">恢复默认封面</button><span v-if="prompt.value" class="cover-choice"><ServerArtwork :account="account" :path="prompt.value" alt="封面预览" /></span></div><label v-if="prompt.kind !== 'delete' && !isLocalCoverData(prompt.value)">{{ prompt.kind === 'cover' ? '或使用服务器图片相对路径' : '名称' }}<input v-model="prompt.value" :required="prompt.kind !== 'cover'" /></label><div v-if="prompt.kind === 'cover'" class="cover-grid"><button v-for="cover in coverChoices" :key="cover.path" type="button" :aria-pressed="prompt.value === cover.path" @click="prompt.value = cover.path"><span class="cover-choice"><ServerArtwork :account="account" :path="cover.path" :alt="cover.title" /></span>{{ cover.title }}</button></div><div class="server-prompt-footer"><button type="button" @click="prompt=undefined;favoriteQueue=[]">取消</button><button :disabled="working" class="primary">保存</button></div></form></ElectronModal>
-  <DownloadChoiceDialog v-if="downloadChoice" :single-disabled="!downloadChoice.playable" @close="downloadChoice=undefined" @choose="chooseDetailDownload"/><OperationProgressDialog v-if="favoritePending&&!favoriteFeedbackClosed" kind="favorite" @close="favoriteFeedbackClosed=true"/>
+  <DownloadChoiceDialog v-if="downloadChoice" :single-disabled="!downloadChoice.playable" @close="downloadChoice=undefined" @choose="chooseDetailDownload"/>
   <ServerPlaylistPicker v-if="playlistDialog&&playlistItem" :account="account" :item="playlistItem" @close="playlistDialog=false"/>
   <ServerRating v-if="ratingItem" :item="ratingItem" :account-id="account.id" @close="ratingItem = undefined" @rated="status = '个人评分已保存'" /><ServerShare v-if="shareItem" :item="shareItem" @close="shareItem = undefined" />
 
@@ -544,8 +586,8 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
 .server-music-tracks{list-style:none;margin:0;padding:0}
 .server-music-tracks li{padding:12px 8px;border-bottom:1px solid var(--border)}
 .server-load-retry:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-.cover-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.cover-choice{display:block;width:100%;aspect-ratio:2/3;overflow:hidden}.cover-grid button[aria-pressed=true]{outline:2px solid var(--primary)}.server-workspace{padding:16px;min-height:100%;color:var(--foreground,#eee)}button,input,select{font:inherit;color:inherit;background:var(--secondary,#29292e);border:1px solid #7774;border-radius:7px;padding:7px 11px}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button:hover:not(:disabled){border-color:var(--primary,#34a86f)}h1{font-size:25px}h2{font-size:19px}.server-toolbar,.server-filters,header,.selection-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.server-toolbar{margin-bottom:12px}.server-filters{margin:14px 0}.server-filters input{width:120px}header h2{margin-right:auto}.category-grid{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}.server-home{display:grid;gap:20px}.server-shelf{display:flex;gap:16px;overflow-x:auto;padding:8px 0}.server-shelf article{flex:0 0 150px;min-width:0}.poster{display:block;width:100%;aspect-ratio:2/3;padding:0;overflow:hidden;position:relative;border:0;background:#25252a}.landscape .poster{aspect-ratio:16/9}.landscape article{flex-basis:240px}.server-items.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:22px 16px}.server-items article{min-width:0}.server-items .item-title{background:transparent;border:0;padding-left:0;text-align:left}.server-items.list{display:flex;flex-direction:column;gap:12px}.list article{display:flex;gap:18px;border-bottom:1px solid #7773;padding-bottom:12px;align-items:center}.list .poster{width:90px;flex-shrink:0}.list article>div{flex:1}.selected{outline:2px solid var(--primary,#34a86f);outline-offset:4px}.selected-indicator{position:absolute;top:8px;left:8px;color:var(--primary,#34a86f);background:#111b;font-size:24px}.server-detail{display:flex;gap:28px}.detail-art{width:230px;aspect-ratio:2/3;flex-shrink:0}.server-detail>div:last-child{max-width:850px}.server-detail button{margin:5px}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:#0008;padding:24px}.server-dialog,.server-menu{display:flex;flex-direction:column;gap:10px;background:var(--background,#202025);padding:24px;border:1px solid #7775;border-radius:14px;max-height:85vh;overflow:auto;min-width:290px;max-width:650px}.server-menu button{text-align:left}.server-dialog label{display:flex;gap:8px;align-items:center}.server-dialog input:not([type=checkbox]){min-width:220px}.favorite-art{display:block;width:160px;aspect-ratio:16/9}.selection-bar{position:sticky;bottom:10px;background:var(--background,#202025);padding:14px}.server-items p{opacity:.7;font-size:13px}@media(max-width:640px){.server-detail{flex-direction:column}.server-items.grid{grid-template-columns:repeat(auto-fill,minmax(115px,1fr))}}
-.server-toolbar{margin:0;flex-wrap:nowrap}.server-toolbar .round-button{display:flex;align-items:center;justify-content:center;gap:6px;height:36px;min-width:36px;width:36px;padding:0;border:1px solid var(--control-border);border-radius:22px;background:var(--control-surface)}.server-toolbar .more-button{gap:2px;width:48px}</style>
+.cover-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.cover-choice{display:block;width:100%;aspect-ratio:2/3;overflow:hidden}.cover-grid button[aria-pressed=true]{outline:2px solid var(--primary)}.server-workspace{padding:16px;min-height:100%;color:var(--foreground,#eee)}button,input,select{font:inherit;color:inherit;background:var(--secondary,#29292e);border:1px solid #7774;border-radius:var(--bp-radius-sm);padding:7px 11px}button{cursor:pointer}button:disabled{opacity:.4;cursor:default}button:hover:not(:disabled){border-color:var(--primary)}h1{font-size:var(--bp-type-page-title-size)}h2{font-size:var(--bp-type-section-title-size)}.server-toolbar,.server-filters,header,.selection-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.server-toolbar{margin-bottom:12px}.server-filters{margin:14px 0}.server-filters input{width:120px}header h2{margin-right:auto}.category-grid{display:flex;gap:12px;flex-wrap:wrap;margin:18px 0}.server-home{display:grid;gap:20px}.server-shelf{display:flex;gap:16px;overflow-x:auto;padding:8px 0}.server-shelf article{flex:0 0 150px;min-width:0}.poster{display:block;width:100%;aspect-ratio:2/3;padding:0;overflow:hidden;position:relative;border:0;background:#25252a}.landscape .poster{aspect-ratio:16/9}.landscape article{flex-basis:240px}.server-items.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:22px 16px}.server-items article{min-width:0}.server-items .item-title{background:transparent;border:0;padding-left:0;text-align:left}.server-items.list{display:flex;flex-direction:column;gap:12px}.list article{display:flex;gap:18px;border-bottom:1px solid #7773;padding-bottom:12px;align-items:center}.list .poster{width:90px;flex-shrink:0}.list article>div{flex:1}.selected{outline:2px solid var(--primary);outline-offset:4px}.selected-indicator{position:absolute;top:8px;left:8px;color:var(--primary);background:#111b;font-size:24px}.server-detail{display:flex;gap:28px}.detail-art{width:230px;aspect-ratio:2/3;flex-shrink:0}.server-detail>div:last-child{max-width:850px}.server-detail button{margin:5px}.dialog-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:#0008;padding:24px}.server-dialog,.server-menu{display:flex;flex-direction:column;gap:10px;background:var(--background,#202025);padding:24px;border:1px solid #7775;border-radius:var(--bp-radius-md);max-height:85vh;overflow:auto;min-width:290px;max-width:650px}.server-menu button{text-align:left}.server-dialog label{display:flex;gap:8px;align-items:center}.server-dialog input:not([type=checkbox]){min-width:220px}.favorite-art{display:block;width:160px;aspect-ratio:16/9}.selection-bar{position:sticky;bottom:10px;background:var(--background,#202025);padding:14px}.server-items p{opacity:.7;font-size:13px}@media(max-width:640px){.server-detail{flex-direction:column}.server-items.grid{grid-template-columns:repeat(auto-fill,minmax(115px,1fr))}}
+.server-toolbar{margin:0;flex-wrap:nowrap}.server-toolbar .round-button{display:flex;align-items:center;justify-content:center;gap:6px;height:36px;min-width:36px;width:36px;padding:0;border:1px solid var(--control-border);border-radius:var(--bp-radius-pill);background:var(--control-surface)}.server-toolbar .more-button{gap:2px;width:48px}</style>
 
 <style scoped>.server-prompt-form{display:grid;gap:12px}.server-prompt-form label{display:grid;gap:8px}.server-prompt-form input{height:32px;border:0;background:var(--secondary)}.server-prompt-footer{display:flex;justify-content:flex-end;gap:12px;margin:24px -20px -24px;padding:16px 20px;border-top:1px solid var(--border)}.server-prompt-footer .primary{background:var(--primary);color:white}.workspace-tabs{display:flex;justify-content:center;gap:20px}.workspace-tabs button{border:0;background:transparent}.workspace-tabs .active{color:var(--primary)}.search-shell input{width:100%;height:44px;border-radius:24px;padding:0 18px}</style>
 <style scoped>.server-toolbar{gap:12px}.server-toolbar .server-sort-button{width:auto;min-width:72px;max-width:240px;gap:7px;padding:0 12px;background:var(--secondary);color:var(--primary)}.server-sort-menu{min-width:132px;padding:4px;max-height:calc(100vh - 90px);overflow-y:auto}.server-sort-menu button{display:flex;align-items:center;gap:7px;min-height:25px;padding:3px 7px;font-size:13px}.sort-menu-spacer{width:13px;flex-shrink:0}.server-sort-divider{height:1px;margin:5px 3px;background:var(--border)}.server-workspace{padding:22px 36px}</style>

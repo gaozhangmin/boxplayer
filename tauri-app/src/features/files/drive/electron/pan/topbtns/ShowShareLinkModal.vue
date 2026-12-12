@@ -13,7 +13,8 @@ let alive=true
 const timers=new Set<ReturnType<typeof setTimeout>>()
 onUnmounted(()=>{alive=false;for(const timer of timers)clearTimeout(timer);timers.clear()})
 function check(){if(!alive)throw Error('分享窗口已关闭');props.port.check()}
-function report(error:unknown){if(!alive)return;try{props.port.check();message.error(error instanceof Error?error.message:String(error))}catch{}}
+function formatShareError(error:unknown){if(error instanceof Error&&error.message)return error.message;if(error&&typeof error==='object'&&'message' in error&&typeof (error as {message?:unknown}).message==='string'&&(error as {message:string}).message)return (error as {message:string}).message;if(typeof error==='string'&&error&&error!=='[object Object]')return error;return '操作失败，请稍后重试'}
+function report(error:unknown){if(!alive)return;try{props.port.check();message.error(formatShareError(error))}catch{}}
 function later(fn:()=>void,delay:number){const timer=setTimeout(()=>{timers.delete(timer);if(alive)fn()},delay);timers.add(timer)}
 const modalCloseAll=()=>{check();props.port.close()}
 const modalSelectPanDir=(_type:string,_selected:string,callback:(user:string,drive:string,file:any)=>Promise<void>)=>{check();props.port.selectDirectory(async(user,drive,file)=>{try{check();await callback(user,drive,file);check()}catch(error){report(error)}})}

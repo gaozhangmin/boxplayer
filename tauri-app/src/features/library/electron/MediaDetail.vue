@@ -8,6 +8,7 @@ import FolderExtras from './FolderExtras.vue'
 import { seriesPreferences, orderedVersions, playbackVersions, generalPreferences, displayScopeAllows } from './seriesVersionPreferences'
 import MediaPosterPlaceholder from './MediaPosterPlaceholder.vue'
 import { detailBackdropUrl } from './mediaArtwork'
+import { cachedArtwork } from '../artworkCache'
 import MediaCollectionPicker from '@/features/files/electron/MediaCollectionPicker.vue'
 import WatchedIndicator from './WatchedIndicator.vue'
 import PosterRatingBadge from './PosterRatingBadge.vue'
@@ -25,7 +26,6 @@ import DB from '../adapters/libraryData'
 import {menuOpenFile} from '../adapters/detailNative'
 import { tmdbImageUrl } from '@/features/files/adapters/tmdb'
 import {message} from '@/features/files/adapters/sourceServices'
-import IconFont from '@/features/files/electron/IconFont.vue'
 import {path} from '../adapters/detailNative'
 
 
@@ -34,20 +34,21 @@ import {path} from '../adapters/detailNative'
 
 import MediaMetadataEditorModal from '@/features/files/electron/MediaMetadataEditorModal.vue'
 import MediaSourceRatings from './MediaSourceRatings.vue'
+import ElectronTrigger from '@/features/servers/electron/ElectronTrigger.vue'
 import {getLocalVideoProgress} from '../adapters/detailNative'
 import { detailResumeState, detailSeriesId, videoDurationSeconds } from './detailResume'
 import { openCustomSeries } from '../adapters/customSeries'
 import type { CustomSeriesDetail, SeriesMedia } from '../adapters/customSeries'
 import CustomSeriesDetailRail from './CustomSeriesDetailRail.vue'
 import { detailCollectionTarget, detailCollectionMovies, playlistSelection, applyPlaylistSelection } from './detailCollections'
-import { ListPlus, GalleryVerticalEnd, Play, Bookmark, Star, Ellipsis, ChevronDown, Repeat, Shuffle, Eye, EyeOff, Share, Plus, RefreshCw, UserRound } from 'lucide-vue-next'
+import { Bookmark, ChevronDown, Download, Ellipsis, Eye, EyeOff, GalleryVerticalEnd, ListPlus, Pencil, Play, Plus, RefreshCw, Repeat, Share, Shuffle, Star, UserRound } from 'lucide-vue-next'
 import { isContinueWatchingMember, toggleContinueWatching } from '../adapters/continueWatching'
 import { openPersonalRating } from '../adapters/detailActions'
 import { openMediaShare } from '../adapters/detailActions'
 import {mediaFileSummary} from './mediaSummary'
 import { aliFileDisplayPath } from '@/features/sources/alipan'
 import { useFileSourcesStore } from '@/stores/fileSources'
-import { localSources } from '@/platform/native'
+import { asAppError, localSources } from '@/platform/native'
 
 // Props
 const props = defineProps<{
@@ -554,10 +555,8 @@ const detailMenuOpen=ref(false),downloadChoices=ref(false),watchlistFeedback=ref
 const canDownloadCurrent=computed(()=>{const file=currentDownloadFile.value;return !!file&&nativeItems([activeMediaItem.value]).some(item=>item.id===file.id&&!item.local)})
 const isWatchlisted = computed(() => mediaStore.continueWatching.some(entry => isContinueWatchingMember(entry, activeMediaItem.value)))
 async function toggleWatchlist() {
-  watchlistFeedback.value=true
   try { await toggleContinueWatching(mediaStore, activeMediaItem.value, true) }
-  catch (error) { message.error(error instanceof Error ? error.message : String(error)) }
-  finally{watchlistFeedback.value=false}
+  catch (error) { message.error(asAppError(error).message) }
 }
 
 // 方法
@@ -741,7 +740,7 @@ async function chooseDetailDownload(scope:'single'|'unwatched'|'all'){
   }
   if (rows.length) message.success('成功创建下载任务')
  } catch (error) {
-  message.error(error instanceof Error ? error.message : String(error))
+  message.error(asAppError(error).message)
  }
 }
 const handleDownloadCurrent = async () => {
@@ -754,7 +753,7 @@ const handleDownloadCurrent = async () => {
   try {
     if (await downloadFile(driveFile.id)) message.success('成功创建下载任务')
   }
-  catch(error){message.error(error instanceof Error?error.message:String(error))}
+  catch(error){message.error(asAppError(error).message)}
 }
 
 const getFavoriteMode = () => {
@@ -874,8 +873,8 @@ const handleImageError = (event: Event) => {
 
 const getCastAvatarUrl = (path?: string): string => {
   if (!path) return ''
-  if (path.startsWith('http')) return path
-  return tmdbImageUrl(path)
+  if (path.startsWith('http')) return cachedArtwork(path) || path
+  return cachedArtwork(tmdbImageUrl(path)) || tmdbImageUrl(path)
 }
 
 const failedCastAvatars = ref(new Set<string>())
@@ -903,9 +902,9 @@ function castAvatarFailed(path: string) {
           <button v-if="mediaCoverage" class="detail-more-action-item accent" disabled title="当前版本暂不支持媒体自动获取"><Plus :size="20" /><span>一键补全</span></button>
           <button v-if="trackingRequest" class="detail-more-action-item accent" disabled title="当前版本暂不支持媒体自动获取"><RefreshCw :size="20" /><span>追更本季</span></button>
           <button class="detail-more-action-item" @click="openPersonalRating(activeMediaItem)"><Star :size="20" /><span>评分</span></button>
-          <button class="detail-more-action-item" @click="metadataEditorVisible = true"><IconFont name="iconedit-square" /><span>编辑元数据</span></button>
-          <button class="detail-more-action-item" @click="openMediaShare({ id: activeMediaItem.id, title: activeMediaItem.name, year: activeMediaItem.year, files: activeMediaItem.driveFiles })"><Share :size="20" /><span>分享</span></button>
-          <button v-if="canDownloadCurrent" class="detail-more-action-item" @click="requestDetailDownload"><IconFont name="icondownload" /><span>下载</span></button>
+          <button class="detail-more-action-item" @click="metadataEditorVisible = true"><Pencil :size="20" :stroke-width="1.75" /><span>编辑元数据</span></button>
+          <button class="detail-more-action-item" @click="openMediaShare({ id: activeMediaItem.id, title: activeMediaItem.name, year: activeMediaItem.year, files: activeMediaItem.driveFiles })"><Share :size="20" :stroke-width="1.75" /><span>分享</span></button>
+          <button v-if="canDownloadCurrent" class="detail-more-action-item" @click="requestDetailDownload"><Download :size="20" :stroke-width="1.75" /><span>下载</span></button>
         </div></template>
       </a-dropdown>
     </template>
@@ -965,7 +964,7 @@ function castAvatarFailed(path: string) {
     <template #versions>
       <a-dropdown v-if="detailVersionFiles.length > 1" trigger="click" position="bl" popup-class="detail-version-popup">
         <button type="button" class="version-button" title="选择视频版本">
-          <IconFont name="icondown" />
+          <ChevronDown :size="16" :stroke-width="1.75" />
         </button>
         <template #content>
           <a-doption
@@ -998,7 +997,7 @@ function castAvatarFailed(path: string) {
           title="下载"
           @click="requestDetailDownload"
         >
-          <IconFont name="icondownload" />
+          <Download :size="20" :stroke-width="1.75" />
         </button>
         <button class="action-button" title="评分" @click="openPersonalRating(activeMediaItem)"><Star :size="20" /></button>
         <button
@@ -1016,16 +1015,30 @@ function castAvatarFailed(path: string) {
     </template>
 
     <!-- 季选择器（仅电视剧显示） -->
-    <div v-if="activeMediaItem.type === 'tv' && availableSeasons.length > 1" class="season-selector">
+    <div v-if="activeMediaItem.type === 'tv' && availableSeasons.length >= 1" class="season-selector">
       <div class="season-tabs">
-        <a-button
-          v-for="season in availableSeasons"
-          :key="season.seasonNumber"
-          :type="currentSeason?.seasonNumber === season.seasonNumber ? 'primary' : 'secondary'"
-          @click="handleSeasonChange(season.seasonNumber)"
-        >
-          第 {{ season.seasonNumber }} 季<span v-if="mediaCoverage?.missingSeasons.includes(season.seasonNumber)"> · 缺失</span>
-        </a-button>
+        <ElectronTrigger>
+          <a-button type="primary" class="season-picker-trigger" aria-haspopup="menu">
+            <span>第 {{ currentSeason?.seasonNumber ?? selectedSeason }} 季<span v-if="currentSeason && mediaCoverage?.missingSeasons.includes(currentSeason.seasonNumber)"> · 缺失</span></span>
+            <ChevronDown :size="14" />
+          </a-button>
+          <template #content>
+            <div class="detail-more-action-menu season-picker-menu">
+              <button
+                v-for="season in availableSeasons"
+                :key="season.seasonNumber"
+                type="button"
+                class="detail-more-action-item season-picker-option"
+                :class="{ active: currentSeason?.seasonNumber === season.seasonNumber }"
+                :aria-pressed="currentSeason?.seasonNumber === season.seasonNumber"
+                @click="handleSeasonChange(season.seasonNumber)"
+              >
+                <span>第 {{ season.seasonNumber }} 季<span v-if="mediaCoverage?.missingSeasons.includes(season.seasonNumber)"> · 缺失</span></span>
+                <span v-if="currentSeason?.seasonNumber === season.seasonNumber" class="season-picker-check">当前</span>
+              </button>
+            </div>
+          </template>
+        </ElectronTrigger>
       </div>
     </div>
 
@@ -1051,6 +1064,8 @@ function castAvatarFailed(path: string) {
               :src="episode.stillPath || activeMediaItem.posterUrl"
               :alt="`第 ${episode.episodeNumber} 集 ${episode.name}`"
               class="episode-image"
+              loading="lazy"
+              decoding="async"
               @error="handleImageError"
               @click="handleEpisodePlay(episode)"
             />
@@ -1065,12 +1080,13 @@ function castAvatarFailed(path: string) {
             </button>
           </div>
 
-          <div class="episode-info" @click="handleEpisodeSelect(episode)">
-            <div class="episode-title">
+          <button type="button" class="episode-info episode-select" :aria-label="`选择第 ${episode.episodeNumber} 集 · ${episode.name}`"
+            :aria-pressed="currentEpisode?.episodeNumber === episode.episodeNumber" @click="handleEpisodeSelect(episode)">
+            <span class="episode-title">
               E{{ episode.episodeNumber }} · {{ episode.name }}
-            </div>
-            <p class="episode-name">{{ generalPreferences.hideSpoilers ? '' : episode.overview || '' }}</p>
-          </div>
+            </span>
+            <span class="episode-name">{{ generalPreferences.hideSpoilers ? '' : episode.overview || '' }}</span>
+          </button>
         </div>
       </div>
     </div>
@@ -1091,6 +1107,8 @@ function castAvatarFailed(path: string) {
               :src="getCastAvatarUrl(cast.profile_path)"
               alt=""
               class="cast-avatar-image"
+              loading="lazy"
+              decoding="async"
               @error="castAvatarFailed(cast.profile_path!)"
             />
             <div v-else class="cast-avatar-placeholder" aria-hidden="true">
@@ -1124,7 +1142,7 @@ function castAvatarFailed(path: string) {
           <div class="episode-thumbnail">
             <WatchedIndicator corner :watched="mediaStore.isItemWatched(movie)" />
             <PosterRatingBadge :rating="movie.rating" :is-movie="true" />
-            <img v-if="movie.posterUrl" :src="movie.posterUrl" :alt="movie.name" class="episode-image" @error="handleImageError" />
+            <img v-if="movie.posterUrl" :src="movie.posterUrl" :alt="movie.name" class="episode-image" loading="lazy" decoding="async" @error="handleImageError" />
             <div v-else class="thumbnail-placeholder"><MediaPosterPlaceholder /></div>
           </div>
           <div class="episode-info">
@@ -1157,7 +1175,7 @@ function castAvatarFailed(path: string) {
       name: selectedDriveFile.name, summary: detailFileSummary
     } : undefined" />
     <template #dialogs>
-      <DownloadChoiceDialog v-if="downloadChoices" :single-disabled="!canDownloadCurrent" @close="downloadChoices=false" @choose="chooseDetailDownload"/><OperationProgressDialog v-if="watchlistFeedback" kind="watchlist" @close="watchlistFeedback=false"/>
+      <DownloadChoiceDialog v-if="downloadChoices" :single-disabled="!canDownloadCurrent" @close="downloadChoices=false" @choose="chooseDetailDownload"/>
       <MediaMetadataEditorModal
         :defaults-to-whole-tv-series="false"
         :initial-episode-number="selectedEpisode"
@@ -1210,11 +1228,11 @@ function castAvatarFailed(path: string) {
 }
 
 .playlist-modal :deep(.arco-modal-header) {
-  border-bottom: 1px solid var(--app-glass-line, rgba(255, 255, 255, 0.06));
+  border-bottom: 1px solid var(--bp-border-subtle);
 }
 
 .playlist-modal :deep(.arco-modal-title) {
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
 }
 
 .playlist-manager-panel {
@@ -1223,8 +1241,7 @@ function castAvatarFailed(path: string) {
 
 .home-library-manager-hint {
   margin: 0 0 14px 8px;
-  color: var(--app-mineradio-ink, #e8ecef);
-  opacity: 0.56;
+  color: var(--bp-text-secondary);
   font-size: 14px;
   font-weight: 500;
 }
@@ -1238,25 +1255,25 @@ function castAvatarFailed(path: string) {
 
 .playlist-modal :deep(.arco-input-wrapper) {
   min-height: 40px;
-  border-radius: 12px;
-  background: var(--app-glass-panel, rgba(255, 255, 255, 0.06));
-  border-color: var(--app-glass-line, rgba(255, 255, 255, 0.08));
-  color: var(--app-mineradio-ink, #e8ecef);
+  border-radius: var(--bp-radius-md, 12px);
+  background: var(--bp-surface-subtle);
+  border-color: var(--bp-border-subtle);
+  color: var(--bp-text-primary);
 }
 
 .playlist-modal :deep(.arco-input) {
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   font-weight: 600;
 }
 
 .playlist-modal :deep(.arco-input::placeholder) {
-  color: color-mix(in srgb, var(--app-mineradio-ink, #e8ecef) 48%, transparent);
+  color: var(--bp-text-tertiary);
 }
 
 .playlist-modal :deep(.arco-btn) {
   min-height: 40px;
-  border-radius: 12px;
-  font-weight: 700;
+  border-radius: var(--bp-radius-md, 12px);
+  font-weight: 600;
 }
 
 .playlist-list {
@@ -1264,9 +1281,9 @@ function castAvatarFailed(path: string) {
   flex-direction: column;
   gap: 0;
   padding: 8px 18px;
-  border-radius: 16px;
-  border: 1px solid var(--app-glass-line, rgba(255, 255, 255, 0.06));
-  background: var(--app-glass-panel, rgba(255, 255, 255, 0.06));
+  border-radius: var(--bp-radius-lg, 16px);
+  border: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-subtle);
   min-height: 240px;
 }
 
@@ -1277,8 +1294,8 @@ function castAvatarFailed(path: string) {
   justify-content: space-between;
   gap: 14px;
   padding: 10px 0;
-  border-bottom: 1px solid var(--app-glass-line, rgba(255, 255, 255, 0.05));
-  color: var(--app-mineradio-ink, #e8ecef);
+  border-bottom: 1px solid var(--bp-border-subtle);
+  color: var(--bp-text-primary);
 }
 
 .playlist-row:last-child {
@@ -1294,9 +1311,9 @@ function castAvatarFailed(path: string) {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .playlist-name {
@@ -1308,8 +1325,7 @@ function castAvatarFailed(path: string) {
 
 .playlist-count,
 .playlist-empty {
-  color: var(--app-mineradio-ink, #e8ecef);
-  opacity: 0.48;
+  color: var(--bp-text-secondary);
 }
 
 .playlist-empty {
@@ -1328,36 +1344,21 @@ function castAvatarFailed(path: string) {
 
 </style>
 <style>
-/* 播放列表弹窗使用和视频页媒体管理弹窗一致的 Arco portal 外壳 */
-body[arco-theme='dark'] .playlist-modal.detail-media-modal .arco-modal,
-body[arco-theme='dark'] .playlist-modal.detail-media-modal .arco-modal-content {
-  background: var(--app-overlay-bg) !important;
-  border-color: var(--app-glass-line, rgba(255, 255, 255, 0.08)) !important;
-  color: var(--app-mineradio-ink, #e8ecef) !important;
+/* 播放列表弹窗使用统一 --bp-* overlay token */
+.playlist-modal.detail-media-modal .arco-modal,
+.playlist-modal.detail-media-modal .arco-modal-content {
+  background: var(--bp-surface-overlay) !important;
+  border-color: var(--bp-border-subtle) !important;
+  color: var(--bp-text-primary) !important;
 }
 
-body[arco-theme='dark'] .playlist-modal.detail-media-modal .arco-modal-header {
-  border-bottom: 1px solid var(--app-glass-line, rgba(255, 255, 255, 0.06)) !important;
+.playlist-modal.detail-media-modal .arco-modal-header {
+  border-bottom: 1px solid var(--bp-border-subtle) !important;
 }
 
-body[arco-theme='dark'] .playlist-modal.detail-media-modal .arco-modal-title,
-body[arco-theme='dark'] .playlist-modal.detail-media-modal .arco-modal-close-btn {
-  color: var(--app-mineradio-ink, #e8ecef) !important;
-}
-
-body:not([arco-theme='dark']) .playlist-modal.detail-media-modal .arco-modal,
-body:not([arco-theme='dark']) .playlist-modal.detail-media-modal .arco-modal-content {
-  --app-mineradio-ink: rgba(17, 24, 39, 0.94);
-  --app-glass-panel: rgba(255, 255, 255, 0.72);
-  --app-glass-line: rgba(15, 23, 42, 0.08);
-  background: var(--app-overlay-bg) !important;
-  border-color: rgba(15, 23, 42, 0.08) !important;
-  color: rgba(17, 24, 39, 0.94) !important;
-}
-
-body:not([arco-theme='dark']) .playlist-modal.detail-media-modal .arco-modal-title,
-body:not([arco-theme='dark']) .playlist-modal.detail-media-modal .arco-modal-close-btn {
-  color: rgba(17, 24, 39, 0.94) !important;
+.playlist-modal.detail-media-modal .arco-modal-title,
+.playlist-modal.detail-media-modal .arco-modal-close-btn {
+  color: var(--bp-text-primary) !important;
 }
 </style>
 
@@ -1396,3 +1397,5 @@ body:not([arco-theme='dark']) .playlist-modal.detail-media-modal .arco-modal-clo
 .detail-more-action-menu .detail-more-action-item:disabled { opacity: .5; }
 .detail-more-action-menu .detail-more-action-item > svg { width: 20px; height: 20px; }
 </style>
+
+<style scoped>.season-tabs { display: flex; flex-wrap: wrap; gap: 8px; }.season-picker-trigger { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; }.season-picker-menu { min-width: 170px; }.season-picker-option { grid-template-columns: minmax(0, 1fr) auto !important; }.season-picker-option.active { color: var(--primary, var(--bp-brand-primary)); font-weight: 600; }.season-picker-check { font-size: 12px; opacity: 0.78; }.episode-select { display: block; width: 100%; text-align: start; background: transparent; border: 0; font: inherit; color: inherit; cursor: pointer; }.episode-select .episode-title { display: block; }.episode-select:focus-visible { outline: 2px solid var(--bp-border-focus); outline-offset: -2px; }</style>

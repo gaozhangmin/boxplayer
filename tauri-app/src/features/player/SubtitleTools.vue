@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
-import {ref,onMounted,onUnmounted,watch} from 'vue'
+import BpIcon from '@/components/bp/BpIcon.vue'
+import BpSwitch from '@/components/bp/BpSwitch.vue'
+import {ref,onMounted,onBeforeUnmount,onUnmounted,watch} from 'vue'
 import {nativeFetch} from '@/features/media/nativeHttp'
 import {nativeCall,asAppError} from '@/platform/native'
 import { timelineArgument } from './timelineTarget'
 import {searchSubtitles,getSubtitleDownload,type SubtitleSearchResult} from '@/features/media/electron/utils/subtitleApi'
 import {searchAnime,searchDanmakuMatches,getBangumiDetail,loadDanmakuComments,type DanmakuSearchAnime,type DanmakuEpisode} from '@/features/media/electron/utils/danmakuApi'
 const props=defineProps<{sessionId:string;timelineRevision?:number;title:string;initialTab?:'subtitle'|'danmaku';filter?:string;enabled?:boolean}>(),emit=defineEmits<{close:[];comments:[any[]];filter:[string];enabled:[boolean]}>()
+const dialog = ref<HTMLDialogElement>()
 const queryInput = ref<HTMLInputElement | null>(null)
 const noMatches = ref(false)
 const query=ref(props.title),language=ref('zh-cn,zh-tw,ze'),tab=ref(props.initialTab || 'subtitle'),loading=ref(false),error=ref(''),results=ref<SubtitleSearchResult[]>([]),anime=ref<DanmakuSearchAnime[]>([]),episodes=ref<DanmakuEpisode[]>([]),apiURL=ref(localStorage.getItem('tauri.danmakuApi')||'https://api.dandanplay.net');let generation=0
@@ -18,6 +21,9 @@ async function search() {
   loading.value = true
   noMatches.value = false
   error.value = ''
+  // Rows from a different submitted query cannot be attached after a failed search.
+  if (tab.value === 'subtitle') results.value = []
+  else { anime.value = []; episodes.value = [] }
   try {
     if (tab.value === 'subtitle') {
       const rows = await searchSubtitles(query.value, language.value, nativeFetch)
@@ -67,8 +73,8 @@ watch(() => props.timelineRevision, () => {
   loading.value = false
 })
 function selectTab(value:'subtitle'|'danmaku'){if(tab.value===value)return;generation++;tab.value=value;loading.value=false;noMatches.value=false;error.value=''}
-async function chooseAnime(id:number){const revision=++generation;loading.value=true;error.value='';try{const details=await getBangumiDetail(id,api(),nativeFetch);if(revision===generation)episodes.value=details.episodes}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}
-async function chooseEpisode(id:number){const revision=++generation;loading.value=true;try{const rows=await loadDanmakuComments(id,api(),nativeFetch);if(revision!==generation)return;if(rows.length>50000)throw Error('弹幕数量超过50000条，请选择较小的弹幕源');emit('comments',rows);emit('close')}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}
+async function chooseAnime(id:number){const revision=++generation;loading.value=true;noMatches.value=false;error.value='';episodes.value=[];try{const details=await getBangumiDetail(id,api(),nativeFetch);if(revision===generation){episodes.value=details.episodes;noMatches.value=!details.episodes.length}}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}
+async function chooseEpisode(id:number){const revision=++generation;loading.value=true;noMatches.value=false;error.value='';try{const rows=await loadDanmakuComments(id,api(),nativeFetch);if(revision!==generation)return;if(rows.length>50000)throw Error('弹幕数量超过50000条，请选择较小的弹幕源');emit('comments',rows);emit('close')}catch(e){if(revision===generation)error.value=asAppError(e).message}finally{if(revision===generation)loading.value=false}}
 watch(()=>props.sessionId,()=>{generation++;results.value=[];anime.value=[];episodes.value=[];loading.value=false;noMatches.value=false;error.value='';query.value=props.title})
 async function matchCurrentVideo() {
   const revision = ++generation
@@ -86,17 +92,19 @@ async function matchCurrentVideo() {
   }
 }
 onMounted(() => {
+  dialog.value?.showModal()
   queryInput.value?.focus()
   if (props.initialTab === 'danmaku') void matchCurrentVideo()
 })
+onBeforeUnmount(() => { if (dialog.value?.open) dialog.value.close() })
 onUnmounted(()=>generation++)
 </script>
 <template>
-  <div class="player-tools-backdrop" @click.self="emit('close')">
-    <section role="dialog" aria-modal="true" aria-label="字幕与弹幕" class="player-tools">
+  <dialog ref="dialog" class="player-tools-backdrop" aria-label="字幕与弹幕" @cancel.prevent="emit('close')" @click.self="emit('close')">
+    <section class="player-tools">
       <header>
         <h2>字幕与弹幕</h2>
-        <button aria-label="关闭" @click="emit('close')">×</button>
+        <button aria-label="关闭" @click="emit('close')"><BpIcon name="close" size="sm" /></button>
       </header>
       <nav aria-label="搜索类型">
         <button :aria-pressed="tab === 'subtitle'" @click="selectTab('subtitle')">在线字幕</button>
@@ -114,7 +122,7 @@ onUnmounted(()=>generation++)
       </form>
       <div v-if="tab === 'danmaku'" class="danmaku-options">
         <label class="danmaku-enabled">
-          <input type="checkbox" :checked="props.enabled !== false" @change="emit('enabled', ($event.target as HTMLInputElement).checked)" />
+          <BpSwitch :model-value="props.enabled !== false" aria-label="显示弹幕" @update:model-value="emit('enabled', $event)" />
           显示弹幕
         </label>
         <label class="danmaku-filter">
@@ -140,29 +148,32 @@ onUnmounted(()=>generation++)
         </ul>
       </template>
     </section>
-  </div>
+  </dialog>
 </template>
 
 <style scoped>
 .player-tools-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  display: grid;
-  place-items: center;
-  background: #0006;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  box-sizing: border-box; margin: 0; padding: 12px; border: 0;
+  background: transparent; color: inherit;
   z-index: 2400;
 }
+.player-tools-backdrop[open] { display: grid; place-items: center; }
+.player-tools-backdrop::backdrop { background: #0006; }
 .player-tools {
-  width: min(680px, 90vw);
+  box-sizing: border-box;
+  width: min(680px, 100%);
   max-height: 80vh;
   overflow: auto;
   padding: 20px;
-  background: #191d24;
-  color: #f6f7fa;
+  background: var(--bp-surface-player, rgba(20, 21, 24, 0.94));
+  color: var(--bp-text-on-media, #f4f4f6);
   color-scheme: dark;
-  border: 1px solid #4b515c;
-  border-radius: 14px;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--bp-radius-lg, 16px);
+  font-family: var(--bp-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif);
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }
@@ -181,8 +192,9 @@ onUnmounted(()=>generation++)
 .player-tools h2 { margin: 0; font-size: 1.25rem; }
 .player-tools nav { display: flex; gap: 8px; margin: 16px 0 12px; }
 .player-tools button[aria-pressed="true"] {
-  background: #3d4d66;
-  border-color: #9aabc5;
+  background: var(--bp-brand-primary, #f3903f);
+  border-color: var(--bp-brand-primary, #f3903f);
+  color: var(--bp-brand-on-primary, #1a0d02);
 }
 .player-tools form {
   display: grid;
@@ -196,9 +208,9 @@ onUnmounted(()=>generation++)
   min-height: 34px;
   padding: 6px 10px;
   color: inherit;
-  background-color: #292e37;
-  border: 1px solid #535a66;
-  border-radius: 8px;
+  background-color: var(--bp-surface-subtle, #26272b);
+  border: 1px solid var(--bp-border-strong, rgba(255, 255, 255, 0.22));
+  border-radius: var(--bp-radius-sm, 8px);
 }
 .player-tools select {
   appearance: none;
@@ -209,7 +221,7 @@ onUnmounted(()=>generation++)
   background-size: 5px 5px;
   background-repeat: no-repeat;
 }
-.player-tools option { color: #f6f7fa; background: #292e37; }
+.player-tools option { color: var(--bp-text-primary, #f4f4f6); background: var(--bp-surface-elevated, #1d1d20); }
 .player-tools button { cursor: pointer; white-space: nowrap; }
 .player-tools button:disabled { cursor: default; opacity: .65; }
 .danmaku-options { display: flex; flex-wrap: wrap; gap: 12px 18px; margin-top: 12px; }
@@ -217,7 +229,7 @@ onUnmounted(()=>generation++)
 .danmaku-filter { flex: 1; min-width: min(100%, 190px); }
 .danmaku-filter input { flex: 1; }
 .player-tools ul { margin: 12px 0 0; padding: 0; list-style: none; }
-.player-tools li { padding: 8px 0; border-bottom: 1px solid #ffffff20; }
+.player-tools li { padding: 8px 0; border-bottom: 1px solid var(--bp-border-subtle); }
 .player-tools li span { overflow-wrap: anywhere; }
 .player-tools p[role="alert"] { color: #ffaaaa; }
 @media (max-width: 480px) {

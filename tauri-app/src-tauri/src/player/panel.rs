@@ -40,6 +40,8 @@ pub(crate) struct Captions {
     primary: String,
     secondary: String,
     secondary_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) primary_bilingual: Option<[String; 2]>,
 }
 
 #[derive(Clone, Serialize)]
@@ -106,6 +108,7 @@ pub(super) fn captions(mpv: &Mpv, capture: bool) -> Captions {
             .number("secondary-sid")
             .map(|id| id as i64)
             .unwrap_or(-1),
+        primary_bilingual: None,
     }
 }
 

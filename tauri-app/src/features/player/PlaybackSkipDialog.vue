@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef } from 'vue'
 import { Clock, Flag, Minus, Plus, X } from 'lucide-vue-next'
+import BpSwitch from '@/components/bp/BpSwitch.vue'
 
 const props = defineProps<{ position: number; duration: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -39,25 +40,25 @@ onMounted(() => dialog.value?.showModal())
   <dialog ref="dialog" class="skip-dialog" aria-labelledby="mpv-skip-title" @cancel.prevent="emit('close')" @click.self="emit('close')">
     <div class="skip-panel" @click.stop>
       <header class="electron-playback-panel-header">
-        <h2 id="mpv-skip-title"><Flag :size="17" />跳过片头片尾</h2>
-        <button aria-label="关闭" type="button" autofocus @click="emit('close')"><X :size="18" /></button>
+        <h2 id="mpv-skip-title"><Flag :size="17" :stroke-width="1.75" />跳过片头片尾</h2>
+        <button aria-label="关闭" type="button" autofocus @click="emit('close')"><X :size="18" :stroke-width="1.75" /></button>
       </header>
       <div class="skip-content">
         <section class="skip-row skip-master">
           <div><h3>自动跳过片头片尾</h3><p>同时开启或关闭下方两项设置</p></div>
-          <button class="skip-switch" :class="{ enabled: autoSkip }" role="switch" :aria-checked="autoSkip" aria-label="自动跳过片头片尾" type="button" @click="autoSkip = !autoSkip"><span /></button>
+          <BpSwitch v-model="autoSkip" aria-label="自动跳过片头片尾" />
         </section>
         <section v-for="row in rows" :key="row.key" class="skip-marker">
           <div class="skip-row">
             <div><h3>{{ row.title }}</h3><p>{{ row.detail }}</p></div>
-            <button class="skip-switch" :class="{ enabled: row.enabled }" role="switch" :aria-checked="row.enabled" :aria-label="row.title" type="button" @click="toggle(row.key)"><span /></button>
+            <BpSwitch :model-value="row.enabled" :aria-label="row.title" @update:model-value="toggle(row.key)" />
           </div>
           <div class="skip-actions">
-            <button class="electron-playback-action skip-mark" type="button" :disabled="duration <= 0" @click="mark(row.key)"><Clock :size="16" />使用当前位置</button>
+            <button class="electron-playback-action skip-mark" type="button" :disabled="duration <= 0" @click="mark(row.key)"><Clock :size="16" :stroke-width="1.75" />使用当前位置</button>
             <div class="skip-duration" role="group" :aria-label="row.title + '时长'">
-              <button :aria-label="row.title + '减少一秒'" :disabled="row.seconds <= 0" type="button" @click="setDuration(row.key, row.seconds - 1)"><Minus :size="18" /></button>
+              <button :aria-label="row.title + '减少一秒'" :disabled="row.seconds <= 0" type="button" @click="setDuration(row.key, row.seconds - 1)"><Minus :size="18" :stroke-width="1.75" /></button>
               <output :aria-label="row.title + '时长'">{{ formatDuration(row.seconds) }}</output>
-              <button :aria-label="row.title + '增加一秒'" type="button" @click="setDuration(row.key, row.seconds + 1)"><Plus :size="18" /></button>
+              <button :aria-label="row.title + '增加一秒'" type="button" @click="setDuration(row.key, row.seconds + 1)"><Plus :size="18" :stroke-width="1.75" /></button>
             </div>
           </div>
         </section>
@@ -72,11 +73,11 @@ onMounted(() => dialog.value?.showModal())
 .skip-dialog::backdrop { background: rgb(0 0 0 / 48%); }
 .skip-panel { width: min(460px, 100%); max-height: 100%; overflow-y: auto; border: 1px solid var(--playback-panel-border); border-radius: 12px; background: var(--playback-panel-bg); box-shadow: 0 12px 34px rgb(0 0 0 / 35%); }
 header { border-bottom: 1px solid var(--playback-panel-border); }
-h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: inherit; font-weight: 650; }
+h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: inherit; font-weight: 600; }
 button:disabled { opacity: .35; cursor: default; }
 .skip-content { padding: 0 16px; }
 .skip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-h3 { margin: 0; font-size: 14px; font-weight: 650; }
+h3 { margin: 0; font-size: 14px; font-weight: 600; }
 p { margin: 4px 0 0; color: var(--playback-muted); font-size: 12px; }
 .skip-master, .skip-marker { padding: 14px 0; }
 .skip-marker { border-top: 1px solid var(--playback-panel-border); }
@@ -89,6 +90,6 @@ p { margin: 4px 0 0; color: var(--playback-muted); font-size: 12px; }
 .skip-duration { display: flex; align-items: center; border: 1px solid var(--playback-panel-border); border-radius: 7px; background: var(--playback-control-bg); }
 .skip-duration button { display: grid; place-items: center; width: 32px; height: 34px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; }
 .skip-duration button:hover:not(:disabled) { background: var(--playback-control-bg); }
-.skip-duration output { min-width: 48px; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
+.skip-duration output { min-width: 48px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 360px) { .skip-dialog { padding: 10px; } .skip-actions { flex-wrap: wrap; } .skip-mark { flex-basis: 100%; } }
 </style>

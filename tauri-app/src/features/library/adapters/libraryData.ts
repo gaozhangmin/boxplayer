@@ -4,6 +4,7 @@ import {computed, reactive,toRaw,type ComputedRef} from 'vue'
 import {cachedArtwork,originalArtwork} from '../artworkCache'
 import {useVideoCatalog, type VideoItem} from '../catalog'
 import {videoGroups} from '../presentation'
+import {asAppError} from '@/platform/native'
 import {message} from '@/features/files/adapters/sourceServices'
 import type {MediaLibraryItem, DriveFileItem, MediaSeason, MediaEpisode} from '@/features/files/electron/mediaTypes'
 export function nativeFile(item:VideoItem):DriveFileItem{return {id:item.id,name:item.fileName,path:item.fileId,userId:item.sourceId,cloudType:item.local?'local':useFileSourcesStore().accounts.find(account=>account.id===item.sourceId)?.providerId,driveId:item.local?'local':item.sourceId,driveServerId:item.local?'local':item.sourceId,fileSize:item.size,height:item.height,videoDuration:item.duration?String(item.duration):undefined}}
@@ -60,6 +61,7 @@ function projectSeasons(files: VideoItem[], driveFiles: DriveFileItem[]): MediaS
   episodeCount: season.episodes.size,
   episodes: Array.from(season.episodes, ([episodeNumber, { firstFile, files, metadata }]) => ({
    ...metadata, id: episodeNumber, seasonNumber, episodeNumber,
+   stillPath: cachedArtwork(metadata?.stillPath) ?? metadata?.stillPath,
    name: metadata?.name || firstFile.name, overview: metadata?.overview || firstFile.overview,
    driveFiles: files,
   })),
@@ -102,7 +104,7 @@ export function nativeItem(item: MediaLibraryItem) {
  return position === undefined ? undefined : catalog.items[position]
 }
 export function mediaIds(id:string):string[]{const catalog=useVideoCatalog();if(catalog.items.some(item=>item.id===id))return [id];for(const group of videoGroups(catalog.items)){if(id===group.item.id)return group.files.map(item=>item.id);const suffix=id.slice(group.item.id.length).match(/^_(\d+)(?:_(\d+))?$/);if(id.startsWith(group.item.id)&&suffix)return group.files.filter(item=>item.seasonNumber===Number(suffix[1])&&(!suffix[2]||item.episodeNumber===Number(suffix[2]))).map(item=>item.id)}return []}
-function persist(action:()=>Promise<unknown>){void action().catch(error=>message.error(String(error)))}
+function persist(action:()=>Promise<unknown>){void action().catch(error=>message.error(asAppError(error).message))}
 export function updateOriginal(item:MediaLibraryItem){const catalog=useVideoCatalog(),ids=nativeItems([item]).map(row=>row.id);return catalog.update(draft=>{for(const row of draft.items)if(ids.includes(row.id))Object.assign(row,{name:item.name,type:item.type,year:item.year,rating:item.rating,overview:item.overview,certification:item.certification,poster:originalArtwork(item.posterUrl),backdrop:originalArtwork(item.backdropUrl),genres:item.genres,tmdbId:item.tmdbId,metadataSource:'manual',originalMetadata:JSON.parse(JSON.stringify(toRaw(item)))})})}
 export async function setCatalogWatched(ids: readonly string[], watched: boolean) {
  const selected = new Set(ids)

@@ -265,7 +265,7 @@ function formatSize(bytes: number): string {
 }
 .na-ev-list code,
 .na-ev-mono {
-  font-family: ui-monospace, monospace;
+  font-family: var(--bp-font-mono);
   font-size: 10px;
   color: var(--muted-text);
   word-break: break-all;
@@ -293,7 +293,7 @@ function formatSize(bytes: number): string {
   flex: 0 0 auto;
   white-space: nowrap;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   border: 1px solid var(--border);
   background: var(--secondary);
   font-size: 10px;
@@ -311,7 +311,7 @@ function formatSize(bytes: number): string {
   gap: 3px;
   height: 22px;
   padding: 0 7px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   border: 1px solid var(--border);
   background: var(--secondary);
   color: var(--foreground);
@@ -325,7 +325,7 @@ function formatSize(bytes: number): string {
 }
 .na-index-search{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
 .na-index-search label{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 150px}
-.na-index-search input{min-width:0;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:5px;padding:5px;background:var(--background);color:var(--foreground)}
+.na-index-search input{min-width:0;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:var(--bp-radius-xs);padding:5px;background:var(--background);color:var(--foreground)}
 .na-index-sources{flex:1 1 100%;min-width:0;margin:0;padding:6px;border:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px}
 .na-index-sources button[aria-pressed=true]{border-color:var(--primary);color:var(--primary)}
 </style>

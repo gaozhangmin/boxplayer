@@ -19,7 +19,7 @@ import {
 import { ref } from 'vue'
 import {useOriginalUploadingStore as useUploadingStore,useUploadTaskPane,createUploadingDAL} from '../../taskPorts'
 
-import { Tooltip as AntdTooltip } from 'ant-design-vue'
+import AntdTooltip from '@/features/files/drive/Tooltip.vue'
 const UploadingDAL = createUploadingDAL(useUploadTaskPane())
 import { TestButton } from '../utils/mosehelper'
 import { xorWith } from 'lodash'
@@ -404,8 +404,8 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
   word-break: keep-all;
 }
 
-body[arco-theme='dark'] .downspeed {
-  color: #ffffff33;
+:root.dark .downspeed {
+  color: var(--bp-text-tertiary);
 }
 
 @media only screen and (min-width: 900px) {
@@ -482,8 +482,8 @@ body[arco-theme='dark'] .downspeed {
   border-radius: 1.5px;
 }
 
-body[arco-theme='dark'] .progress-total {
-  background: #84858d;
+:root.dark .progress-total {
+  background: var(--bp-surface-subtle);
 }
 
 .progress-total .progress-current {
@@ -501,15 +501,15 @@ body[arco-theme='dark'] .progress-total {
 }
 
 .progress-total .progress-current.succeed {
-  background: #099970;
+  background: var(--bp-status-success);
 }
 
 .progress-total .progress-current.error {
-  background: #f35b51;
+  background: var(--bp-status-danger);
 }
 
 .progress-total .progress-current.active {
-  background: linear-gradient(270deg, #ffba7a 0%, #ff74c7 8.56%, #637dff 26.04%, rgba(99, 125, 255, 0.2) 100%);
+  background: var(--bp-brand-primary);
 }
 
 .nopoint {

@@ -4,7 +4,7 @@ import ConnectionFailureDialog from '@/features/library/detailDialogs/Connection
 import {ref,onUnmounted,watch} from 'vue'
 import AddMediaServerModal from '../electron/AddMediaServerModal.vue'
 import PlexResourcesModal from '../electron/PlexResourcesModal.vue'
-import {nativeCall} from '@/platform/native'
+import {asAppError, nativeCall} from '@/platform/native'
 import type {Account} from '@/features/sources/contracts'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {readPreferences,writePreferences} from '@/features/servers/preferences'
@@ -21,7 +21,7 @@ async function save(payload:{type:MediaServerType;name:string;baseUrl:string;use
  if(props.editingServer){await nativeCall('server_update_connection',{requestId,accountId:props.editingServer.id,name:payload.name,username:payload.username||'',password:payload.password||null});writePreferences(props.editingServer.id,{...readPreferences(props.editingServer.id),libraryMode:payload.libraryMode});await useFileSourcesStore().refresh();if(alive)emit('saved');return}
  const account=await nativeCall<Account>('server_login',{requestId,providerId:payload.type,name:payload.name,baseUrl:payload.baseUrl,username:payload.username||'',password:payload.password||''});writePreferences(account.id,{...readPreferences(account.id),libraryMode:payload.libraryMode});await useFileSourcesStore().refresh();if(alive)emit('saved')
  }catch(error){if(alive){const text=(error as {message?:string}).message||String(error);if(!/CANCELLED|已取消/.test(text))connectionFailure.value=/401|403/.test(text)?'用户名或密码不正确。请重试。':text}}finally{submitting.value=false}}
-async function confirm(selected:NativePlexResource[]){if(submitting.value)return;submitting.value=true;try{await nativeCall('plex_save_resources',{sessionId:session.value,selected:selected.map(row=>row.clientIdentifier),name:sourceName});session.value='';await useFileSourcesStore().refresh();if(alive)emit('saved')}catch(error){message.error(String(error))}finally{submitting.value=false}}
+async function confirm(selected:NativePlexResource[]){if(submitting.value)return;submitting.value=true;try{await nativeCall('plex_save_resources',{sessionId:session.value,selected:selected.map(row=>row.clientIdentifier),name:sourceName});session.value='';await useFileSourcesStore().refresh();if(alive)emit('saved')}catch(error){message.error(asAppError(error).message)}finally{submitting.value=false}}
 watch(visible,value=>{if(!value&&!showResources.value&&!submitting.value)emit('close')});watch(showResources,value=>{if(!value)emit('close')})
 onUnmounted(()=>{alive=false;void nativeCall('auth_cancel',{requestId}).catch(()=>{});if(session.value)void nativeCall('plex_cancel_resources',{sessionId:session.value}).catch(()=>{})})
 </script>

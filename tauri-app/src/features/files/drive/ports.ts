@@ -2,7 +2,7 @@
 import {localDirectoryPath} from './localDirectoryKeys'
 import { reactive, ref, watch, onScopeDispose } from 'vue'
 import {createDriveSettings} from './settings'
-import { Message } from '@arco-design/web-vue'
+import { bpToast } from '@/components/bp/BpToast'
 import type { Account } from '@/features/sources/contracts'
 import type { IAliGetFileModel } from './electron/aliapi/alimodels'
 import useOriginalPanFileStore from './electron/pan/panfilestore'
@@ -49,7 +49,7 @@ export function useWinStore(){
 const foot=reactive({rightWidth:560,info:'',mSaveDirInfo(value:string){foot.info=value}})
 export function useFootStore(){return foot}
 export function useAppStore(){return {appTab:'pan',toggleTab:(tab:string)=>action('navigate',tab)}}
-export const message={error:(text:string,..._detail:unknown[])=>Message.error(text),success:(text:string)=>Message.success(text),warning:(text:string)=>Message.warning(text),info:(text:string)=>Message.info(text)}
+export const message={error:(text:string,..._detail:unknown[])=>bpToast.error(text),success:(text:string)=>bpToast.success(text),warning:(text:string)=>bpToast.warning(text),info:(text:string)=>bpToast.info(text)}
 export function ArrayToMap<T>(key:string,rows:T[]){return new Map(rows.map(row=>[(row as Record<string,unknown>)[key],row]))}
 const orderKey=(drive:string,path:string)=>`tauri.driveOrder:${JSON.stringify([drive,path])}`
 export const TreeStore={

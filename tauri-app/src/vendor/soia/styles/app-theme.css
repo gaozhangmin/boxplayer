@@ -1,10 +1,10 @@
 :root {
     color-scheme: light;
-    --app-bg: #f6f6f6;
+    --app-bg: var(--bp-surface-canvas, #fafafa);
     --ui-bg: rgba(255, 255, 255, 0.9);
-    --text-color: #333;
-    --focus-color: #396cd8;
-    --progress-color: #007bff;
+    --text-color: var(--bp-text-primary, #17171a);
+    --focus-color: var(--bp-border-focus, #bf560a);
+    --progress-color: var(--bp-brand-primary, #bf560a);
     --app-window-border: rgba(255, 255, 255, 0.42);
     --app-window-highlight: rgba(255, 255, 255, 0.32);
     --glass-bg: rgba(255, 255, 255, 0.3);
@@ -26,11 +26,11 @@
 
 :root[data-theme="graphite"] {
     color-scheme: dark;
-    --app-bg: #1e2227;
-    --ui-bg: rgba(30, 34, 39, 0.9);
-    --text-color: #edf1f7;
-    --focus-color: #8ab7ff;
-    --progress-color: #6aa8ff;
+    --app-bg: #161618;
+    --ui-bg: rgba(22, 22, 24, 0.9);
+    --text-color: #f4f4f6;
+    --focus-color: var(--bp-border-focus, #f3903f);
+    --progress-color: var(--bp-brand-primary, #f3903f);
     --app-window-border: rgba(190, 204, 224, 0.2);
     --app-window-highlight: rgba(230, 238, 248, 0.1);
     --glass-bg: rgba(36, 42, 50, 0.3);
@@ -53,11 +53,11 @@
 
 :root[data-theme="light"] {
     color-scheme: light;
-    --app-bg: #f6f6f6;
+    --app-bg: var(--bp-surface-canvas, #fafafa);
     --ui-bg: rgba(255, 255, 255, 0.9);
-    --text-color: #333;
-    --focus-color: #396cd8;
-    --progress-color: #007bff;
+    --text-color: var(--bp-text-primary, #17171a);
+    --focus-color: var(--bp-border-focus, #bf560a);
+    --progress-color: var(--bp-brand-primary, #bf560a);
     --app-window-border: rgba(255, 255, 255, 0.42);
     --app-window-highlight: rgba(255, 255, 255, 0.32);
     --glass-bg: rgba(255, 255, 255, 0.3);
@@ -75,11 +75,11 @@
 
 :root[data-theme="dark"] {
     color-scheme: dark;
-    --app-bg: #0f0f0f;
-    --ui-bg: #0f0f0f98;
-    --text-color: #f6f6f6;
-    --focus-color: #8ab7ff;
-    --progress-color: #58a6ff;
+    --app-bg: #141518;
+    --ui-bg: var(--bp-surface-player, rgba(20, 21, 24, 0.88));
+    --text-color: #f4f4f6;
+    --focus-color: var(--bp-border-focus, #f3903f);
+    --progress-color: var(--bp-brand-primary, #f3903f);
     --app-window-border: rgba(255, 255, 255, 0.18);
     --app-window-highlight: rgba(255, 255, 255, 0.08);
     --glass-bg: rgba(18, 21, 25, 0.3);
@@ -143,6 +143,6 @@ body,
     padding: 0;
     height: 100vh;
     overflow: hidden;
-    font-family: Roboto, Arial, sans-serif;
+    font-family: var(--bp-font-sans, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif);
     color: var(--text-color);
 }

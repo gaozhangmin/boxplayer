@@ -6,36 +6,35 @@ import {t} from '@/features/files/electron/i18n'
 withDefaults(defineProps<{collapsed?:boolean;backVisible?:boolean}>(),{backVisible:true})
 const emit=defineEmits<{back:[]}>()
 const appStore=useAppStore()
+const queues = [
+  { id: 'DowningRight', icon: 'icondownload', label: 'transfer.downloading' },
+  { id: 'DownedRight', icon: 'icondesktop', label: 'transfer.downloaded' },
+  { id: 'UploadingRight', icon: 'iconcloud-upload', label: 'transfer.uploading' },
+  { id: 'UploadedRight', icon: 'iconcloud_success', label: 'transfer.uploaded' },
+] as const
+function navigateQueues(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const button = event.target
+  if (!(button instanceof HTMLButtonElement) || !button.classList.contains('transfer-tab')) return
+  const buttons = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('.transfer-tab'))
+  const i = buttons.indexOf(button)
+  const next = event.key === 'ArrowDown' ? (i + 1) % buttons.length : event.key === 'ArrowUp' ? (i + buttons.length - 1) % buttons.length : event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : -1
+  if (i < 0 || next < 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  buttons[next].focus()
+  appStore.toggleTabMenu('down', queues[next].id)
+}
 </script>
 <template>
- <nav class="source-drive-manager transfer-workspace transfer-sidebar" :class="{collapsed}" :aria-label="t('transfer.title')">
+ <nav class="source-drive-manager transfer-workspace transfer-sidebar" @keydown="navigateQueues" :class="{collapsed}" :aria-label="t('transfer.title')">
   <button v-if="backVisible" type="button" class="transfer-back" :aria-label="t('unified.back')" @click="emit('back')"><ChevronLeft :size="18"/><span v-if="!collapsed">{{t('unified.back')}}</span></button>
   <div v-if="!collapsed" class="headdesc">{{t('transfer.title')}}</div>
       <a-menu :style="{ width: '100%' }" class="xbyleftmenu single-boundary-sidebar-menu" :selected-keys="[appStore.GetAppTabMenu]" @update:selected-keys="appStore.toggleTabMenu('down', $event[0])">
-        <a-menu-item key="DowningRight">
-          <template #icon><IconFont name="icondownload" /></template>
-          <button type="button" class="transfer-tab" :aria-label="t('transfer.downloading')" @click="appStore.toggleTabMenu('down', 'DowningRight')">{{ t('transfer.downloading') }}</button>
+        <a-menu-item v-for="queue in queues" :key="queue.id">
+          <template #icon><IconFont :name="queue.icon" /></template>
+          <button type="button" class="transfer-tab" :aria-label="t(queue.label)" :aria-current="appStore.GetAppTabMenu === queue.id ? 'page' : undefined" @click.stop="appStore.toggleTabMenu('down', queue.id)">{{ t(queue.label) }}</button>
         </a-menu-item>
-        <a-menu-item key="DownedRight">
-          <template #icon><IconFont name="icondesktop" /></template>
-          <button type="button" class="transfer-tab" :aria-label="t('transfer.downloaded')" @click="appStore.toggleTabMenu('down', 'DownedRight')">{{ t('transfer.downloaded') }}</button>
-        </a-menu-item>
-        <a-menu-item key="UploadingRight">
-          <template #icon><IconFont name="iconcloud-upload" /></template>
-          <button type="button" class="transfer-tab" :aria-label="t('transfer.uploading')" @click="appStore.toggleTabMenu('down', 'UploadingRight')">{{ t('transfer.uploading') }}</button>
-        </a-menu-item>
-        <a-menu-item key="UploadedRight">
-          <template #icon><IconFont name="iconcloud_success" /></template>
-          <button type="button" class="transfer-tab" :aria-label="t('transfer.uploaded')" @click="appStore.toggleTabMenu('down', 'UploadedRight')">{{ t('transfer.uploaded') }}</button>
-        </a-menu-item>
-<!--        <a-menu-item key="SyncRight">-->
-<!--          <template #icon><IconFont name="iconcloud-sync" /></template>-->
-<!--          文件夹同步 x-->
-<!--        </a-menu-item>-->
-<!--        <a-menu-item key="M3U8Right">-->
-<!--          <template #icon><IconFont name="iconluxiang" /></template>-->
-<!--          M3U8视频 x-->
-<!--        </a-menu-item>-->
       </a-menu>
  </nav>
 </template>

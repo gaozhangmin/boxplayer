@@ -83,6 +83,18 @@ pub struct DirectVideoResume {
     pub updated_at: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CachedSubtitleTranslation {
+    pub cache_key: String,
+    pub source_hash: String,
+    pub target_lang: String,
+    pub source_lang: String,
+    pub provider: String,
+    pub cues_json: String,
+    pub updated_at: u64,
+}
+
 const MIN_FREELIST_RECLAIM_BYTES: u64 = 2 * 1024 * 1024;
 
 pub(crate) fn enable_incremental_auto_vacuum_for_new_db(db: &Connection) {
@@ -158,6 +170,15 @@ impl Library {
                 source_id TEXT NOT NULL, file_id TEXT NOT NULL, title TEXT NOT NULL,
                 position REAL NOT NULL, duration REAL NOT NULL, updated_at INTEGER NOT NULL,
                 PRIMARY KEY(source_id, file_id)
+             );
+             CREATE TABLE IF NOT EXISTS subtitle_translations(
+                cache_key TEXT PRIMARY KEY,
+                source_hash TEXT NOT NULL,
+                target_lang TEXT NOT NULL,
+                source_lang TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                cues_json TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
              );",
         )
         .map_err(db_error)?;
@@ -210,8 +231,27 @@ impl Library {
             .ok_or_else(|| AppError::new("SOURCE_MISSING", "Source is unavailable", false))?;
         let root = PathBuf::from(source.path)
             .canonicalize()
-            .map_err(AppError::io)?;
-        let selected = root.join(relative).canonicalize().map_err(AppError::io)?;
+            .map_err(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => {
+                    AppError::new("SOURCE_MISSING", "本地文件夹不存在或已被删除", false)
+                }
+                std::io::ErrorKind::PermissionDenied => {
+                    AppError::new("VIDEO_PERMISSION", "无权限访问本地文件夹", false)
+                }
+                _ => AppError::io(err),
+            })?;
+        let selected = root
+            .join(relative)
+            .canonicalize()
+            .map_err(|err| match err.kind() {
+                std::io::ErrorKind::NotFound => {
+                    AppError::new("VIDEO_MISSING", "本地视频文件不存在或已被删除", false)
+                }
+                std::io::ErrorKind::PermissionDenied => {
+                    AppError::new("VIDEO_PERMISSION", "无权限读取本地视频文件", false)
+                }
+                _ => AppError::io(err),
+            })?;
         if !selected.starts_with(&root) {
             return Err(AppError::new(
                 "OUTSIDE_SOURCE",
@@ -238,6 +278,75 @@ impl Library {
             return Err(AppError::new("FILE_TOO_LARGE", "File exceeds read limit", false));
         }
         Ok(bytes)
+    }
+    pub fn get_subtitle_translation(
+        &self,
+        cache_key: &str,
+    ) -> Result<Option<CachedSubtitleTranslation>, AppError> {
+        let db = self.connect()?;
+        db.query_row(
+            "SELECT cache_key, source_hash, target_lang, source_lang, provider, cues_json, updated_at
+             FROM subtitle_translations WHERE cache_key = ?1",
+            params![cache_key],
+            |row| {
+                Ok(CachedSubtitleTranslation {
+                    cache_key: row.get(0)?,
+                    source_hash: row.get(1)?,
+                    target_lang: row.get(2)?,
+                    source_lang: row.get(3)?,
+                    provider: row.get(4)?,
+                    cues_json: row.get(5)?,
+                    updated_at: row.get::<_, i64>(6)?.max(0) as u64,
+                })
+            },
+        )
+        .optional()
+        .map_err(db_error)
+    }
+    pub fn save_subtitle_translation(
+        &self,
+        entry: &CachedSubtitleTranslation,
+    ) -> Result<(), AppError> {
+        if entry.cues_json.len() > 16 * 1024 * 1024 {
+            return Err(AppError::new(
+                "SUBTITLE_CACHE",
+                "翻译字幕体积过大，无法缓存",
+                false,
+            ));
+        }
+        self.connect()?
+            .execute(
+                "INSERT INTO subtitle_translations(
+                    cache_key, source_hash, target_lang, source_lang, provider, cues_json, updated_at
+                 ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(cache_key) DO UPDATE SET
+                    source_hash = excluded.source_hash,
+                    target_lang = excluded.target_lang,
+                    source_lang = excluded.source_lang,
+                    provider = excluded.provider,
+                    cues_json = excluded.cues_json,
+                    updated_at = excluded.updated_at",
+                params![
+                    entry.cache_key,
+                    entry.source_hash,
+                    entry.target_lang,
+                    entry.source_lang,
+                    entry.provider,
+                    entry.cues_json,
+                    entry.updated_at as i64,
+                ],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+    pub fn delete_subtitle_translation(&self, cache_key: &str) -> Result<(), AppError> {
+        self.connect()?
+            .execute(
+                "DELETE FROM subtitle_translations WHERE cache_key = ?1",
+                params![cache_key],
+            )
+            .map_err(db_error)?;
+        Ok(())
     }
     pub fn list(&self, source_id: &str, relative: &str) -> Result<LocalListing, AppError> {
         let root = self.resolve(source_id, "")?;
@@ -728,5 +837,17 @@ mod tests {
                 duration: 5.0
             })
             .is_err());
+    }
+
+    #[test]
+    fn resolve_maps_deleted_local_file_to_non_retryable_video_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("source");
+        fs::create_dir(&root).unwrap();
+        let library = Library::open(&d.path().join("data")).unwrap();
+        let source = library.add_source(&root).unwrap();
+        let err = library.resolve(&source.id, "deleted.mp4").unwrap_err();
+        assert_eq!(err.code, "VIDEO_MISSING");
+        assert!(!err.retryable);
     }
 }

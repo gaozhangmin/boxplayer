@@ -33,6 +33,11 @@ export function snapshot(){
  }
  return pendingSnapshot
 }
+async function readTransferSnapshot(fresh?:boolean) {
+ // Never project a sample which started before a confirmed mutation or page entry.
+ if(fresh)await pendingSnapshot?.catch(()=>{})
+ return snapshot()
+}
 const size=(bytes:number)=>bytes>=1073741824?(bytes/1073741824).toFixed(2)+' GB':bytes>=1048576?(bytes/1048576).toFixed(2)+' MB':bytes>=1024?(bytes/1024).toFixed(2)+' KB':bytes+' B'
 type RateSample = { time: number; offset: number; speed: number }
 const rates = new Map<string, RateSample>()
@@ -61,8 +66,7 @@ function createDownloadingController(): DownloadingTaskController {
  return {
   async read(fresh) {
    // A read already in flight may have sampled the queue before a command or page entry.
-   if (fresh) await pendingSnapshot?.catch(() => {})
-   const { downloads } = await snapshot()
+   const { downloads } = await readTransferSnapshot(fresh)
    if (downloads === lastDownloads && !hasRunning) return rows
    const next = new Map<string, Projection>()
    const nextRows: IStateDownFile[] = []
@@ -110,10 +114,10 @@ function uploadRow(job:UploadRecord,groupId:number,progress=job.size?job.offset/
 function uploadedGroup(root:UploadRecord,children:UploadRecord[]):IStateUploadTask{return{TaskID:root.groupId,TaskName:root.name,TaskFileID:root.fileId,user_id:root.accountId,parent_file_id:root.parentId,drive_id:root.accountId,check_name_mode:'',isDir:root.isDirectory,encType:'',localFilePath:root.source,Children:children.map(job=>({TaskID:job.groupId,UploadID:job.taskId,partPath:job.name,name:job.name,size:job.size,sizeStr:size(job.size),mtime:job.mtime,isDir:job.isDirectory,IsRoot:job.taskId===root.groupId,uploaded_is_rapid:job.rapid,uploaded_file_id:job.fileId})),ChildTotalCount:children.length,ChildFinishCount:children.length,ChildTotalSize:children.reduce((sum,job)=>sum+job.size,0),ChildFinishSize:children.reduce((sum,job)=>sum+job.size,0)}}
 export function createNativeTransferControllers():NativeTransferControllers{return{
  get accounts(){return useFileSourcesStore().accounts.map(account=>({user_id:account.id,name:account.name}))},
- uploading:{async read(taskId){const groups=uploadGroups((await snapshot()).uploads??[]);if(taskId){const group=groups.find(group=>group.root.groupId===taskId);return{taskId,name:group?.root.name??'',rows:group?.children.map(job=>uploadRow(job,taskId))??[],count:group?.children.length??0}}const rows=groups.filter(group=>!group.complete).map(({root,children})=>{const total=children.reduce((sum,job)=>sum+job.size,0),offset=children.reduce((sum,job)=>sum+job.offset,0),state=children.some(job=>job.status==='failed')?'failed':children.some(job=>job.status==='running')?'running':children.some(job=>job.status==='queued')?'queued':'paused';return uploadRow({...root,size:total,offset,status:state},root.groupId)});return{taskId:0,name:'',rows,count:rows.length}},command:(command,taskId,ids,all)=>nativeCall('transfer_upload_command',{command,taskId,ids,all})},
- uploaded:{async read(){const rows=uploadGroups((await snapshot()).uploads??[]).filter(group=>group.complete).map(({root,children})=>uploadedGroup(root,children));return{rows,count:rows.length}},async clear(ids,all){const groups=all?uploadGroups((await snapshot()).uploads??[]).filter(group=>group.complete).map(group=>group.root.groupId):ids;return groups.length?nativeCall('transfer_upload_command',{command:'clear',taskId:0,ids:groups,all:false}):true},open:(taskId,target)=>nativeCall('transfer_upload_open',{taskId,target})},
+ uploading:{async read(taskId,fresh){const groups=uploadGroups((await readTransferSnapshot(fresh)).uploads??[]);if(taskId){const group=groups.find(group=>group.root.groupId===taskId);return{taskId,name:group?.root.name??'',rows:group?.children.map(job=>uploadRow(job,taskId))??[],count:group?.children.length??0}}const rows=groups.filter(group=>!group.complete).map(({root,children})=>{const total=children.reduce((sum,job)=>sum+job.size,0),offset=children.reduce((sum,job)=>sum+job.offset,0),state=children.some(job=>job.status==='failed')?'failed':children.some(job=>job.status==='running')?'running':children.some(job=>job.status==='queued')?'queued':'paused';return uploadRow({...root,size:total,offset,status:state},root.groupId)});return{taskId:0,name:'',rows,count:rows.length}},command:(command,taskId,ids,all)=>nativeCall('transfer_upload_command',{command,taskId,ids,all})},
+ uploaded:{async read(fresh){const rows=uploadGroups((await readTransferSnapshot(fresh)).uploads??[]).filter(group=>group.complete).map(({root,children})=>uploadedGroup(root,children));return{rows,count:rows.length}},async clear(ids,all){const groups=all?uploadGroups((await snapshot()).uploads??[]).filter(group=>group.complete).map(group=>group.root.groupId):ids;return groups.length?nativeCall('transfer_upload_command',{command:'clear',taskId:0,ids:groups,all:false}):true},open:(taskId,target)=>nativeCall('transfer_upload_open',{taskId,target})},
  downloading:createDownloadingController(),
- downed:{async read(){const rows=(await snapshot()).downloads.filter(task=>task.status==='completed').map(downloadRow);return{rows,count:rows.length}},remove:(id,removeFiles)=>nativeCall('transfer_remove_completed',{id,removeFiles}),open:(id,directory)=>nativeCall('transfer_open',{id,directory})}
+ downed:{async read(fresh){const rows=(await readTransferSnapshot(fresh)).downloads.filter(task=>task.status==='completed').map(downloadRow);return{rows,count:rows.length}},remove:(id,removeFiles)=>nativeCall('transfer_remove_completed',{id,removeFiles}),open:(id,directory)=>nativeCall('transfer_open',{id,directory})}
 }}
 export function createNativeTransferExecutor():TransferEntryExecutor{return{async submit(intent,check){
  check();const identity=JSON.stringify(intent.account),validate=()=>{check();const current=useFileSourcesStore().accounts.find(a=>a.id===intent.account.id);if(JSON.stringify(current)!==identity)throw Error('传输来源账号已变化')};validate()

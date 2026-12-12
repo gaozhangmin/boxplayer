@@ -95,6 +95,8 @@ function handleKeydown(event: KeyboardEvent) {
           class="na-send-btn"
           :disabled="!modelValue.trim()"
           data-testid="agent-send-btn"
+          :aria-label="submitLabel || '发送消息'"
+          :title="submitLabel || '发送消息'"
           @click="emit('submit')"
         >
           <ArrowUp :size="14" />

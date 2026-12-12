@@ -35,3 +35,12 @@ it('never attaches a delayed subtitle download to a new playback session',async(
  await view.setProps({sessionId:'two'});finish({link:'https://fixture.example/sub.srt',fileName:'sub.srt'});await flushPromises();expect(nativeCall).not.toHaveBeenCalled();expect(view.emitted('close')).toBeUndefined()
  }finally{view.unmount()}
 })
+
+it('does not leave a result from the previous title attachable after a new search fails',async()=>{
+ vi.mocked(searchSubtitles).mockResolvedValueOnce([{id:'old',fileId:1,name:'旧片字幕',language:'zh',format:'srt'}] as any).mockRejectedValueOnce(new Error('离线测试'))
+ const view=mount(Tools,{props:{sessionId:'ux',title:'旧片'}})
+ try{await view.get('form').trigger('submit');await flushPromises();expect(view.findAll('li')).toHaveLength(1)
+ await view.get('[aria-label="搜索名称"]').setValue('新片');await view.get('form').trigger('submit');await flushPromises()
+ expect(view.get('[role=alert]').text()).toBe('离线测试');expect(view.findAll('li')).toHaveLength(0)
+ }finally{view.unmount()}
+})

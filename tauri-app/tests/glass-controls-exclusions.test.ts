@@ -6,41 +6,33 @@ import ProviderCatalog from '@/features/intelligence/cc-switch/ProviderCatalog.v
 
 const glassCss = readFileSync(resolve('src/styles/glass-controls.css'), 'utf8')
 
-function extractExclusionSelectors(): string[] {
-  const match = glassCss.match(
-    /:root:root:not\(\.player-window\) body :is\(button[\s\S]*?\):not\(:where\(([\s\S]*?)\)\)\s*\{/,
-  )
+function extractInclusionSelector(): string {
+  const match = glassCss.match(/\/\* Whitelisted glass controls only \*\/\s*([^{]+)\{/)
   expect(match?.[1]).toBeTruthy()
+  expect(match![1]).not.toMatch(/(^|[\s,(])button(?=[\s,):]|$)/)
   return match![1]
     .split(',')
-    .map(part => part.trim())
-    .filter(Boolean)
-}
-
-function isExcludedFromGlass(el: Element, exclusions: string[]): boolean {
-  return exclusions.some(sel => {
-    if (sel === ':has(img)') return el.querySelector('img') !== null
-    return el.matches(sel)
-  })
+    .map(part => part.trim().replace(/^:root:not\(\.player-window\)\s+/, ''))
+    .join(', ')
 }
 
 describe('glass-controls.css exclusions', () => {
   it('excludes all buttons inside ProviderCatalog (add-provider page) from liquid glass', () => {
-    const exclusions = extractExclusionSelectors()
+    const inclusion = extractInclusionSelector()
     const wrapper = mount(ProviderCatalog, { attachTo: document.body })
     try {
       const buttons = [...wrapper.element.querySelectorAll('button')]
       expect(buttons.length).toBeGreaterThan(20)
       for (const button of buttons) {
         expect(
-          isExcludedFromGlass(button, exclusions),
+          button.matches(inclusion),
           `Expected ProviderCatalog button "${button.textContent?.trim()}" to be excluded from liquid glass`,
-        ).toBe(true)
+        ).toBe(false)
       }
       const ordinary = document.createElement('button')
       ordinary.textContent = 'Ordinary action'
       document.body.append(ordinary)
-      expect(isExcludedFromGlass(ordinary, exclusions)).toBe(false)
+      expect(ordinary.matches(inclusion)).toBe(false)
       ordinary.remove()
     } finally {
       wrapper.unmount()
@@ -48,7 +40,7 @@ describe('glass-controls.css exclusions', () => {
   })
 
   it('excludes audited non-glass cards, pickers, tiles, swatches, and provider controls', () => {
-    const exclusions = extractExclusionSelectors()
+    const inclusion = extractInclusionSelector()
     const host = document.createElement('div')
     host.innerHTML = `
       <section class="cc-provider-manager">
@@ -86,9 +78,9 @@ describe('glass-controls.css exclusions', () => {
       expect(candidates.length).toBeGreaterThanOrEqual(25)
       for (const el of candidates) {
         expect(
-          isExcludedFromGlass(el, exclusions),
+          el.matches(inclusion),
           `Expected ${el.tagName}.${el.className} to be excluded from liquid glass`,
-        ).toBe(true)
+        ).toBe(false)
       }
     } finally {
       host.remove()

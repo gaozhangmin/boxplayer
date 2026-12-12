@@ -34,7 +34,7 @@ const t=(key:string)=>({'mediaServer.libraryCount':'媒体库','mediaServer.movi
 
 .stat-card {
   padding: 18px 16px;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(15, 23, 42, 0.08);
   text-align: center;

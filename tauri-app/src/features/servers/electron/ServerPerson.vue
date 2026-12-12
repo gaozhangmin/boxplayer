@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import { loadPersonMetadata, personCreditWorks, type PersonProfile, type PersonMetadata } from '../personMetadata'
 import {ArrowLeft,Heart} from 'lucide-vue-next'
 import type {ServerItem} from '../workspace'
@@ -30,6 +30,17 @@ const bio = computed(() => ({
   deathDate: props.person.deathDate || extra.value.deathDate,
   overview: props.person.overview?.trim() || extra.value.overview,
 }))
+function onPersonKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+  if (document.querySelector('.electron-modal, [role="dialog"][aria-modal="true"], .arco-modal-wrapper')) return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('back')
+}
+onMounted(() => window.addEventListener('keydown', onPersonKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onPersonKeydown))
 </script>
 <template>
   <div class="media-server-workspace">

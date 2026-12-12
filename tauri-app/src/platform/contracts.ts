@@ -28,11 +28,19 @@ export interface PlaybackPreferences {
   compactModeEnabled: boolean
   audioLanguage: string
   subtitleLanguage: string
+  aiSubtitleEnabled?: boolean
+  aiSubtitleTargetLang?: string
+  aiSubtitleMode?: SubtitleTranslationMode
+  aiSubtitleTranslatedOnTop?: boolean
+  playerEngine?: 'mpv' | 'custom'
+  customPlayerPath?: string
 }
 export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
-  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, communitySegments:false, plexTextSubtitles:false,
+  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, communitySegments:true, plexTextSubtitles:false,
   hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
-  autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:''
+  autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'',
+  aiSubtitleEnabled:false, aiSubtitleTargetLang:'', aiSubtitleMode:'bilingual', aiSubtitleTranslatedOnTop:true,
+  playerEngine:'mpv', customPlayerPath:''
 })
 export interface Settings {
   schemaVersion: 1
@@ -95,6 +103,39 @@ export interface PlaybackStats {
   decoderDroppedFrames: number | null
   avSyncSeconds: number | null
 }
+export type SubtitleTranslationMode = 'bilingual' | 'translatedOnly' | 'originalOnly'
+export interface SubtitleTranslationState {
+  status: 'idle' | 'extracting' | 'translating' | 'ready' | 'skipped' | 'error'
+  mode: SubtitleTranslationMode
+  sourceLang?: string | null
+  targetLang?: string | null
+  completedCues: number
+  totalCues: number
+  cached: boolean
+  proRequired: boolean
+  bilingualTrackId?: number | null
+  translatedTrackId?: number | null
+  originalTrackId?: number | null
+  sourceTrackId?: number | null
+  error?: string | null
+}
+export interface SubtitleTranslationResult {
+  status: string
+  reason?: string | null
+  mode: SubtitleTranslationMode
+  sourceLang: string
+  targetLang: string
+  cueCount: number
+  cached: boolean
+  bilingualTrackId?: number | null
+  translatedTrackId?: number | null
+  originalTrackId?: number | null
+}
+export interface SubtitleAiStatus {
+  signedIn: boolean
+  isPro: boolean
+  providerMode: string
+}
 export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
@@ -114,7 +155,8 @@ export interface PlayerSnapshot {
     subtitleStreamIndex?: number | null
   } | null
   chapters?: { start: number; title: string }[]
-  captions?: { primary: string; secondary: string; secondaryId: number }
+  captions?: { primary: string; secondary: string; secondaryId: number; primaryBilingual?: [string, string] }
+  subtitleTranslation?: SubtitleTranslationState | null
   error: string | null; runtime: string; engineVersion?: string; embedded: boolean; sequence: number
 }
 

@@ -197,22 +197,22 @@ defineExpose({ openMenu, play, beginReorder, finishReorder: () => { reordering.v
 .loading{display:grid;place-items:center;min-height:56vh}
 .category-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:26px 20px}
 .category-tile{padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left;cursor:pointer;font:inherit;min-width:0}
-.category-art{aspect-ratio:2/3;border-radius:14px;border:1px solid var(--color-border-2);background:var(--color-fill-2);display:grid;place-items:center;color:var(--primary,#ff8000);transition:border-color .15s ease,background-color .15s ease}
-.category-tile:hover .category-art{border-color:color-mix(in srgb,var(--primary,#ff8000) 45%,var(--color-border-2))}
-.category-tile strong{display:block;margin-top:10px;font-size:15px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.category-list{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--color-border-2)}
-.category-list .category-tile{display:flex;align-items:center;gap:18px;padding:12px 0;border-bottom:1px solid var(--color-border-2)}
-.category-list .category-art{width:64px;border-radius:10px;flex-shrink:0}
-.category-list .category-tile strong{margin-top:0;font-size:16px;font-weight:500}
-.empty-state{min-height:56vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--color-text-3)}
-.empty-state h2{color:var(--color-text-1);font-size:30px;margin:24px 0 12px}
-.empty-state p{max-width:540px;line-height:1.6;font-size:17px}
-.category-menu-dismiss{position:fixed;inset:0;z-index:1200}
-.category-menu{position:fixed;width:240px;padding:10px;border-radius:20px;background:var(--color-bg-3);border:1px solid var(--color-border-3);box-shadow:0 12px 36px #0005}
-.category-menu button{display:flex;align-items:center;gap:14px;width:100%;border:0;border-radius:8px;background:transparent;color:var(--color-text-1);font:inherit;padding:12px;cursor:pointer}
-.category-menu button svg{color:#ff8000}
-.category-menu button:hover{background:var(--color-fill-2)}
-button:focus-visible{outline:2px solid #ff8000;outline-offset:3px}
+.category-art{aspect-ratio:var(--bp-poster-ratio-portrait);border-radius:var(--bp-card-radius-md);border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);display:grid;place-items:center;color:var(--bp-brand-primary);transition:border-color .15s ease,background-color .15s ease}
+.category-tile:hover .category-art{border-color:color-mix(in srgb,var(--bp-brand-primary) 45%,var(--bp-border-subtle))}
+.category-tile strong{display:block;margin-top:10px;font-size:var(--bp-type-body-strong-size);font-weight:var(--bp-weight-medium);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.category-list{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--bp-border-subtle)}
+.category-list .category-tile{display:flex;align-items:center;gap:18px;padding:12px 0;border-bottom:1px solid var(--bp-border-subtle)}
+.category-list .category-art{width:64px;height:96px;border-radius:var(--bp-card-radius-sm);flex-shrink:0}
+.category-list .category-tile strong{margin-top:0;font-size:var(--bp-type-body-strong-size);font-weight:var(--bp-weight-medium)}
+.empty-state{min-height:56vh;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--bp-text-secondary)}
+.empty-state h2{color:var(--bp-text-primary);font-size:var(--bp-type-page-title-size);margin:24px 0 12px}
+.empty-state p{max-width:420px;line-height:1.6;font-size:var(--bp-type-body-size)}
+.category-menu-dismiss{position:fixed;inset:0;z-index:var(--bp-z-menu)}
+.category-menu{position:fixed;width:220px;padding:6px;border-radius:var(--bp-radius-md);background:var(--bp-surface-overlay);border:1px solid var(--bp-border-subtle);box-shadow:var(--bp-elevation-overlay)}
+.category-menu button{display:flex;align-items:center;gap:12px;width:100%;border:0;border-radius:var(--bp-radius-sm);background:transparent;color:var(--bp-text-primary);font:inherit;padding:8px 12px;cursor:pointer}
+.category-menu button svg{color:var(--bp-brand-primary)}
+.category-menu button:hover{background:var(--bp-surface-hover)}
+button:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus);outline-offset:2px}
 </style>
 
 <style scoped>.library-load-error{min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;overflow-wrap:anywhere;text-align:center;color:var(--muted-text)}</style>

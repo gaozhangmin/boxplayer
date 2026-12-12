@@ -302,6 +302,38 @@ describe('Electron toolbar page capabilities',()=>{
   expect(button.querySelector('.home-refresh-spinner')).toBeNull()
   expect(button.querySelector('.home-refresh-arrow')).not.toBeNull()
  })
+ it.each([false, true])('keeps the same search scope buttons and server action with a shared header: %s', async withHeader => {
+  const target = document.createElement('div')
+  target.id = 'scope-toolbar'
+  document.body.append(target)
+  const wrapper = page('search', withHeader ? '#scope-toolbar' : undefined)
+  await wrapper.setProps({ query: '海洋' })
+  await flushPromises()
+  const scope = wrapper.get('.search-scopes')
+  const [library, files] = scope.findAll('button')
+  expect(library!.attributes('aria-pressed')).toBe('true')
+  files!.element.focus()
+  await files!.trigger('click')
+  expect(files!.attributes('aria-pressed')).toBe('true')
+  expect(library!.attributes('aria-pressed')).toBe('false')
+  useFileSourcesStore().accounts.push({ ...serverAccount, name: '家庭媒体服务器'.repeat(8) })
+  await flushPromises()
+  expect(scope.findAll('button')[1]!.element).toBe(files!.element)
+  expect(document.activeElement).toBe(files!.element)
+  const server = scope.findAll('button').at(-1)!
+  expect(server.text()).toBe('家庭媒体服务器'.repeat(8))
+  // Native Tab can leave a partially visible button clipped. Only move the source strip.
+  const strip = scope.element as HTMLElement
+  strip.style.padding = '4px'
+  Object.defineProperties(strip, {clientLeft: {value: 0}, clientWidth: {value: 200}, scrollWidth: {value: 520}})
+  vi.spyOn(strip, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 0, 200, 32))
+  vi.spyOn(server.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(190, 0, 100, 28))
+  server.element.focus()
+  expect(document.activeElement).toBe(server.element)
+  expect(strip.scrollLeft).toBe(74)
+  await server.trigger('click')
+  expect(wrapper.emitted('server')?.at(-1)).toEqual([serverAccount.id, {kind: 'search', query: '海洋', title: '海洋'}])
+ })
  it('shows one search scope and a view control without sorting, refresh or general actions',async()=>{const target=document.createElement('div');target.id='search-toolbar';document.body.append(target);const wrapper=page('search','#search-toolbar');await flushPromises();expect(document.querySelectorAll('.search-scopes')).toHaveLength(1);expect(target.querySelector('[aria-label="排序方式"]')).toBeNull();expect(target.querySelector('[aria-label="媒体管理"]')).toBeNull();expect(target.querySelector('[aria-label="刷新"]')).toBeNull();expect(target.querySelector('[aria-label="列表视图"]')).not.toBeNull();await wrapper.setProps({route:'movies/genres'});expect(target.querySelector('[aria-label="排序方式"]')).toBeNull();expect(target.querySelector('.source-scope')).not.toBeNull();await wrapper.setProps({route:'movies/all'});expect(target.querySelector('[aria-label="排序方式"]')).not.toBeNull();expect(target.querySelector('.source-scope')).not.toBeNull();await wrapper.setProps({route:'playlist'});expect(target.querySelector('[aria-label="排序方式"]')).toBeNull()})
  it('refreshes server shelves as well as the local home catalog',async()=>{const target=document.createElement('div');target.id='home-toolbar';document.body.append(target);const refresh=vi.fn();window.addEventListener('boxplayer:server-home-changed',refresh);page('home','#home-toolbar');await flushPromises();new DOMWrapper(target.querySelector<HTMLButtonElement>('[aria-label="刷新"]')!).trigger('click');await flushPromises();expect(fixture.catalog.load).toHaveBeenCalledTimes(2);expect(refresh).toHaveBeenCalledOnce();window.removeEventListener('boxplayer:server-home-changed',refresh)})
 })
@@ -382,11 +414,11 @@ it('restores Home scroll and the library source scope after leaving the workspac
  expect(home.get('.unified-home').element.scrollTop).toBe(280)
 
  const search = page('search')
- await search.get('.scope button:nth-child(2)').trigger('click')
+ await search.get('.search-scopes button:nth-child(2)').trigger('click')
  search.unmount()
  wrappers = wrappers.filter(wrapper => wrapper !== search)
  const reopened = page('search')
- expect(reopened.get('.scope button:nth-child(2)').attributes('aria-pressed')).toBe('true')
+ expect(reopened.get('.search-scopes button:nth-child(2)').attributes('aria-pressed')).toBe('true')
 })
 
 
@@ -439,9 +471,11 @@ it('preserves selected season when watched or favorite data for the same detail 
  const first=item('show',{type:'tv',seasonNumber:1,episodeNumber:1}),second=item('ep2',{type:'tv',seasonNumber:2,episodeNumber:1})
  fixture.catalog.data.items=[first,second]
  const wrapper=mount(Detail,{props:{mediaItem:originalItem(first,[first,second])},attachTo:document.body});wrappers.push(wrapper);await flushPromises()
- await wrapper.findAll('.season-tabs button').find(button=>button.text()==='第 2 季')!.trigger('click');await flushPromises()
+ await wrapper.get('.season-picker-trigger').trigger('click');await flushPromises()
+ const seasonOption=Array.from(document.body.querySelectorAll<HTMLButtonElement>('.season-picker-option')).find(button=>button.textContent?.includes('第 2 季'))
+ expect(seasonOption).toBeTruthy();seasonOption!.click();await flushPromises()
  await wrapper.setProps({mediaItem:originalItem({...first,watched:true,favorite:true},[first,second])});await flushPromises()
- expect(wrapper.get('.season-tabs .arco-btn-primary').text()).toBe('第 2 季')
+ expect(wrapper.get('.season-tabs .season-picker-trigger').text()).toContain('第 2 季')
 })
 it.each([false, true])('shows download success only when the native file picker confirms (%s)', async created => {
  const { originalItem } = await import('@/features/library/adapters/libraryData')

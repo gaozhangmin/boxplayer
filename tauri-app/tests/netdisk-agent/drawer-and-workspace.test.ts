@@ -278,6 +278,27 @@ describe('FileAgentDrawer and AgentWorkspace integration (NA-P1.4 / NA-P1.5)', (
     expect(store.activeSessionId).toBe('sess-existing')
   })
 
+  it('opens an empty workbench without creating a conversation; an explicit New session still creates one', async () => {
+    const store = useAgentStore()
+    await store.init()
+    store.sessions = []
+    store.activeSessionId = ''
+    const drawer = mount(FileAgentDrawer, { props: { open: true } })
+    await flushPromises()
+    const calls = () => mockHost.calls.filter(call => call.command === 'agent_session_create').length
+    const before = calls()
+    await drawer.get('[data-testid="drawer-expand-workspace"]').trigger('click')
+    await flushPromises()
+    expect(store.openWorkspaceSignal.seq).toBe(1)
+    expect(calls()).toBe(before)
+    const workspace = mount(AgentWorkspace)
+    await flushPromises()
+    await workspace.get('[data-testid="ws-new-session"]').trigger('click')
+    await flushPromises()
+    expect(calls()).toBe(before + 1)
+    workspace.unmount(); drawer.unmount()
+  })
+
   it('renders overlay handoff mode for 840px SourceDriveManager window without running execute inside overlay', async () => {
     const bridge = useAgentContextBridge()
     bridge.publishContext({

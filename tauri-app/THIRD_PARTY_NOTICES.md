@@ -16,8 +16,6 @@ The player UI is directly vendored from FengZeng/soia commit `baec8081dc1ae371f2
 
 The active playback controls and settings in `src/features/player/ElectronPlayback.vue` and the adjacent presentation files are adapted from this repository's GPL-3.0 Electron `MpvEmbeddedSurface.vue` at `e937981`. The subtitle text overlay uses the same `chinese-simple2traditional` 2.3.2 dependency as Electron. See the dependency's license and the pinned version in `pnpm-lock.yaml`.
 
-The earlier Frame Player style in `src/features/player/framePlayback.css` is adapted from Frame Player commit `5a05260`, licensed under GPL-3.0. The reference files are `src/lib/components/TopBar.svelte`, `Osc.svelte`, `Controls.svelte`, and `SeekBar.svelte`.
-
 The optional macOS development runtime is prepared from the installed Frame Player bundle by `scripts/prepare-mpv-runtime.mjs`. The macOS release runtime is built by `scripts/prepare-macos-release-runtime.sh` from [mpv v0.41.0 source](https://github.com/mpv-player/mpv/tree/v0.41.0) with the [Frame Player NSView embedding patch](https://github.com/risenxxx/frame-player/blob/a65601039f4a37f0465f92f1f8b45ac41511c646/patches/mpv-0.41.0-macos-wid-embedding.patch), distributed by Frame Player under GPL-3.0. The build uses Homebrew libraries and bundles [MoltenVK](https://github.com/KhronosGroup/MoltenVK) (Apache-2.0) to render through Vulkan. Both runtime paths use libmpv directly without the Frame wrapper library.
 
 M2 adds rusqlite/SQLite, reqwest/rustls, Tokio, axum, libloading, SHA-256 and UUID dependencies. Authoritative versions and licenses are in Cargo.lock and installed crate metadata. This summary is not the final release dependency inventory.

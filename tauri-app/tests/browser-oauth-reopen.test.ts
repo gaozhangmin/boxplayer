@@ -34,3 +34,29 @@ it('reopens the active authorization with the original native request ID', async
     wrapper.unmount()
   }
 })
+
+it('cancels the previous provider oauth attempt and opens the newly selected provider when switching', async () => {
+  let login!: ReturnType<typeof useNativeLogin>
+  vi.mocked(nativeCall).mockImplementation(command =>
+    command === 'oauth_login' ? new Promise(() => {}) : Promise.resolve(undefined))
+  const wrapper = mount(defineComponent({
+    setup() {
+      login = useNativeLogin({ provider: 'cloud123' }, () => {})
+      return () => h('div')
+    },
+  }))
+  try {
+    login.handleModalOpen()
+    const firstId = vi.mocked(nativeCall).mock.calls.find(([c]) => c === 'oauth_login')?.[1]?.requestId
+    expect(firstId).toBeTruthy()
+    login.loginProvider.value = 'baidu'
+    await flushPromises()
+    expect(nativeCall).toHaveBeenCalledWith('auth_cancel', { requestId: firstId })
+    const oauthCalls = vi.mocked(nativeCall).mock.calls.filter(([c]) => c === 'oauth_login')
+    expect(oauthCalls).toHaveLength(2)
+    expect(oauthCalls[1]?.[1]?.providerId).toBe('baidu')
+    expect(oauthCalls[1]?.[1]?.requestId).not.toBe(firstId)
+  } finally {
+    wrapper.unmount()
+  }
+})

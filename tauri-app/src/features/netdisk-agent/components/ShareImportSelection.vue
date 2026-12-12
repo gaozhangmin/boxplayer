@@ -36,7 +36,7 @@ async function propose(){
 }
 </script>
 <template>
- <div class="share-import-scrim" @click.self="!busy&&emit('close')">
+ <div class="share-import-scrim" tabindex="-1" @click.self="!busy&&emit('close')" @keydown.esc.stop="!busy&&emit('close')">
   <section role="dialog" aria-modal="true" aria-labelledby="share-import-heading" class="share-import-dialog">
    <h2 id="share-import-heading">夸克分享转存</h2>
    <p>目标：{{targetName}}。链接和提取码仅交给原生端，不发送给 AI 模型。</p>

@@ -1,4 +1,5 @@
 <script setup lang='ts'>
+import {focusTransferResults} from '../../transferFilterFocus'
 import IconFont from '@/features/files/electron/IconFont.vue'
 import {computed,onMounted,ref} from 'vue'
 import {
@@ -20,7 +21,7 @@ import {
   TestKeyboardScroll,
   TestKeyboardSelect
 } from '../utils/keyboardhelper'
-import { Tooltip as AntdTooltip } from 'ant-design-vue'
+import AntdTooltip from '@/features/files/drive/Tooltip.vue'
 import { TestButton } from '../utils/mosehelper'
 import { xorWith } from 'lodash'
 import {useDownloadingTaskPane} from '../../downloadingTaskPorts'
@@ -204,7 +205,7 @@ const handleSearchInput = (value: string) => {
   RefreshScrollTo(viewlist.value.$el, 0)
 }
 const handleSearchEnter = (event: any) => {
-  event.target.blur()
+  focusTransferResults(event,downingStore.ListDataShow.length)
   RefreshScroll(viewlist.value.$el)
 }
 const handleRightClick = (e: { event: MouseEvent; node: any }) => {
@@ -229,13 +230,13 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
     </div>
     <div class='flex flexauto'></div>
     <div class='flex flexnoauto cellcount' :title="t('transfer.totalFileCount')">
-      <a-badge color='#637dff' :text="t('transfer.total') + ' ' + downingStore.ListStats.count" />
+      <a-badge color='var(--bp-brand-primary)' :text="t('transfer.total') + ' ' + downingStore.ListStats.count" />
     </div>
     <div class='flex flexnoauto cellcount' :title="t('transfer.runningDownloadCount')">
-      <a-badge color='#637dff' :text="t('transfer.download') + ' ' + downingStore.ListStats.runningCount" />
+      <a-badge color='var(--bp-brand-primary)' :text="t('transfer.download') + ' ' + downingStore.ListStats.runningCount" />
     </div>
     <div class='flex flexnoauto cellcount' :title="t('transfer.totalFileSize')">
-      <a-badge color='#637dff' :text="t('transfer.size') + ' ' + downingStore.ListStats.totalSizeStr" />
+      <a-badge color='var(--bp-brand-primary)' :text="t('transfer.size') + ' ' + downingStore.ListStats.totalSizeStr" />
     </div>
   </div>
   <div style='height: 14px'></div>
@@ -281,7 +282,7 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
         @clear='(e:any)=>handleSearchInput("")'
         @input='(val:any)=>handleSearchInput(val as string)'
         @press-enter='handleSearchEnter'
-        @keydown.esc='($event.target as any).blur()'
+        @keydown.esc.stop="focusTransferResults($event,downingStore.ListDataShow.length)"
       />
     </div>
     <div></div>
@@ -426,7 +427,7 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
   display: inline-flex;
   align-items: center;
   margin-left: 6px;
-  color: #637dff;
+  color: var(--bp-brand-primary);
   vertical-align: middle;
 }
 
@@ -523,8 +524,8 @@ const handleRightClick = (e: { event: MouseEvent; node: any }) => {
   border-radius: 1.5px;
 }
 
-body[arco-theme='dark'] .progress-total {
-  background: #84858d;
+:root.dark .progress-total {
+  background: var(--bp-surface-subtle);
 }
 
 .progress-total .progress-current {
@@ -543,14 +544,14 @@ body[arco-theme='dark'] .progress-total {
 }
 
 .progress-total .progress-current.succeed {
-  background: #099970;
+  background: var(--bp-status-success);
 }
 
 .progress-total .progress-current.error {
-  background: #f35b51;
+  background: var(--bp-status-danger);
 }
 
 .progress-total .progress-current.active {
-  background: linear-gradient(270deg, #ffba7a 0%, #ff74c7 8.56%, #637dff 26.04%, rgba(99, 125, 255, 0.2) 100%);
+  background: var(--bp-brand-primary);
 }
 </style>

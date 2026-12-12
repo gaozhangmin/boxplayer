@@ -2,13 +2,23 @@ import {beforeEach,afterEach,expect,it,vi} from 'vitest'
 import {mount,flushPromises} from '@vue/test-utils'
 const state = vi.hoisted(() => ({
  search: vi.fn(), toast: vi.fn(), panSearch: vi.fn(), fetch: vi.fn(), listStates: vi.fn(), usage: vi.fn(),
- accounts: [] as { id: string; baseUrl: string }[],
+ openSources: vi.fn(),
 }))
 vi.mock('@/features/media/electron/store',()=>({useAppStore:()=>({}),useSettingStore:()=>({})}))
 vi.mock('@/features/media/electron/utils/globalSearch',async original=>({...await original<any>(),searchAllDrives:state.search}))
 vi.mock('@/features/media/electron/utils/message',()=>({default:{error:state.toast}}))
 vi.mock('@/features/media/electron/services/mediaAcquisition/client', () => ({ listMediaAcquisitionStates: state.listStates }))
-vi.mock('@/stores/fileSources', () => ({ useFileSourcesStore: () => ({ accounts: state.accounts }) }))
+vi.mock('@/platform/native', async original => ({...await original<any>(),openWindow:state.openSources}))
+vi.mock('@/stores/fileSources', async () => {
+ const {reactive}=await import('vue')
+ const store=reactive({accounts:[],snapshot:{localFolders:[]},sourceListState:'ready',refresh:vi.fn(async()=>{})})
+ return {useFileSourcesStore:()=>store}
+})
+import {useFileSourcesStore} from '@/stores/fileSources'
+import type {Account} from '@/features/sources/contracts'
+const fixtureSources=useFileSourcesStore()
+const sourceAccount=(id:string,providerId:Account['providerId']='onedrive',baseUrl='http://fixture.invalid'):Account=>({id,providerId,baseUrl,name:id,authOrigins:[]})
+
 vi.mock('@/features/media/electron/i18n',()=>({t:(key:string)=>key}))
 vi.mock('@/features/media/electron/config',()=>({default:{BOXPLAYER_API_URL:'https://fixture.invalid'}}))
 vi.mock('@/features/media/electron/utils/usageLimit',()=>({checkAndIncrement:state.usage}))
@@ -18,7 +28,8 @@ import Page from '@/features/media/electron/layout/PageGlobalSearch.vue'
 import {GlobalSearchError} from '@/features/media/electron/utils/globalSearch'
 beforeEach(()=>{vi.useFakeTimers();for(const name of ['localStorage','sessionStorage']){const data=new Map<string,string>();vi.stubGlobal(name,{getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value),removeItem:(key:string)=>data.delete(key)})}vi.clearAllMocks()})
 beforeEach(() => {
- state.accounts = [{ id: 'fixture', baseUrl: 'http://initial.invalid' }]
+ fixtureSources.accounts = [sourceAccount('fixture','onedrive','http://initial.invalid')]
+ fixtureSources.sourceListState='ready';fixtureSources.snapshot.localFolders=[];state.openSources.mockReset().mockResolvedValue(undefined)
  state.search.mockReset()
  state.panSearch.mockReset()
  state.fetch.mockReset()
@@ -31,7 +42,7 @@ it('shows failure inside results, suppresses no-results and retries without a to
  const wrapper=mount(Page,{global:{stubs:{PanHubSearchBox:true,PanHubResultGroup:true,PanHubHotSearches:true,PanHubTrending:true,PanHubMediaResults:true,MediaAcquisitionTargetModal:true}}})
  wrapper.vm.setQuery('fixture');await vi.advanceTimersByTimeAsync(310);await flushPromises()
  expect(wrapper.get('[role="status"]').text()).toContain('search.unavailable');expect(wrapper.text()).not.toContain('search.noResults');expect(state.toast).not.toHaveBeenCalled()
- await wrapper.get('[role="status"] button').trigger('click');await flushPromises();expect(state.search).toHaveBeenCalledTimes(2);expect(wrapper.find('[role="status"]').exists()).toBe(false);expect(wrapper.text()).toContain('search.noResults');wrapper.unmount()
+ await wrapper.get('[role="status"] button').trigger('click');await flushPromises();expect(state.search).toHaveBeenCalledTimes(2);expect(wrapper.find('.gs-search-notice').exists()).toBe(false);expect(wrapper.get('[role="status"]').text()).toContain('search.noResults');wrapper.unmount()
 })
 
 it('keeps available results visible when other sources fail or lack support', async () => {
@@ -71,7 +82,7 @@ it('aborts public search on keyword changes and discards late network errors',as
  await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click');wrapper.vm.setQuery('fixture');await vi.advanceTimersByTimeAsync(310);await flushPromises()
  const signal=state.panSearch.mock.calls.at(-1)![0].signal;expect(signal.aborted).toBe(false)
  wrapper.vm.setQuery('');await flushPromises();expect(signal.aborted).toBe(true)
- reject(Error('raw server detail'));await flushPromises();expect(wrapper.find('.ph-error').exists()).toBe(false);expect(wrapper.text()).not.toContain('raw server detail');wrapper.unmount()
+ reject(Error('raw server detail'));await flushPromises();expect(wrapper.find('.gs-public-notice').exists()).toBe(false);expect(wrapper.text()).not.toContain('raw server detail');wrapper.unmount()
 })
 
 const searchStubs = {
@@ -236,7 +247,7 @@ it('reuses completed local results across tabs until their source changes', asyn
 
   await publicTab.trigger('click')
   await vi.advanceTimersByTimeAsync(10)
-  state.accounts = [{ id: 'fixture', baseUrl: 'http://replacement.invalid' }]
+  fixtureSources.accounts = [sourceAccount('fixture','onedrive','http://replacement.invalid')]
   await local.trigger('click')
   expect(wrapper.find('.gs-cloud-item').exists()).toBe(false)
   await vi.advanceTimersByTimeAsync(10)
@@ -326,7 +337,7 @@ it('discards a prior round when its next page arrives after a tab refresh', asyn
 
   await wrapper.get('.gs-page-tabs button:nth-child(2)').trigger('click')
   expect(oldSignal.aborted).toBe(true)
-  state.accounts = [{ id: 'fixture', baseUrl: 'http://replacement.invalid' }]
+  fixtureSources.accounts = [sourceAccount('fixture','onedrive','http://replacement.invalid')]
   await wrapper.get('.gs-page-tabs button:nth-child(1)').trigger('click')
   await vi.advanceTimersByTimeAsync(10)
   expect(state.search.mock.calls.map(([query]) => query)).toEqual(['fixture', 'fixture'])
@@ -446,4 +457,182 @@ it('windows 6000 public links and keeps the last link reachable', async () => {
  } finally {
   wrapper.unmount()
  }
+})
+
+
+it('submits without losing typing focus, respects IME/modifiers/dialogs, and opens the first result only once', async () => {
+ state.search.mockResolvedValue([searchFixture(1), searchFixture(2)])
+ const wrapper = mount(Page, { attachTo: document.body, global: { stubs: { ...searchStubs, PanHubSearchBox: false } } })
+ const opened = vi.fn()
+ window.addEventListener('boxplayer:search-open-result', opened)
+ try {
+  const input = wrapper.get<HTMLInputElement>('.ph-box-input')
+  input.element.focus()
+  await input.setValue('影')
+  await input.trigger('keydown', { key: 'Enter' })
+  await vi.advanceTimersByTimeAsync(300)
+  expect(state.search).not.toHaveBeenCalled()
+  expect(wrapper.get('.ph-box-btn-search').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('search.minChars')
+
+  await input.trigger('compositionstart')
+  input.element.value = '影院'
+  input.element.dispatchEvent(new Event('input', { bubbles: true }))
+  await input.trigger('keydown', {key:'Enter', isComposing:true, keyCode:229})
+  await vi.advanceTimersByTimeAsync(310)
+  expect(state.search).not.toHaveBeenCalled()
+  await input.trigger('compositionend')
+  await input.trigger('keydown', {key:'Enter'})
+  await flushPromises()
+  expect(state.search.mock.calls.map(([q]) => q)).toEqual(['影院'])
+  expect(document.activeElement).toBe(input.element)
+  await input.trigger('keydown', {key:'ArrowDown', ctrlKey:true})
+  await input.trigger('keydown', {key:'ArrowUp', metaKey:true})
+  expect(wrapper.get('.gs-key-guide [aria-live]').text()).toBe('')
+  for (const k of [{key:'ArrowDown',isComposing:true},{key:'Enter',keyCode:229}]) await input.trigger('keydown',k)
+  expect(opened).not.toHaveBeenCalled()
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role','dialog')
+  wrapper.element.appendChild(dialog)
+  dialog.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))
+  dialog.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+  expect(opened).not.toHaveBeenCalled()
+  dialog.remove()
+  await input.trigger('keydown',{key:'ArrowDown'})
+  expect(wrapper.get('.gs-key-guide [aria-live]').text()).toBe('Result 1')
+  await input.trigger('keydown',{key:'Enter'})
+  expect(opened.mock.calls.map(([e])=>e.detail.id)).toEqual(['1'])
+  expect(input.element.value).toBe('影院')
+  const first = wrapper.get<HTMLElement>('.gs-result-open[tabindex="0"]')
+  first.element.focus()
+  await first.trigger('keydown',{key:'ArrowDown'})
+  await flushPromises()
+  expect(document.activeElement?.textContent).toBe('Result 2')
+  await wrapper.get('.gs-result-open[tabindex="0"]').trigger('click')
+  expect(opened.mock.calls.map(([e])=>e.detail.id)).toEqual(['1','2'])
+ } finally {
+  window.removeEventListener('boxplayer:search-open-result', opened)
+  wrapper.unmount()
+ }
+})
+
+it.each(['local','panhub'] as const)('keeps a stopped %s search distinct from a completed empty one and restarts explicitly', async mode => {
+ state.search.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue([])
+ state.panSearch.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValue({merged:{},total:0,failedSources:0,successfulSources:1})
+ state.fetch.mockResolvedValue({ok:true,json:async()=>({results:[]})})
+ const wrapper=mount(Page,{global:{stubs:{...searchStubs,PanHubSearchBox:false}}})
+ try {
+  if(mode==='panhub')await wrapper.findAll('.gs-page-tab')[1]!.trigger('click')
+  await wrapper.get('input').setValue('not in library')
+  await vi.advanceTimersByTimeAsync(301)
+  const run=mode==='panhub'?state.panSearch:state.search
+  expect(run).toHaveBeenCalledTimes(1)
+  await wrapper.get('.ph-box-btn-stop').trigger('click')
+  expect(wrapper.get('.gs-stopped-notice').text()).toContain('search.stopped')
+  expect(wrapper.text()).not.toContain('search.noResults')
+  expect(wrapper.find('.ph-empty-section').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(800)
+  expect(run).toHaveBeenCalledTimes(1)
+  await wrapper.get('.gs-stopped-notice button').trigger('click')
+  await flushPromises()
+  expect(run).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('.gs-stopped-notice').exists()).toBe(false)
+  expect(wrapper.text()).toContain(mode==='panhub'?'search.noPanHubTitle':'search.noResults')
+ } finally {wrapper.unmount()}
+})
+
+it.each([
+ ['unavailable',0,2,0,'search.sourcesUnavailable'],
+ ['partial',1,1,1,'search.publicIncomplete'],
+ ['incomplete without hits',1,1,0,'search.publicIncomplete'],
+] as const)('distinguishes public %s state from no matches; one user retry recovers', async (_label,successfulSources,failedSources,total,notice)=>{
+ const merged=total?{quark:[{url:'https://fixture.invalid/link',note:'fixture',datetime:'',password:''}]}:{}
+ state.panSearch.mockResolvedValueOnce({merged,total,successfulSources,failedSources}).mockResolvedValueOnce({merged:{},total:0,successfulSources:1,failedSources:0})
+ state.fetch.mockResolvedValue({ok:true,json:async()=>({results:[]})})
+ const wrapper=mount(Page,{global:{stubs:searchStubs}})
+ try{
+  await wrapper.findAll('.gs-page-tab')[1]!.trigger('click');wrapper.vm.setQuery('film')
+  await vi.advanceTimersByTimeAsync(310)
+  expect(wrapper.get('.gs-public-notice [role="status"]').text()).toBe(notice)
+  expect(wrapper.find('.ph-empty-section').exists()).toBe(false)
+  expect(wrapper.find('.ph-results-section').exists()).toBe(Boolean(total))
+  await wrapper.get('.gs-public-notice button').trigger('click');await flushPromises()
+  expect(state.usage).toHaveBeenCalledTimes(2);expect(state.panSearch).toHaveBeenCalledTimes(2)
+  expect(wrapper.find('.gs-public-notice').exists()).toBe(false)
+  expect(wrapper.get('.ph-empty-section').text()).toContain('search.noPanHubTitle')
+ }finally{wrapper.unmount()}
+})
+
+it('explains a denied public query once in place without fetching, claiming zero results or discarding the query', async()=>{
+ state.usage.mockReturnValue({allowed:false,message:'Daily limit reached'})
+ const wrapper=mount(Page,{global:{stubs:{...searchStubs,PanHubSearchBox:false}}})
+ try{
+  await wrapper.findAll('.gs-page-tab')[1]!.trigger('click');await wrapper.get('input').setValue('film')
+  await vi.advanceTimersByTimeAsync(310)
+  expect(wrapper.get('.gs-public-notice [role="status"]').text()).toBe('Daily limit reached')
+  expect(state.panSearch).not.toHaveBeenCalled();expect(state.fetch).not.toHaveBeenCalled()
+  expect(wrapper.find('.ph-empty-section').exists()).toBe(false);expect(wrapper.find('.ph-hero-row').exists()).toBe(false)
+  expect(wrapper.get<HTMLInputElement>('input').element.value).toBe('film')
+  await wrapper.get('input').setValue('')
+  expect(wrapper.find('.gs-public-notice').exists()).toBe(false);expect(wrapper.find('.ph-hero-row').exists()).toBe(true)
+ }finally{wrapper.unmount()}
+})
+
+
+it.each([
+ ['empty',[],false,'none'],
+ ['membership only',[sourceAccount('session','boxplayer')],false,'none'],
+ ['local folders only',[],true,'browseOnly'],
+ ['non-searchable network shares',[sourceAccount('share','smb'),sourceAccount('dav','webdav')],false,'browseOnly'],
+] as const)('does not report no matches or run a search for %s; opens the general source manager', async (_scenario,accounts,local,expected) => {
+ fixtureSources.accounts=[...accounts]
+ if(local)fixtureSources.snapshot.localFolders=[{id:'fixture-folder',name:'Movies'}]
+ const w=mount(Page,{global:{stubs:{...searchStubs,PanHubSearchBox:false}}})
+ try{
+  await w.get('input').setValue('fixture')
+  await w.get('input').trigger('keydown',{key:'Enter'})
+  await vi.advanceTimersByTimeAsync(400)
+  expect(w.get('.gs-scope-state').attributes('data-scope')).toBe(expected)
+  expect(w.get('.ph-box-btn-search').attributes()).toHaveProperty('disabled')
+  expect(w.text()).not.toContain('search.noResults')
+  expect(state.search).not.toHaveBeenCalled()
+  await w.get('.gs-scope-state button').trigger('click');await flushPromises()
+  expect(state.openSources.mock.calls).toEqual([['sources','shares']])
+  expect(w.get<HTMLInputElement>('input').element.value).toBe('fixture')
+ }finally{w.unmount()}
+})
+
+it('distinguishes loading and failed identity lookup, keeps a draft, resumes exactly once on add, and clears a removed last source',async()=>{
+ fixtureSources.accounts=[]
+ fixtureSources.sourceListState='loading'
+ state.search.mockResolvedValueOnce([]).mockResolvedValueOnce([searchFixture(9)])
+ state.openSources.mockRejectedValueOnce(Error('private backend detail'))
+ const w=mount(Page,{global:{stubs:{...searchStubs,PanHubSearchBox:false}}})
+ try{
+  await w.get('input').setValue('film')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(w.get('[role="status"]').attributes('aria-label')).toBe('search.checkSources')
+  expect(w.find('.gs-scope-state').exists()).toBe(false)
+  fixtureSources.sourceListState='error';await flushPromises()
+  expect(w.get('.gs-scope-state').attributes('data-scope')).toBe('error')
+  await w.get('.gs-scope-state button').trigger('click')
+  expect(fixtureSources.refresh).toHaveBeenCalledOnce()
+  fixtureSources.sourceListState='ready';await flushPromises()
+  expect(w.get('.gs-scope-state').attributes('data-scope')).toBe('none')
+  await w.get('.gs-scope-state button').trigger('click');await flushPromises()
+  expect(w.get('.gs-source-action-error').text()).toBe('search.sourceManagerFailed')
+  expect(w.text()).not.toContain('private backend detail')
+  expect(state.search).not.toHaveBeenCalled()
+  fixtureSources.accounts=[sourceAccount('film-server','jellyfin')]
+  await flushPromises();await vi.advanceTimersByTimeAsync(310)
+  expect(state.search.mock.calls.map(([q])=>q)).toEqual(['film'])
+  expect(w.find('.gs-scope-state').exists()).toBe(false)
+  expect(w.get('.gs-page-status').text()).toBe('search.noResults')
+  await w.get('input').setValue('movie');await vi.advanceTimersByTimeAsync(310)
+  expect(w.get('.gs-page-result-name').text()).toBe('Result 9')
+  fixtureSources.accounts=[];await flushPromises()
+  expect(w.find('.gs-page-result-name').exists()).toBe(false)
+  expect(w.get('.gs-scope-state').attributes('data-scope')).toBe('none')
+  expect(w.get<HTMLInputElement>('input').element.value).toBe('movie')
+ }finally{w.unmount()}
 })

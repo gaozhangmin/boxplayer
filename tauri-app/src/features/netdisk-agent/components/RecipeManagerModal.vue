@@ -233,7 +233,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="na-modal-backdrop" data-testid="recipe-manager-modal" @click.self="emit('close')">
+  <div class="na-modal-backdrop" data-testid="recipe-manager-modal" tabindex="-1" @click.self="emit('close')" @keydown.esc.stop="emit('close')">
     <div class="na-modal-card" role="dialog" aria-label="Recipes 与定时巡检管理">
       <header class="na-modal-head">
         <div class="na-modal-title">
@@ -542,7 +542,7 @@ onMounted(async () => {
   gap: 6px;
   height: 30px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   background: var(--background);
   color: var(--muted-text);
@@ -557,7 +557,7 @@ onMounted(async () => {
 .na-banner {
   margin: 8px 16px 0;
   padding: 7px 10px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   font-size: 12px;
 }
 .na-banner.error {
@@ -597,7 +597,7 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   background: color-mix(in srgb, var(--secondary) 45%, var(--background));
 }
@@ -620,7 +620,7 @@ onMounted(async () => {
 .na-tag {
   font-size: 10px;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   border: 1px solid var(--border);
   background: var(--background);
   color: var(--muted-text);
@@ -639,7 +639,7 @@ onMounted(async () => {
 }
 .na-form-section {
   padding: 12px;
-  border-radius: 9px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -665,7 +665,7 @@ onMounted(async () => {
 .na-form-section select,
 .na-form-section textarea {
   padding: 6px 8px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   background: var(--background);
   color: var(--foreground);
@@ -698,7 +698,7 @@ onMounted(async () => {
   gap: 4px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   background: var(--background);
   color: var(--foreground);

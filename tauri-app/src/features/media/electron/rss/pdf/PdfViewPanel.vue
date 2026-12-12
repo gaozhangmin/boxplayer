@@ -329,7 +329,7 @@ defineExpose({ activeTab, pageNum, scale, rotation })
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: transparent;
   color: var(--color-text-2);
   cursor: pointer;
@@ -424,7 +424,7 @@ defineExpose({ activeTab, pageNum, scale, rotation })
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: 'SF Mono', 'Menlo', 'Monaco', monospace;
+  font-family: var(--bp-font-mono);
   color: var(--color-text-1);
   background: #fff;
 }
@@ -436,7 +436,7 @@ defineExpose({ activeTab, pageNum, scale, rotation })
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
-  font-family: 'SF Mono', 'Menlo', 'Monaco', monospace;
+  font-family: var(--bp-font-mono);
   color: var(--color-text-2);
   background: #fff;
 }

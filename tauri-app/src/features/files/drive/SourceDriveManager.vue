@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { retryWithFocus } from '@/lib/retryFocus'
 import {useErrorNotice} from '@/lib/useErrorNotice'
 import {openMediaFile} from '@/features/media/openMedia'
 import {startAliDirectorySizeRefresh} from './aliDirectorySizeRefresh'
@@ -240,9 +241,10 @@ async function list(user:string,drive:string,path:string,validate:()=>void=()=>{
 }
 const operations=computed(()=>{
  const values=new Set<DriveOperation>(['files.list'])
- if(account.value&&electronProviderCapabilities(account.value)?.operations['upload.local']&&(!['aliyun','alipan-open'].includes(account.value.providerId)||store.DirID.startsWith('{')))values.add('upload.local')
+ const writableAliFolder=!['aliyun','alipan-open'].includes(account.value?.providerId||'')||store.DirID.startsWith('{')
+ if(account.value&&electronProviderCapabilities(account.value)?.operations['upload.local']&&writableAliFolder)values.add('upload.local')
  if(account.value&&electronProviderCapabilities(account.value)?.operations['files.downloadZip'])values.add('files.downloadZip')
- if(account.value){if(supportsRemoteTextCreation(account.value))values.add('upload.memory');if(supportsRemoteTrash(account.value))for(const key of ['trash.move','trash.list'] as DriveOperation[])values.add(key);if(supportsRemoteTrashRestore(account.value))values.add('trash.restore');if(supportsRemoteTrashDelete(account.value)||supportsRemoteDirectDelete(account.value))values.add('trash.delete');if(supportsRemoteTrashEmpty(account.value))values.add('trash.empty');if(supportsRemoteTrashMove(account.value))values.add('trash.move');if(supportsRemoteRelocation(account.value)){values.add('files.move');if(supportsRemoteCopy(account.value))values.add('files.copy')}if(supportsRemoteRename(account.value))values.add('files.rename');if(supportsRemoteFolderCreation(account.value))values.add('files.createFolder');if(account.value.providerId==='aliyun'||driver(account.value).search)values.add('files.search');if(supportsSourceShare(account.value))values.add('share.create');if(['aliyun','quark','guangya','pikpak'].includes(account.value.providerId))values.add('share.import');values.add('files.download')}
+ if(account.value){if(writableAliFolder&&supportsRemoteTextCreation(account.value))values.add('upload.memory');if(supportsRemoteTrash(account.value))for(const key of ['trash.move','trash.list'] as DriveOperation[])values.add(key);if(supportsRemoteTrashRestore(account.value))values.add('trash.restore');if(supportsRemoteTrashDelete(account.value)||supportsRemoteDirectDelete(account.value))values.add('trash.delete');if(supportsRemoteTrashEmpty(account.value))values.add('trash.empty');if(supportsRemoteTrashMove(account.value))values.add('trash.move');if(supportsRemoteRelocation(account.value)){values.add('files.move');if(supportsRemoteCopy(account.value))values.add('files.copy')}if(supportsRemoteRename(account.value))values.add('files.rename');if(writableAliFolder&&supportsRemoteFolderCreation(account.value))values.add('files.createFolder');if(account.value.providerId==='aliyun'||driver(account.value).search)values.add('files.search');if(supportsSourceShare(account.value))values.add('share.create');if(['aliyun','quark','guangya','pikpak'].includes(account.value.providerId))values.add('share.import');values.add('files.download')}
  return values
 })
 let historyPending:{epoch:number;promise:Promise<string[]>}|undefined
@@ -372,7 +374,7 @@ async function action(name:string,args:unknown[]):Promise<any>{
   }
   if(name==='properties'){if(!files.length)throw Error('没有选中任何文件');dialog.value={kind:'properties'};return}
   if(name==='copyTree'){if(!files.length)throw Error('没有选中任何文件');dialog.value={kind:'copyTree',files:files.map(file=>({...file}))};return}
-  if(name==='copy')return menuCopySelectedFile(!!args[0],String(args[1]))
+  if(name==='copy')return await menuCopySelectedFile(!!args[0],String(args[1]))
   if(name==='dropMove')return await dropMoveSelectedFile(String(args[0]||''),String(args[1]||''),!!args[2])
   if(name==='moveBatch'||name==='copyBatch'){
    if(store.SelectDirType==='trash')throw Error('请先还原回收站中的项目')
@@ -538,15 +540,16 @@ async function action(name:string,args:unknown[]):Promise<any>{
   if(name==='open'){
    const file=args[0] as IAliGetFileModel;if(!file)return
    const playback=++playbackRevision
-   if(file.isDir)return load(props.sourceId,props.local?localDirectoryKey(typeof file.path==='string'?file.path:file.file_id):file.file_id,true)
+   if(file.isDir)return await load(props.sourceId,props.local?localDirectoryKey(typeof file.path==='string'?file.path:file.file_id):file.file_id,true)
+   error.value='';operationError.value=''
    const source=account.value,row=rawEntries.get(file.file_id),directory=generation
    const current=()=>!disposed&&actionContext===sourceGeneration&&directory===generation&&playback===playbackRevision
-   if(row&&isMountedPlaylist(source,row)&&source)return playSource(source,row,undefined,current)
+   if(row&&isMountedPlaylist(source,row)&&source)return await playSource(source,row,undefined,current)
    if(await openMediaFile({sourceId:props.sourceId,fileId:file.file_id,name:file.name,size:file.size,parentId:currentPath}))return
    if(!current())return
-   if(props.local)return nativeCall('player_open_local',{sourceId:props.sourceId,relativePath:file.file_id})
+   if(props.local)return await nativeCall('player_open_local',{sourceId:props.sourceId,relativePath:file.file_id})
    if(!source||!row)throw Error('来源或文件已失效')
-   return playSource(source,row,[...rawEntries.values()],current)
+   return await playSource(source,row,[...rawEntries.values()],current)
   }
   if(name==='copyName'){await navigator.clipboard.writeText(files.map(file=>file.name).join('\n'));return}
   if(name==='download'){
@@ -580,12 +583,12 @@ async function action(name:string,args:unknown[]):Promise<any>{
   }
   if(name==='transcode'){if(args[0]!=='vip_push'&&args[0]!=='pay_push')throw Error('115 转码操作无效');return await menuDrive115VideoPush(args[0])}
   if(name==='advancedSearch'){if(account.value?.providerId!=='aliyun')throw Error('此来源不支持阿里高级搜索');dialog.value={kind:'search',searchRange:Array.isArray(args[0])?args[0] as string[]:[]};return}
-  if(name==='search'){query=String(args[0]||'').trim();return load(props.sourceId,currentPath,false)}
-  if(name==='scan'){const file=args[0] as IAliGetFileModel;return scrapeFolder(sources,catalog,props.sourceId,folderFavoriteLocation(file),file.name,!!props.local)}
+  if(name==='search'){query=String(args[0]||'').trim();return await load(props.sourceId,currentPath,false)}
+  if(name==='scan'){const file=args[0] as IAliGetFileModel;return await scrapeFolder(sources,catalog,props.sourceId,folderFavoriteLocation(file),file.name,!!props.local)}
   if(name==='openLocation'){
    const file=files[0];if(!file)return
-   if(query){history.push({path:currentPath,query,title:crumbs.at(-1)?.title||props.name});query='';return load(props.sourceId,file.parent_file_id,false)}
-   return load(props.sourceId,file.parent_file_id,true)
+   if(query){history.push({path:currentPath,query,title:crumbs.at(-1)?.title||props.name});query='';return await load(props.sourceId,file.parent_file_id,false)}
+   return await load(props.sourceId,file.parent_file_id,true)
   }
   throw Error('该文件操作尚未接入，未更改任何文件')
  }catch(cause){if(!disposed&&sourceGeneration===actionContext)error.value=asAppError(cause).message;throw cause}
@@ -694,7 +697,7 @@ function keyboard(event:KeyboardEvent){
  }
 }
 </script>
-<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryListing">重试</button></div></template><template #list-header><div v-if="$slots['list-header'] || local || supportsMountedPlaylists(account)" class="source-list-header"><SavedVideoPlaylists v-if="local" :source="{localSourceId:sourceId}" :rows="playlistRows" :folder="store.DirID" /><SavedVideoPlaylists v-else-if="supportsMountedPlaylists(account)" :source="account" :rows="playlistRows" :folder="store.DirID" /><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
+<template><section ref="root" class="source-drive-manager" tabindex="0" aria-label="文件源浏览器" @keydown.capture="keyboard" @click.capture="focusFileKeyboard" @pointerdown="sourceMouse" @mouseover="hoverFolder" @mouseout="leaveFolder" @scroll.capture="cancelHover" @dragstart.capture="cancelHover" @contextmenu.capture="cancelHover" @contextmenu.prevent><OriginalPanRight><template v-if="error&&!store.ListDataCount" #content-error><div class="drive-error drive-error-state" role="alert"><strong>无法加载文件</strong><span>{{error}}</span><button type="button" @click="retryWithFocus($event, root, retryListing)">重试</button></div></template><template #list-header><div v-if="$slots['list-header'] || local || supportsMountedPlaylists(account)" class="source-list-header"><SavedVideoPlaylists v-if="local" :source="{localSourceId:sourceId}" :rows="playlistRows" :folder="store.DirID" /><SavedVideoPlaylists v-else-if="supportsMountedPlaylists(account)" :source="account" :rows="playlistRows" :folder="store.DirID" /><slot v-if="store.DirID===breadcrumbKey(rootPath)" name="list-header"/></div></template></OriginalPanRight><FolderPreviewPopover ref="folderPreview"/><DriveDialogs :dialog="dialog"/></section></template>
 <style scoped>
 .source-drive-manager{--listhoverbg:var(--secondary);--listselectbg:color-mix(in srgb,var(--primary) 18%,var(--background));flex:1;min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;outline:none;padding:0 12px 12px}.drive-error{white-space:pre-line;color:var(--color-danger-6);font-size:12px;overflow-wrap:anywhere}.drive-error button{margin-left:8px}.drive-error-state{flex:1;min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}.drive-error-state strong{color:var(--text);font-size:15px}.drive-error-state button{margin:0;padding:7px 18px}.source-drive-manager :deep(.toppanbtns){min-width:0;flex-wrap:wrap;height:auto!important;min-height:26px;gap:4px}.source-drive-manager :deep(.toppanlist){flex:1;min-height:0}.source-drive-manager :deep(.arco-input-search){max-width:180px}.source-drive-manager :deep(.rightmenu){max-width:min(94vw,480px)}
 .source-drive-manager :deep(.source-star.is-favorite svg){fill:currentColor}.source-drive-manager :deep(.toppanbtn){flex-wrap:wrap;margin-right:6px}

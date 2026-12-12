@@ -16,7 +16,7 @@ vi.mock('@/features/library/catalog', async original => ({ ...await original<obj
 let snapshot = defaultSettings()
 vi.mock('@/platform/native', async importOriginal => {
   const actual = await importOriginal<typeof import('@/platform/native')>()
-  return { ...actual, isNative: vi.fn(() => true), runtimeInfo: vi.fn(), listSystemFonts: vi.fn(async () => ['PingFang SC', 'Fixture Sans', 'Helvetica Neue']), nativeCall:vi.fn(), localSources:vi.fn(async()=>[]), inspectMigration:vi.fn(), importMigration:vi.fn(), exportMigration:vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(), onSettingsChanged: vi.fn(async () => () => {}) }
+  return { ...actual, isNative: vi.fn(() => true), runtimeInfo: vi.fn(), listSystemFonts: vi.fn(async () => ['PingFang SC', 'Fixture Sans', 'Helvetica Neue']), nativeCall:vi.fn(), openFile:vi.fn(async()=>null), localSources:vi.fn(async()=>[]), inspectMigration:vi.fn(), importMigration:vi.fn(), exportMigration:vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(), onSettingsChanged: vi.fn(async () => () => {}) }
 })
 vi.mock('vue-sonner', () => ({ Toaster: { template: '<div />' }, toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }))
 beforeEach(() => {
@@ -365,4 +365,91 @@ it('opens legacy account URLs and events directly without an account settings pa
  expect(wrapper.find('[data-testid="account-component"]').exists()).toBe(true)
  expect(wrapper.get('[data-testid="settings-nav-sync"]').attributes('aria-current')).toBe('page')
  wrapper.unmount()
+})
+
+it('starts new panels at the top and restores each settings panel’s scroll position on return', async () => {
+ const wrapper = await render()
+ try {
+   const scroll = wrapper.get<HTMLElement>('.settings-scroll').element
+   scroll.scrollTop = 195
+   await navigate(wrapper, 'network')
+   expect(scroll.scrollTop).toBe(0)
+   scroll.scrollTop = 68
+   await navigate(wrapper, 'general')
+   expect(scroll.scrollTop).toBe(195)
+   await navigate(wrapper, 'network')
+   expect(scroll.scrollTop).toBe(68)
+ } finally { wrapper.unmount() }
+})
+
+it('renders AI subtitle translation preferences in Subtitle settings and persists changes', async () => {
+ vi.mocked(native.nativeCall).mockImplementation(async cmd => {
+   if (cmd === 'player_subtitle_ai_status') return { signedIn: true, isPro: true, providerMode: 'boxplayer-cloud' }
+   return undefined
+ })
+ const wrapper = await render()
+ try {
+   await navigate(wrapper, 'subtitle')
+   expect(wrapper.find('[data-testid="playback-aiSubtitleEnabled"]').exists()).toBe(true)
+   expect(wrapper.find('[data-testid="playback-aiSubtitleMode"]').exists()).toBe(true)
+   expect(wrapper.find('[data-testid="playback-aiSubtitleTranslatedOnTop"]').exists()).toBe(true)
+   expect(wrapper.find('[data-testid="playback-aiSubtitleTargetLang"]').exists()).toBe(true)
+
+   await wrapper.get('[data-testid="playback-aiSubtitleEnabled"]').trigger('click')
+   await flushPromises()
+   expect(native.updateSettings).toHaveBeenCalledWith(0, { playbackPreferences: { aiSubtitleEnabled: true } })
+
+   await wrapper.get('[data-testid="playback-aiSubtitleTargetLang"]').setValue('ja-JP')
+   await flushPromises()
+   expect(native.updateSettings).toHaveBeenCalledWith(1, { playbackPreferences: { aiSubtitleTargetLang: 'ja-JP' } })
+
+   await wrapper.get('[data-testid="playback-aiSubtitleTranslatedOnTop"]').trigger('click')
+   await flushPromises()
+   expect(native.updateSettings).toHaveBeenCalledWith(2, { playbackPreferences: { aiSubtitleTranslatedOnTop: false } })
+
+   await wrapper.get('[data-testid="playback-aiSubtitleMode"]').setValue('translatedOnly')
+   await flushPromises()
+   expect(native.updateSettings).toHaveBeenCalledWith(3, { playbackPreferences: { aiSubtitleMode: 'translatedOnly' } })
+   expect(wrapper.find('[data-testid="playback-aiSubtitleTopRow"]').exists()).toBe(false)
+ } finally { wrapper.unmount() }
+})
+
+it('gates AI subtitle settings toggle behind Pro when user is free', async () => {
+ vi.mocked(native.nativeCall).mockImplementation(async cmd => {
+   if (cmd === 'player_subtitle_ai_status') return { signedIn: true, isPro: false, providerMode: 'boxplayer-cloud' }
+   return undefined
+ })
+ const wrapper = await render()
+ try {
+   await navigate(wrapper, 'subtitle')
+   await wrapper.get('[data-testid="playback-aiSubtitleEnabled"]').trigger('click')
+   await flushPromises()
+   expect(native.updateSettings).not.toHaveBeenCalled()
+   expect(wrapper.get('[data-testid="playback-ai-pro-gate"]').text()).toContain('BoxPlayer Pro')
+ } finally { wrapper.unmount() }
+})
+
+it('switches playback engine to custom external player and updates path via input or file picker', async () => {
+  vi.mocked(native.openFile).mockResolvedValueOnce('/Applications/IINA.app')
+  const wrapper = await render()
+  try {
+    await navigate(wrapper, 'player')
+    const engine = wrapper.get('[data-testid="playback-playerEngine"]')
+    expect((engine.element as HTMLSelectElement).value).toBe('mpv')
+    expect(wrapper.find('[data-testid="playback-customPlayerPath"]').exists()).toBe(false)
+
+    await engine.setValue('custom')
+    await flushPromises()
+    expect(native.updateSettings).toHaveBeenCalledWith(0, { playbackPreferences: { playerEngine: 'custom' } })
+
+    const pathInput = wrapper.get<HTMLInputElement>('[data-testid="playback-customPlayerPath"]')
+    await pathInput.setValue('/usr/local/bin/mpv')
+    await flushPromises()
+    expect(native.updateSettings).toHaveBeenCalledWith(1, { playbackPreferences: { customPlayerPath: '/usr/local/bin/mpv' } })
+
+    await wrapper.get('[data-testid="playback-customPlayerBrowse"]').trigger('click')
+    await flushPromises()
+    expect(native.openFile).toHaveBeenCalledOnce()
+    expect(native.updateSettings).toHaveBeenCalledWith(2, { playbackPreferences: { customPlayerPath: '/Applications/IINA.app' } })
+  } finally { wrapper.unmount() }
 })

@@ -104,6 +104,11 @@ function openProAccount() {
   showBoxPlayerAccount.value = true
 }
 async function openSidebarSearch() {
+  if (!collapsed.value) {
+    sidebarSearchInput.value?.focus()
+    sidebarSearchInput.value?.select()
+    return
+  }
   if (settings.preview || !settings.ready || settings.saving) {
     search()
     return
@@ -111,6 +116,7 @@ async function openSidebarSearch() {
   await toggleSidebar()
   await nextTick()
   sidebarSearchInput.value?.focus()
+  sidebarSearchInput.value?.select()
 }
 const membership=useMembershipStore()
 let membershipRefreshing=false
@@ -239,7 +245,7 @@ function openMenu(event: MouseEvent) {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   void run(() => showContextMenu(rect.left, rect.bottom))
 }
-async function choose() { const file = await openFile(); if (file) await playFile(file) }
+async function choose() { await run(async () => { const file = await openFile(); if (file) await playFile(file) }) }
 function selectSourceId(id: string) { if(selected.value.source?.kind==='favorite'&&selected.value.source.sourceId===id)return;const entry = fileEntries.value.find(entry => entry.sourceId === id && ['localFolder', 'drive', 'mediaServer'].includes(entry.kind)); if (entry) selectSource(entry) }
 function openServer(id:string,route:BrowseRoute){const source=fileEntries.value.find(entry=>entry.kind==='mediaServer'&&entry.sourceId===id);if(source)openServerSelection(source,route)}
 function selectFolder(folder:{sourceId:string;path:string;local:boolean;favoriteId:string}){
@@ -424,16 +430,80 @@ onMounted(async () => {
   finally { startOpenRequests() }
 })
 function openSearchResult(event:Event){const result=(event as CustomEvent<GlobalSearchResult>).detail;void run(async()=>{if(result.source==='media_server'&&result.mediaServerId){openServer(result.mediaServerId,{kind:'detail',id:result.file_id,title:result.name});return}selectSourceId(result.user_id);await nextTick();await fileWorkspace.value?.revealTransferLocation({fileId:result.file_id,parentId:result.parent_file_id,isDirectory:result.isDir,name:result.name,providerId:result.provider})})}
-function onAgentKeydown(event: KeyboardEvent) {
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'i') {
+function isEditableElement(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && !!target.closest('input, textarea, select, [contenteditable="true"]')
+}
+function isElementVisible(element: Element): boolean {
+  for (let current: Element | null = element; current; current = current.parentElement) {
+    if (current.hasAttribute('hidden')) return false
+    const style = getComputedStyle(current)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return true
+}
+function hasOpenModalOverlay(): boolean {
+  const overlays = document.querySelectorAll('.electron-modal, [role="dialog"][aria-modal="true"], [aria-modal="true"], .arco-modal-wrapper')
+  for (const overlay of overlays) {
+    if (isElementVisible(overlay)) return true
+  }
+  return false
+}
+function canNavigateBackInMain(): boolean {
+  if (selectedServer.value) return serverCanBack.value || history.value.length > 0
+  if (selected.value.key === 'files') return fileCanBack.value || !!selected.value.source || history.value.length > 0
+  return history.value.length > 0
+}
+function onMainKeydown(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  const key = event.key.toLowerCase()
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && key === 'i') {
     if (selected.value.key !== 'files' || selectedServer.value) return
     event.preventDefault()
     agentStore.drawerOpen = !agentStore.drawerOpen
+    return
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && key === 'f') {
+    if (hasOpenModalOverlay()) return
+    if (isEditableElement(event.target) && event.target !== sidebarSearchInput.value) return
+    event.preventDefault()
+    void run(openSidebarSearch)
+    return
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === ',') {
+    if (hasOpenModalOverlay()) return
+    event.preventDefault()
+    void run(() => openWindow('settings'))
+    return
+  }
+  if (event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.key === 'ArrowLeft') {
+    if (isEditableElement(event.target) || hasOpenModalOverlay()) return
+    if (!canNavigateBackInMain()) return
+    event.preventDefault()
+    back()
+    return
+  }
+  if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (isEditableElement(event.target) || hasOpenModalOverlay()) return
+    if (selected.value.key === 'files' && !selectedServer.value && agentStore.drawerOpen) {
+      event.preventDefault()
+      agentStore.drawerOpen = false
+      return
+    }
+    if (selected.value.key === 'files' && (fileCanBack.value || !!selected.value.source) && !selectedServer.value) {
+      event.preventDefault()
+      back()
+    } else if (selectedServer.value && serverCanBack.value) {
+      event.preventDefault()
+      back()
+    } else if (history.value.length > 0) {
+      event.preventDefault()
+      back()
+    }
   }
 }
-onMounted(()=>{window.addEventListener('boxplayer:search-open-result',openSearchResult);window.addEventListener('keydown',onAgentKeydown);void agentStore.init()})
+onMounted(()=>{window.addEventListener('boxplayer:search-open-result',openSearchResult);window.addEventListener('keydown',onMainKeydown);void agentStore.init()})
 onUnmounted(() => { stopAddedLocalScan?.(); addedLocalScans.clear() })
-onUnmounted(()=>{window.removeEventListener('boxplayer:search-open-result',openSearchResult);window.removeEventListener('keydown',onAgentKeydown);agentStore.dispose()})
+onUnmounted(()=>{window.removeEventListener('boxplayer:search-open-result',openSearchResult);window.removeEventListener('keydown',onMainKeydown);agentStore.dispose()})
 onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundIndex?.();stopLandingScan?.();window.removeEventListener('boxplayer:open-transfers',openTransfers);mediaUnlisten?.();transferSystemUnlisten?.();transferShutdownUnlisten?.();transferShutdownCancelledUnlisten?.();transferRevealUnlisten?.();stopTransfers?.();scanScheduler.stop();if(scanTimer)clearInterval(scanTimer);if(searchTimer)clearTimeout(searchTimer); window.removeEventListener('focus',onMembershipFocus);catalogUnlisten?.();reportUnlisten?.(); unlisten?.(); libraryUnlisten?.(); refreshUnlisten?.(); subtitleUnlisten?.() })
 </script>
 <template>
@@ -529,9 +599,9 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 <style scoped>.library-detail-content,.assistant-content{padding:0!important;overflow:hidden!important}</style>
 <style scoped>
 .with-window-title-bar .sidebar { padding-top: 10px; }
-.main-window-title { font-size: 13px; font-weight: 600; }
-.video-url-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
-.video-url-form input { min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; }
+.main-window-title { font-size: var(--bp-type-compact-size); font-weight: var(--bp-weight-semibold); }
+.video-url-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--bp-space-3); }
+.video-url-form input { min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--bp-radius-sm); }
 .video-url-form p { grid-column: 1 / -1; color: var(--destructive); }
 .files-agent-toggle{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--secondary);color:var(--foreground);font-size:12px;font-weight:600;cursor:pointer}
 .files-agent-toggle.active,.files-agent-toggle:hover{border-color:var(--primary);color:var(--primary)}
@@ -543,7 +613,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 .global-scan-label{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .global-scan-track{flex:1 1 auto;min-width:80px;height:4px;border-radius:999px;background:var(--secondary);overflow:hidden;position:relative}
 .global-scan-fill{position:absolute;top:0;bottom:0;width:32%;border-radius:999px;background:var(--primary);animation:global-scan-slide 1.3s ease-in-out infinite}
-.global-scan-stop{flex-shrink:0;padding:3px 10px;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--foreground);font-size:12px;cursor:pointer}
+.global-scan-stop{flex-shrink:0;padding:3px 10px;border-radius:var(--bp-radius-xs);border:1px solid var(--border);background:transparent;color:var(--foreground);font-size:12px;cursor:pointer}
 .global-scan-stop:hover{border-color:var(--destructive,#ef4444);color:var(--destructive,#ef4444)}
 @keyframes global-scan-pulse{0%,100%{opacity:1}50%{opacity:0.35}}
 @keyframes global-scan-slide{0%{left:-32%}100%{left:100%}}

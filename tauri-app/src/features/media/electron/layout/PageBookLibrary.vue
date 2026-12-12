@@ -1,10 +1,11 @@
 <script setup lang='ts'>
+import { captureAnnotations } from '../utils/bookAnnotationRemoval'
 import SortMenuButton from '@/features/files/SortMenuButton.vue'
 import {chooseLocalBooks} from '../../chooseLocalBooks'
 import MediaEmptyFolder from '../components/MediaEmptyFolder.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
-import { Archive, BarChart3, BookMarked, BookOpen, Bookmark, Copy, Database, Edit3, FileText, Folder, Globe2, Grid3X3, Heart, Highlighter, Info, Languages, LibraryBig, Lightbulb, List, MoreVertical, Palette, PanelLeft, PanelLeftClose, PencilLine, Plus, RefreshCw, Search, Settings, Star, StickyNote, Tag, Trash2, X } from 'lucide-vue-next'
+import { Archive, BarChart3, BookMarked, BookOpen, Bookmark, Check, Copy, Database, Edit3, FileText, Folder, Globe2, Grid3X3, Heart, Highlighter, Info, Languages, LibraryBig, Lightbulb, List, MoreVertical, Palette, PanelLeft, PanelLeftClose, PencilLine, Plus, RefreshCw, Search, Settings, Star, StickyNote, Tag, Trash2, X } from 'lucide-vue-next'
 import useBookLibraryStore, { parseBookMeta } from '../store/booklibrary'
 import type { IBookItem } from '../types/book'
 import type { IBookBookmark } from '../types/bookBookmark'
@@ -81,7 +82,7 @@ const brokenCoverImages = ref<Set<string>>(new Set())
 const showManagerSettings = ref(false)
 const activeSettingTab = ref<BookManagerSettingTabKey>('appearance')
 const managerPreferences = ref<BookManagerPreferences>(loadBookManagerPreferences())
-const customColorDraft = ref(managerPreferences.value.themeColor === 'default' ? '#399393' : managerPreferences.value.themeColor)
+const customColorDraft = ref(managerPreferences.value.themeColor === 'default' ? '#bf560a' : managerPreferences.value.themeColor)
 const txtParserDraft = ref<BookManagerTxtParser>({ label: '', regex: '' })
 const dictionaryDraftName = ref('')
 const localFileInput = ref<HTMLInputElement>()
@@ -243,7 +244,7 @@ const managerAppearanceStyle = computed<CSSProperties>(() => {
   const prefs = managerPreferences.value
   const selectedBackground = prefs.backgroundImages.find((item) => item.id === prefs.appBackgroundImageId)
   const theme = BOOK_MANAGER_THEME_COLORS.find((item) => item.value === prefs.themeColor)
-  const primary = prefs.themeColor === 'default' ? '#399393' : theme?.color || prefs.themeColor
+  const primary = prefs.themeColor === 'default' ? 'var(--bp-brand-primary, #bf560a)' : theme?.color || prefs.themeColor
   return {
     '--book-manager-primary': primary,
     '--book-manager-font-family': prefs.systemFont === 'Built-in font' ? 'inherit' : prefs.systemFont,
@@ -938,12 +939,42 @@ function copyAnnotationLink(annotation: Pick<IBookNote, 'id'>, event?: Event) {
   message.success(t('book.noteLinkCopied'))
 }
 
-async function deleteAnnotation(annotation: Pick<IBookNote, 'book_id' | 'id'>, event?: Event) {
+const annotationDeleteBusy = ref(false)
+const annotationDeleteFailure = ref<{ bookId: string; title: string }>()
+let annotationActionVersion = 0
+onUnmounted(() => { annotationActionVersion++ })
+async function deleteAnnotation(annotation: IBookNote | IBookBookmark, event?: Event) {
   event?.stopPropagation()
-  const { book_id, id } = annotation
-  if (!book_id || !id) return
-  await bookStore.deleteBookNotesByIds(book_id, [id])
-  message.success(t('book.deletedSuccess'))
+  event?.preventDefault()
+  const bookId = annotation.book_id, title = annotationBookTitle(annotation)
+  if (!bookId || !annotation.id || annotationDeleteBusy.value || annotationDeleteFailure.value) return
+  const isBookmark = 'label' in annotation
+  const plan = captureAnnotations(bookId, {
+    notes: isBookmark ? [] : [annotation as IBookNote],
+    bookmarks: isBookmark ? [annotation as IBookBookmark] : []
+  })
+  if (!window.confirm(t('book.confirmAnnotationRemoval', {title}))) return
+  const token = ++annotationActionVersion, origin = activeManagerView.value
+  const current = () => token === annotationActionVersion && activeManagerView.value === origin
+  annotationDeleteBusy.value = true
+  try {
+    await bookStore.removeAnnotationSnapshot(plan, current)
+    if (current()) message.success(t('book.deletedSuccess'))
+  } catch {
+    if (current()) annotationDeleteFailure.value = {bookId, title}
+  } finally { if (token === annotationActionVersion) annotationDeleteBusy.value = false }
+}
+async function reloadAfterAnnotationFailure() {
+  const failed = annotationDeleteFailure.value
+  if (!failed || annotationDeleteBusy.value) return
+  const token = ++annotationActionVersion
+  annotationDeleteBusy.value = true
+  try {
+    await bookStore.refreshBookAnnotations(failed.bookId, () => token === annotationActionVersion)
+    if (token === annotationActionVersion) annotationDeleteFailure.value = undefined
+  } catch {
+    if (token === annotationActionVersion) message.error(t('book.annotationReloadFailed'))
+  } finally { if (token === annotationActionVersion) annotationDeleteBusy.value = false }
 }
 
 function editAnnotationInBook(annotation: Pick<IBookNote, 'book_id' | 'id'>, type: 'note' | 'highlight', event?: Event) {
@@ -1334,28 +1365,8 @@ function toggleContextFolderSelected() {
   closeFolderContextMenu()
 }
 
-function formatCoverColor(book?: IBookItem | null): string {
-  if (!book) return '#6867d1'
-  const fmt = (book.ext || '').toUpperCase()
-  const colors: Record<string, string> = {
-    PDF: 'rgba(55, 170, 81, 0.7)',
-    TXT: 'rgba(251, 191, 16, 1)',
-    EPUB: 'rgba(33, 165, 241, 1)',
-    MOBI: 'rgba(255, 108, 110, 1)',
-    AZW: '#ff9900',
-    AZW3: '#ff9900',
-    MD: '#5e7fff',
-    MARKDOWN: '#5e7fff',
-    FB2: '#0063b1',
-    DOCX: '#6867d1',
-    CBT: '#00b6c2',
-    CBZ: '#00b6c2',
-    CB7: '#00b6c2',
-    CBR: '#00b6c2',
-    HTML: '#e67e22',
-    HTM: '#e67e22',
-  }
-  return colors[fmt] || '#6867d1'
+function formatCoverColor(_book?: IBookItem | null): string {
+  return 'var(--bp-surface-subtle)'
 }
 
 function emptyCoverTitle(book: IBookItem): string {
@@ -1452,10 +1463,10 @@ defineExpose({
     <aside v-show="sidebarVisible" :class="['book-sidebar', sidebarCollapsed ? 'collapsed' : '']">
       <div class='book-brand'>
         <button class='book-sidebar-toggle' :title="sidebarCollapsed ? t('book.expandSidebar') : t('book.collapseSidebar')" @click='sidebarCollapsed = !sidebarCollapsed'>
-          <PanelLeftClose v-if='!sidebarCollapsed' :size='18' :stroke-width='2' />
-          <PanelLeft v-else :size='18' :stroke-width='2' />
+          <PanelLeftClose v-if='!sidebarCollapsed' :size='18' :stroke-width='1.75' />
+          <PanelLeft v-else :size='18' :stroke-width='1.75' />
         </button>
-        <LibraryBig :size='24' :stroke-width='1.7' />
+        <LibraryBig :size='24' :stroke-width='1.75' />
         <div class='book-brand-text'>
           <div class='book-brand-title'>{{ t('book.title') }}</div>
           <div class='book-brand-sub'>{{ t('book.collectionCount', { count: bookStore.totalCount }) }}</div>
@@ -1536,6 +1547,10 @@ defineExpose({
       </header>
 
       <section class='book-content'>
+        <div v-if="annotationDeleteFailure && (activeManagerView === 'notes' || activeManagerView === 'highlights' || activeManagerView === 'bookmarks')" role="alert">
+          <p>{{ t('book.annotationRemovalUnknown', {title:annotationDeleteFailure.title}) }}</p>
+          <a-button size="small" :loading="annotationDeleteBusy" @click="reloadAfterAnnotationFailure">{{ t('book.reloadAnnotations') }}</a-button>
+        </div>
 <MediaEmptyFolder v-if='!hasAnyBookRecords' />
 
         <div v-if='selectedBookIds.length' class='book-batch-bar'>
@@ -1582,7 +1597,7 @@ defineExpose({
                 @click='toggleBookSelected(book, $event)'
                 @keydown.stop
               >
-                <span v-if='isBookSelected(book)'>✓</span>
+                <Check v-if='isBookSelected(book)' :size='12' :stroke-width='1.75' />
               </button>
               <div class='book-list-cover' :style="{ background: formatCoverColor(book) }">
                 <img v-if='shouldUseCoverImage(book)' :src='bookCoverImage(book)' alt='' @error='onCoverImgError(book.id, $event)' />
@@ -1648,7 +1663,7 @@ defineExpose({
               @contextmenu.prevent='openFolderContextMenu($event, g)'
             >
               <button class='book-folder-check' :class="{ checked: selectedFolderKeys.includes(g.key) }" :title="t('book.selectFolder')" @click.stop='toggleFolderSelected(g)' @keydown.stop>
-                <span v-if='selectedFolderKeys.includes(g.key)'>✓</span>
+                <Check v-if='selectedFolderKeys.includes(g.key)' :size='12' :stroke-width='1.75' />
               </button>
               <Folder :size='20' :stroke-width='1.6' />
               <span>
@@ -1683,7 +1698,7 @@ defineExpose({
                 @click='toggleBookSelected(book, $event)'
                 @keydown.stop
               >
-                <span v-if='isBookSelected(book)'>✓</span>
+                <Check v-if='isBookSelected(book)' :size='12' :stroke-width='1.75' />
               </button>
               <div class='book-list-cover' :style="{ background: formatCoverColor(book) }">
                 <img v-if='shouldUseCoverImage(book)' :src='bookCoverImage(book)' alt='' @error='onCoverImgError(book.id, $event)' />
@@ -1801,7 +1816,7 @@ defineExpose({
                 <span role='button' tabindex='0' :title="t('book.copyNoteLink')" @click='copyAnnotationLink(note, $event)' @keydown.enter='copyAnnotationLink(note, $event)' @keydown.space.prevent='copyAnnotationLink(note, $event)'>
                   <Copy :size='15' :stroke-width='1.8' />
                 </span>
-                <span role='button' tabindex='0' :title="t('book.deleteNote')" @click='deleteAnnotation(note, $event)' @keydown.enter='deleteAnnotation(note, $event)' @keydown.space.prevent='deleteAnnotation(note, $event)'>
+                <span role='button' tabindex='0' :aria-disabled='annotationDeleteBusy || !!annotationDeleteFailure' :title="t('book.deleteNote')" @click='deleteAnnotation(note, $event)' @keydown.enter='deleteAnnotation(note, $event)' @keydown.space.prevent='deleteAnnotation(note, $event)'>
                   <Trash2 :size='15' :stroke-width='1.8' />
                 </span>
               </span>
@@ -1906,7 +1921,7 @@ defineExpose({
                 <span role='button' tabindex='0' :title="t('book.copyNoteLink')" @click='copyAnnotationLink(highlight, $event)' @keydown.enter='copyAnnotationLink(highlight, $event)' @keydown.space.prevent='copyAnnotationLink(highlight, $event)'>
                   <Copy :size='15' :stroke-width='1.8' />
                 </span>
-                <span role='button' tabindex='0' :title="t('book.deleteHighlight')" @click='deleteAnnotation(highlight, $event)' @keydown.enter='deleteAnnotation(highlight, $event)' @keydown.space.prevent='deleteAnnotation(highlight, $event)'>
+                <span role='button' tabindex='0' :aria-disabled='annotationDeleteBusy || !!annotationDeleteFailure' :title="t('book.deleteHighlight')" @click='deleteAnnotation(highlight, $event)' @keydown.enter='deleteAnnotation(highlight, $event)' @keydown.space.prevent='deleteAnnotation(highlight, $event)'>
                   <Trash2 :size='15' :stroke-width='1.8' />
                 </span>
               </span>
@@ -1939,6 +1954,9 @@ defineExpose({
                 <span role='button' tabindex='0' :title="t('book.locateInBook')" @click='showAnnotationInBook(bookmark, "bookmark", $event)' @keydown.enter='showAnnotationInBook(bookmark, "bookmark", $event)' @keydown.space.prevent='showAnnotationInBook(bookmark, "bookmark", $event)'>
                   <BookOpen :size='15' :stroke-width='1.8' />
                 </span>
+                <span role='button' tabindex='0' :aria-disabled='annotationDeleteBusy || !!annotationDeleteFailure' :title="t('book.deleteBookmark')" @click='deleteAnnotation(bookmark, $event)' @keydown.enter='deleteAnnotation(bookmark, $event)' @keydown.space.prevent='deleteAnnotation(bookmark, $event)'>
+                  <Trash2 :size='15' :stroke-width='1.8' />
+                </span>
               </span>
             </button>
           </div>
@@ -1969,7 +1987,7 @@ defineExpose({
                   @click='toggleBookWorkSelected(book, $event)'
                   @keydown.stop
                 >
-                  <span v-if='isBookWorkSelected(book)'>✓</span>
+                  <Check v-if='isBookWorkSelected(book)' :size='12' :stroke-width='1.75' />
                 </button>
                 <div class='book-list-cover' :style="{ background: formatCoverColor(book) }">
                   <img v-if='shouldUseCoverImage(book)' :src='bookCoverImage(book)' alt='' @error='onCoverImgError(book.id, $event)' />
@@ -2017,7 +2035,7 @@ defineExpose({
                   :title="t('book.selectBook')"
                   @click.stop='toggleBookWorkSelected(book, $event)'
                 >
-                  <span v-if='isBookWorkSelected(book)'>✓</span>
+                  <Check v-if='isBookWorkSelected(book)' :size='12' :stroke-width='1.75' />
                 </button>
                 <div class='book-cover-item-cover' :style="{ background: formatCoverColor(book) }">
                   <img v-if='shouldUseCoverImage(book)' :src='bookCoverImage(book)' alt='' @error='onCoverImgError(book.id, $event)' />
@@ -2057,7 +2075,7 @@ defineExpose({
                     :title="t('book.selectBook')"
                     @click.stop='toggleBookWorkSelected(book, $event)'
                   >
-                    <span v-if='isBookWorkSelected(book)'>✓</span>
+                    <Check v-if='isBookWorkSelected(book)' :size='12' :stroke-width='1.75' />
                   </button>
                   <span v-if='book.is_favorite' class='book-card-item-favorite' @click.stop='toggleBookFavorite(book, $event)'>
                     <Heart :size='12' :stroke-width='2' fill='currentColor' />
@@ -2146,7 +2164,7 @@ defineExpose({
         </aside>
         <section class='manager-settings-main'>
           <button class='manager-settings-close' :title="t('common.close')" @click='showManagerSettings = false'>
-            <X :size='30' :stroke-width='1.7' />
+            <X :size='20' :stroke-width='1.75' />
           </button>
           <h2>{{ activeSettingTitle }}</h2>
           <div class='manager-settings-scroll'>
@@ -2404,12 +2422,14 @@ defineExpose({
 </style>
 <style scoped>
 .book-library {
+  --primary-6: var(--bp-brand-primary-rgb, 191, 86, 10);
+  --primary-5: var(--bp-brand-primary-hover-rgb, 164, 72, 7);
   height: 100%;
   overflow: hidden;
   display: flex;
   flex-direction: row;
   background: transparent;
-  color: var(--app-mineradio-ink, #e8ecef);
+  color: var(--bp-text-primary);
   font-family: var(--book-manager-font-family, inherit);
   position: relative;
 }
@@ -2445,18 +2465,35 @@ defineExpose({
 }
 
 .book-library :deep(.arco-slider-button),
+.book-library :deep(.arco-slider-btn),
 .book-library :deep(.arco-slider-bar) {
-  border-color: var(--book-manager-primary);
-  background-color: var(--book-manager-primary);
+  border-color: var(--bp-brand-primary) !important;
+  background-color: var(--bp-brand-primary) !important;
+}
+.book-library :deep(.arco-slider-btn) {
+  background-color: transparent !important;
+}
+.book-library :deep(.arco-slider-button::after),
+.book-library :deep(.arco-slider-btn::after) {
+  border-color: var(--bp-brand-primary) !important;
 }
 
 :global(.manager-settings-modal .arco-modal),
 :global(.arco-modal.manager-settings-modal) {
-  width: 960px !important;
+  width: var(--bp-dialog-max) !important;
   max-width: calc(100vw - 24px);
-  border-radius: 8px;
+  border-radius: var(--bp-radius-md);
   overflow: hidden;
   padding: 0;
+}
+
+.book-library select {
+  height: var(--bp-select-height);
+  border-radius: var(--bp-radius-sm);
+  border: 1px solid var(--bp-border-strong);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-primary);
+  padding: 0 10px;
 }
 
 :global(.manager-settings-modal .arco-modal-body),
@@ -2478,81 +2515,83 @@ defineExpose({
   height: min(76vh, 780px);
   min-height: 560px;
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  color: #4a4a4a;
-  background: linear-gradient(135deg, rgba(57, 147, 147, .05), transparent 42%), #fff;
+  grid-template-columns: 240px minmax(0, 1fr);
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-overlay);
 }
 
 :global(.manager-settings-sidebar) {
-  padding: 26px 18px 20px 24px;
-  border-right: 1px solid rgba(0, 0, 0, .08);
+  padding: 24px 16px 20px 20px;
+  border-right: 1px solid var(--bp-border-subtle);
   overflow: auto;
 }
 
 :global(.manager-settings-sidebar h2),
 :global(.manager-settings-main h2) {
-  margin: 0 0 24px;
-  font-size: 30px;
-  line-height: 1.15;
-  font-weight: 800;
+  margin: 0 0 18px;
+  font-size: 18px;
+  line-height: 1.25;
+  font-weight: 600;
   letter-spacing: 0;
+  color: var(--bp-text-primary);
 }
 
 :global(.manager-settings-tab) {
   width: 100%;
-  height: 52px;
+  height: 40px;
   border: none;
-  border-radius: 8px;
-  padding: 0 14px;
+  border-radius: var(--bp-radius-md, 10px);
+  padding: 0 12px;
   background: transparent;
-  color: #969696;
+  color: var(--bp-text-secondary);
   display: flex;
   align-items: center;
-  gap: 14px;
-  font-size: 19px;
-  font-weight: 700;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
 }
 
 :global(.manager-settings-tab.active) {
-  background: var(--book-manager-primary, #399393);
-  color: #fff;
+  background: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary);
 }
 
 :global(.manager-settings-divider) {
-  margin: 8px 18px;
+  margin: 8px 14px;
   border: none;
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  border-top: 1px solid var(--bp-border-subtle);
 }
 
 :global(.manager-settings-main) {
   position: relative;
   min-width: 0;
-  padding: 28px 38px 30px;
+  padding: 24px 32px 28px;
   overflow: hidden;
 }
 
 :global(.manager-settings-close) {
   position: absolute;
-  top: 24px;
-  right: 28px;
-  width: 42px;
-  height: 42px;
+  top: 16px;
+  right: 20px;
+  width: 32px;
+  height: 32px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--bp-radius-sm, 8px);
   background: transparent;
-  color: #4d4d4d;
+  color: var(--bp-text-secondary);
   display: grid;
   place-items: center;
   cursor: pointer;
 }
 
 :global(.manager-settings-close:hover) {
-  background: rgba(0, 0, 0, .06);
+  background: var(--bp-surface-hover);
+  color: var(--bp-text-primary);
 }
 
 :global(.manager-settings-scroll) {
-  height: calc(100% - 58px);
+  height: calc(100% - 54px);
   overflow: auto;
   padding: 0 6px 28px 0;
 }
@@ -2579,18 +2618,18 @@ defineExpose({
 :global(.manager-setting-row b),
 :global(.manager-setting-field > span),
 :global(.manager-setting-title) {
-  color: #4d4d4d;
-  font-size: 20px;
-  line-height: 1.2;
-  font-weight: 800;
+  color: var(--bp-text-primary);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 600;
 }
 
 :global(.manager-setting-row em),
 :global(.manager-setting-note),
 :global(.manager-resource-item em),
 :global(.manager-about-card em) {
-  color: #818181;
-  font-size: 14px;
+  color: var(--bp-text-secondary);
+  font-size: 12px;
   line-height: 1.45;
   font-style: normal;
 }
@@ -2620,11 +2659,11 @@ defineExpose({
 :global(.manager-parser-add input),
 :global(.manager-background-add input) {
   min-height: 36px;
-  border: 2px solid rgba(0, 0, 0, .18);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, .88);
-  color: var(--color-text-1, #222);
-  font-size: 15px;
+  border: 1px solid var(--bp-border-strong);
+  border-radius: var(--bp-radius-sm, 8px);
+  background: var(--bp-surface-elevated);
+  color: var(--bp-text-primary);
+  font-size: 14px;
   padding: 0 10px;
 }
 
@@ -2632,45 +2671,45 @@ defineExpose({
   min-height: 150px;
   resize: vertical;
   padding: 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--bp-font-mono, monospace);
 }
 
 :global(.manager-theme-list) {
   display: grid;
   grid-template-columns: repeat(4, minmax(120px, 1fr));
-  gap: 14px 26px;
+  gap: 12px 20px;
   max-width: 850px;
 }
 
 :global(.manager-theme-item) {
   min-width: 0;
-  height: 40px;
-  border: 2px solid transparent;
+  height: 38px;
+  border: 1.5px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: var(--theme-color, #399393);
+  color: var(--theme-color, var(--bp-brand-primary));
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 14px;
-  font-size: 17px;
-  font-weight: 800;
+  gap: 8px;
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
 }
 
 :global(.manager-theme-item.active) {
-  border-color: var(--theme-color, #399393);
+  border-color: var(--theme-color, var(--bp-brand-primary));
 }
 
 :global(.manager-theme-item i) {
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: var(--theme-color, #399393);
+  background: var(--theme-color, var(--bp-brand-primary));
 }
 
 :global(.manager-theme-item i.custom) {
-  background: var(--book-manager-primary, #399393);
+  background: var(--bp-brand-primary);
 }
 
 :global(.manager-theme-item input[type='color']) {
@@ -2769,59 +2808,84 @@ defineExpose({
 }
 
 /* 暗色主题适配 */
+:root.dark :global(.manager-settings-modal .arco-modal-content),
+:root.dark :global(.arco-modal.manager-settings-modal .arco-modal-content),
 body[arco-theme='dark'] :global(.manager-settings-modal .arco-modal-content),
 body[arco-theme='dark'] :global(.arco-modal.manager-settings-modal .arco-modal-content) {
-  background: var(--app-overlay-bg);
+  background: var(--bp-surface-overlay);
 }
+:root.dark :global(.manager-settings-shell),
 body[arco-theme='dark'] :global(.manager-settings-shell) {
-  color: #d0d0d0;
-  background: var(--app-overlay-bg);
+  color: var(--bp-text-primary);
+  background: var(--bp-surface-overlay);
 }
+:root.dark :global(.manager-settings-sidebar),
 body[arco-theme='dark'] :global(.manager-settings-sidebar) {
-  border-right-color: rgba(255, 255, 255, .08);
+  border-right-color: var(--bp-border-subtle);
 }
+:root.dark :global(.manager-settings-sidebar h2),
+:root.dark :global(.manager-settings-main h2),
 body[arco-theme='dark'] :global(.manager-settings-sidebar h2),
 body[arco-theme='dark'] :global(.manager-settings-main h2) {
-  color: #e0e0e0;
+  color: var(--bp-text-primary);
 }
+:root.dark :global(.manager-settings-tab),
 body[arco-theme='dark'] :global(.manager-settings-tab) {
-  color: #999;
+  color: var(--bp-text-secondary);
 }
+:root.dark :global(.manager-settings-tab.active),
 body[arco-theme='dark'] :global(.manager-settings-tab.active) {
-  background: var(--book-manager-primary, #399393);
-  color: #fff;
+  background: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary);
 }
+:root.dark :global(.manager-settings-divider),
 body[arco-theme='dark'] :global(.manager-settings-divider) {
-  border-top-color: rgba(255, 255, 255, .08);
+  border-top-color: var(--bp-border-subtle);
 }
+:root.dark :global(.manager-settings-close),
 body[arco-theme='dark'] :global(.manager-settings-close) {
-  color: #b0b0b0;
+  color: var(--bp-text-secondary);
 }
+:root.dark :global(.manager-settings-close:hover),
 body[arco-theme='dark'] :global(.manager-settings-close:hover) {
-  background: rgba(255, 255, 255, .08);
+  background: var(--bp-surface-hover);
+  color: var(--bp-text-primary);
 }
+:root.dark :global(.manager-setting-row b),
+:root.dark :global(.manager-setting-field > span),
+:root.dark :global(.manager-setting-title),
 body[arco-theme='dark'] :global(.manager-setting-row b),
 body[arco-theme='dark'] :global(.manager-setting-field > span),
 body[arco-theme='dark'] :global(.manager-setting-title) {
-  color: #d0d0d0;
+  color: var(--bp-text-primary);
 }
+:root.dark :global(.manager-setting-row em),
+:root.dark :global(.manager-setting-note),
+:root.dark :global(.manager-resource-item em),
+:root.dark :global(.manager-about-card em),
 body[arco-theme='dark'] :global(.manager-setting-row em),
 body[arco-theme='dark'] :global(.manager-setting-note),
 body[arco-theme='dark'] :global(.manager-resource-item em),
 body[arco-theme='dark'] :global(.manager-about-card em) {
-  color: #999;
+  color: var(--bp-text-secondary);
 }
+:root.dark :global(.manager-setting-field input),
+:root.dark :global(.manager-setting-field select),
+:root.dark :global(.manager-setting-field textarea),
+:root.dark :global(.manager-parser-add input),
+:root.dark :global(.manager-background-add input),
 body[arco-theme='dark'] :global(.manager-setting-field input),
 body[arco-theme='dark'] :global(.manager-setting-field select),
 body[arco-theme='dark'] :global(.manager-setting-field textarea),
 body[arco-theme='dark'] :global(.manager-parser-add input),
 body[arco-theme='dark'] :global(.manager-background-add input) {
-  border-color: rgba(255, 255, 255, .12);
-  background: rgba(255, 255, 255, .06);
-  color: #d0d0d0;
+  border-color: var(--bp-border-strong);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-primary);
 }
+:root.dark :global(.manager-setting-field select),
 body[arco-theme='dark'] :global(.manager-setting-field select) {
-  background: #2a2a36;
+  background: var(--bp-surface-elevated);
 }
 body[arco-theme='dark'] :global(.manager-resource-item) {
   border-color: rgba(255, 255, 255, .08);
@@ -2938,7 +3002,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 }
 
 .book-header {
-  padding: 18px 20px 14px;
+  padding: 18px var(--bp-space-page-x, 28px) 14px;
   border-bottom: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
@@ -2973,7 +3037,8 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 
 .book-header h2 {
   margin: 0;
-  font-size: 21px;
+  color: var(--bp-text-primary);
+  font-size: 22px;
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
@@ -3015,6 +3080,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 }
 .book-card-scale-slider {
   width: 100px;
+  accent-color: var(--bp-brand-primary);
 }
 
 .book-header-divider {
@@ -3027,7 +3093,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-status-filter {
   height: 28px;
   border: 1px solid var(--color-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--color-bg-1);
   color: var(--color-text-1);
   font-size: 12px;
@@ -3108,7 +3174,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-content {
   min-height: 0;
   flex: 1;
-  padding: 18px;
+  padding: 18px var(--bp-space-page-x, 28px);
   overflow: auto;
 }
 
@@ -3139,7 +3205,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   width: 24px;
   height: 24px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--color-fill-2);
   color: var(--color-text-2);
   display: grid;
@@ -3192,28 +3258,31 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 
 .book-card-item-cover {
   position: relative;
-  width: calc(105px * var(--card-scale, 1));
-  height: calc(137px * var(--card-scale, 1));
+  width: calc(108px * var(--card-scale, 1));
+  aspect-ratio: 2 / 3;
   margin: 10px auto 6px;
-  border-radius: 2px;
+  border-radius: var(--bp-radius-xs, 6px);
+  border: 1px solid var(--bp-border-subtle);
   background: var(--cover-color);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, .12);
+  box-shadow: var(--bp-shadow-sm, 0 4px 8px rgba(0, 0, 0, .08));
 }
 .book-card-item-cover img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 2px;
+  border-radius: var(--bp-radius-xs, 6px);
 }
 .book-card-item-format {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
-  color: rgba(255, 255, 255, .9);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bp-brand-primary) 12%, transparent);
+  color: var(--bp-brand-primary);
 }
 
 .book-card-select {
@@ -3262,7 +3331,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   margin: 3px auto 0;
   overflow: hidden;
   color: var(--color-text-3);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 15px;
   white-space: nowrap;
 }
@@ -3288,6 +3357,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   margin: 4px auto 8px;
   width: 80%;
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-3);
   text-align: left;
 }
@@ -3311,10 +3381,10 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-card {
   position: relative;
   height: calc(176px * var(--card-scale, 1));
-  border: none;
-  border-radius: 5px 8px 8px 5px;
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-xs, 6px) var(--bp-radius-sm, 8px) var(--bp-radius-sm, 8px) var(--bp-radius-xs, 6px);
   background: var(--book-color);
-  color: #fff;
+  color: var(--bp-text-primary);
   padding: 12px 9px 10px 17px;
   display: flex;
   flex-direction: column;
@@ -3373,16 +3443,15 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 }
 
 .book-list-cover-format {
-  font-size: 14px;
+  font-size: 11px;
   font-weight: 700;
-  color: rgba(255, 255, 255, .9);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  color: var(--bp-brand-primary);
 }
 
 .book-cover-art {
   aspect-ratio: 2 / 3;
   width: 100%;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   display: grid;
   place-items: center;
   color: #fff;
@@ -3392,17 +3461,18 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 }
 
 .book-cover-art-format {
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 700;
-  color: rgba(255, 255, 255, .92);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bp-brand-primary) 12%, transparent);
+  color: var(--bp-brand-primary);
 }
 
 .book-cover-format-label {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 700;
-  color: rgba(255, 255, 255, .88);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  color: var(--bp-brand-primary);
 }
 
 .book-title {
@@ -3438,11 +3508,12 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-progress-chip {
   display: inline-block;
   margin-left: 6px;
-  padding: 1px 6px;
-  border-radius: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
   font-size: 11px;
-  color: var(--color-text-2);
-  background: var(--color-fill-2);
+  font-variant-numeric: tabular-nums;
+  color: var(--bp-text-secondary, var(--color-text-2));
+  background: var(--bp-surface-subtle, var(--color-fill-2));
 }
 
 
@@ -3579,7 +3650,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-source-pill {
   max-width: 260px;
   padding: 3px 8px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--color-fill-2);
   color: var(--color-text-2);
   font-size: 12px;
@@ -3626,7 +3697,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   max-width: 140px;
   padding: 0 8px;
   border: 1px solid var(--color-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--color-fill-1);
   color: var(--color-text-2);
   font-size: 12px;
@@ -3647,7 +3718,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   max-width: 100%;
   height: 28px;
   border: 1px solid var(--color-border);
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   background: var(--color-bg-1);
   color: var(--color-text-1);
   font-size: 12px;
@@ -3707,7 +3778,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-annotation-actions > span {
   width: 28px;
   height: 28px;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   color: var(--color-text-3);
   display: grid;
   place-items: center;
@@ -3789,11 +3860,12 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 }
 
 .book-list-cover {
-  width: 48px;
-  height: 62px;
-  flex: 0 0 48px;
-  border-radius: 4px;
-  color: #fff;
+  width: 44px;
+  height: 66px;
+  flex: 0 0 44px;
+  border-radius: var(--bp-radius-xs, 6px);
+  border: 1px solid var(--bp-border-subtle);
+  color: var(--bp-text-primary);
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -3875,11 +3947,12 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 }
 .book-cover-item-progress {
   padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(var(--primary-6), .14);
-  color: rgb(var(--primary-6));
-  font-size: 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bp-brand-primary) 14%, transparent);
+  color: var(--bp-brand-primary);
+  font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .book-cover-item-favorite { color: rgb(var(--danger-6)); display: flex; }
 
@@ -3892,14 +3965,15 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-cover-select.checked { color: #fff; background: rgb(var(--primary-6)); }
 
 .book-cover-item-cover {
-  width: 120px;
-  height: 170px;
-  flex: 0 0 120px;
-  border-radius: 4px;
+  width: 116px;
+  aspect-ratio: 2 / 3;
+  flex: 0 0 116px;
+  border-radius: var(--bp-radius-sm, 8px);
+  border: 1px solid var(--bp-border-subtle);
   display: grid;
   place-items: center;
   overflow: hidden;
-  box-shadow: 0 14px 24px rgba(0, 0, 0, .2);
+  box-shadow: var(--bp-shadow-sm, 0 8px 18px rgba(0, 0, 0, .1));
 }
 .book-cover-item-cover img {
   width: 100%;
@@ -3907,10 +3981,12 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   object-fit: cover;
 }
 .book-cover-item-cover-format {
-  font-size: 26px;
-  font-weight: 800;
-  color: rgba(255, 255, 255, .92);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, .3);
+  font-size: 20px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bp-brand-primary) 12%, transparent);
+  color: var(--bp-brand-primary);
 }
 
 .book-cover-item-body {
@@ -3980,7 +4056,7 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
 .book-cover-art {
   aspect-ratio: 2 / 3;
   width: 100%;
-  border-radius: 5px;
+  border-radius: var(--bp-radius-xs);
   display: grid;
   place-items: center;
   color: #fff;
@@ -4086,15 +4162,17 @@ body[arco-theme='dark'] :global(.manager-settings-scroll) {
   text-align: center;
 }
 .book-detail-cover-format {
-  font-size: 28px;
-  font-weight: 800;
-  color: rgba(255, 255, 255, .92);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, .3);
+  font-size: 22px;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bp-brand-primary) 12%, transparent);
+  color: var(--bp-brand-primary);
 }
 .book-detail-cover-title {
   font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, .8);
+  color: var(--bp-text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

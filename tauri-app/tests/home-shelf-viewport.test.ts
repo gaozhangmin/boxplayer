@@ -220,3 +220,36 @@ it('releases both visibility observers when a server Home shelf unmounts', () =>
     vi.unstubAllGlobals()
   }
 })
+
+it('paces offscreen shelf mounts during active scroll and cancels shelves that scroll past before mounting', async () => {
+  const { intersect } = mockObservers()
+  const root = document.createElement('div')
+  root.className = 'unified-home'
+  document.body.appendChild(root)
+  const wrappers = Array.from({ length: 3 }, () => mount(HomeShelfViewport, {
+    attachTo: root,
+    props: { snapshot: { height: 280 } },
+    slots: { default: '<div class="horizontal-row">Shelf</div>' },
+  }))
+  try {
+    root.dispatchEvent(new Event('scroll'))
+    intersect(wrappers[0]!.element, true)
+    intersect(wrappers[1]!.element, true)
+    intersect(wrappers[2]!.element, true)
+    await nextTick()
+    expect(wrappers[0]!.find('.horizontal-row').exists()).toBe(true)
+    expect(wrappers[1]!.find('.horizontal-row').exists()).toBe(false)
+    expect(wrappers[2]!.find('.horizontal-row').exists()).toBe(false)
+
+    // Shelf 1 scrolls out of view before its animation frame fires -> skipped; Shelf 2 mounts on frame.
+    intersect(wrappers[1]!.element, false)
+    await new Promise(r => setTimeout(r, 40))
+    await nextTick()
+    expect(wrappers[1]!.find('.horizontal-row').exists()).toBe(false)
+    expect(wrappers[2]!.find('.horizontal-row').exists()).toBe(true)
+  } finally {
+    wrappers.forEach(w => w.unmount())
+    root.remove()
+    vi.unstubAllGlobals()
+  }
+})

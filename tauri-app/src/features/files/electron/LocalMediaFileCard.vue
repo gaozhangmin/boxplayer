@@ -42,7 +42,7 @@ onUnmounted(() => { version++ })
   <div ref="root" class="local-file-card" :class="{ 'local-file-list': mode === 'list', 'local-file-portrait-list': mode === 'list' && portraitList }" role="button" tabindex="0" :aria-label="name" :aria-pressed="selection ? !!selected : undefined" @focusin="focusIn" @focusout="focusOut" @click="emit('open', $event)" @keydown.enter.prevent="emit('open', $event)" @keydown.space.prevent="emit('open', $event)" @contextmenu.prevent="emit('context', $event)">
     <div class="local-file-art">
       <template v-if="mountArtwork">
-        <img v-if="artwork && !imageFailed" :src="artwork" alt="" @error="onArtworkError" />
+        <img v-if="artwork && !imageFailed" :src="artwork" loading="lazy" decoding="async" alt="" @error="onArtworkError" />
         <Folder v-else-if="directory" :size="mode === 'list' ? 30 : 56" aria-hidden="true" />
         <FileTypeIcon v-else :filename="path ? previewFileName(path) : name" :size="mode === 'list' ? 30 : 56" />
         <WatchedIndicator v-if="!directory" corner :watched="!!watched" />
@@ -71,13 +71,15 @@ onUnmounted(() => { version++ })
 .video-range-badge{padding:1px 5px;border-radius:3px;background:var(--color-fill-3);color:var(--color-text-2);font-weight:700;line-height:16px}
 
 .local-file-card{width:100%;max-width:100%;display:flex;flex-direction:column;gap:8px;min-width:0;cursor:pointer;color:var(--color-text-1);outline-offset:3px}
-.local-file-art{position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;border-radius:16px;background:var(--color-fill-2);color:#ff8b25;display:grid;place-items:center}
-.local-file-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}.local-file-art input{position:absolute;top:8px;right:8px;accent-color:#ff8b25}
-.local-file-info{min-width:0;max-width:100%}.local-file-info strong{display:block;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.local-file-info small{display:flex;gap:8px;color:var(--color-text-3);font-size:12px;margin:6px 0 10px;min-height:14px}
-.local-file-list{flex-direction:row;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--color-border-2)}.local-file-list .local-file-art{width:228px;height:128px;aspect-ratio:16/9;flex-shrink:0;border-radius:8px}.local-file-list .local-file-info{flex:1}.local-file-list strong{font-size:14px}.local-file-watched{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:var(--color-text-2);font-size:12px;padding:4px 7px;border-radius:5px;cursor:pointer}.local-file-watched:hover{background:var(--color-fill-3)}
-.local-file-watched.is-watched{background:#ff8800;color:#fff}.local-file-watched.is-watched:hover{background:#e87900}
+.local-file-card:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:var(--bp-radius-md)}
+.local-file-card:focus-visible .local-file-art{box-shadow:inset 0 0 0 2px var(--primary)}
+.local-file-art{position:relative;width:100%;aspect-ratio:var(--bp-poster-ratio-portrait);overflow:hidden;border-radius:var(--bp-card-radius-md);border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);color:var(--bp-brand-primary);display:grid;place-items:center}
+.local-file-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center}.local-file-art input{position:absolute;top:8px;right:8px;accent-color:var(--bp-brand-primary)}
+.local-file-info{min-width:0;max-width:100%}.local-file-info strong{display:block;font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.local-file-info small{display:flex;gap:8px;color:var(--bp-text-secondary);font-size:12px;margin:6px 0 10px;min-height:14px}
+.local-file-list{flex-direction:row;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--bp-border-subtle)}.local-file-list .local-file-art{width:228px;height:128px;aspect-ratio:var(--bp-poster-ratio-landscape);flex-shrink:0;border-radius:var(--bp-card-radius-sm)}.local-file-list .local-file-info{flex:1}.local-file-list strong{font-size:14px}.local-file-watched{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);color:var(--bp-text-primary);font-size:12px;padding:4px 10px;border-radius:var(--bp-radius-pill);cursor:pointer}.local-file-watched:hover{background:var(--bp-surface-hover)}
+.local-file-watched.is-watched{border-color:var(--bp-brand-primary);background:var(--bp-brand-primary);color:var(--bp-brand-on-primary)}.local-file-watched.is-watched:hover{background:var(--bp-brand-primary-hover);border-color:var(--bp-brand-primary-hover)}
 @media(max-width:900px){.local-file-list .local-file-art{width:180px;height:101px}}
-.local-file-portrait-list{gap:22px;padding:12px 0}.local-file-list.local-file-portrait-list .local-file-art{width:98px;height:147px;aspect-ratio:2/3}
+.local-file-portrait-list{gap:22px;padding:12px 0}.local-file-list.local-file-portrait-list .local-file-art{width:98px;height:147px;aspect-ratio:var(--bp-poster-ratio-portrait)}
 
 .local-file-season{line-height:18px}
 .local-file-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:13px;color:var(--color-text-3);margin-top:6px}
@@ -86,5 +88,5 @@ onUnmounted(() => { version++ })
 .local-file-overview{font-size:13px;color:var(--color-text-2);line-height:1.5;margin:8px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 </style>
 <style>
-body[arco-theme='dark'] .local-file-card .local-file-art{background:#222}
+:global(:root.dark) .local-file-card .local-file-art{background:var(--bp-surface-subtle)}
 </style>

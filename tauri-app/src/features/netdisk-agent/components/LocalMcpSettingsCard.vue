@@ -275,7 +275,7 @@ onMounted(() => {
   font-size: 12px;
 }
 .na-mcp-state {
-  font-family: ui-monospace, monospace;
+  font-family: var(--bp-font-mono);
   font-size: 11px;
   color: var(--muted-text);
 }
@@ -285,7 +285,7 @@ onMounted(() => {
   padding: 4px 8px;
   border-radius: 6px;
   background: var(--secondary);
-  font-family: ui-monospace, monospace;
+  font-family: var(--bp-font-mono);
   font-size: 11px;
   word-break: break-all;
 }
@@ -325,7 +325,7 @@ onMounted(() => {
   margin: 0;
   padding: 8px 10px;
   font-size: 11px;
-  font-family: ui-monospace, monospace;
+  font-family: var(--bp-font-mono);
   overflow-x: auto;
 }
 .na-mcp-feedback {

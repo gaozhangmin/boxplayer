@@ -6,7 +6,7 @@ import {chooseLocalMusic} from '../../chooseLocalMusic'
 import MediaEmptyFolder from '../components/MediaEmptyFolder.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import type { CSSProperties } from 'vue'
-import { ArrowLeft, ListMusic, Mic2, Disc3, Folder, Heart, Music, Play, User, RefreshCw, Search, Sparkles, Radio } from 'lucide-vue-next'
+import { ArrowLeft, Check, ListMusic, Mic2, Disc3, Folder, Heart, Music, Play, User, RefreshCw, Search, Sparkles, Radio, X } from 'lucide-vue-next'
 import { useAppStore } from '../store'
 import useMusicLibraryStore, { type MusicSubTab } from '../store/musiclibrary'
 import { IMusicTrack } from '../types/music'
@@ -759,28 +759,28 @@ defineExpose({ playFromList, selectTab })
           <span class="aml-weather-temp">{{ weather.temperature }}°</span>
           <span class="aml-weather-city">{{ weather.city }}</span>
           <span class="aml-weather-mood">{{ weatherMood.label }}</span>
-          <Radio :size="13" :stroke-width="1.7" />
+          <Radio :size="13" :stroke-width="1.75" />
         </button>
         <div class="aml-header">
           <div class="aml-header-left">
-            <Music :size="22" :stroke-width="1.5" class="aml-header-icon" />
+            <Music :size="22" :stroke-width="1.75" class="aml-header-icon" />
             <span v-if="groupDetail" class="aml-back" @click="closeGroupDetail">
-              <ArrowLeft :size="18" :stroke-width="1.5" />
+              <ArrowLeft :size="18" :stroke-width="1.75" />
             </span>
             <h2 class="aml-title">{{ groupDetail ? groupDetail.title : musicStore.subTab === 'server' ? tt('music.serverMusic') : tt('music.music') }}</h2>
             <span v-if="groupDetail" class="aml-title-sub">{{ groupTypeLabel(groupDetail.type) }} · {{ groupDetail.items.length }} {{ tt('music.tracksUnit') }}</span>
           </div>
           <div class="aml-header-right">
             <div class="aml-search-box">
-              <Search :size="14" :stroke-width="1.5" class="aml-search-icon" />
+              <Search :size="14" :stroke-width="1.75" class="aml-search-icon" />
               <input v-model="searchQuery" :placeholder="tt('music.searchLibrary')" class="aml-search-input" />
-              <button v-if="searchQuery" class="aml-search-clear" @click="searchQuery = ''">✕</button>
+              <button v-if="searchQuery" class="aml-search-clear" :aria-label="tt('common.clear')" @click="searchQuery = ''"><X :size="13" :stroke-width="1.75" /></button>
             </div>
             <a-button v-if="groupDetail" type="primary" size="small" @click="playFromList(groupDetail.items, groupDetail.items[0])">
-              <Play :size="14" :stroke-width="2" /> {{ tt('music.play') }}
+              <Play :size="14" :stroke-width="1.75" /> {{ tt('music.play') }}
             </a-button>
             <a-button v-else-if="musicStore.subTab === 'server'" size="small" :loading="mediaServerLoading" @click="refreshMediaServerMusic">
-              <RefreshCw :size="14" :stroke-width="2" /> {{ tt('common.refresh') }}
+              <RefreshCw :size="14" :stroke-width="1.75" /> {{ tt('common.refresh') }}
             </a-button>
           </div>
         </div>
@@ -810,7 +810,7 @@ defineExpose({ playFromList, selectTab })
                 <span class="aml-track-idx">{{ i + 1 }}</span>
                 <div class="aml-track-cover">
                   <img v-if="t.cover_url || t.thumbnail" :src="coverSource(t)" alt="" @load="debugCoverLoad(t, 'group-detail', $event)" @error="debugCoverError(t, 'group-detail', $event)" />
-                  <Music v-else :size="16" :stroke-width="1.5" />
+                  <Music v-else :size="16" :stroke-width="1.75" />
                 </div>
                 <div class="aml-track-meta">
                   <div class="aml-track-title">{{ t.title || stripExt(t.file_name) }}</div>
@@ -828,20 +828,20 @@ defineExpose({ playFromList, selectTab })
               <section class="aml-home-hero mineradio-library">
                 <div class="aml-home-copy">
                   <div class="aml-home-kicker">
-                    <Sparkles :size="15" :stroke-width="1.7" />
+                    <Sparkles :size="15" :stroke-width="1.75" />
                     BoxPlayer
                   </div>
                   <h1>{{ heroTrack?.title || stripExt(heroTrack?.file_name || tt('music.cloudMusic')) }}</h1>
                   <p>{{ heroTrack?.artist || heroTrack?.album || homeSubtitle }}</p>
                   <div class="aml-home-actions">
                     <button class="aml-home-play" @click="playHeroTrack">
-                      <Play :size="18" :stroke-width="2" fill="currentColor" /> {{ tt('music.play') }}
+                      <Play :size="18" :stroke-width="1.75" fill="currentColor" /> {{ tt('music.play') }}
                     </button>
                     <button class="aml-home-ghost" @click="musicStore.rerollRandom()">
-                      <RefreshCw :size="16" :stroke-width="1.6" /> {{ tt('music.shuffleGroup') }}
+                      <RefreshCw :size="16" :stroke-width="1.75" /> {{ tt('music.shuffleGroup') }}
                     </button>
                     <button v-if="weather" class="aml-home-ghost" @click="playWeatherRadio">
-                      <Radio :size="16" :stroke-width="1.6" /> {{ weatherMood.label }}
+                      <Radio :size="16" :stroke-width="1.75" /> {{ weatherMood.label }}
                     </button>
                   </div>
                   <div class="aml-home-stats">{{ homeSubtitle }}</div>
@@ -854,7 +854,7 @@ defineExpose({ playFromList, selectTab })
                     :style="{ '--i': i }"
                   >
                     <img v-if="t.cover_url || t.thumbnail" :src="coverSource(t)" alt="" />
-                    <Music v-else :size="34" :stroke-width="1.3" />
+                    <Music v-else :size="34" :stroke-width="1.5" />
                   </div>
                 </div>
               </section>
@@ -1043,7 +1043,7 @@ defineExpose({ playFromList, selectTab })
               >
                 <div class="aml-card-cover folder">
                   <div class="aml-folder-check" :class="{ checked: selectedFolderKeys.includes(g.key) }" @click.stop="toggleFolderSelected(g)">
-                    <span v-if="selectedFolderKeys.includes(g.key)">✓</span>
+                    <Check v-if="selectedFolderKeys.includes(g.key)" :size="12" :stroke-width="1.75" />
                   </div>
                   <Folder :size="36" :stroke-width="1.5" />
                 </div>
@@ -1131,23 +1131,20 @@ defineExpose({ playFromList, selectTab })
 /* ===== Mineradio Music Library ===== */
 
 .aml {
-  --music-ui-text: #fff;
-  --music-ui-muted: rgba(255,255,255,.78);
-  --fc-bg: #08090b;
-  --fc-paper: #0e1014;
-  --fc-ink: #e8ecef;
-  --fc-accent: #00f5d4;
-  --fc-blue: #2442ff;
-  --champagne: #f4d28a;
-  --visual-tint: #9db8cf;
+  --music-ui-text: var(--bp-text-primary, #fff);
+  --music-ui-muted: var(--bp-text-secondary, rgba(255,255,255,.78));
+  --fc-bg: var(--bp-surface-canvas, #0f1014);
+  --fc-paper: var(--bp-surface-elevated, #181a20);
+  --fc-ink: var(--bp-text-primary);
+  --fc-accent: var(--bp-brand-primary, #f3903f);
+  --fc-blue: var(--bp-brand-primary, #f3903f);
+  --champagne: var(--bp-brand-primary-hover, #bf560a);
+  --visual-tint: var(--bp-text-secondary, #9db8cf);
   height: 100%;
   position: relative;
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif;
-  background:
-    radial-gradient(circle at 72% 8%, rgba(0,245,212,.10), transparent 28%),
-    radial-gradient(circle at 12% 72%, rgba(36,66,255,.12), transparent 34%),
-    var(--fc-bg);
+  font-family: var(--bp-font-sans);
+  background: var(--fc-bg);
   color: var(--fc-ink);
   -webkit-font-smoothing: antialiased;
 }
@@ -1161,12 +1158,8 @@ defineExpose({ playFromList, selectTab })
 
 .aml::before {
   inset: -18%;
-  background:
-    radial-gradient(circle at 18% 14%, rgba(244,210,138,.10), transparent 22%),
-    radial-gradient(circle at 80% 22%, rgba(0,245,212,.13), transparent 24%),
-    radial-gradient(circle at 58% 88%, rgba(157,184,207,.10), transparent 32%);
-  filter: blur(2px);
-  opacity: .9;
+  background: radial-gradient(circle at 80% 18%, color-mix(in srgb, var(--bp-brand-primary, #f3903f) 10%, transparent), transparent 28%);
+  opacity: .75;
 }
 
 .aml::after {
@@ -1218,14 +1211,14 @@ defineExpose({ playFromList, selectTab })
   padding: 12px;
   overflow: auto;
   border: 1px solid rgba(255,255,255,.075);
-  border-radius: 22px;
+  border-radius: var(--bp-radius-sheet);
   background:
     linear-gradient(180deg, rgba(255,255,255,.052), rgba(255,255,255,.018)),
     rgba(8,10,14,.34);
   box-shadow: 0 20px 60px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.09);
   backdrop-filter: blur(28px) saturate(1.18);
   scrollbar-width: thin;
-  scrollbar-color: rgba(0,245,212,.24) transparent;
+  scrollbar-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 30%, transparent) transparent;
 }
 
 .aml-right-panel::-webkit-scrollbar {
@@ -1234,7 +1227,7 @@ defineExpose({ playFromList, selectTab })
 
 .aml-right-panel::-webkit-scrollbar-thumb {
   border-radius: 3px;
-  background: rgba(0,245,212,.24);
+  background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 30%, transparent);
 }
 
 .aml-content-area::before {
@@ -1244,8 +1237,7 @@ defineExpose({ playFromList, selectTab })
   pointer-events: none;
   background:
     linear-gradient(180deg, rgba(255,255,255,.045), transparent 24%),
-    radial-gradient(circle at 48% 28%, rgba(255,255,255,.07), transparent 28%),
-    radial-gradient(circle at 96% 96%, rgba(0,245,212,.075), transparent 28%);
+    radial-gradient(circle at 96% 96%, color-mix(in srgb, var(--bp-brand-primary, #f3903f) 8%, transparent), transparent 28%);
   opacity: .85;
 }
 
@@ -1256,14 +1248,14 @@ defineExpose({ playFromList, selectTab })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 22px 32px 0;
+  padding: 22px var(--bp-space-page-x, 28px) 0;
   gap: 16px;
 }
 
 .aml-weather-chip {
   position: absolute;
   z-index: 3;
-  right: 32px;
+  right: var(--bp-space-page-x, 28px);
   top: 74px;
   display: inline-flex;
   align-items: center;
@@ -1283,8 +1275,8 @@ defineExpose({ playFromList, selectTab })
 
 .aml-weather-chip:hover {
   color: rgba(255,255,255,.94);
-  border-color: rgba(0,245,212,.28);
-  background: rgba(0,245,212,.075);
+  border-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 36%, transparent);
+  background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 10%, transparent);
   transform: translateY(-1px);
 }
 
@@ -1294,16 +1286,16 @@ defineExpose({ playFromList, selectTab })
 }
 
 .aml-weather-temp {
-  color: rgba(234,255,251,.92);
+  color: rgba(255,255,255,.92);
   font-size: 12px;
-  font-weight: 820;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .aml-weather-city {
   max-width: 88px;
   overflow: hidden;
-  color: rgba(255,255,255,.46);
+  color: rgba(255,255,255,.55);
   font-size: 11px;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1312,9 +1304,9 @@ defineExpose({ playFromList, selectTab })
 .aml-weather-mood {
   max-width: 92px;
   overflow: hidden;
-  color: rgba(244,210,138,.82);
-  font-size: 10.5px;
-  font-weight: 760;
+  color: var(--bp-brand-primary, #f3903f);
+  font-size: 11px;
+  font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1348,7 +1340,7 @@ defineExpose({ playFromList, selectTab })
 
 .aml-title {
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0;
   margin: 0;
   white-space: nowrap;
@@ -1358,7 +1350,7 @@ defineExpose({ playFromList, selectTab })
 
 .aml-title-sub {
   font-size: 13px;
-  color: rgba(255,255,255,.45);
+  color: rgba(255,255,255,.55);
   white-space: nowrap;
 }
 
@@ -1383,7 +1375,7 @@ defineExpose({ playFromList, selectTab })
 
   &:focus-within {
     background: rgba(255,255,255,.085);
-    border-color: rgba(0,245,212,.22);
+    border-color: var(--bp-border-focus, #f3903f);
     width: 260px;
   }
 }
@@ -1463,7 +1455,7 @@ defineExpose({ playFromList, selectTab })
   z-index: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 22px 32px 32px;
+  padding: 22px var(--bp-space-page-x, 28px) 32px;
 
   &::-webkit-scrollbar { width: 6px; }
   &::-webkit-scrollbar-thumb {
@@ -1483,12 +1475,12 @@ defineExpose({ playFromList, selectTab })
   margin-bottom: 34px;
   padding: 34px;
   border: 1px solid rgba(255,255,255,.075);
-  border-radius: 28px;
+  border-radius: var(--bp-radius-sheet);
   overflow: hidden;
   position: relative;
   background:
-    radial-gradient(circle at 24% 4%, rgba(255,255,255,.13), transparent 30%),
-    linear-gradient(135deg, rgba(255,255,255,.065), rgba(8,9,11,.72) 56%, rgba(2,4,7,.88));
+    radial-gradient(circle at 24% 4%, rgba(255,255,255,.10), transparent 30%),
+    linear-gradient(135deg, rgba(255,255,255,.065), rgba(14,16,20,.78) 56%, rgba(10,12,16,.90));
   box-shadow: 0 28px 90px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.10);
   backdrop-filter: blur(30px) saturate(1.2);
 }
@@ -1498,9 +1490,7 @@ defineExpose({ playFromList, selectTab })
   position: absolute;
   inset: -30%;
   pointer-events: none;
-  background:
-    radial-gradient(circle at 68% 22%, rgba(0,245,212,.18), transparent 20%),
-    radial-gradient(circle at 86% 70%, rgba(244,210,138,.14), transparent 24%);
+  background: radial-gradient(circle at 68% 22%, color-mix(in srgb, var(--bp-brand-primary, #f3903f) 14%, transparent), transparent 24%);
   mix-blend-mode: screen;
 }
 
@@ -1514,9 +1504,9 @@ defineExpose({ playFromList, selectTab })
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: rgba(210,244,241,.92);
+  color: var(--bp-brand-primary, #f3903f);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .aml-home-copy h1 {
@@ -1527,7 +1517,7 @@ defineExpose({ playFromList, selectTab })
   white-space: nowrap;
   color: #fff;
   font-size: clamp(32px, 4vw, 58px);
-  font-weight: 860;
+  font-weight: 700;
   line-height: 1.05;
   letter-spacing: 0;
   text-shadow: 0 22px 60px rgba(0,0,0,.55);
@@ -1561,13 +1551,13 @@ defineExpose({ playFromList, selectTab })
   border: 0;
   border-radius: 16px;
   padding: 0 18px;
-  color: #07110f;
-  background: linear-gradient(135deg, var(--fc-accent), var(--champagne));
+  color: var(--bp-brand-on-primary, #1a0d02);
+  background: var(--bp-brand-primary, #f3903f);
   font: inherit;
   font-size: 13px;
-  font-weight: 800;
+  font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 18px 42px rgba(0,245,212,.14);
+  box-shadow: 0 14px 32px color-mix(in srgb, var(--bp-brand-primary, #f3903f) 24%, transparent);
 }
 
 .aml-home-ghost {
@@ -1598,7 +1588,7 @@ defineExpose({ playFromList, selectTab })
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 22px;
+  border-radius: var(--bp-radius-sheet);
   color: rgba(255,255,255,.45);
   background: rgba(255,255,255,.07);
   box-shadow: 0 28px 70px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.14);
@@ -1642,9 +1632,7 @@ defineExpose({ playFromList, selectTab })
   position: absolute;
   inset: -45%;
   pointer-events: none;
-  background:
-    radial-gradient(circle at 18% 32%, rgba(0,245,212,.10), transparent 18%),
-    radial-gradient(circle at 82% 8%, rgba(244,210,138,.10), transparent 18%);
+  background: radial-gradient(circle at 18% 32%, color-mix(in srgb, var(--bp-brand-primary, #f3903f) 8%, transparent), transparent 22%);
   mix-blend-mode: screen;
   opacity: .9;
 }
@@ -1656,7 +1644,7 @@ defineExpose({ playFromList, selectTab })
 
 .aml-section-label {
   font-size: 15px;
-  font-weight: 800;
+  font-weight: 700;
   color: rgba(255,255,255,.92);
   margin-bottom: 14px;
   display: flex;
@@ -1678,18 +1666,18 @@ defineExpose({ playFromList, selectTab })
 
 .aml-home-section-note {
   padding-top: 2px;
-  color: rgba(255,255,255,.36);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .14em;
+  color: rgba(255,255,255,.45);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
   white-space: nowrap;
 }
 
 .aml-home-tile-panel,
 .aml-home-card-panel,
 .aml-home-track-panel {
-  --tone-a: #00f5d4;
-  --tone-b: #2442ff;
+  --tone-a: var(--bp-brand-primary, #f3903f);
+  --tone-b: var(--bp-border-strong, rgba(255,255,255,.16));
   --tone-c: #f8f4ee;
 }
 
@@ -1701,31 +1689,31 @@ defineExpose({ playFromList, selectTab })
 }
 
 .aml-home-tile {
-  --tone-a: #00f5d4;
-  --tone-b: #2442ff;
+  --tone-a: var(--bp-brand-primary, #f3903f);
+  --tone-b: rgba(255,255,255,.12);
   --tone-c: #f8f4ee;
   position: relative;
   min-width: 0;
   min-height: 166px;
   padding: 10px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--tone-a) 12%, rgba(255,255,255,.075));
+  border: 1px solid rgba(255,255,255,.08);
   border-radius: 20px;
   color: #fff;
   text-align: left;
   font: inherit;
-  background: linear-gradient(145deg, rgba(255,255,255,.060), rgba(255,255,255,.025));
+  background: rgba(255,255,255,.04);
   box-shadow: 0 16px 50px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.052);
   backdrop-filter: blur(20px) saturate(1.10);
   cursor: pointer;
   transition: transform .2s, border-color .2s, background .2s, box-shadow .2s;
 }
 
-.aml-home-tile[data-home-tone="mix"] { --tone-a: #9db8cf; --tone-b: #00f5d4; --tone-c: #2442ff; }
-.aml-home-tile[data-home-tone="local"] { --tone-a: #f8f4ee; --tone-b: #00f5d4; --tone-c: #2442ff; }
-.aml-home-tile[data-home-tone="library"] { --tone-a: #00f5d4; --tone-b: #f8f4ee; --tone-c: #2442ff; }
-.aml-home-tile[data-home-tone="search"] { --tone-a: #9db8cf; --tone-b: #00f5d4; --tone-c: #2442ff; }
-.aml-home-tile[data-home-tone="playlist"] { --tone-a: #f4d28a; --tone-b: #2442ff; --tone-c: #00f5d4; }
+.aml-home-tile[data-home-tone="mix"],
+.aml-home-tile[data-home-tone="local"],
+.aml-home-tile[data-home-tone="library"],
+.aml-home-tile[data-home-tone="search"],
+.aml-home-tile[data-home-tone="playlist"] { --tone-a: var(--bp-brand-primary, #f3903f); --tone-b: rgba(255,255,255,.14); --tone-c: rgba(255,255,255,.22); }
 
 .aml-home-tile::before {
   content: '';
@@ -1734,7 +1722,7 @@ defineExpose({ playFromList, selectTab })
   right: 10px;
   top: 10px;
   height: 92px;
-  border-radius: 15px;
+  border-radius: var(--bp-radius-md);
   background: linear-gradient(135deg, color-mix(in srgb, var(--tone-a) 12%, transparent), transparent 48%, color-mix(in srgb, var(--tone-b) 10%, transparent));
   opacity: .9;
   pointer-events: none;
@@ -1753,7 +1741,7 @@ defineExpose({ playFromList, selectTab })
   height: 92px;
   display: block;
   overflow: hidden;
-  border-radius: 15px;
+  border-radius: var(--bp-radius-md);
   margin-bottom: 10px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--tone-a) 74%, #16161b), color-mix(in srgb, var(--tone-b) 58%, #08090d));
   background-size: cover;
@@ -1801,7 +1789,7 @@ defineExpose({ playFromList, selectTab })
   overflow: hidden;
   color: rgba(255,255,255,.90);
   font-size: 13px;
-  font-weight: 720;
+  font-weight: 700;
   line-height: 1.28;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1812,8 +1800,8 @@ defineExpose({ playFromList, selectTab })
   display: block;
   margin-top: 5px;
   overflow: hidden;
-  color: rgba(255,255,255,.42);
-  font-size: 10.5px;
+  color: rgba(255,255,255,.45);
+  font-size: 11px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1826,30 +1814,30 @@ defineExpose({ playFromList, selectTab })
 }
 
 .aml-home-card {
-  --tone-a: #00f5d4;
-  --tone-b: #2442ff;
-  --tone-c: #f8f4ee;
+  --tone-a: var(--bp-brand-primary, #f3903f);
+  --tone-b: rgba(255,255,255,.12);
+  --tone-c: rgba(255,255,255,.22);
   position: relative;
   min-height: 152px;
   padding: 17px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--tone-a) 10%, rgba(255,255,255,.085));
-  border-radius: 22px;
+  border: 1px solid rgba(255,255,255,.085);
+  border-radius: var(--bp-radius-sheet);
   color: #fff;
   text-align: left;
   font: inherit;
-  background: linear-gradient(142deg, rgba(18,21,26,.66), rgba(8,9,13,.76));
+  background: rgba(255,255,255,.04);
   box-shadow: 0 20px 64px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.060);
   backdrop-filter: blur(24px) saturate(1.12);
   cursor: pointer;
   transition: transform .22s cubic-bezier(.16,1,.3,1), border-color .22s, background .22s, box-shadow .22s;
 }
 
-.aml-home-card[data-home-tone="mix"] { --tone-a: #9db8cf; --tone-b: #00f5d4; --tone-c: #2442ff; }
-.aml-home-card[data-home-tone="local"] { --tone-a: #f8f4ee; --tone-b: #00f5d4; --tone-c: #2442ff; }
-.aml-home-card[data-home-tone="library"] { --tone-a: #00f5d4; --tone-b: #f8f4ee; --tone-c: #2442ff; }
-.aml-home-card[data-home-tone="search"] { --tone-a: #9db8cf; --tone-b: #00f5d4; --tone-c: #2442ff; }
-.aml-home-card[data-home-tone="playlist"] { --tone-a: #f4d28a; --tone-b: #2442ff; --tone-c: #00f5d4; }
+.aml-home-card[data-home-tone="mix"],
+.aml-home-card[data-home-tone="local"],
+.aml-home-card[data-home-tone="library"],
+.aml-home-card[data-home-tone="search"],
+.aml-home-card[data-home-tone="playlist"] { --tone-a: var(--bp-brand-primary, #f3903f); --tone-b: rgba(255,255,255,.14); --tone-c: rgba(255,255,255,.22); }
 
 .aml-home-card::before {
   content: '';
@@ -1892,18 +1880,17 @@ defineExpose({ playFromList, selectTab })
 
 .aml-home-card-label {
   margin-bottom: 8px;
-  color: color-mix(in srgb, var(--tone-a) 70%, #fff);
-  font-size: 10px;
-  font-weight: 760;
-  letter-spacing: .14em;
+  color: var(--bp-brand-primary, #f3903f);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
   text-transform: uppercase;
-  text-shadow: 0 0 18px color-mix(in srgb, var(--tone-a) 22%, transparent);
 }
 
 .aml-home-card-title {
   color: rgba(255,255,255,.96);
   font-size: 19px;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1.16;
   letter-spacing: 0;
 }
@@ -1911,7 +1898,7 @@ defineExpose({ playFromList, selectTab })
 .aml-home-card-sub {
   margin-top: 8px;
   color: rgba(255,255,255,.55);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
 }
 
@@ -1961,7 +1948,7 @@ defineExpose({ playFromList, selectTab })
   min-width: 0;
   padding: 10px;
   border: 1px solid rgba(255,255,255,.075);
-  border-radius: 13px;
+  border-radius: var(--bp-radius-md);
   color: rgba(255,255,255,.88);
   text-align: left;
   font: inherit;
@@ -1972,14 +1959,14 @@ defineExpose({ playFromList, selectTab })
 
 .aml-home-song-item:hover {
   transform: translateY(-1px);
-  border-color: rgba(0,245,212,.20);
+  border-color: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 28%, transparent);
   background: rgba(255,255,255,.068);
 }
 
 .aml-home-song-index {
-  color: rgba(255,255,255,.34);
+  color: rgba(255,255,255,.4);
   font-size: 11px;
-  font-weight: 760;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -1993,7 +1980,7 @@ defineExpose({ playFromList, selectTab })
   overflow: hidden;
   border-radius: 12px;
   color: rgba(255,255,255,.38);
-  background: linear-gradient(135deg, rgba(0,245,212,.15), rgba(36,66,255,.12));
+  background: rgba(255,255,255,.06);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.11);
 }
 
@@ -2013,13 +2000,13 @@ defineExpose({ playFromList, selectTab })
 .aml-home-song-title {
   color: rgba(255,255,255,.92);
   font-size: 13px;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .aml-home-song-sub,
 .aml-home-song-source {
-  color: rgba(255,255,255,.42);
-  font-size: 10.5px;
+  color: rgba(255,255,255,.45);
+  font-size: 11px;
 }
 
 .aml-home-song-source {
@@ -2101,7 +2088,7 @@ defineExpose({ playFromList, selectTab })
 .aml-card-h-cover {
   width: 168px;
   height: 168px;
-  border-radius: 22px;
+  border-radius: var(--bp-radius-sheet);
   overflow: hidden;
   background:
     radial-gradient(circle at 34% 20%, rgba(255,255,255,.16), transparent 26%),
@@ -2188,10 +2175,7 @@ defineExpose({ playFromList, selectTab })
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    linear-gradient(90deg, rgba(255,255,255,.025) 0 1px, transparent 1px 48px),
-    linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 44px),
-    radial-gradient(circle at 86% 10%, rgba(0,245,212,.075), transparent 24%);
+  background: radial-gradient(circle at 86% 10%, color-mix(in srgb, var(--bp-brand-primary, #f3903f) 8%, transparent), transparent 24%);
   opacity: .86;
 }
 
@@ -2204,9 +2188,9 @@ defineExpose({ playFromList, selectTab })
 }
 
 .aml-card {
-  --tone-a: #00f5d4;
-  --tone-b: #2442ff;
-  --tone-c: #f8f4ee;
+  --tone-a: var(--bp-brand-primary, #f3903f);
+  --tone-b: rgba(255,255,255,.12);
+  --tone-c: rgba(255,255,255,.22);
   position: relative;
   cursor: pointer;
   user-select: none;
@@ -2214,9 +2198,9 @@ defineExpose({ playFromList, selectTab })
   min-height: 198px;
   padding: 12px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--tone-a) 10%, rgba(255,255,255,.085));
-  border-radius: 22px;
-  background: linear-gradient(142deg, rgba(18,21,26,.62), rgba(8,9,13,.72));
+  border: 1px solid rgba(255,255,255,.085);
+  border-radius: var(--bp-radius-sheet);
+  background: rgba(255,255,255,.04);
   box-shadow: 0 18px 56px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.058);
   transition: background .18s, border-color .18s, transform .18s, box-shadow .18s;
 
@@ -2248,7 +2232,7 @@ defineExpose({ playFromList, selectTab })
   position: relative;
   z-index: 1;
   aspect-ratio: 1;
-  border-radius: 18px;
+  border-radius: var(--bp-radius-lg);
   overflow: hidden;
   background:
     radial-gradient(circle at 34% 20%, rgba(255,255,255,.14), transparent 26%),
@@ -2263,7 +2247,7 @@ defineExpose({ playFromList, selectTab })
   position: relative;
 
   &.circle { border-radius: 50%; }
-  &.folder { background: linear-gradient(135deg, rgba(0,245,212,.12), rgba(244,210,138,.08)); }
+  &.folder { background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 10%, rgba(255,255,255,.04)); }
 
   img {
     width: 100%;
@@ -2279,7 +2263,7 @@ defineExpose({ playFromList, selectTab })
   position: relative;
   z-index: 1;
   font-size: 14px;
-  font-weight: 760;
+  font-weight: 700;
   color: rgba(255,255,255,.92);
   margin-top: 9px;
   white-space: nowrap;
@@ -2338,7 +2322,7 @@ defineExpose({ playFromList, selectTab })
   gap: 12px;
   padding: 10px;
   border: 1px solid rgba(255,255,255,.075);
-  border-radius: 13px;
+  border-radius: var(--bp-radius-md);
   background: rgba(255,255,255,.045);
   cursor: pointer;
   transition: background .18s, border-color .18s, transform .18s, box-shadow .18s;
@@ -2373,7 +2357,7 @@ defineExpose({ playFromList, selectTab })
   height: 44px;
   border-radius: 12px;
   overflow: hidden;
-  background: linear-gradient(135deg, rgba(0,245,212,.15), rgba(36,66,255,.12));
+  background: rgba(255,255,255,.06);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2399,7 +2383,7 @@ defineExpose({ playFromList, selectTab })
 
 .aml-track-title {
   font-size: 14px;
-  font-weight: 720;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2433,9 +2417,9 @@ defineExpose({ playFromList, selectTab })
 }
 
 .aml-server-note {
-  color: rgba(232,236,239,.66);
-  background: rgba(0,245,212,.07);
-  border: 1px solid rgba(0,245,212,.16);
+  color: rgba(232,236,239,.78);
+  background: color-mix(in srgb, var(--bp-brand-primary, #f3903f) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bp-brand-primary, #f3903f) 24%, transparent);
 }
 
 .aml-server-error {
@@ -2509,15 +2493,25 @@ defineExpose({ playFromList, selectTab })
 
 <style>
 /* Share the media workspace surface tokens in both themes. */
+:root.dark .unified-library .aml,
 body[arco-theme='dark'] .unified-library .aml {
-  --music-ui-text: var(--color-text-1);
-  --music-ui-muted: var(--color-text-3);
-  --fc-bg: #000;
-  --fc-paper: #000;
-  --fc-ink: var(--color-text-1);
-  background: #000 !important;
-  color: var(--color-text-1);
+  --music-ui-text: var(--bp-text-primary, var(--color-text-1));
+  --music-ui-muted: var(--bp-text-secondary, var(--color-text-3));
+  --fc-bg: var(--bp-surface-canvas, #121212);
+  --fc-paper: var(--bp-surface-elevated, #1a1a1a);
+  --fc-ink: var(--bp-text-primary, var(--color-text-1));
+  background: var(--bp-surface-canvas, #121212) !important;
+  color: var(--bp-text-primary, var(--color-text-1));
 }
+:root.dark .unified-library .aml::before,
+:root.dark .unified-library .aml::after,
+:root.dark .unified-library .aml-content-area::before,
+:root.dark .unified-library .aml-home-hero::before,
+:root.dark .unified-library .aml-home-section-panel::before,
+:root.dark .unified-library .aml-grid-view::before,
+:root.dark .unified-library .aml-all-songs::before,
+:root.dark .unified-library .aml-fav-songs::before,
+:root.dark .unified-library .aml-group-detail::before,
 body[arco-theme='dark'] .unified-library .aml::before,
 body[arco-theme='dark'] .unified-library .aml::after,
 body[arco-theme='dark'] .unified-library .aml-content-area::before,
@@ -2529,6 +2523,16 @@ body[arco-theme='dark'] .unified-library .aml-fav-songs::before,
 body[arco-theme='dark'] .unified-library .aml-group-detail::before {
   display: none;
 }
+:root.dark .unified-library .aml-content-area,
+:root.dark .unified-library .aml-right-panel,
+:root.dark .unified-library .aml-home-hero,
+:root.dark .unified-library .aml-home-section-panel,
+:root.dark .unified-library .aml-grid-view,
+:root.dark .unified-library .aml-all-songs,
+:root.dark .unified-library .aml-fav-songs,
+:root.dark .unified-library .aml-group-detail,
+:root.dark .unified-library .aml .plm-panel,
+:root.dark .unified-library .aml .podcast-panel,
 body[arco-theme='dark'] .unified-library .aml-content-area,
 body[arco-theme='dark'] .unified-library .aml-right-panel,
 body[arco-theme='dark'] .unified-library .aml-home-hero,
@@ -2539,21 +2543,22 @@ body[arco-theme='dark'] .unified-library .aml-fav-songs,
 body[arco-theme='dark'] .unified-library .aml-group-detail,
 body[arco-theme='dark'] .unified-library .aml .plm-panel,
 body[arco-theme='dark'] .unified-library .aml .podcast-panel {
-  background: #000;
-  border-color: var(--color-border-2);
+  background: var(--bp-surface-elevated, #1a1a1a);
+  border-color: var(--bp-border-subtle, var(--color-border-2));
   box-shadow: none;
   backdrop-filter: none;
 }
+:root:not(.dark) .aml,
 body:not([arco-theme='dark']) .aml {
-  --music-ui-text: #111827;
-  --music-ui-muted: #374151;
-  --fc-bg: var(--color-bg-1);
-  --fc-paper: var(--color-bg-2);
-  --fc-ink: var(--color-text-1);
-  --fc-accent: rgb(var(--primary-6));
-  --champagne: rgb(var(--primary-5));
+  --music-ui-text: var(--bp-text-primary, #111827);
+  --music-ui-muted: var(--bp-text-secondary, #374151);
+  --fc-bg: var(--bp-surface-canvas, var(--color-bg-1));
+  --fc-paper: var(--bp-surface-elevated, var(--color-bg-2));
+  --fc-ink: var(--bp-text-primary, var(--color-text-1));
+  --fc-accent: var(--bp-brand-primary, rgb(var(--primary-6)));
+  --champagne: var(--bp-brand-primary-hover, rgb(var(--primary-5)));
   color: var(--music-ui-text);
-  background: var(--color-bg-1);
+  background: var(--fc-bg);
 }
 
 body:not([arco-theme='dark']) .aml-content-area {

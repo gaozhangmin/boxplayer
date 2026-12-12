@@ -6,6 +6,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { lyricAppearance, normalizeLyricPayload, flowingAppearance } from '../utils/desktopLyricPayload'
 import MusicFlowingLyrics from '../layout/music/MusicFlowingLyrics.vue'
+import { Lock, Sun, SunDim, Unlock, X } from 'lucide-vue-next'
 import { t } from '../i18n'
 
 interface LyricLineData {
@@ -30,7 +31,12 @@ const flowing = ref(false)
 const flowingColors = ref(flowingAppearance({}).colors)
 const showColors = ref(false)
 const hovered = ref(false)
-const controlsVisible = computed(() => hovered.value)
+const focusWithin = ref(false)
+const controlsVisible = computed(() => hovered.value || focusWithin.value)
+function updateFocus(event: FocusEvent) {
+  focusWithin.value = event.currentTarget instanceof Element && event.relatedTarget instanceof Node &&
+    event.currentTarget.contains(event.relatedTarget)
+}
 const flowingText = computed(() => lines.value[activeIndex.value]?.text || currentTrack.title)
 let ownerPresentation = ''
 let ownerLocked: boolean | undefined
@@ -189,11 +195,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="lyric-window"
+    class="lyric-window" tabindex="0" aria-label="桌面歌词"
+    @focusin="focusWithin = true" @focusout="updateFocus"
     :class="{'lyric-shaking':currentTrack.isPlaying&&appearance.shake>0,'controls-visible':controlsVisible}"
     :style="{
       ...appearanceStyle,
-      backgroundColor: hovered ? 'rgba(24,24,32,.88)' : 'transparent',
+      backgroundColor: controlsVisible ? 'rgba(24,24,32,.88)' : 'transparent',
       cursor: controlsVisible ? 'default' : 'none',
       '--lyric-font-size': fontSize + 'px',
       '--lyric-active-size': (fontSize * 1.4) + 'px',
@@ -205,7 +212,7 @@ onBeforeUnmount(() => {
   >
     <!-- Control bar (hover to show when unlocked) -->
       <div v-if="controlsVisible" class="lyric-controls">
-        <button class="lyric-ctrl-btn" @click="closeLyric" title="关闭">✕</button>
+        <button class="lyric-ctrl-btn" @click="closeLyric" title="关闭"><X :size="14" :stroke-width="1.75" /></button>
         <span class="lyric-ctrl-spacer"></span>
         <span class="lyric-ctrl-label" v-if="currentTrack.title">{{ currentTrack.title }}</span>
         <span class="lyric-ctrl-spacer"></span>
@@ -213,9 +220,9 @@ onBeforeUnmount(() => {
         <button class="lyric-ctrl-btn" @click="decFontSize" title="缩小字体">A-</button>
         <button class="lyric-ctrl-btn" @click="incFontSize" title="增大字体">A+</button>
         <button class="lyric-ctrl-btn" @click="showColors = !showColors" title="颜色调节" :aria-expanded="showColors">调色</button>
-        <button class="lyric-ctrl-btn" @click="decOpacity" title="降低透明度">◐</button>
-        <button class="lyric-ctrl-btn" @click="incOpacity" title="增加透明度">◑</button>
-        <button class="lyric-ctrl-btn" @click="toggleLock" :title="isLocked ? '解锁拖动' : '锁定位置'">{{isLocked ? '🔒' : '🔓'}}</button>
+        <button class="lyric-ctrl-btn" @click="decOpacity" title="降低透明度"><SunDim :size="14" :stroke-width="1.75" /></button>
+        <button class="lyric-ctrl-btn" @click="incOpacity" title="增加透明度"><Sun :size="14" :stroke-width="1.75" /></button>
+        <button class="lyric-ctrl-btn" @click="toggleLock" :title="isLocked ? '解锁拖动' : '锁定位置'"><Lock v-if="isLocked" :size="14" :stroke-width="1.75" /><Unlock v-else :size="14" :stroke-width="1.75" /></button>
       </div>
     <div v-if="controlsVisible && showColors" class="lyric-colors">
       <template v-if="flowing">

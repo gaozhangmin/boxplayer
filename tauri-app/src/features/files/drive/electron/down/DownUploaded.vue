@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {focusTransferResults} from '../../transferFilterFocus'
 import IconFont from '@/features/files/electron/IconFont.vue'
 import {
   KeyboardState,
@@ -18,11 +19,11 @@ import {
   TestKeyboardScroll,
   TestKeyboardSelect
 } from '../utils/keyboardhelper'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import {createUploadedDAL,useUploadedTaskPane} from '../../uploadedTaskPorts'
 const UploadDAL=createUploadedDAL(useUploadedTaskPane())
 
-import { Tooltip as AntdTooltip } from 'ant-design-vue'
+import AntdTooltip from '@/features/files/drive/Tooltip.vue'
 import {useOriginalUploadedStore as useUploadedStore} from '../../uploadedTaskPorts'
 import { IStateUploadTask } from './uploadTaskModels'
 import { humanSize } from '../utils/format'
@@ -192,13 +193,29 @@ const handleSearchInput = (value: string) => {
 }
 
 const handleSearchEnter = (event: any) => {
-  event.target.blur()
+  focusTransferResults(event,uploadedStore.ListDataShow.length)
   RefreshScroll(viewlist.value.$el)
 }
 
 const onSelectFile = (item: IStateUploadTask | undefined, cmd: string) => {
   const selected=item??uploadedStore.GetSelectedFirst()
   if(selected)void UploadDAL.open(selected.TaskID,cmd)
+}
+
+const removalCount = computed(() => uploadedStore.ListSearchKey ? uploadedStore.ListDataShow.length : uploadedStore.ListDataRaw.length)
+const removalLabel = computed(() => {
+  if (uploadedStore.ListSearchKey) {
+    return t('transfer.removeFilteredCount', { count: removalCount.value })
+  }
+  return removalCount.value > 0 ? t('transfer.removeAllCount', { count: removalCount.value }) : t('transfer.clearAllUploaded')
+})
+const handleDeleteAll = () => {
+  if (uploadedStore.ListSearchKey) {
+    const ids = uploadedStore.ListDataShow.map(item => item.TaskID)
+    void UploadDAL.UploadedDelete(true, ids)
+  } else {
+    void UploadDAL.UploadedDelete(true)
+  }
 }
 </script>
 
@@ -232,7 +249,7 @@ const onSelectFile = (item: IStateUploadTask | undefined, cmd: string) => {
     </div>
 
     <div class="toppanbtn">
-      <a-button type="text" size="small" tabindex="-1" @click="() => UploadDAL.UploadedDelete(true)"><IconFont name="iconrest" />{{ t('transfer.clearAllUploaded') }}
+      <a-button type="text" size="small" tabindex="-1" :title="removalLabel" @click="handleDeleteAll"><IconFont name="iconrest" />{{ removalLabel }}
       </a-button>
     </div>
 
@@ -249,7 +266,7 @@ const onSelectFile = (item: IStateUploadTask | undefined, cmd: string) => {
         @clear='(e:any)=>handleSearchInput("")'
         @input="(val:any)=>handleSearchInput(val as string)"
         @press-enter="handleSearchEnter"
-        @keydown.esc="($event.target as any).blur()"
+        @keydown.esc.stop="focusTransferResults($event,uploadedStore.ListDataShow.length)"
       />
     </div>
   </div>
@@ -410,23 +427,23 @@ const onSelectFile = (item: IStateUploadTask | undefined, cmd: string) => {
 }
 
 .fileitem.selected .downedbtn > button {
-  color: rgb(var(--primary-6)) !important;
+  color: var(--bp-brand-primary) !important;
 }
 
 .downedbtn > button:hover,
 .downedbtn > button:active {
-  background: rgba(99, 125, 255, 0.2) !important;
-  color: rgb(var(--primary-6)) !important;
+  background: var(--bp-brand-tint) !important;
+  color: var(--bp-brand-primary) !important;
 }
 
-body[arco-theme='dark'] .downedbtn > button:hover,
-body[arco-theme='dark'] .downedbtn > button:active {
-  background: rgba(99, 125, 255, 0.3) !important;
-  color: rgb(var(--primary-6)) !important;
+:root.dark .downedbtn > button:hover,
+:root.dark .downedbtn > button:active {
+  background: var(--bp-brand-tint-strong) !important;
+  color: var(--bp-brand-primary) !important;
 }
 
 .downedbtn > button:hover .iconfont,
 .downedbtn > button:active .iconfont {
-  color: rgb(var(--primary-6)) !important;
+  color: var(--bp-brand-primary) !important;
 }
 </style>

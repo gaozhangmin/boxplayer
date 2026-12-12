@@ -35,7 +35,7 @@ afterEach(() => {
 describe('library settings panel', () => {
   it('mounts without changing preferences and exposes only supported controls', () => {
     const wrapper = mount(LibraryPreferences)
-    expect(wrapper.findAll('input,select')).toHaveLength(17)
+    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(17)
     expect(localStorage.length).toBe(0)
     expect(wrapper.text()).not.toMatch(/自动下载字幕|文件管理|自动选择下一集|匿名错误报告|排列顺序|打开系列/)
   })
@@ -46,7 +46,7 @@ describe('library settings panel', () => {
     const listener = vi.fn()
     window.addEventListener('boxplayer:general-preferences', listener)
     try {
-      await wrapper.get(`[data-testid="general-${key}"]`).setValue(value)
+      await wrapper.get(`[data-testid="general-${key}"]`).trigger('click')
       expect(generalPreferences[key]).toBe(value)
       expect(localStorage.getItem('general.' + key)).toBe(JSON.stringify(value))
       expect(listener).toHaveBeenCalledOnce()
@@ -65,9 +65,9 @@ describe('library settings panel', () => {
     } as MediaLibraryItem
     const visible = () => visibleSeriesSeasons(item, generalPreferences.showMissingSeasons, generalPreferences.showMissingEpisodes)
     expect(visible().map(season => season.episodes?.map(episode => episode.driveFiles.length))).toEqual([[1, 0], [0]])
-    await wrapper.get('[data-testid="general-showMissingSeasons"]').setValue(false)
+    await wrapper.get('[data-testid="general-showMissingSeasons"]').trigger('click')
     expect(visible().map(season => season.seasonNumber)).toEqual([1])
-    await wrapper.get('[data-testid="general-showMissingEpisodes"]').setValue(false)
+    await wrapper.get('[data-testid="general-showMissingEpisodes"]').trigger('click')
     expect(visible()[0]?.episodes).toEqual([owned])
     expect(item.seasons?.[0]?.episodes).toEqual([owned])
   })
@@ -89,7 +89,7 @@ describe('library settings panel', () => {
   it.each(['showMovies', 'showTV', 'useTMDB', 'useCustom', 'mergeVersions'] as const)('writes %s through the existing series preference event', async key => {
     const wrapper = mount(LibraryPreferences, { props: { section: 'series' } })
     const value = !seriesPreferences[key]
-    await wrapper.get(`[data-testid="series-${key}"]`).setValue(value)
+    await wrapper.get(`[data-testid="series-${key}"]`).trigger('click')
     expect(seriesPreferences[key]).toBe(value)
     expect(localStorage.getItem('series.' + key)).toBe(JSON.stringify(value))
   })
@@ -102,7 +102,7 @@ describe('library settings panel', () => {
     expect(playbackVersions(files)[0]?.id).toBe('large')
     await wrapper.get('[data-testid="series-playbackVersion"]').setValue('smallest')
     expect(playbackVersions(files)[0]?.id).toBe('small')
-    await wrapper.get('[data-testid="series-mergeVersions"]').setValue(false)
+    await wrapper.get('[data-testid="series-mergeVersions"]').trigger('click')
     expect(wrapper.get('[data-testid="series-defaultVersion"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="series-playbackVersion"]').attributes('disabled')).toBeUndefined()
     expect(movieVersionItems([movie]).map(item => item.driveFiles[0]?.id)).toEqual(['large', 'small'])
@@ -113,7 +113,7 @@ describe('library settings panel', () => {
     expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(false)
     setDisplayPreference('general', 'showFileNames', true)
     await wrapper.vm.$nextTick()
-    expect((wrapper.get('[data-testid="general-showFileNames"]').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('[data-testid="general-showFileNames"]').attributes('aria-checked')).toBe('true')
     useSettingsStore().value.language = 'en'
     await wrapper.setProps({ section: 'series' })
     expect(wrapper.text()).toContain('Series & versions')
@@ -149,12 +149,12 @@ describe('library settings panel', () => {
     const wrapper = mount(LibraryPreferences)
     const original = generalPreferences.showFileNames
     vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('storage unavailable') })
-    await wrapper.get('[data-testid="general-showFileNames"]').setValue(!original)
+    await wrapper.get('[data-testid="general-showFileNames"]').trigger('click')
     expect(wrapper.get('[role="alert"]').text()).toContain('无法保存')
     expect(generalPreferences.showFileNames).toBe(original)
-    expect((wrapper.get('[data-testid="general-showFileNames"]').element as HTMLInputElement).checked).toBe(original)
+    expect(wrapper.get('[data-testid="general-showFileNames"]').attributes('aria-checked')).toBe(String(original))
     vi.restoreAllMocks()
-    await wrapper.get('[data-testid="general-showFileNames"]').setValue(!original)
+    await wrapper.get('[data-testid="general-showFileNames"]').trigger('click')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(generalPreferences.showFileNames).toBe(!original)
   })

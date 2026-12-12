@@ -77,7 +77,7 @@ export const DEFAULT_BOOK_READER_PREFERENCES: BookReaderPreferences = {
   readerHyphenation: false,
   readerBionic: false,
   readerParaSpacing: '24',
-  readerLineHeight: '1.5',
+  readerLineHeight: '1.65',
   readerTextAlign: '',
   readerPageWidth: 980,
   readerBackgroundColor: READER_BACKGROUND_COLORS[0],

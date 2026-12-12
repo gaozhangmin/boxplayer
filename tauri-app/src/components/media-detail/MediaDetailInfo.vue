@@ -33,9 +33,8 @@ const emit = defineEmits<{ inspect: [card: Card]; select: [card: Card] }>()
     </div>
 
     <div class="detail-media-card-rail">
+      <div v-for="card in cards" :key="card.id" class="detail-media-card-entry" :class="{inspectable:interactive&&selectable}">
       <article
-        v-for="card in cards"
-        :key="card.id"
         class="detail-media-card"
         data-glass-control="off"
         :class="[{ selected: card.selected }, `detail-media-card-${card.kind}`]"
@@ -64,6 +63,8 @@ const emit = defineEmits<{ inspect: [card: Card]; select: [card: Card] }>()
           </div>
         </div>
       </article>
+      <button v-if="interactive && selectable" type="button" class="detail-media-card-inspect" :aria-label="'查看'+card.title+'详情'" @click="emit('inspect',card)">详情</button>
+      </div>
     </div>
   </section>
 </template>
@@ -71,23 +72,30 @@ const emit = defineEmits<{ inspect: [card: Card]; select: [card: Card] }>()
 <style scoped>
 /* Interactive information cards keep a content surface, including when selected. */
 .scraped-media-info-section .detail-media-card[data-glass-control='off'] {
-  border-radius: 20px;
+  border-radius: var(--bp-radius-lg);
   box-shadow: none !important;
-  background: #222 !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
+  background: var(--bp-surface-elevated) !important;
+  border-color: var(--bp-border-subtle) !important;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 .scraped-media-info-section .detail-media-card[data-glass-control='off'].selected {
-  background: #252936 !important;
-  border-color: rgba(69, 119, 255, 0.42) !important;
+  background: var(--bp-brand-tint) !important;
+  border-color: var(--bp-brand-primary) !important;
 }
 body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off'] {
-  background: #f1f2f4 !important;
-  border-color: #dfe2e6 !important;
+  background: var(--bp-surface-subtle) !important;
+  border-color: var(--bp-border-subtle) !important;
 }
 body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off'].selected {
-  background: #edf1ff !important;
-  border-color: #a5b8f5 !important;
+  background: var(--bp-brand-tint) !important;
+  border-color: var(--bp-brand-primary) !important;
 }
+</style>
+
+<style scoped>
+.detail-media-card-entry { position:relative; display:flex; flex:0 0 auto; }
+.detail-media-card-entry.inspectable .detail-media-card { padding-bottom:46px; }
+.detail-media-card-inspect { position:absolute; inset-inline-end:14px; inset-block-end:10px; z-index:1; min-height:28px; padding:2px 10px; border:1px solid var(--bp-border-subtle); border-radius:var(--bp-radius-xs); background:var(--bp-surface-subtle); color:var(--bp-text-primary); font:inherit; cursor:pointer; }
+.detail-media-card-inspect:focus-visible { outline:var(--bp-stroke-focus) solid var(--bp-border-focus); outline-offset:2px; }
 </style>

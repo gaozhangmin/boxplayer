@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, shallowRef } from 'vue'
 import { isTauri } from '@tauri-apps/api/core'
 import { emit, listen } from '@tauri-apps/api/event'
 
@@ -100,9 +100,8 @@ function hasDuplicateBinding(map: Record<PlayerShortcutAction, string>): boolean
   return false
 }
 
-function readStored(strict = false) {
+function parseStored(raw: string | null, strict = false) {
   const next: Record<PlayerShortcutAction, string> = { ...defaultPlayerShortcuts }
-  const raw = localStorage.getItem(storageKey)
   const stored = raw === null ? null : JSON.parse(raw)
   if (stored !== null && (typeof stored !== 'object' || Array.isArray(stored))) {
     throw new Error('快捷键设置格式无效，请先检查原数据')
@@ -119,6 +118,10 @@ function readStored(strict = false) {
     }
   }
   return next
+}
+
+function readStored(strict = false) {
+  return parseStored(localStorage.getItem(storageKey), strict)
 }
 
 function load() {
@@ -165,10 +168,70 @@ export function setPlayerShortcut(action: PlayerShortcutAction, combo: string) {
   broadcastShortcutsChanged()
 }
 
-export function resetPlayerShortcuts() {
-  localStorage.removeItem(storageKey)
-  Object.assign(playerShortcuts, defaultPlayerShortcuts)
+type ShortcutMap = Record<PlayerShortcutAction, string>
+type ResetEntry = { action: PlayerShortcutAction; before: string; after: string }
+export type ShortcutReset = { entries: readonly ResetEntry[]; origin?: PlayerShortcutAction }
+// Per settings window, not global across windows or persisted. Survives switching panels.
+export const pendingShortcutReset = shallowRef<ShortcutReset>()
+
+export class ShortcutUndoConflict extends Error {
+  constructor(readonly action: PlayerShortcutAction) { super('快捷键已更改，未覆盖新的设置') }
+}
+
+function publishMap(next: ShortcutMap, clear = false) {
+  // Storage is synchronous: leave both reactive state and the Undo receipt intact on failure.
+  if (clear) localStorage.removeItem(storageKey)
+  else localStorage.setItem(storageKey, JSON.stringify(next))
+  Object.assign(playerShortcuts, next)
   broadcastShortcutsChanged()
+}
+
+export function resetPlayerShortcuts(action?: PlayerShortcutAction): 'changed' | 'unchanged' | 'repaired' {
+  // An unreadable storage backend is not permission to discard the user's assignments.
+  const raw = localStorage.getItem(storageKey)
+  let previous: ShortcutMap
+  try { previous = parseStored(raw, true) }
+  catch (error) {
+    if (action) throw error
+    // Preserve explicit Reset All as a way out of corrupt/duplicate stored mappings.
+    // Do not advertise Undo for data that cannot be safely applied.
+    publishMap({ ...defaultPlayerShortcuts }, true)
+    pendingShortcutReset.value = undefined
+    return 'repaired'
+  }
+  const entries = (action ? [action] : playerShortcutActions)
+    .filter(id => previous[id] !== defaultPlayerShortcuts[id])
+    .map(id => ({ action: id, before: previous[id], after: defaultPlayerShortcuts[id] }))
+  if (!entries.length) return 'unchanged'
+  const next = { ...previous }
+  for (const entry of entries) next[entry.action] = entry.after
+  if (hasDuplicateBinding(next)) throw new Error('此快捷键已被其他操作使用')
+  publishMap(next, !action)
+  pendingShortcutReset.value = { entries, origin: action }
+  return 'changed'
+}
+
+export function undoPlayerShortcutReset() {
+  const receipt = pendingShortcutReset.value
+  if (!receipt) return
+  // Re-read on the click, not just on a delivered storage/IPC event. Preserve unrelated edits;
+  // abort the entire batch if an affected binding or a previous combination was reassigned.
+  const current = readStored(true)
+  const next = { ...current }
+  for (const entry of receipt.entries) {
+    if (current[entry.action] !== entry.after && current[entry.action] !== entry.before)
+      throw new ShortcutUndoConflict(entry.action)
+    next[entry.action] = entry.before
+  }
+  if (hasDuplicateBinding(next)) {
+    const conflict = receipt.entries.find(entry => entry.before !== '' &&
+      playerShortcutActions.some(other => other !== entry.action && next[other] === entry.before))!
+    throw new ShortcutUndoConflict(conflict.action)
+  }
+  if (receipt.entries.some(entry => current[entry.action] !== entry.before)) publishMap(next)
+  else Object.assign(playerShortcuts, current)
+  pendingShortcutReset.value = undefined
+  return receipt
 }
 
 export function formatShortcut(combo: string) {

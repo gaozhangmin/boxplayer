@@ -6,6 +6,7 @@ import { useAgentStore } from '../state/useAgentStore'
 import { tmdbImageUrl } from '@/features/media/electron/utils/tmdb'
 import AcquisitionConsoleTab from './AcquisitionConsoleTab.vue'
 import AgentComposer from './AgentComposer.vue'
+import { useAgentActionFeedback } from './useAgentActionFeedback'
 import AgentContextPills from './AgentContextPills.vue'
 import AgentMessageStream from './AgentMessageStream.vue'
 import AgentRecipeBar from './AgentRecipeBar.vue'
@@ -13,6 +14,7 @@ import EvidenceAuditPanel from './EvidenceAuditPanel.vue'
 import RecipeManagerModal from './RecipeManagerModal.vue'
 import StagingDiffTree from './StagingDiffTree.vue'
 
+const { actionError, reportAction } = useAgentActionFeedback()
 const store = useAgentStore()
 const bridge = useAgentContextBridge()
 const showSessionsMenu = ref(false)
@@ -50,7 +52,7 @@ onMounted(() => {
                 <button
                   type="button"
                   class="na-mini-btn"
-                  @click="store.createSession({ preferredMode: 'workspace' }); showSessionsMenu = false"
+                  @click="reportAction('新建会话', () => store.createSession({ preferredMode: 'workspace' })); showSessionsMenu = false"
                 >
                   <Plus :size="12" /> 新建
                 </button>
@@ -86,7 +88,7 @@ onMounted(() => {
             type="button"
             class="na-mini-btn"
             data-testid="ws-new-session"
-            @click="store.createSession({ preferredMode: 'workspace' })"
+            @click="reportAction('新建会话', () => store.createSession({ preferredMode: 'workspace' }))"
           >
             <Plus :size="13" />
             <span>新会话</span>
@@ -114,7 +116,7 @@ onMounted(() => {
         :quick-chips="bridge.quickChips"
         :disabled="store.isRunning"
         @toggle-lock="store.toggleContextLock()"
-        @select-chip="chip => store.runQuickChip(chip)"
+        @select-chip="chip => reportAction('执行快捷操作', () => store.runQuickChip(chip))"
       />
 
       <AgentRecipeBar />
@@ -205,6 +207,7 @@ onMounted(() => {
         empty-hint="左侧连续对话，右侧可勾选审批 Staging Diff（支持安全撤销 Undo）、查看 MediaScout 获取队列与运行证据。"
       />
 
+      <p v-if="actionError" role="alert" class="na-action-error" data-testid="agent-action-error">{{ actionError }}</p>
       <AgentComposer
         v-model="store.activeDraft"
         :active-model="store.activeModel"
@@ -212,7 +215,7 @@ onMounted(() => {
         :selected-provider-override="store.activeProviderOverrideId"
         :running="store.isRunning"
         @update:selected-provider-override="val => store.setSessionProviderOverride(val)"
-        @submit="store.sendPrompt(undefined, { preferredMode: 'workspace' })"
+        @submit="reportAction('发送消息', () => store.sendPrompt(undefined, { preferredMode: 'workspace' }))"
         @stop="store.stopActiveRun()"
       />
     </div>
@@ -298,6 +301,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.na-action-error{margin:4px 12px;padding-left:8px;border-left:2px solid var(--color-danger-light-4,#c63b39);color:var(--foreground);font-size:13px;line-height:1.4}
 .na-workspace {
   container: agent-workspace / inline-size;
   display: grid;
@@ -378,7 +382,7 @@ onMounted(() => {
   gap: 5px;
   height: 30px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--bp-radius-sm);
   border: 1px solid var(--border);
   background: var(--secondary);
   color: var(--foreground);

@@ -51,3 +51,18 @@ it('makes a superseded refresh caller wait for the current account snapshot', as
   await latest
   expect(await consumer).toEqual([account.id])
 })
+
+
+it('publishes initial loading, failure and a verified empty snapshot on retry',async()=>{
+ const store=useFileSourcesStore(createPinia())
+ expect(store.sourceListState).toBe('idle')
+ let fail!:(e:Error)=>void
+ vi.mocked(accountsList).mockImplementationOnce(()=>new Promise((_ok,no)=>{fail=no})).mockResolvedValueOnce([])
+ const first=store.refresh()
+ expect(store.sourceListState).toBe('loading')
+ fail(Error('read failed'));await expect(first).rejects.toThrow('read failed')
+ expect(store.sourceListState).toBe('error')
+ await store.refresh()
+ expect(store.sourceListState).toBe('ready')
+ expect(store.accounts).toEqual([])
+})

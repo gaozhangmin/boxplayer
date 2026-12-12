@@ -484,6 +484,7 @@ dependencies = [
  "chrono",
  "cookie_store",
  "dbus-secret-service",
+ "flate2",
  "futures",
  "futures-util",
  "gtk",

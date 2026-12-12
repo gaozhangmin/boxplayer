@@ -1335,7 +1335,7 @@ defineExpose({zoomView,resetView,canInteract,captureSonicAudio})
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 26px;
-  font-weight: 800;
+  font-weight: 700;
 }
 .music-stage-artist {
   margin-top: 4px;
@@ -1388,13 +1388,12 @@ defineExpose({zoomView,resetView,canInteract,captureSonicAudio})
   font: inherit;
   font-family: var(--music-lyric-font, inherit);
   font-size: calc(clamp(24px, 3.8vw, 56px) * var(--music-lyric-size, 1));
-  font-weight: var(--music-lyric-weight, 760);
+  font-weight: var(--music-lyric-weight, 700);
   letter-spacing: var(--music-lyric-letter-spacing, 0);
   line-height: var(--music-lyric-line-height, 1.18);
   text-align: center;
   cursor: pointer;
-  filter: blur(1.3px);
-  transition: color .2s, background .2s, filter .2s;
+  transition: color .2s, background .2s, opacity .2s;
 }
 .music-lyric-line.active {
   color: var(--music-lyric-active, #fff9e8);

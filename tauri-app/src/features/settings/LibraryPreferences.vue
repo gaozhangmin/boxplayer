@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import BpSwitch from '@/components/bp/BpSwitch.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { generalPreferences, seriesPreferences, setDisplayPreference } from '@/features/library/displayPreferences'
 
@@ -36,18 +37,25 @@ const versions = [
   { key: 'playbackVersion', zh: '播放版本', en: 'Playback version' },
 ] as const
 
-function change(group: 'general' | 'series', key: string, event: Event) {
-  const target = event.target as HTMLInputElement | HTMLSelectElement
-  const value = target instanceof HTMLInputElement ? target.checked : target.value
+function toggleSwitch(group: 'general' | 'series', key: string, value: boolean) {
   try {
     setDisplayPreference(group, key, value)
     error.value = ''
   } catch {
     error.value = text('无法保存设置，请重试。', 'Could not save preferences. Please try again.')
+  }
+}
+
+function changeSelect(group: 'general' | 'series', key: string, event: Event) {
+  const target = event.target as HTMLSelectElement
+  try {
+    setDisplayPreference(group, key, target.value)
+    error.value = ''
+  } catch {
+    error.value = text('无法保存设置，请重试。', 'Could not save preferences. Please try again.')
   } finally {
     const saved = (group === 'general' ? generalPreferences : seriesPreferences) as Record<string, string | boolean>
-    if (target instanceof HTMLInputElement) target.checked = Boolean(saved[key])
-    else target.value = String(saved[key])
+    target.value = String(saved[key])
   }
 }
 </script>
@@ -58,13 +66,19 @@ function change(group: 'general' | 'series', key: string, event: Event) {
     <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="library-preferences">
       <legend>{{ text('媒体库', 'Media library') }}</legend>
       <div class="preferences-card">
-        <label v-for="item in generalToggles" :key="item.key" class="preference-row">
+        <div v-for="item in generalToggles" :key="item.key" class="preference-row">
           <span>{{ text(item.zh, item.en) }}</span>
-          <input type="checkbox" role="switch" :data-testid="'general-' + item.key" :checked="generalPreferences[item.key]" @change="change('general', item.key, $event)" />
-        </label>
+          <BpSwitch
+            :model-value="Boolean(generalPreferences[item.key])"
+            :data-testid="'general-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleSwitch('general', item.key, value)"
+          />
+        </div>
         <label v-for="item in scopeSelects" :key="item.key" class="preference-row">
           <span>{{ text(item.zh, item.en) }}</span>
-          <select :data-testid="'general-' + item.key" :value="item.key === 'dailyPicks' && generalPreferences.dailyPicks === 'movies' ? 'movie' : generalPreferences[item.key]" @change="change('general', item.key, $event)">
+          <select :data-testid="'general-' + item.key" :value="item.key === 'dailyPicks' && generalPreferences.dailyPicks === 'movies' ? 'movie' : generalPreferences[item.key]" @change="changeSelect('general', item.key, $event)">
             <option value="all">{{ item.key === 'dailyPicks' ? text('电影与电视剧', 'Movies and TV') : text('开启', 'On') }}</option>
             <option value="movie">{{ text('仅电影显示', 'Movies only') }}</option>
             <option value="tv">{{ text('仅电视剧显示', 'TV only') }}</option>
@@ -76,13 +90,19 @@ function change(group: 'general' | 'series', key: string, event: Event) {
     <fieldset v-if="activeSection !== 'library'" :disabled="disabled" data-testid="series-preferences">
       <legend>{{ text('系列与版本', 'Series & versions') }}</legend>
       <div class="preferences-card">
-        <label v-for="item in seriesToggles" :key="item.key" class="preference-row">
+        <div v-for="item in seriesToggles" :key="item.key" class="preference-row">
           <span>{{ text(item.zh, item.en) }}</span>
-          <input type="checkbox" role="switch" :data-testid="'series-' + item.key" :checked="seriesPreferences[item.key]" @change="change('series', item.key, $event)" />
-        </label>
+          <BpSwitch
+            :model-value="Boolean(seriesPreferences[item.key])"
+            :data-testid="'series-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleSwitch('series', item.key, value)"
+          />
+        </div>
         <label v-for="item in versions" :key="item.key" class="preference-row">
           <span>{{ text(item.zh, item.en) }}</span>
-          <select :data-testid="'series-' + item.key" :value="seriesPreferences[item.key]" :disabled="item.key === 'defaultVersion' && !seriesPreferences.mergeVersions" @change="change('series', item.key, $event)">
+          <select :data-testid="'series-' + item.key" :value="seriesPreferences[item.key]" :disabled="item.key === 'defaultVersion' && !seriesPreferences.mergeVersions" @change="changeSelect('series', item.key, $event)">
             <option value="auto">{{ text('自动', 'Automatic') }}</option>
             <option value="largest">{{ text('优先较大文件', 'Prefer larger files') }}</option>
             <option value="smallest">{{ text('优先较小文件', 'Prefer smaller files') }}</option>
@@ -94,14 +114,73 @@ function change(group: 'general' | 'series', key: string, event: Event) {
 </template>
 
 <style scoped>
-.library-preferences{display:grid;gap:28px;color:var(--foreground)}
-fieldset{min-width:0;border:0;padding:0;margin:0}legend{padding:0;margin-bottom:12px;font-size:14px;font-weight:600}
-.preferences-card{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--card,var(--background))}
-.preference-row{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:52px;padding:12px 18px;font-size:14px}
-.preference-row+.preference-row{border-top:1px solid var(--border)}
-select{max-width:55%;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--background);color:inherit;font:inherit}
-input{width:18px;height:18px;flex-shrink:0;accent-color:var(--primary)}
-input:focus-visible,select:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-fieldset:disabled{opacity:.55}select:disabled{opacity:.55}p[role=alert]{color:var(--destructive);font-size:13px;margin:0}
-@media(max-width:480px){.preference-row{gap:12px;padding:12px}select{max-width:50%}}
+.library-preferences {
+  display: grid;
+  gap: 28px;
+  color: var(--bp-text-primary);
+}
+fieldset {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+legend {
+  padding: 0;
+  margin-bottom: 12px;
+  font-size: var(--bp-type-supporting-size);
+  font-weight: var(--bp-weight-semibold);
+  color: var(--bp-text-secondary);
+}
+.preferences-card {
+  border: 1px solid var(--bp-border-subtle);
+  border-radius: var(--bp-radius-md);
+  overflow: hidden;
+  background: var(--bp-surface-elevated);
+}
+.preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: var(--bp-settings-row-min);
+  padding: 12px 18px;
+  font-size: var(--bp-type-body-size);
+}
+.preference-row + .preference-row {
+  border-top: 1px solid var(--bp-border-subtle);
+}
+select {
+  max-width: 55%;
+  height: var(--bp-input-height);
+  padding: 0 10px;
+  border: 1px solid var(--bp-border-strong);
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-surface-subtle);
+  color: var(--bp-text-primary);
+  font: inherit;
+  font-size: var(--bp-type-supporting-size);
+}
+select:focus-visible {
+  outline: var(--bp-stroke-focus) solid var(--bp-border-focus);
+  outline-offset: 2px;
+}
+fieldset:disabled,
+select:disabled {
+  opacity: var(--bp-disabled-opacity);
+}
+p[role='alert'] {
+  color: var(--bp-status-danger);
+  font-size: var(--bp-type-supporting-size);
+  margin: 0;
+}
+@media (max-width: 480px) {
+  .preference-row {
+    gap: 12px;
+    padding: 12px;
+  }
+  select {
+    max-width: 50%;
+  }
+}
 </style>

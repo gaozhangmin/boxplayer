@@ -1,2 +1,3 @@
-import {Message} from '@arco-design/web-vue'
-export default Message
+import { bpToast } from '@/components/bp/BpToast'
+
+export default bpToast

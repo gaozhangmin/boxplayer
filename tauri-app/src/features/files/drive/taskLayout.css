@@ -59,13 +59,13 @@
 
 .transfer-workspace .single-boundary-sidebar .single-boundary-sidebar-menu .arco-menu-item:hover {
   border: 0 !important;
-  background: rgba(255,255,255,.055) !important;
+  background: var(--bp-surface-hover) !important;
   box-shadow: none !important;
 }
 
 .transfer-workspace .single-boundary-sidebar .single-boundary-sidebar-menu .arco-menu-selected {
   border-color: transparent !important;
-  background: rgba(0,245,212,.090) !important;
+  background: var(--bp-brand-tint) !important;
   box-shadow: none !important;
 }
 

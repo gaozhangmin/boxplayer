@@ -65,7 +65,7 @@ it.each(['zh-CN', 'en-US'] as const)('renders all four console tabs and all thre
     return result.code
   }).join('\n')
   const shared = folder ? readFileSync(resolve('src/styles/glass-controls.css'), 'utf8') : ''
-  const base = '*{box-sizing:border-box}body{margin:0;font:15px Arial,sans-serif}:root{--border:#ccc;--background:#fff;--secondary:#eee;--foreground:#222;--primary:#287b4e;--muted-text:#888;--color-text-1:#222;--color-text-3:#888;--color-border-2:#ccc}#host{height:900px;margin-left:200px}'
+  const base = '*{box-sizing:border-box}body{margin:0;font:15px Arial,sans-serif}:root{--border:#ccc;--background:#fff;--secondary:#eee;--foreground:#222;--primary:#bf560a;--muted-text:#888;--color-text-1:#222;--color-text-3:#888;--color-border-2:#ccc}#host{height:900px;margin-left:200px}'
   for (const empty of [true, false]) {
     host.empty = empty
     const wrapper = mount(AcquisitionConsoleTab)

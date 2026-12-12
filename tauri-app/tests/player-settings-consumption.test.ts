@@ -67,14 +67,14 @@ it('toggles the Windows player window and reads the native restore state', async
   try {
     const view = await render()
     host.isMaximized.mockResolvedValue(true)
-    await view.get('[aria-label="Maximize window"]').trigger('click')
+    await view.get('[aria-label="最大化窗口"]').trigger('click')
     await flushPromises()
     expect(host.toggleMaximize).toHaveBeenCalledTimes(1)
     host.isMaximized.mockResolvedValue(false)
-    await view.get('[aria-label="Restore window"]').trigger('click')
+    await view.get('[aria-label="还原窗口"]').trigger('click')
     await flushPromises()
     expect(host.toggleMaximize).toHaveBeenCalledTimes(2)
-    expect(view.find('[aria-label="Maximize window"]').exists()).toBe(true)
+    expect(view.find('[aria-label="最大化窗口"]').exists()).toBe(true)
     expect(host.fullscreen).not.toHaveBeenCalled()
   } finally {
     agent.mockRestore()
@@ -550,6 +550,35 @@ it('executes all 22 macOS-aligned shortcuts against real player controls and win
   keyboard('KeyX'); await flushPromises()
   expect(native.playerControl).toHaveBeenNthCalledWith(1, 'session-a', 'pause', 1, undefined)
   expect(native.playerControl).toHaveBeenNthCalledWith(2, 'session-a', 'seek', 0, undefined, expect.objectContaining({ sessionId: 'session-a' }))
+})
+
+
+it.each(['pause', 'seek'])('does not claim to stop after the native %s phase is rejected', async failedPhase => {
+  const view = await render()
+  storage.set('tauri.playerShortcuts', JSON.stringify({ ...defaultPlayerShortcuts, stop: 'KeyX' }))
+  window.dispatchEvent(new StorageEvent('storage', { key: 'tauri.playerShortcuts' }))
+  vi.mocked(native.playerControl).mockImplementation(async (_id, action) => {
+    if (action === failedPhase) throw { code: 'COMMAND_REJECTED', message: '操作未被播放器接受' }
+  })
+  keyboard('KeyX'); await flushPromises()
+  expect(vi.mocked(native.playerControl).mock.calls).toHaveLength(failedPhase === 'pause' ? 1 : 2)
+  expect(view.get('.soia-notice').text()).toContain('操作未被播放器接受')
+  expect(view.find('[data-testid=player-osd]').exists()).toBe(false)
+})
+it('announces a volume shortcut only when the latest command is accepted, never next to a rejection', async () => {
+  const view = await render()
+  let resolve!: () => void
+  vi.mocked(native.playerControl).mockImplementationOnce(() => new Promise<void>(r => { resolve=r }))
+  keyboard('ArrowUp'); await flushPromises()
+  expect(view.find('[data-testid=player-osd]').exists()).toBe(false)
+  keyboard('ArrowDown'); await flushPromises()
+  expect(view.get('[data-testid=player-osd]').text()).toContain('65%')
+  resolve(); await flushPromises()
+  expect(view.get('[data-testid=player-osd]').text()).toContain('65%')
+  vi.mocked(native.playerControl).mockRejectedValueOnce({code:'COMMAND_REJECTED',message:'音量不可调'})
+  keyboard('ArrowUp'); await flushPromises()
+  expect(view.find('[data-testid=player-osd]').exists()).toBe(false)
+  expect(view.get('.soia-notice').text()).toContain('音量不可调')
 })
 
 it('does not rewind the replacement stream when the stop shortcut is still waiting for pause', async () => {

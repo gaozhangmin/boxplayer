@@ -14,6 +14,8 @@ pub(crate) mod quality;
 mod preferences;
 mod queue_load;
 mod sidecars;
+pub(crate) mod subtitle_container;
+pub(crate) mod subtitle_translate;
 pub(crate) mod thumbnail;
 #[cfg(target_os = "macos")]
 mod native_output_macos;
@@ -156,6 +158,8 @@ pub struct Snapshot {
     pub engine_version: String,
     pub embedded: bool,
     pub sequence: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_translation: Option<subtitle_translate::SubtitleTranslationState>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -194,6 +198,7 @@ impl Default for Snapshot {
             engine_version: String::new(),
             embedded: false,
             sequence: 0,
+            subtitle_translation: None,
         }
     }
 }
@@ -268,6 +273,7 @@ impl Control {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PlaybackTarget {
     session: String,
     timeline_revision: Option<u64>,
@@ -288,8 +294,23 @@ impl PlaybackTarget {
     }
 }
 
+async fn wait_for_control(received: tokio::sync::oneshot::Receiver<Result<(), AppError>>, timeout: Duration) -> Result<(), AppError> {
+    tokio::time::timeout(timeout, received).await
+        .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器未确认操作，请检查播放状态", true))?
+        .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?
+}
+
+fn chapter_target(count: i64, current: i64, forward: bool) -> Result<i64, AppError> {
+    if count <= 0 { return Err(AppError::new("NO_CHAPTERS", "此媒体没有章节信息", false)); }
+    let next = if forward { current.saturating_add(1) } else { current.saturating_sub(1) };
+    if !(0..count).contains(&next) {
+        return Err(AppError::new("CHAPTER_EDGE", if forward { "已是最后一章" } else { "没有上一章" }, false));
+    }
+    Ok(next)
+}
+
 enum Message {
-    Control(Control),
+    Control(Control, tokio::sync::oneshot::Sender<Result<(), AppError>>),
     Panel { target: PlaybackTarget, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
     PanelStats {
         session: String,
@@ -306,6 +327,42 @@ enum Message {
         expected: Box<Snapshot>,
         replacement: StreamReplacement,
         reply: tokio::sync::oneshot::Sender<Result<(), AppError>>,
+    },
+    CaptureSubtitleSource {
+        target: PlaybackTarget,
+        track_id: Option<i64>,
+        reply: tokio::sync::oneshot::Sender<Result<subtitle_translate::CapturedSubtitleTrack, AppError>>,
+    },
+    InstallTranslatedSubtitles {
+        target: PlaybackTarget,
+        bilingual_path: PathBuf,
+        bilingual_title: String,
+        translated_path: PathBuf,
+        translated_title: String,
+        original_track_id: i64,
+        mode: subtitle_translate::SubtitleTranslationMode,
+        bilingual_font: String,
+        bilingual_size: u32,
+        translated_on_top: bool,
+        cache_key: String,
+        cues: Vec<subtitle_translate::SubtitleCue>,
+        leases: Vec<String>,
+        translation: subtitle_translate::SubtitleTranslationState,
+        reply: tokio::sync::oneshot::Sender<Result<(i64, i64), AppError>>,
+    },
+    SetSubtitleTranslationMode {
+        target: PlaybackTarget,
+        mode: subtitle_translate::SubtitleTranslationMode,
+        translated_on_top: Option<bool>,
+        reply: tokio::sync::oneshot::Sender<Result<(), AppError>>,
+    },
+    ClearSubtitleTranslation {
+        target: PlaybackTarget,
+        reply: tokio::sync::oneshot::Sender<Result<Option<String>, AppError>>,
+    },
+    UpdateSubtitleTranslation {
+        session_id: String,
+        translation: Option<subtitle_translate::SubtitleTranslationState>,
     },
     Stop,
 }
@@ -338,6 +395,7 @@ pub struct Player {
     snapshot: Mutex<Snapshot>,
     server_switch: tokio::sync::Mutex<()>,
     worker: Mutex<Option<Worker>>,
+    ai_translate_cancel: Mutex<Option<(String, CancellationToken)>>,
 }
 impl Player {
     pub fn new() -> Arc<Self> {
@@ -345,6 +403,7 @@ impl Player {
             snapshot: Mutex::new(Snapshot::default()),
             server_switch: tokio::sync::Mutex::new(()),
             worker: Mutex::new(None),
+            ai_translate_cancel: Mutex::new(None),
         })
     }
     pub fn snapshot(&self) -> Snapshot {
@@ -380,7 +439,13 @@ impl Player {
         worker.sender.send(Message::Reconcile(send)).map_err(|_|AppError::new("PLAYER_IDENTITY","播放器身份同步通道已关闭",true))?;
         receive.recv_timeout(Duration::from_secs(5)).map_err(|_|AppError::new("PLAYER_IDENTITY","播放器身份同步尚未确认，请重试同步",true))?
     }
-    pub fn control(&self, mut control: Control) -> Result<(), AppError> {
+    pub async fn control(&self, control: Control) -> Result<(), AppError> {
+        let Some(received) = self.dispatch_control(control)? else { return Ok(()) };
+        // Do not block the WebView/main thread. A sent message is not proof that mpv applied it.
+        wait_for_control(received, Duration::from_secs(5)).await
+    }
+    fn dispatch_control(&self, mut control: Control)
+        -> Result<Option<tokio::sync::oneshot::Receiver<Result<(), AppError>>>, AppError> {
         let current = self.snapshot();
         if !control.matches(&current) {
             return Err(AppError::new(
@@ -453,12 +518,12 @@ impl Player {
                 return Err(AppError::new("SESSION_STALE", "Player session changed", true));
             }
             worker.queue.select(direction);
-            return Ok(());
+            return Ok(None); // Queue navigation already has separate in-flight/recovery semantics.
         }
-        worker
-            .sender
-            .send(Message::Control(control))
-            .map_err(|_| AppError::new("PLAYER_CLOSED", "Player has closed", true))
+        let (reply, received) = tokio::sync::oneshot::channel();
+        worker.sender.send(Message::Control(control, reply))
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "Player has closed", true))?;
+        Ok(Some(received))
     }
     pub(crate) fn capture_timeline(
         &self, session: String, timeline_revision: Option<u64>,
@@ -527,6 +592,173 @@ impl Player {
                 .map_err(|_| quality::stale())?;
         }
         received.await.map_err(|_| quality::stale())?
+    }
+    pub(crate) fn session_cancel_token(&self, session: &str) -> Option<CancellationToken> {
+        let current = self.snapshot.lock().unwrap();
+        if current.session_id != session {
+            return None;
+        }
+        let guard = self.worker.lock().unwrap();
+        guard.as_ref().map(|w| w.cancel.child_token())
+    }
+    pub(crate) fn begin_subtitle_translation(&self, session: &str) -> Option<CancellationToken> {
+        let base = self.session_cancel_token(session)?;
+        let token = base.child_token();
+        let mut active = self.ai_translate_cancel.lock().unwrap();
+        if let Some((_, previous)) = active.replace((session.to_string(), token.clone())) {
+            previous.cancel();
+        }
+        Some(token)
+    }
+    pub(crate) fn cancel_subtitle_translation(&self, session: &str) {
+        let mut active = self.ai_translate_cancel.lock().unwrap();
+        if active.as_ref().is_some_and(|(s, _)| s == session) {
+            if let Some((_, token)) = active.take() {
+                token.cancel();
+            }
+        }
+        drop(active);
+        let _ = self.update_subtitle_translation_state(session.to_string(), None);
+    }
+    pub(crate) fn update_subtitle_translation_state(
+        &self,
+        session_id: String,
+        translation: Option<subtitle_translate::SubtitleTranslationState>,
+    ) -> Result<(), AppError> {
+        let guard = self.worker.lock().unwrap();
+        if let Some(worker) = guard.as_ref() {
+            let _ = worker.sender.send(Message::UpdateSubtitleTranslation {
+                session_id,
+                translation,
+            });
+        }
+        Ok(())
+    }
+    pub(crate) async fn capture_subtitle_source(
+        &self,
+        target: PlaybackTarget,
+        track_id: Option<i64>,
+    ) -> Result<subtitle_translate::CapturedSubtitleTrack, AppError> {
+        target.validate(&self.snapshot.lock().unwrap())?;
+        let (reply, received) = tokio::sync::oneshot::channel();
+        {
+            let guard = self.worker.lock().unwrap();
+            let worker = guard
+                .as_ref()
+                .ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
+            worker
+                .sender
+                .send(Message::CaptureSubtitleSource {
+                    target,
+                    track_id,
+                    reply,
+                })
+                .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        }
+        tokio::time::timeout(Duration::from_secs(5), received)
+            .await
+            .map_err(|_| AppError::new("PLAYER_TIMEOUT", "读取字幕轨道超时", true))?
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn install_translated_subtitles(
+        &self,
+        target: PlaybackTarget,
+        bilingual_path: PathBuf,
+        bilingual_title: String,
+        translated_path: PathBuf,
+        translated_title: String,
+        original_track_id: i64,
+        mode: subtitle_translate::SubtitleTranslationMode,
+        bilingual_font: String,
+        bilingual_size: u32,
+        translated_on_top: bool,
+        cache_key: String,
+        cues: Vec<subtitle_translate::SubtitleCue>,
+        leases: Vec<String>,
+        translation: subtitle_translate::SubtitleTranslationState,
+    ) -> Result<(i64, i64), AppError> {
+        target.validate(&self.snapshot.lock().unwrap())?;
+        let (reply, received) = tokio::sync::oneshot::channel();
+        {
+            let guard = self.worker.lock().unwrap();
+            let worker = guard
+                .as_ref()
+                .ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
+            worker
+                .sender
+                .send(Message::InstallTranslatedSubtitles {
+                    target,
+                    bilingual_path,
+                    bilingual_title,
+                    translated_path,
+                    translated_title,
+                    original_track_id,
+                    mode,
+                    bilingual_font,
+                    bilingual_size,
+                    translated_on_top,
+                    cache_key,
+                    cues,
+                    leases,
+                    translation,
+                    reply,
+                })
+                .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        }
+        tokio::time::timeout(Duration::from_secs(10), received)
+            .await
+            .map_err(|_| AppError::new("SUBTITLE_TIMEOUT", "挂载译文字幕超时", true))?
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?
+    }
+    pub(crate) async fn set_subtitle_translation_mode(
+        &self,
+        target: PlaybackTarget,
+        mode: subtitle_translate::SubtitleTranslationMode,
+        translated_on_top: Option<bool>,
+    ) -> Result<(), AppError> {
+        target.validate(&self.snapshot.lock().unwrap())?;
+        let (reply, received) = tokio::sync::oneshot::channel();
+        {
+            let guard = self.worker.lock().unwrap();
+            let worker = guard
+                .as_ref()
+                .ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
+            worker
+                .sender
+                .send(Message::SetSubtitleTranslationMode {
+                    target,
+                    mode,
+                    translated_on_top,
+                    reply,
+                })
+                .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        }
+        tokio::time::timeout(Duration::from_secs(5), received)
+            .await
+            .map_err(|_| AppError::new("SUBTITLE_TIMEOUT", "切换字幕模式超时", true))?
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?
+    }
+    pub(crate) async fn clear_subtitle_translation(
+        &self,
+        target: PlaybackTarget,
+    ) -> Result<Option<String>, AppError> {
+        target.validate(&self.snapshot.lock().unwrap())?;
+        let (reply, received) = tokio::sync::oneshot::channel();
+        {
+            let guard = self.worker.lock().unwrap();
+            let worker = guard
+                .as_ref()
+                .ok_or_else(|| AppError::new("PLAYER_IDLE", "播放器未运行", false))?;
+            worker
+                .sender
+                .send(Message::ClearSubtitleTranslation { target, reply })
+                .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        }
+        tokio::time::timeout(Duration::from_secs(5), received)
+            .await
+            .map_err(|_| AppError::new("SUBTITLE_TIMEOUT", "清除翻译字幕超时", true))?
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?
     }
 
     pub fn start(
@@ -971,6 +1203,14 @@ fn run_worker(
     let mut pending_seek: Option<PendingSeek> = None;
     let mut remote_subtitles: Vec<Subtitle> = Vec::new();
     let mut sidecars = Sidecars::default();
+    let mut ai_sub_leases: Vec<String> = Vec::new();
+    let mut ai_bilingual_cues: Vec<subtitle_translate::SubtitleCue> = Vec::new();
+    let mut ai_bilingual_path: Option<PathBuf> = None;
+    let mut ai_bilingual_title = String::new();
+    let mut ai_bilingual_font = String::new();
+    let mut ai_bilingual_size: u32 = 55;
+    let mut ai_translated_on_top = true;
+    let mut ai_translation_cache_key: Option<String> = None;
     let subtitle_queue = state.session_id.clone();
     let mut recovery_tracks: Option<RecoveryTracks> = None;
     let mut last_tracks: Option<RecoveryTracks> = None;
@@ -1008,6 +1248,14 @@ fn run_worker(
             state.tracks.clear();
             state.chapters.clear();
             state.captions = panel::Captions::default();
+            state.subtitle_translation = None;
+            for lease in ai_sub_leases.drain(..) {
+                crate::media_assets::discard_temporary("player", &lease);
+            }
+            ai_bilingual_cues.clear();
+            ai_bilingual_path = None;
+            ai_bilingual_title.clear();
+            ai_translation_cache_key = None;
             state.cloud_quality = None;
             state.server_playback = None;
             state.server_media_source_id = None;
@@ -1096,6 +1344,171 @@ fn run_worker(
                         .then(|| panel::playback_stats(&mpv));
                     let _ = reply.send(result);
                 }
+                Message::UpdateSubtitleTranslation { session_id, translation } => {
+                    if session_id == state.session_id {
+                        state.subtitle_translation = translation;
+                        owner.publish(app, state.clone());
+                    }
+                }
+                Message::CaptureSubtitleSource { target, track_id, reply } => {
+                    let result = if let Err(error) = target.validate(&state) {
+                        Err(error)
+                    } else if !loaded {
+                        Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true))
+                    } else {
+                        capture_subtitle_track(
+                            &mpv,
+                            &sidecars,
+                            &queue[index],
+                            &remote_subtitles,
+                            proxies.urls.first().map(String::as_str),
+                            track_id,
+                        )
+                    };
+                    let _ = reply.send(result);
+                }
+                Message::InstallTranslatedSubtitles {
+                    target,
+                    bilingual_path,
+                    bilingual_title,
+                    translated_path,
+                    translated_title,
+                    original_track_id,
+                    mode,
+                    bilingual_font,
+                    bilingual_size,
+                    translated_on_top,
+                    cache_key,
+                    cues,
+                    leases,
+                    mut translation,
+                    reply,
+                } => {
+                    let result = if let Err(error) = target.validate(&state) {
+                        Err(error)
+                    } else if !loaded {
+                        Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true))
+                    } else {
+                        install_translated_tracks(
+                            &mut mpv,
+                            &bilingual_path,
+                            &bilingual_title,
+                            &translated_path,
+                            &translated_title,
+                            original_track_id,
+                            mode,
+                        )
+                        .map(|(bi_id, tr_id)| {
+                            for lease in ai_sub_leases.drain(..) {
+                                crate::media_assets::discard_temporary("player", &lease);
+                            }
+                            ai_sub_leases = leases;
+                            ai_bilingual_cues = cues;
+                            ai_bilingual_path = Some(bilingual_path);
+                            ai_bilingual_title = bilingual_title;
+                            ai_bilingual_font = bilingual_font;
+                            ai_bilingual_size = bilingual_size;
+                            ai_translated_on_top = translated_on_top;
+                            ai_translation_cache_key = Some(cache_key);
+                            translation.bilingual_track_id = Some(bi_id);
+                            translation.translated_track_id = Some(tr_id);
+                            translation.original_track_id = Some(original_track_id);
+                            state.tracks = tracks(&mpv);
+                            state.subtitle_translation = Some(translation);
+                            owner.publish(app, state.clone());
+                            (bi_id, tr_id)
+                        })
+                    };
+                    let _ = reply.send(result);
+                }
+                Message::SetSubtitleTranslationMode {
+                    target,
+                    mode,
+                    translated_on_top,
+                    reply,
+                } => {
+                    let result = if let Err(error) = target.validate(&state) {
+                        Err(error)
+                    } else if !loaded {
+                        Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true))
+                    } else if let Some(ref mut tr) = state.subtitle_translation {
+                        if let Some(on_top) = translated_on_top {
+                            if on_top != ai_translated_on_top {
+                                ai_translated_on_top = on_top;
+                                if let (Some(bi_path), Some(bi_id)) = (&ai_bilingual_path, tr.bilingual_track_id) {
+                                    if !ai_bilingual_cues.is_empty() {
+                                        let content = subtitle_translate::render_bilingual_ass(
+                                            &ai_bilingual_cues,
+                                            &ai_bilingual_font,
+                                            ai_bilingual_size,
+                                            on_top,
+                                        );
+                                        let _ = std::fs::write(bi_path, content);
+                                        if mpv.command(&["sub-reload", &bi_id.to_string()]).is_err() {
+                                            let _ = mpv.command(&["sub-remove", &bi_id.to_string()]);
+                                            let bi_str = bi_path.to_string_lossy();
+                                            if mpv.command(&["sub-add", &bi_str, "auto", &ai_bilingual_title]).is_ok() {
+                                                if let Some(new_id) = find_external_sub_track_id(&mpv, bi_path) {
+                                                    tr.bilingual_track_id = Some(new_id);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let chosen_id = match mode {
+                            subtitle_translate::SubtitleTranslationMode::Bilingual => tr.bilingual_track_id,
+                            subtitle_translate::SubtitleTranslationMode::TranslatedOnly => tr.translated_track_id,
+                            subtitle_translate::SubtitleTranslationMode::OriginalOnly => tr.original_track_id,
+                        };
+                        if let Some(sid) = chosen_id {
+                            let _ = mpv.set("secondary-sid", "no");
+                            mpv.set("sid", &sid.to_string()).map(|()| {
+                                tr.mode = mode;
+                            })
+                        } else {
+                            Err(AppError::new("TRACK_INVALID", "未找到对应的 AI 字幕轨道", false))
+                        }
+                    } else {
+                        Err(AppError::new("SUBTITLE_NOT_TRANSLATED", "请先翻译当前字幕", false))
+                    };
+                    if result.is_ok() {
+                        sidecars.primary = None;
+                        state.tracks = tracks(&mpv);
+                        owner.publish(app, state.clone());
+                    }
+                    let _ = reply.send(result);
+                }
+                Message::ClearSubtitleTranslation { target, reply } => {
+                    let result = if let Err(error) = target.validate(&state) {
+                        Err(error)
+                    } else if !loaded {
+                        Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true))
+                    } else {
+                        if let Some(tr) = state.subtitle_translation.take() {
+                            if let Some(orig_id) = tr.original_track_id {
+                                let _ = mpv.set("sid", &orig_id.to_string());
+                            }
+                            if let Some(bi_id) = tr.bilingual_track_id {
+                                let _ = mpv.command(&["sub-remove", &bi_id.to_string()]);
+                            }
+                            if let Some(tr_id) = tr.translated_track_id {
+                                let _ = mpv.command(&["sub-remove", &tr_id.to_string()]);
+                            }
+                        }
+                        for lease in ai_sub_leases.drain(..) {
+                            crate::media_assets::discard_temporary("player", &lease);
+                        }
+                        ai_bilingual_cues.clear();
+                        ai_bilingual_path = None;
+                        ai_bilingual_title.clear();
+                        state.tracks = tracks(&mpv);
+                        owner.publish(app, state.clone());
+                        Ok(ai_translation_cache_key.take())
+                    };
+                    let _ = reply.send(result);
+                }
                 Message::SwitchStream { expected, replacement, reply } => {
                     if expected.session_id != state.session_id || expected.item_id != state.item_id
                         || expected.source_id != state.source_id || expected.queue_index != state.queue_index
@@ -1134,17 +1547,21 @@ fn run_worker(
                         }
                     }
                 }
-                Message::Control(control) => {
-                    if !control.matches(&state)
-                        || (control.targets_timeline() && (!loaded || load_cancel.is_cancelled()))
-                    {
+                Message::Control(control, reply) => {
+                    if reply.is_closed() { continue; } // Do not execute an expired request later.
+                    if !control.matches(&state) {
+                        let _ = reply.send(Err(AppError::new("SESSION_STALE", "播放会话已变化", true)));
+                        continue;
+                    }
+                    if control.targets_timeline() && (!loaded || load_cancel.is_cancelled()) {
+                        let _ = reply.send(Err(AppError::new("PLAYER_LOADING", "请等待当前视频加载完成", true)));
                         continue;
                     }
                     let value = control.value.unwrap_or(0.0);
                     let result = match control.action.as_str() {
                         "pause" => {
-                            want_paused = value != 0.0;
-                            mpv.set("pause", if want_paused { "yes" } else { "no" })
+                            let next = value != 0.0;
+                            mpv.set("pause", if next { "yes" } else { "no" }).map(|()| want_paused = next)
                         }
                         "seek" | "seekRelative" | "seekForward" | "seekBackward" => {
                             let duration = if state.duration > 0.0 {
@@ -1205,33 +1622,34 @@ fn run_worker(
                             let result = mpv.set(property, &id);
                             if result.is_ok() {
                                 *planned = None;
+                                if control.action == "subtitle" {
+                                    if let (Some(tid), Some(ref mut tr)) = (control.track_id, state.subtitle_translation.as_mut()) {
+                                        if tr.bilingual_track_id == Some(tid) {
+                                            tr.mode = subtitle_translate::SubtitleTranslationMode::Bilingual;
+                                        } else if tr.translated_track_id == Some(tid) {
+                                            tr.mode = subtitle_translate::SubtitleTranslationMode::TranslatedOnly;
+                                        } else if tr.original_track_id == Some(tid) {
+                                            tr.mode = subtitle_translate::SubtitleTranslationMode::OriginalOnly;
+                                        }
+                                    }
+                                }
                             }
                             result
                         }
                         "nextChapter" | "previousChapter" => {
                             let count = mpv.number("chapters").map(|n| n as i64).unwrap_or(0);
-                            if count <= 0 {
-                                Ok(())
-                            } else {
-                                let current = mpv.number("chapter").map(|n| n as i64).unwrap_or(0);
-                                let delta = if control.action == "nextChapter" { 1 } else { -1 };
-                                let target = (current + delta).clamp(0, count - 1);
-                                if target == current {
-                                    Ok(())
-                                } else {
-                                    let position = mpv.number(&format!("chapter-list/{target}/time"));
-                                    mpv.set("chapter", &target.to_string()).map(|()| {
-                                        pending_seek = position.map(PendingSeek::new);
-                                        intro_pending = false;
-                                    })
-                                }
-                            }
+                            let current = mpv.number("chapter").map(|n| n as i64).unwrap_or(-1);
+                            chapter_target(count, current, control.action == "nextChapter").and_then(|target| {
+                                let position = mpv.number(&format!("chapter-list/{target}/time"));
+                                mpv.set("chapter", &target.to_string()).map(|()| {
+                                    pending_seek = position.map(PendingSeek::new);
+                                    intro_pending = false;
+                                })
+                            })
                         }
                         _ => Ok(()),
                     };
-                    if result.is_err() {
-                        state.error = Some("Player control failed".into());
-                    }
+                    let _ = reply.send(result);
                 }
             }
         }
@@ -1524,6 +1942,21 @@ fn run_worker(
                 chapters_changed = false;
             }
             state.captions = panel::captions(&mpv, capture_captions);
+            if capture_captions {
+                if let Some(ref tr) = state.subtitle_translation {
+                    if tr.mode == subtitle_translate::SubtitleTranslationMode::Bilingual {
+                        if let Some(bi_id) = tr.bilingual_track_id {
+                            if mpv.number("sid").map(|v| v as i64) == Some(bi_id) {
+                                state.captions.primary_bilingual = lookup_active_bilingual_caption(
+                                    &ai_bilingual_cues,
+                                    &mpv,
+                                    state.position,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             if state.state != "error" {
                 last_tracks = Some(RecoveryTracks::capture(&mpv, &sidecars));
             }
@@ -1587,6 +2020,10 @@ fn run_worker(
         save(library, &queue[index], &state);
     }
     sidecars.reset(&mut mpv);
+    for lease in ai_sub_leases.drain(..) {
+        crate::media_assets::discard_temporary("player", &lease);
+    }
+    ai_bilingual_cues.clear();
     drop(proxies);
     // Destroy mpv before its host window; native render callbacks can synchronously touch AppKit.
     drop(mpv);
@@ -1597,6 +2034,176 @@ fn run_worker(
 fn next_queue_index(index:usize,length:usize,repeat:bool)->Option<usize>{
     if length==0||index>=length{return None}
     if index+1<length{Some(index+1)}else if repeat{Some(0)}else{None}
+}
+
+fn capture_subtitle_track(
+    mpv: &ffi::Mpv,
+    sidecars: &Sidecars,
+    item: &PlayItem,
+    remote_subtitles: &[Subtitle],
+    proxy_url: Option<&str>,
+    requested_track_id: Option<i64>,
+) -> Result<subtitle_translate::CapturedSubtitleTrack, AppError> {
+    let list = mpv
+        .json("track-list")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let sub_tracks: Vec<&serde_json::Value> = list
+        .iter()
+        .filter(|t| t["type"].as_str() == Some("sub"))
+        .collect();
+    if sub_tracks.is_empty() {
+        return Err(AppError::new(
+            "SUBTITLE_MISSING",
+            "当前视频没有可翻译的字幕轨道，请先加载或搜索文本字幕",
+            false,
+        ));
+    }
+    let secondary_sid = mpv.number("secondary-sid").map(|v| v as i64);
+    let picked = if let Some(tid) = requested_track_id {
+        sub_tracks
+            .iter()
+            .copied()
+            .find(|t| t["id"].as_i64() == Some(tid))
+            .ok_or_else(|| AppError::new("TRACK_INVALID", "未找到指定的字幕轨道", false))?
+    } else {
+        sub_tracks
+            .iter()
+            .copied()
+            .find(|t| {
+                t["selected"].as_bool() == Some(true) && t["id"].as_i64() != secondary_sid
+            })
+            .or_else(|| {
+                sub_tracks.iter().copied().find(|t| {
+                    !subtitle_container::is_bitmap_subtitle_codec(
+                        t["codec"].as_str().unwrap_or(""),
+                    )
+                })
+            })
+            .unwrap_or(sub_tracks[0])
+    };
+    let tid = picked["id"]
+        .as_i64()
+        .ok_or_else(|| AppError::new("TRACK_INVALID", "字幕轨道标识无效", false))?;
+    let external = picked["external"].as_bool() == Some(true);
+    let sub_ordinal = sub_tracks
+        .iter()
+        .filter(|t| t["external"].as_bool() != Some(true))
+        .position(|t| t["id"].as_i64() == Some(tid))
+        .unwrap_or(0);
+    let sidecar_media = if external {
+        sidecars.external_file_id(tid).and_then(|fid| {
+            item.subtitles
+                .iter()
+                .chain(remote_subtitles.iter())
+                .find(|s| s.media.file_id == fid)
+                .map(|s| s.media.clone())
+        })
+    } else {
+        None
+    };
+    let media_url = proxy_url
+        .map(str::to_owned)
+        .or_else(|| mpv.string("path"));
+    Ok(subtitle_translate::CapturedSubtitleTrack {
+        track_id: tid,
+        codec: picked["codec"].as_str().unwrap_or("").to_string(),
+        language: picked["lang"].as_str().unwrap_or("").to_string(),
+        title: picked["title"].as_str().unwrap_or("").to_string(),
+        external,
+        external_filename: picked["external-filename"].as_str().map(str::to_owned),
+        src_id: picked["src-id"].as_i64(),
+        sub_ordinal,
+        media_url,
+        sidecar_media,
+    })
+}
+
+fn find_external_sub_track_id(mpv: &ffi::Mpv, path: &std::path::Path) -> Option<i64> {
+    let list = mpv.json("track-list")?;
+    let array = list.as_array()?;
+    array
+        .iter()
+        .rev()
+        .filter(|t| t["type"].as_str() == Some("sub"))
+        .find(|t| {
+            t["external-filename"]
+                .as_str()
+                .is_some_and(|f| std::path::Path::new(f) == path)
+        })
+        .or_else(|| {
+            array
+                .iter()
+                .rev()
+                .find(|t| t["type"].as_str() == Some("sub") && t["external"].as_bool() == Some(true))
+        })?["id"]
+        .as_i64()
+}
+
+fn install_translated_tracks(
+    mpv: &mut ffi::Mpv,
+    bilingual_path: &std::path::Path,
+    bilingual_title: &str,
+    translated_path: &std::path::Path,
+    translated_title: &str,
+    original_track_id: i64,
+    mode: subtitle_translate::SubtitleTranslationMode,
+) -> Result<(i64, i64), AppError> {
+    let bi_str = bilingual_path.to_string_lossy();
+    mpv.command(&["sub-add", &bi_str, "auto", bilingual_title])?;
+    let bi_id = find_external_sub_track_id(mpv, bilingual_path)
+        .ok_or_else(|| AppError::new("SUBTITLE_ADD", "无法读取双语字幕轨道 ID", true))?;
+
+    let tr_str = translated_path.to_string_lossy();
+    mpv.command(&["sub-add", &tr_str, "auto", translated_title])?;
+    let tr_id = find_external_sub_track_id(mpv, translated_path)
+        .ok_or_else(|| AppError::new("SUBTITLE_ADD", "无法读取译文字幕轨道 ID", true))?;
+
+    let _ = mpv.set("secondary-sid", "no");
+    let target_sid = match mode {
+        subtitle_translate::SubtitleTranslationMode::Bilingual => bi_id,
+        subtitle_translate::SubtitleTranslationMode::TranslatedOnly => tr_id,
+        subtitle_translate::SubtitleTranslationMode::OriginalOnly => original_track_id,
+    };
+    mpv.set("sid", &target_sid.to_string())?;
+    Ok((bi_id, tr_id))
+}
+
+fn lookup_active_bilingual_caption(
+    cues: &[subtitle_translate::SubtitleCue],
+    mpv: &ffi::Mpv,
+    fallback_pos: f64,
+) -> Option<[String; 2]> {
+    if cues.is_empty() {
+        return None;
+    }
+    let pos = mpv.number("time-pos").unwrap_or(fallback_pos);
+    let delay = mpv.number("sub-delay").unwrap_or(0.0);
+    let sub_ms = ((pos - delay).max(0.0) * 1000.0) as u64;
+    let active: Vec<&subtitle_translate::SubtitleCue> = cues
+        .iter()
+        .filter(|c| sub_ms >= c.start_ms && sub_ms <= c.end_ms)
+        .collect();
+    if active.is_empty() {
+        return None;
+    }
+    let translated = active
+        .iter()
+        .filter_map(|c| c.translated.as_deref().or(Some(c.text.as_str())))
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let original = active
+        .iter()
+        .map(|c| c.text.as_str())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if translated.is_empty() && original.is_empty() {
+        None
+    } else {
+        Some([translated, original])
+    }
 }
 #[cfg(test)]
 mod queue_mode_tests {
@@ -1805,7 +2412,7 @@ mod playback_appearance_defaults_tests {
 
 #[cfg(test)]
 mod timeline_target_tests {
-    use super::{panel, Control, ControlTarget, Duration, Instant, PendingSeek, PlaybackTarget, Player, Snapshot};
+    use super::{chapter_target, wait_for_control, panel, Control, ControlTarget, Duration, Instant, PendingSeek, PlaybackTarget, Player, Snapshot};
     use serde_json::json;
 
     #[test]
@@ -1842,6 +2449,28 @@ mod timeline_target_tests {
         assert!(PlaybackTarget::session("session".into()).validate(&player.snapshot()).is_ok());
     }
 
+    #[tokio::test]
+    async fn a_control_reports_the_worker_result_and_expires_without_replay() {
+        use tokio::sync::oneshot;
+        let (reply, received) = oneshot::channel();
+        reply.send(Err(crate::settings::AppError::new("TEST_DENIED", "not applied", false))).unwrap();
+        assert_eq!(wait_for_control(received, Duration::from_millis(30)).await.unwrap_err().code, "TEST_DENIED");
+        let (reply, received) = oneshot::channel();
+        assert_eq!(wait_for_control(received, Duration::from_millis(10)).await.unwrap_err().code, "PLAYER_TIMEOUT");
+        assert!(reply.is_closed());
+        let (reply, received) = oneshot::channel();
+        drop(reply);
+        assert_eq!(wait_for_control(received, Duration::from_millis(30)).await.unwrap_err().code, "PLAYER_CLOSED");
+    }
+    #[test]
+    fn chapter_selection_is_actionable_or_explains_why_no_change_was_made() {
+        assert_eq!(chapter_target(0, -1, true).unwrap_err().code, "NO_CHAPTERS");
+        assert_eq!(chapter_target(3, 2, true).unwrap_err().code, "CHAPTER_EDGE");
+        assert_eq!(chapter_target(3, 0, false).unwrap_err().code, "CHAPTER_EDGE");
+        assert_eq!(chapter_target(3, -1, true).unwrap(), 0);
+        assert_eq!(chapter_target(3, 1, false).unwrap(), 0);
+        assert_eq!(chapter_target(3, 1, true).unwrap(), 2);
+    }
     #[test]
     fn queued_controls_cannot_reach_a_replacement_with_the_same_visible_identity() {
         let mut state = Snapshot {

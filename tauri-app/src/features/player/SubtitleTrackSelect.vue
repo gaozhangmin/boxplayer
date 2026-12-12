@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { PlayerSnapshot, PlayerTrack } from '@/platform/contracts'
+import SubtitleAiTranslate from './SubtitleAiTranslate.vue'
 
 const props = defineProps<{ snapshot: PlayerSnapshot }>()
 const emit = defineEmits<{ track: [kind: 'subtitle' | 'subtitleSecondary', id: number] }>()
@@ -27,5 +28,6 @@ const selectedId = (event: Event) => Number((event.target as HTMLSelectElement).
         <option v-for="track in tracks" :key="track.id" :value="track.id">{{ name(track) }}</option>
       </select>
     </label>
+    <SubtitleAiTranslate :snapshot="snapshot" />
   </div>
 </template>

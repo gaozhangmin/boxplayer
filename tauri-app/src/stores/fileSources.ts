@@ -37,6 +37,13 @@ export const useFileSourcesStore = defineStore('fileSources', () => {
   function removeBookmark(id:string) { preferences.value.favorites=preferences.value.favorites.filter(item=>item.id!==id) }
   function findBookmark(id?:string):FolderBookmark|undefined { return preferences.value.favorites.find(item=>item.id===id) }
   const accounts = ref<Account[]>([])
+  // Consumers that only need identities or bookmarks do not need to probe the runtime.
+  type SourceListState = 'idle' | 'loading' | 'ready' | 'error'
+  const loadPhase = ref<SourceListState>()
+  const sourceListState = computed<SourceListState>({
+    get: () => loadPhase.value ?? (isNative() ? 'idle' : 'ready'),
+    set: phase => { loadPhase.value = phase },
+  })
   const serverRevision=ref(0)
   const refreshServerFavorites=()=>{serverRevision.value++}
   window.addEventListener('boxplayer:server-home-changed',refreshServerFavorites);window.addEventListener('storage',refreshServerFavorites)
@@ -75,6 +82,7 @@ export const useFileSourcesStore = defineStore('fileSources', () => {
   }
   async function refresh() {
     if (!isNative()) return
+    if (!loaded || loadPhase.value === 'error') loadPhase.value = 'loading'
     // Callers validate ownership after awaiting refresh, so an obsolete
     // read must defer to its replacement before those callers continue.
     const current: Promise<void> = Promise.all([localSources(), accountsList()]).then(([sources, remote]) => {
@@ -96,12 +104,14 @@ export const useFileSourcesStore = defineStore('fileSources', () => {
         mediaServers: remote.filter(account => ['jellyfin', 'emby', 'plex'].includes(account.providerId))
           .map(account => ({ id: account.id, name: account.name })),
       }
+      loadPhase.value = 'ready'
     }, error => {
       if (latestRefresh !== current) return latestRefresh
+      loadPhase.value = 'error'
       throw error
     })
     latestRefresh = current
     return current
   }
-  return { selectSourceSort, recordPlayback, accounts, snapshot, preferences, cards, favoriteCards, homeCards, refreshServerFavorites, bookmark, rename, reorder, removeBookmark, findBookmark, replaceSnapshot, refresh }
+  return { selectSourceSort, recordPlayback, accounts, sourceListState, snapshot, preferences, cards, favoriteCards, homeCards, refreshServerFavorites, bookmark, rename, reorder, removeBookmark, findBookmark, replaceSnapshot, refresh }
 })

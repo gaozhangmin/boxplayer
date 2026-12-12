@@ -121,12 +121,12 @@
   border: 1px solid rgba(255, 255, 255, .075);
   color: rgba(255, 255, 255, .74);
   font-size: 20px;
-  font-weight: 800
+  font-weight: 700
 }
 
 .mineradio-detail .detail-title {
   font-size: 18px;
-  font-weight: 760;
+  font-weight: 700;
   color: rgba(255, 255, 255, .96);
   white-space: nowrap;
   overflow: hidden;
@@ -203,7 +203,7 @@
 
 .mineradio-detail .detail-section-title {
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .12em;
   color: rgba(255, 255, 255, .64)
 }
@@ -217,7 +217,7 @@
   color: rgba(255, 255, 255, .74);
   font: inherit;
   font-size: 12px;
-  font-weight: 760;
+  font-weight: 700;
   cursor: pointer;
   transition: border-color .18s, background .18s, color .18s, transform .18s
 }

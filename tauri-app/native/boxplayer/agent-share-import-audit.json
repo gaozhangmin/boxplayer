@@ -42,7 +42,7 @@
     },
     {
       "path": "src/features/netdisk-agent/components/ShareImportSelection.vue",
-      "sha256": "9a53e9a9b3f003ccbb77c22c37f0190b912af1e257e887ac41ddb067d6709f0a"
+      "sha256": "a5992244252919d3ce00e804c0e92e8c17121c28204b86629c7f3767a95c7680"
     },
     {
       "path": "scripts/verify-agent-share-import.mjs",
