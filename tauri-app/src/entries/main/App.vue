@@ -154,8 +154,14 @@ const globalScanProcessedLabel = computed(() => {
     ? `已发现 ${videoCatalog.scanCount} 个视频、${music} 首歌曲、${book} 本书`
     : `${videoCatalog.scanCount} videos, ${music} tracks, ${book} books found`
 })
-const autoSigner=createAutoSigner(message=>toast.info(message))
-watch(()=>[settings.ready,settings.value.autoSign,fileSources.accounts.map(a=>a.id).join(',')],()=>{if(isNative()&&settings.ready)void autoSigner(fileSources.accounts,!!settings.value.autoSign)})
+const autoSigner=createAutoSigner(message=>toast.info(message,{duration:3000}))
+let previousAutoSign:boolean|undefined
+watch(()=>[settings.ready,settings.value.autoSign,fileSources.accounts.map(a=>a.id).join(',')] as const,([ready,enabled])=>{
+  if(!isNative()||!ready)return
+  const interactive=previousAutoSign===false&&!!enabled
+  previousAutoSign=!!enabled
+  void autoSigner(fileSources.accounts,!!enabled,{interactive})
+})
 const fileEntries = computed(() => buildFileSidebarEntries(fileSources.snapshot, t('directURL')))
 watch(fileEntries, entries => {
   const current = selected.value.source
@@ -191,6 +197,7 @@ watch(cloudEntries,entries=>{
 })
 function openCloud(id?:string) {
   const source=preferredCloudEntry(cloudEntries.value,id||localStorage.getItem(lastCloudAccountKey))
+  if(!source){if(id)selectSourceId(id);return}
   if(source?.sourceId)localStorage.setItem(lastCloudAccountKey,source.sourceId)
   filePageTitle.value='';fileCanBack.value=false
   navigate({key:'files',route:cloudRoute,source})
@@ -485,7 +492,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 
           </template>
           <KeepAlive :max="2">
-          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @media="showMedia" @source="selectSourceId" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
+          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @media="showMedia" @source="selectSourceId" @cloud="openCloud" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
           </KeepAlive>
         </div>
         <div

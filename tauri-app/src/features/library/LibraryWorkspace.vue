@@ -88,7 +88,7 @@ import {endpoint,request} from '@/features/sources/transport'
 const props=defineProps<{route:string;query?:string;toolbarTarget?:string;origin?:'home'|'library'}>()
 const toolbarReady=ref(false)
 onMounted(()=>{toolbarReady.value=true})
-const emit=defineEmits<{navigate:[route:string,origin?:'home'|'library'];media:[payload:any];source:[id:string];folder:[value:{sourceId:string;path:string;local:boolean;favoriteId:string}];server:[id:string,route:BrowseRoute];title:[title:string];detailActive:[active:boolean]}>()
+const emit=defineEmits<{navigate:[route:string,origin?:'home'|'library'];media:[payload:any];source:[id:string];cloud:[id:string];folder:[value:{sourceId:string;path:string;local:boolean;favoriteId:string}];server:[id:string,route:BrowseRoute];title:[title:string];detailActive:[active:boolean]}>()
 const catalog=useVideoCatalog(),musicLibrary=useMusicLibraryStore(),sources=useFileSourcesStore(),placement=usePlacement(),home=useHome(),bookmarks=useBookmarks(),agentStore=useAgentStore()
 function handoffMediaDetailToAgent(){
  const item=current.value
@@ -747,6 +747,8 @@ function homeLead(kind: 'resume'|'latest', remoteCards: UnifiedLibraryCard[]): U
 }
 const homeLayout=computed(()=>orderedHomeItems(withFixedHomeMenus([{id:'sources',title:home.titles.sources||'收藏夹',sourceId:'local',available:true},...routes.value]),home.$state).filter(item=>isHomeItemEnabled(item,home.$state)).map(item=>({item:{...item,title:home.titles[item.id]||item.title},row:homeRows.value.find(row=>row.key===item.id)})).filter(entry=>entry.item.id==='sources'?homeFavoriteCards.value.length:!!(entry.row?.count??entry.row?.cards.length)))
 const homeIsEmpty=computed(()=>!homeServerContent.value&&!homeLayout.value.length&&!homeResumeItems.value.length&&!directResumeCards.value.length&&!homeRecentItems.value.length)
+const homeRemoteDrives=computed(()=>sources.snapshot.drives.filter(drive=>drive.kind==='remote').map(drive=>({id:drive.id,name:drive.name})))
+const homeHasContentOrPinnedSources=computed(()=>homeServerContent.value||homeResumeItems.value.length>0||directResumeCards.value.length>0||homeRecentItems.value.length>0||homeLayout.value.some(entry=>entry.item.id!=='sources')||sources.favoriteCards.some(card=>!card.hiddenOnHome&&!home.hidden.includes('source:'+card.sourceId)&&!home.hidden.includes('source:folder:'+card.id)))
 const visibleHomeShelves=new Set<string>()
 function homeRowVisibility(id:string,visible:boolean){if(visible)visibleHomeShelves.add(id);else visibleHomeShelves.delete(id)}
 function openHomeMenu(id:string){if(id==='sources')navigateHome('favorites');else navigateHome(categoryRouteForHomeId(id))}
@@ -891,7 +893,25 @@ function finishFavoritePointer(event: PointerEvent) {
         </section>
         <HomeShelfViewport v-else-if="entry.row" v-show="!(section === 'collection' && selectedHomeRowKey === 'sources')" :snapshot="homeShelfSnapshot(entry.item.id)" :landscape="entry.row.landscape" @visible="visible => homeRowVisibility(entry.item.id, visible)"><UnifiedMediaRow :row="entry.row" :class="{ 'home-category-row': entry.row.grouped }" /></HomeShelfViewport>
         </template>
-        <SourceEmptyState v-if="section === 'home' && homeIsEmpty && !refreshing" home @add="showAddFileSource = true" />
+        <section v-if="section === 'home' && !refreshing && homeRemoteDrives.length && !homeHasContentOrPinnedSources" class="home-cloud-guide" data-testid="home-cloud-guide">
+          <div class="home-cloud-mark" aria-hidden="true" />
+          <h2>已连接 {{ homeRemoteDrives.length }} 个网盘来源</h2>
+          <p>当前主屏幕尚未扫描入库本地或媒体服务器影片；您可以直接打开已连接的网盘浏览、搜索和播放视频，或前往来源管理扫描目录。</p>
+          <div class="home-cloud-drive-actions">
+            <button
+              v-for="drive in homeRemoteDrives"
+              :key="drive.id"
+              type="button"
+              class="home-cloud-primary"
+              :data-testid="'home-open-cloud-' + drive.id"
+              @click="emit('cloud', drive.id)"
+            >
+              打开 {{ drive.name }}
+            </button>
+            <button type="button" class="home-cloud-secondary" data-testid="home-manage-sources" @click="showAddFileSource = true">{{ t('source.emptyAdd') }}</button>
+          </div>
+        </section>
+        <SourceEmptyState v-if="section === 'home' && homeIsEmpty && !refreshing && !homeRemoteDrives.length" home @add="showAddFileSource = true" />
       </div>
         <div v-if="isCatalogPage && selectedHomeRowKey === 'catalog:favorites'" class="favorite-page-wrap" :class="{ 'is-reordering': favoriteReordering }">
           <div v-if="favoriteReordering" class="source-reorder-hint" role="status"><span>{{ t('unified.dragSourceHint') }}</span><button @click="finishFavoriteReordering">{{ t('unified.reorderDone') }}</button></div>
@@ -1008,7 +1028,14 @@ button{font:inherit;color:inherit;cursor:pointer}
 :global(.arco-dropdown-option.unified-action-option){box-sizing:border-box;min-width:190px;width:max-content!important;max-width:calc(100vw - 48px);padding:0 12px!important;line-height:28px!important;margin:2px 4px!important;font-size:13px}:global(.unified-action-option .arco-dropdown-option-icon){display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:16px;margin-right:9px}:global(.unified-action-option .arco-dropdown-option-content){white-space:nowrap;line-height:28px}:global(.unified-action-option svg){display:block;flex-shrink:0}
 :global(.arco-dropdown-option.server-root-option){min-width:132px;padding:0 8px!important;margin:1px 3px!important;line-height:25px!important}:global(.server-root-option .arco-dropdown-option-icon){color:#ff8b25!important}
 :global(.arco-dropdown-option.browse-sort-option){color:#fff!important}:global(.browse-sort-option .arco-dropdown-option-icon){color:#ff8800!important}
-.source-screen-empty{display:flex;flex-direction:column}.source-screen-empty>.source-empty-state{flex:1;min-height:0}
+.source-screen-empty{display:flex;flex-direction:column}.source-screen-empty>.source-empty-state,.source-screen-empty>.home-cloud-guide{flex:1;min-height:0}
+.home-cloud-guide{display:flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-height:100%;padding:24px;text-align:center;grid-column:1/-1}
+.home-cloud-mark{width:144px;height:144px;flex-shrink:0;margin-bottom:24px;background:linear-gradient(135deg,#ff5c00,#ff9800);mask:url('/images/source-empty-mark.png') center/contain no-repeat}
+.home-cloud-guide h2{margin:0 0 12px;font-size:22px;font-weight:600;color:var(--color-text-1)}
+.home-cloud-guide p{margin:0 0 24px;font-size:16px;font-weight:500;line-height:1.5;color:var(--color-text-3);max-width:560px}
+.home-cloud-drive-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:12px}
+.home-cloud-primary{border:0;border-radius:9px;background:#ff8700;color:#fff;font:inherit;font-size:15px;font-weight:600;min-height:40px;padding:8px 20px;cursor:pointer}
+.home-cloud-secondary{border:1px solid var(--color-border-2);border-radius:9px;background:var(--color-fill-1);color:var(--color-text-1);font:inherit;font-size:15px;font-weight:500;min-height:40px;padding:8px 18px;cursor:pointer}
 .file-source-browser.file-sources-empty{display:flex;align-items:stretch}.file-sources-empty>.source-empty-state{flex:1;min-height:0}
 .file-source-browser{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,174px);align-content:start;gap:22px;padding:22px 36px}.file-source-card{padding:0;border:0;background:transparent;color:var(--color-text-1);text-align:left}.file-source-art{position:relative;aspect-ratio:2/3;border-radius:16px;background:var(--color-fill-2);display:grid;place-items:center;color:#ff8b25}.file-source-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}.file-source-art input{position:absolute;top:8px;right:8px}.file-source-card strong{display:block;font-size:13px;margin-top:10px}.file-source-list{display:flex;flex-direction:column;padding:0 16px;gap:0}.file-source-list .file-source-card{display:flex;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--color-border-2)}.file-source-list .file-source-art{width:86px;height:129px;flex-shrink:0;border-radius:8px}.file-source-list strong{margin:0;font-size:14px}.file-source-subtitle{display:block;margin-top:4px;font-size:12px;font-weight:400;color:var(--color-text-3)}.file-source-handle{margin-left:auto;color:var(--color-text-3)}.file-source-add{background:#ff8700!important;color:white!important;border-radius:22px}
 .file-source-art :deep(img.media-server-provider-icon) { position: static; inset: auto; object-fit: contain; border-radius: 0 }

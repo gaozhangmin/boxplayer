@@ -28,4 +28,22 @@ describe('original Ali ordinary and advanced search scopes',()=>{
  it('rejects results outside the selected physical drive',async()=>{vi.mocked(request).mockResolvedValue(response({items:[{...row,drive_id:'resource'}]}));await expect(aliSearchPage(account,'searchMovie range:backup')).rejects.toThrow('身份')});
  it('binds pagination to the full query including case and range',async()=>{const first=await aliSearchPage(account,'searchMovie range:backup');await expect(aliSearchPage(account,'searchmovie range:backup',first.nextCursor)).rejects.toThrow('范围不匹配')});
  it('does not route the open account through the web search endpoint',async()=>{await expect(aliSearchPage({...account,providerId:'alipan-open'},'searchMovie range:backup')).rejects.toThrow('范围');expect(request).not.toHaveBeenCalled()});
+ it('falls back from failed Aliyun Web search to paired OpenAPI search across drives and preserves web error when unpaired',async()=>{
+  vi.mocked(request)
+   .mockRejectedValueOnce({code:'ALIYUN_WEB',message:'阿里网页认证失败',retryable:true})
+   .mockResolvedValueOnce(response({items:[{drive_id:'backup',file_id:'b1',parent_file_id:'root',name:'Backup.mkv',type:'file'}],next_marker:''}))
+   .mockResolvedValueOnce(response({items:[{drive_id:'resource',file_id:'r1',parent_file_id:'root',name:'Resource.mkv',type:'file'}],next_marker:''}));
+  const first=await aliSearchPage(account,'searchMovie range:backup,resource');
+  expect(first.entries.map(e=>e.name)).toEqual(['Backup.mkv']);
+  expect(first.nextCursor).toBeTruthy();
+  expect(vi.mocked(request).mock.calls[1]![2]).toBe('https://openapi.alipan.com/adrive/v1.0/openFile/search');
+  const second=await aliSearchPage(account,'searchMovie range:backup,resource',first.nextCursor);
+  expect(second.entries.map(e=>e.name)).toEqual(['Resource.mkv']);
+  expect(second.nextCursor).toBeUndefined();
+
+  vi.mocked(request)
+   .mockRejectedValueOnce({code:'ALIYUN_WEB',message:'阿里网页认证失败',retryable:true})
+   .mockRejectedValueOnce({code:'ALIYUN_OPEN_AUTH',message:'开放平台未授权',retryable:false});
+  await expect(aliSearchPage(account,'searchMovie range:backup')).rejects.toMatchObject({code:'ALIYUN_WEB',message:'阿里网页认证失败'});
+ });
 })

@@ -79,7 +79,7 @@ pub struct QrCode {
 #[serde(rename_all = "camelCase")]
 pub struct QrStatus {
     status: &'static str,
-    account: Option<Account>,
+    pub(crate) account: Option<Account>,
 }
 fn valid_cookie(cookies: &str) -> bool {
     let has = |key: &str| {

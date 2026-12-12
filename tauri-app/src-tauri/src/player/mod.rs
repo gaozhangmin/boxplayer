@@ -1408,11 +1408,12 @@ fn run_worker(
                             if end.error < 0 {
                                 let stage = if loaded { "during_playback" } else { "open_input" };
                                 Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, stage, Some(end.error));
-                                if !loaded && end.error == ffi::ERROR_LOADING_FAILED
+                                if !loaded
+                                    && ffi::is_iso_fallback_error(end.error)
                                     && mpv.retry_non_bluray_iso(end.playlist_entry_id)?
                                 {
                                     if let Some(report) = &mut diagnostic { report.retry(); }
-                                    log::info!("Retrying local ISO through the regular media reader");
+                                    log::info!("Retrying ISO through the regular media reader");
                                     continue;
                                 }
                                 let recovery = proxies

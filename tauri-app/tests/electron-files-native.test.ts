@@ -128,3 +128,36 @@ it('retains local source and favorites when app removal fails',async()=>{
  await expect(removeLocalFolderFromApp(encodeLocal('failed',''))).rejects.toThrow('storage unavailable')
  expect(sources.snapshot.localFolders).toHaveLength(1);expect(sources.preferences.favorites).toHaveLength(1)
 })
+it('does not keep Quark QR loader mounted on begin failure and stops polling after poll error',async()=>{
+ vi.useFakeTimers()
+ vi.mocked(nativeCall).mockImplementation(async command=>{
+  if(command==='quark_begin')throw Error('夸克二维码获取失败')
+  if(command==='account_list')return [] as never
+  return null as never
+ })
+ const wrapper=mount(UserLogin,{props:{embedded:true,provider:'quark',sourceName:'Quark'}})
+ try{
+  await tick()
+  expect(wrapper.find('.loading').exists()).toBe(false)
+  expect(wrapper.find('.qrcodeframe img').exists()).toBe(false)
+  expect(wrapper.find('.arco-image').exists()).toBe(false)
+  expect(wrapper.text()).toContain('夸克二维码获取失败')
+
+  vi.mocked(nativeCall).mockImplementation(async command=>{
+   if(command==='quark_begin')return {sessionId:'q1',imageDataUrl:'data:image/png;base64,dGVzdA=='}
+   if(command==='quark_poll')throw Error('扫码状态轮询失败')
+   return null as never
+  })
+  await wrapper.find('.quark-login-toolbar button').trigger('click')
+  await tick()
+  expect(wrapper.find('.qrcodeframe img').exists()).toBe(true)
+  await vi.advanceTimersByTimeAsync(2000)
+  await tick()
+  expect(nativeCall).toHaveBeenCalledWith('quark_poll',{sessionId:'q1'})
+  expect(nativeCall).toHaveBeenCalledWith('quark_cancel',{sessionId:'q1'})
+  expect(wrapper.text()).toContain('扫码状态轮询失败')
+  await vi.advanceTimersByTimeAsync(6000)
+  await tick()
+  expect(vi.mocked(nativeCall).mock.calls.filter(([cmd])=>cmd==='quark_poll')).toHaveLength(1)
+ }finally{wrapper.unmount();vi.useRealTimers()}
+})

@@ -6,7 +6,7 @@ it('keeps original defaults and old settings payloads valid while providing isol
  expect(old.playbackPreferences).toBeUndefined()
  expect(old.metadataLanguage).toBeUndefined()
  expect(defaultSettings().metadataLanguage).toBe('zh-CN')
- expect(defaultPlaybackPreferences()).toEqual({ seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0, autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'', communitySegments:false, plexTextSubtitles:false })
+ expect(defaultPlaybackPreferences()).toEqual({ seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0, autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'', communitySegments:false, plexTextSubtitles:false, playerEngine:'embedded', customPlayerPath:'' })
  const first=defaultSettings(), second=defaultSettings()
  first.playbackPreferences!.subtitleSize=72
  expect(second.playbackPreferences!.subtitleSize).toBe(55)

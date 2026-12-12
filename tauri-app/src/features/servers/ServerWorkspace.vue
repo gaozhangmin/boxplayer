@@ -20,7 +20,7 @@ import {posterMenu as videoPosterMenu} from '../library/workspaceMenus'
 import ServerListing from './electron/ServerListing.vue'
 import AnchoredMenu from '../library/AnchoredMenu.vue'
 import WorkspaceContextMenu from '../library/WorkspaceContextMenu.vue'
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { Account } from '../sources/contracts'
 import {getServerPlaybackSource} from '../sources/serverVersions'
 import { serverFavorite } from '../sources/mediaServer'
@@ -71,6 +71,8 @@ let plexCatalogPager: ReturnType<typeof createPlexCatalogPager>
 let homeLoad: ReturnType<typeof createServerHomeRequestQueue> | undefined
 const homeStatistics=ref<Awaited<ReturnType<typeof serverHomeStatistics>>>()
 const seasonEpisodes=ref<ServerItem[]>(),selectedSeasonId=ref('')
+const seasonRequest = shallowRef<AbortController>()
+const seasonError = ref('')
 const facets = ref<FacetEntry[]>([]), detailChildren = ref<ServerItem[]>([]), similar = ref<ServerItem[]>([]), childrenOffset = ref<number>(), detailError = ref('')
 const detail = ref<ServerItem>(), nextOffset = ref<number>(), total = ref<number>(), loading = ref(false), working = ref(false), error = ref(''), status = ref('')
 const options = ref<BrowseOptions>({ sort: 'sortName', descending: false }), seed = ref(Date.now()), selecting = ref(false), selected = ref<string[]>([]), manager = ref(false)
@@ -209,7 +211,13 @@ async function load(append = false) {
   const cacheKey = JSON.stringify([account.id, account.providerId, account.baseUrl, account.userId])
   loading.value = true; error.value = ''; appendError.value = ''; pageLoadFailed.value = false
   if (!append) plexCatalogPager = undefined
-  if (!append) {homeStatistics.value=undefined; items.value = []; detail.value = undefined; nextOffset.value = undefined; total.value = undefined; homeRows.value = []; facets.value = []; detailChildren.value = []; similar.value = [];seasonEpisodes.value=undefined;selectedSeasonId.value=''; childrenOffset.value = undefined; detailError.value = '' }
+  if (!append) {
+    stopSeasonLoad()
+    seasonEpisodes.value = undefined
+    selectedSeasonId.value = ''
+    seasonError.value = ''
+    homeStatistics.value=undefined; items.value = []; detail.value = undefined; nextOffset.value = undefined; total.value = undefined; homeRows.value = []; facets.value = []; detailChildren.value = []; similar.value = []; childrenOffset.value = undefined; detailError.value = ''
+  }
   if (!append && target.kind === 'root') items.value = serverRootCache.get(cacheKey) || []
   try {
     // Global Home cards can pass a raw server directory route. Resolve its actual
@@ -271,7 +279,29 @@ function itemRoute(item: ServerItem) {
 }
 function select(item: ServerItem) { if (selecting.value) { selected.value = selected.value.includes(item.id) ? selected.value.filter(id => id !== item.id) : [...selected.value, item.id]; return } navigate(itemRoute(item)) }
 function openPerson(person: ServerPerson) { navigate({ kind: 'person', personId: person.id, title: person.name, libraryId: route.value.libraryId }) }
-async function loadSeason(item:ServerItem){const current=generation,account={...props.account};selectedSeasonId.value=item.id;try{const page=await browseServer(account,{kind:'children',id:item.id,title:item.name,libraryId:route.value.libraryId});if(current===generation&&selectedSeasonId.value===item.id)seasonEpisodes.value=page.items}catch(cause){if(current===generation)detailError.value=message(cause)}}
+function stopSeasonLoad() {
+  seasonRequest.value?.abort()
+  seasonRequest.value = undefined
+}
+
+async function loadSeason(item: ServerItem) {
+  stopSeasonLoad()
+  const request = seasonRequest.value = new AbortController()
+  const account = { ...props.account }
+  selectedSeasonId.value = item.id
+  seasonEpisodes.value = []
+  seasonError.value = ''
+  try {
+    const page = await browseServer(account, {
+      kind: 'children', id: item.id, title: item.name, libraryId: route.value.libraryId,
+    }, { signal: request.signal })
+    if (seasonRequest.value === request) seasonEpisodes.value = page.items
+  } catch (cause) {
+    if (seasonRequest.value === request) seasonError.value = message(cause)
+  } finally {
+    if (seasonRequest.value === request) seasonRequest.value = undefined
+  }
+}
 async function moreDetailChildren() { const item = detail.value, offset = childrenOffset.value, account = { ...props.account }, current = generation; if (!item || offset == null || loading.value) return; loading.value = true; try { const page = await browseServer(account, { kind: 'children', id: item.id, title: item.name }, { offset }); if (current !== generation) return; const ids = new Set(detailChildren.value.map(i=>i.id)), fresh = page.items.filter(i=>!ids.has(i.id)); if (page.nextOffset != null && !fresh.length) throw new Error('服务器未推进分页'); detailChildren.value.push(...fresh); childrenOffset.value = page.nextOffset } catch(e) { if (current === generation) detailError.value = message(e) } finally { if (current === generation) loading.value = false } }
 
 function openMenu(target: BrowseRoute, item?: ServerItem, favorite?: Favorite,toolbar=false) { menu.value = { target, item,toolbar, favorite: favorite || preferences.value.favorites.find(f => f.key === routeKey(target)) } }
@@ -419,7 +449,7 @@ watch([() => props.account.id, () => props.account.providerId, () => props.accou
 }, { immediate: true })
 function syncPreferences(event: Event) { if (event instanceof CustomEvent && event.detail !== props.account.id || event instanceof StorageEvent && event.key !== preferenceKey(props.account.id)) return; const value = readPreferences(props.account.id); if (JSON.stringify(value) === JSON.stringify(preferences.value)) return; preferences.value = value; if (route.value.kind === 'home') void load() }
 window.addEventListener('boxplayer:server-home-changed', syncPreferences); window.addEventListener('storage', syncPreferences)
-onBeforeUnmount(() => { alive = false; generation++; operation++; activeLoad?.abort(); plexCatalogPager = undefined; window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
+onBeforeUnmount(() => { alive = false; generation++; operation++; activeLoad?.abort(); stopSeasonLoad(); plexCatalogPager = undefined; window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
 defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate({ kind: 'root', title: '媒体库' }), openCategory: (category: Category, title?: string) => navigate(categoryRoute(category, title || categories.find(c => c.id === category)?.title || category)), playServerCategory, favoriteSelectedLibraries, openFavorite: (favorite: Favorite) => navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route), getPreferences: () => JSON.parse(JSON.stringify(preferences.value)) as ServerPreferences })
 </script>
 
@@ -466,7 +496,8 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
   </div>
   <ServerDetail v-else-if="route.kind === 'detail' && detail"
     :item="detail" :account="account" :children="detailChildren" :episodes="seasonEpisodes"
-    :selected-season-id="selectedSeasonId" :similar="similar" :busy="working" :menu-entries="detailMenuEntries"
+    :selected-season-id="selectedSeasonId" :season-loading="!!seasonRequest" :season-error="seasonError"
+    :similar="similar" :busy="working" :menu-entries="detailMenuEntries"
     @back="goBack" @play="(item, tracks) => play(itemRoute(item), 'play', item, tracks)" @action="detailAction"
     @play-extra="clip => safely(() => useVideoCatalog().play(serverPlaybackItem(clip, account)))"
     @select="select" @person="openPerson" @season="loadSeason"

@@ -28,11 +28,14 @@ export interface PlaybackPreferences {
   compactModeEnabled: boolean
   audioLanguage: string
   subtitleLanguage: string
+  playerEngine: 'embedded' | 'custom'
+  customPlayerPath: string
 }
 export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
   seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, communitySegments:false, plexTextSubtitles:false,
   hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
-  autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:''
+  autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'',
+  playerEngine: 'embedded', customPlayerPath: ''
 })
 export interface Settings {
   schemaVersion: 1

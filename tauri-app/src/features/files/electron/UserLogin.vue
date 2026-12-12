@@ -51,7 +51,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
           <div v-else class="aliyun-login-body">
             <ContentLoading v-if="loginLoading" :size="32" />
             <template v-else>
-              <a-image class="aliyun-login-qr" width="100%" :hide-footer="true" :preview="false"
+              <a-image v-if="qrCodeUrl" class="aliyun-login-qr" width="100%" :hide-footer="true" :preview="false"
                 :show-loader="true" :src="qrCodeUrl" @click="handleRefreshQrCodeUrl" />
               <a-alert :type="qrCodeStatusType">{{ qrCodeStatusTips }}</a-alert>
             </template>
@@ -78,6 +78,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
               <ContentLoading v-if="loginLoading" class="loading" :size="32" />
               <div class="qrcodeframe" v-if="!loginLoading">
                 <a-image
+                  v-if="qrCodeUrl"
                   width='250'
                   height='250'
                   :hide-footer='true'
@@ -116,7 +117,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
             <div id="loginframediv" class="loginframe">
               <ContentLoading v-if="loginLoading" class="loading" :size="32" />
               <div class="qrcodeframe" v-if="!loginLoading">
-                <div class="cloud189-qrcode-wrap">
+                <div v-if="qrCodeUrl" class="cloud189-qrcode-wrap">
                   <img :src="qrCodeUrl" width="250" height="250" alt="登录二维码"/>
                 </div>
                 <a-alert banner center :show-icon="false" :type="cloud189QrStatusType">
@@ -152,6 +153,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
             <div class="browser-login-hint">
               <p style="margin: 32px 0 8px; font-size: 15px;">{{ t('login.browserOpenedPrefix') }}百度网盘{{ t('login.authPageSuffix') }}</p>
               <p style="color: var(--color-text-3); font-size: 13px;">{{ t('login.browserContinue') }}</p>
+              <p style="color: var(--color-text-3); font-size: 12px; margin-top: 6px;">{{ t('login.baiduMultiAccountHint') }}</p>
               <a-button style="margin-top: 16px;" @click="handleReopenBaidu">{{ t('login.reopenBrowser') }}</a-button>
             </div>
           </div>
@@ -176,6 +178,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
             <ContentLoading v-if="loginLoading" class="loading" :size="32" />
             <div class="qrcodeframe" v-if="!loginLoading">
               <a-image
+                v-if="quarkQrImageUrl"
                 width='250'
                 height='250'
                 :hide-footer='true'
@@ -186,7 +189,7 @@ const {connectionFailure,cancelRemoteConnection,loginVisible,loginProviders,logi
                 :src="quarkQrImageUrl">
               </a-image>
               <a-alert banner center :show-icon="false" :type="quarkQrStatusType">
-                {{ quarkTips }}
+                {{ quarkTips || (quarkQrImageUrl ? '' : '二维码获取失败，请点击下方按钮重试') }}
               </a-alert>
             </div>
             <div class="quark-login-toolbar" v-if="!loginLoading">

@@ -86,29 +86,81 @@ async fn api(
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("")
 }
+fn first_text<'a>(value: &'a Value, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .find_map(|key| value[*key].as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or("")
+}
+fn sanitized_error_code(value: &Value) -> &str {
+    first_text(value, &["error", "code"])
+}
+fn valid_field(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 200 && !value.chars().any(char::is_control)
+}
 fn identity(site: &str, value: &Value) -> Result<(Account, Credentials), AppError> {
-    let email = text(value, "email").trim();
-    let token = text(value, "accessToken");
-    if email.is_empty()
-        || email.len() > 200
-        || !email.contains('@')
-        || token.is_empty()
-        || token.len() > 32768
-    {
-        return Err(error("账号交换未返回有效身份"));
-    }
     let origin = url::Url::parse(site)
         .map_err(|_| error("账号服务配置无效"))?
         .origin()
         .ascii_serialization();
-    let sync_user_id = text(value, "userId").trim();
+    let email = text(value, "email").trim();
+    let sync_user_id = first_text(value, &["userId", "user_id", "accountId", "sub"]);
+    let display_hint = first_text(value, &["displayName", "name", "nickname", "username", "login"]);
+    let token = text(value, "accessToken").trim();
+    if token.is_empty() {
+        log::warn!(
+            "boxplayer_account identity missing accessToken (has_email={}, has_user_id={})",
+            !email.is_empty(),
+            !sync_user_id.is_empty()
+        );
+        return Err(error("账号交换未返回访问令牌，请重新登录"));
+    }
+    if token.len() > 32768 || token.chars().any(char::is_control) {
+        log::warn!(
+            "boxplayer_account identity invalid accessToken length={}",
+            token.len()
+        );
+        return Err(error("账号访问令牌格式无效，请重新登录"));
+    }
+    let (user_id, name) = if valid_field(email) && email.contains('@') {
+        (email.to_lowercase(), email.to_owned())
+    } else if valid_field(sync_user_id) {
+        let name = if valid_field(display_hint) {
+            display_hint.to_owned()
+        } else if valid_field(email) {
+            email.to_owned()
+        } else {
+            let short_id: String = sync_user_id.chars().take(8).collect();
+            format!("BoxPlayer 账号 ({short_id})")
+        };
+        (format!("uid:{}", sync_user_id.to_lowercase()), name)
+    } else {
+        let keys: Vec<&str> = value
+            .as_object()
+            .map(|obj| obj.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        log::warn!(
+            "boxplayer_account identity missing identifier (email_present={}, email_len={}, email_has_at={}, user_id_present={}, keys={:?})",
+            !email.is_empty(),
+            email.len(),
+            email.contains('@'),
+            !sync_user_id.is_empty(),
+            keys
+        );
+        if email.len() > 200 {
+            return Err(error("账号邮箱长度超出限制"));
+        }
+        if !email.is_empty() && !email.contains('@') {
+            return Err(error("账号交换未返回有效邮箱或用户标识，请重试"));
+        }
+        return Err(error("账号交换未返回邮箱或账号标识，请确认账号信息后重试"));
+    };
     Ok((
         Account {
             id: String::new(),
             provider_id: "boxplayer".into(),
-            name: email.into(),
+            name,
             base_url: site.into(),
-            user_id: email.to_lowercase(),
+            user_id,
             device_id: String::new(),
             auth_origins: vec![origin],
         },
@@ -219,10 +271,28 @@ pub(crate) async fn refresh_session_at(
     )
     .await?;
     if refresh_status != 200 {
-        return Err(error("登录已失效，请重新登录"));
+        let code = sanitized_error_code(&refreshed);
+        log::warn!(
+            "boxplayer_account refresh failed status={} code={}",
+            refresh_status,
+            code
+        );
+        let msg = if matches!(refresh_status, 401 | 403) {
+            "登录已失效，请重新登录".to_owned()
+        } else if refresh_status >= 500 {
+            "账号服务暂时不可用，请稍后重试".to_owned()
+        } else {
+            format!("登录刷新失败（HTTP {refresh_status}），请重新登录")
+        };
+        return Err(error(&msg));
     }
-    if text(&refreshed, "email").is_empty() {
+    if text(&refreshed, "email").trim().is_empty() && account.name.contains('@') {
         refreshed["email"] = json!(account.name);
+    }
+    if first_text(&refreshed, &["userId", "user_id", "accountId", "sub"]).is_empty() {
+        if let Some(uid) = &existing_sync_user_id {
+            refreshed["userId"] = json!(uid);
+        }
     }
     let (identity, mut secret) = identity(site, &refreshed)?;
     if identity.user_id != account.user_id {
@@ -435,8 +505,17 @@ impl Sessions {
             });
         }
         if status != 200 {
+            let code = sanitized_error_code(&data);
+            log::warn!("boxplayer_account exchange failed status={} code={}", status, code);
             self.cancel(id);
-            return Err(error("账号确认失败，请重新登录"));
+            let msg = match code {
+                "expired_token" => "登录二维码已过期，请刷新重试".to_owned(),
+                "access_denied" => "已取消授权，未登录账号".to_owned(),
+                "invalid_grant" => "登录凭证已失效，请刷新二维码重试".to_owned(),
+                _ if status >= 500 => format!("账号服务暂时异常（HTTP {status}），请稍后重试"),
+                _ => format!("账号确认失败（HTTP {status}），请重新登录"),
+            };
+            return Err(error(&msg));
         }
         let (account, credentials) = identity(&session.site, &data)?;
         let unwrapped_dek = if let Some(transfer_val) = data.get("dekTransfer").filter(|v| !v.is_null()) {
@@ -514,6 +593,154 @@ mod tests {
             &json!({"accessToken":"synthetic-bearer"})
         )
         .is_err());
+
+        // Missing accessToken produces a token-specific diagnostic error.
+        let missing_token = identity(
+            "https://site.test",
+            &json!({"email":"user@example.test"}),
+        )
+        .err()
+        .unwrap();
+        assert!(missing_token.message.contains("访问令牌"));
+
+        // Invalid email format without userId produces an email diagnostic error.
+        let invalid_email = identity(
+            "https://site.test",
+            &json!({"email":"not-an-email","accessToken":"synthetic-bearer"}),
+        )
+        .err()
+        .unwrap();
+        assert!(invalid_email.message.contains("邮箱"));
+
+        // OAuth accounts without public email succeed when backend provides stable userId.
+        let (oauth_account, oauth_creds) = identity(
+            "https://site.test",
+            &json!({"email":null,"userId":"oauth_user_123456","name":"OAuth Member","accessToken":"synthetic-oauth-bearer","refreshToken":"synthetic-oauth-refresh"}),
+        )
+        .unwrap();
+        assert_eq!(oauth_account.user_id, "uid:oauth_user_123456");
+        assert_eq!(oauth_account.name, "OAuth Member");
+        assert_eq!(oauth_creds.provider_data["syncUserId"], "oauth_user_123456");
+
+        // Fallback name when neither email nor display name is supplied.
+        let (fallback_account, _) = identity(
+            "https://site.test",
+            &json!({"userId":"usr_987654321","accessToken":"synthetic-oauth-bearer"}),
+        )
+        .unwrap();
+        assert_eq!(fallback_account.user_id, "uid:usr_987654321");
+        assert_eq!(fallback_account.name, "BoxPlayer 账号 (usr_9876)");
+    }
+
+    #[tokio::test]
+    async fn email_less_account_refreshes_session_and_reports_specific_exchange_errors() {
+        use crate::accounts::Vault;
+        use axum::{http::StatusCode, routing::post, Json, Router};
+        #[derive(Default)]
+        struct MemoryVault(Mutex<HashMap<String, String>>);
+        impl Vault for MemoryVault {
+            fn put(&self, id: &str, value: &str) -> Result<(), AppError> {
+                self.0.lock().unwrap().insert(id.into(), value.into());
+                Ok(())
+            }
+            fn get(&self, id: &str) -> Result<String, AppError> {
+                self.0.lock().unwrap().get(id).cloned().ok_or_else(|| error("missing"))
+            }
+            fn remove(&self, id: &str) -> Result<(), AppError> {
+                self.0.lock().unwrap().remove(id);
+                Ok(())
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        let verification = format!("{site}/account/?code=OAUTH");
+        let calls = Arc::new(Mutex::new(0usize));
+        let exchange_calls = Arc::clone(&calls);
+        let app = Router::new()
+            .route(
+                "/api/app/device/start",
+                post(move || {
+                    let verification = verification.clone();
+                    async move {
+                        Json(json!({
+                            "deviceCode":"dev-oauth",
+                            "userCode":"OAUTH",
+                            "verificationURIComplete":verification,
+                            "interval":1,
+                            "expiresIn":600
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/api/app/device/exchange",
+                post(move |Json(body): Json<Value>| {
+                    let calls = Arc::clone(&exchange_calls);
+                    async move {
+                        if body["deviceCode"] == "dev-expired" {
+                            return (StatusCode::BAD_REQUEST, Json(json!({"error":"expired_token"})));
+                        }
+                        let mut guard = calls.lock().unwrap();
+                        *guard += 1;
+                        (
+                            StatusCode::OK,
+                            Json(json!({
+                                "email": null,
+                                "userId": "oauth-uid-1",
+                                "displayName": "GitHub User",
+                                "accessToken": "synthetic-initial",
+                                "refreshToken": "synthetic-refresh-1"
+                            })),
+                        )
+                    }
+                }),
+            )
+            .route(
+                "/api/app/auth/refresh",
+                post(|| async {
+                    Json(json!({
+                        "email": null,
+                        "accessToken": "synthetic-refreshed-2",
+                        "refreshToken": "synthetic-refresh-2"
+                    }))
+                }),
+            );
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let gateway = Gateway::new(Arc::new(|_| Box::pin(async { Err(error("unused")) }))).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+        let sessions = Sessions::default();
+        let qr = sessions.begin_at(&gateway, CancellationToken::new(), site.clone()).await.unwrap();
+        let status = sessions.poll(&gateway, &accounts, &qr.session_id).await.unwrap();
+        let account = status.account.unwrap();
+        assert_eq!(account.user_id, "uid:oauth-uid-1");
+        assert_eq!(account.name, "GitHub User");
+        let (refreshed, token, sync_uid) = refresh_session_at(&gateway, &accounts, &account.id, &site).await.unwrap();
+        assert_eq!(refreshed.user_id, "uid:oauth-uid-1");
+        assert_eq!(token, "synthetic-refreshed-2");
+        assert_eq!(sync_uid.as_deref(), Some("oauth-uid-1"));
+
+        // Verify expired_token produces a distinct non-generic message.
+        let expired_session = {
+            let sid = "expired-session".to_owned();
+            sessions.0.lock().unwrap().insert(sid.clone(), Arc::new(Session {
+                created: Instant::now(),
+                expires: Duration::from_secs(600),
+                interval: Duration::from_secs(0),
+                last: Mutex::new(None),
+                poll: tokio::sync::Mutex::new(()),
+                code: "dev-expired".into(),
+                user_code: "EXP".into(),
+                verification: format!("{site}/account/?code=EXP"),
+                site: site.clone(),
+                cancel: CancellationToken::new(),
+                ephemeral_key: Mutex::new(None),
+            }));
+            sid
+        };
+        let err = sessions.poll(&gateway, &accounts, &expired_session).await.err().unwrap();
+        assert!(err.message.contains("过期"));
+        task.abort();
     }
     #[tokio::test]
     async fn device_exchange_keeps_private_codes_native_and_cancellation_prevents_publication() {
