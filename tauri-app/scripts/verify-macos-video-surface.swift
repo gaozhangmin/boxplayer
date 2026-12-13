@@ -82,7 +82,8 @@ DispatchQueue.global(qos: .userInitiated).async {
            get(mpv, "duration", 5, &duration) >= 0, (4.0...8.0).contains(duration),
            DispatchQueue.main.sync(execute: { hasEmbeddedSurface(in: host) }) {
             print("Packaged libmpv played Blu-ray to \(position)s of \(duration)s inside the host NSView")
-            exit(0)
+            fflush(stdout)
+            _exit(0)
         }
         Thread.sleep(forTimeInterval: 0.025)
     }
