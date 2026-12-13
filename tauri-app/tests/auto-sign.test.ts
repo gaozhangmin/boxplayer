@@ -26,3 +26,24 @@ it('retains official-client reward fallback without claiming a reward was receiv
  vi.mocked(nativeCall).mockResolvedValueOnce(response(200,{result:{signInCount:3,signInLogs:[{calendarDay:7,isReward:false}]}})).mockResolvedValueOnce(response(403,{message:'请升级最新客户端'}))
  expect(await signAliyun(account,new Date(2026,10,7))).toMatchObject({officialClaim:true,day:7})
 })
+it('suppresses passive unconfirmed toasts and shows interactive failure notice at most once per day',async()=>{
+ const values=new Map<string,string>()
+ vi.stubGlobal('localStorage',{getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>values.set(k,v)})
+ try{
+  const report=vi.fn()
+  vi.mocked(nativeCall).mockImplementation(async command=>{if(command==='auto_sign_date')return false;throw new Error('network down')})
+  const passive=createAutoSigner(report)
+  await passive([account],true)
+  expect(report).not.toHaveBeenCalled()
+
+  const interactive=createAutoSigner(report)
+  await interactive([account],true,{interactive:true})
+  expect(report).toHaveBeenCalledTimes(1)
+  expect(report.mock.calls[0]![0]).toContain('签到未确认')
+
+  // Repeated interactive call (even from a fresh signer instance same day) respects daily cooldown.
+  const secondInstance=createAutoSigner(report)
+  await secondInstance([account],true,{interactive:true})
+  expect(report).toHaveBeenCalledTimes(1)
+ }finally{vi.unstubAllGlobals()}
+})

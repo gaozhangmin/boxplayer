@@ -49,7 +49,7 @@ export function useNativeLogin(props:{provider?:string;sourceName?:string},emit:
     await clear();qrCodeStatusTips.value='二维码已失效，请刷新';return
    }
    timer=setTimeout(()=>void poll(current),2000)
-  }catch(error){if(alive&&generation===current){qrCodeStatusTips.value=(error as {message?:string}).message||String(error);qrCodeStatusType.value='error'}}
+  }catch(error){if(alive&&generation===current){qrCodeStatusTips.value=(error as {message?:string}).message||String(error);qrCodeStatusType.value='error';loginLoading.value=false;await clear()}}
  }
  async function qr(){await execute(async()=>{
   if(pendingCancel){const cancelling=pendingCancel;pendingCancel=undefined;await cancelling}
@@ -60,7 +60,10 @@ export function useNativeLogin(props:{provider?:string;sourceName?:string},emit:
   const current=generation,activeRequestId=requestId
   const result=await nativeCall<{sessionId:string;content?:string;imageDataUrl?:string}>(loginProvider.value==='aliyun'?(second?'alipan_renew':'aliyun_begin'):kind+'_begin',loginProvider.value==='aliyun'?(second?{sessionId:previous}:{requestId:activeRequestId,name:props.sourceName||''}):loginProvider.value==='189'?{requestId:activeRequestId,name:props.sourceName||''}:loginProvider.value==='115'?{clientId:'',clientSecret:null,name:props.sourceName||'115'}:{name:props.sourceName||''})
   if(!alive||current!==generation){await nativeCall(kind+'_cancel',{sessionId:result.sessionId}).catch(()=>{});return}
-  session=result.sessionId;qrCodeUrl.value=result.imageDataUrl||await QRCode.toDataURL(result.content||'',{width:250,margin:2});if(loginProvider.value==='aliyun')loginCur.value=2
+  let image='';try{image=result.imageDataUrl||(result.content?await QRCode.toDataURL(result.content,{width:250,margin:2}):'')}catch(error){await nativeCall(kind+'_cancel',{sessionId:result.sessionId}).catch(()=>{});throw error}
+  if(!image){await nativeCall(kind+'_cancel',{sessionId:result.sessionId}).catch(()=>{});throw Error('二维码生成失败，请重试')}
+  if(!alive||current!==generation){await nativeCall(kind+'_cancel',{sessionId:result.sessionId}).catch(()=>{});return}
+  session=result.sessionId;qrCodeUrl.value=image;if(loginProvider.value==='aliyun')loginCur.value=2
   qrCodeStatusType.value='info';qrCodeStatusTips.value=loginProvider.value==='aliyun'?'第一次登录已完成，请再次扫码完成开放平台授权':'请扫码登录';timer=setTimeout(()=>void poll(current),2000)
  })}
  async function oauth(){await execute(async()=>{if(pendingCancel){const cancelling=pendingCancel;pendingCancel=undefined;await cancelling}const current=generation;if(!alive)return;const providerId=nativeProvider(loginProvider.value),activeRequestId=requestId;const account=await nativeCall<Account>('oauth_login',{requestId:activeRequestId,providerId,clientId:'',clientSecret:null,name:props.sourceName||'',callbackPort:['dropbox','box','baidu','123'].includes(providerId)?53684:0});if(alive&&current===generation)await connected(account)})}

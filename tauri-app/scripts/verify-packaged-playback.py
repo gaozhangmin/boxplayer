@@ -244,8 +244,14 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
                         iso = Path(temporary) / "color-bars.iso"
                         iso.write_bytes(gzip.decompress(BLURAY_FIXTURE.read_bytes()))
                         env = dict(os.environ, VK_DRIVER_FILES=str(driver), VK_ICD_FILENAMES=str(driver))
+                        # Run the native Metal probe outside the Swift interpreter.
+                        executable = Path(temporary) / "video-surface"
                         subprocess.run(
-                            ["xcrun", "swift", "-swift-version", "5", str(probe), str(directory / mpv_name), str(iso)],
+                            ["xcrun", "swiftc", "-swift-version", "5", str(probe), "-o", str(executable)],
+                            check=True, timeout=120,
+                        )
+                        subprocess.run(
+                            [str(executable), str(directory / mpv_name), str(iso)],
                             env=env, check=True, timeout=45,
                         )
                     return

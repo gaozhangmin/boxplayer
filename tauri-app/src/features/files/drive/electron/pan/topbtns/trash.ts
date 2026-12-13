@@ -1,8 +1,13 @@
 import {usePanTreeStore,usePanFileStore,supportsTrashMove,supportsTrashPermanentDelete,canClearTrash} from '@/features/files/drive/ports'
+import {asAppError} from '@/platform/native'
 import {PanDAL,TreeStore,isDriveRoot} from '@/features/files/drive/relocationUiPorts'
 import {message,DebugLog,Sleep,AliAlbum,nativeEmptyTrash} from '@/features/files/drive/trashUiPorts'
 import AliFileCmd from '@/features/files/drive/fileCommands'
 const topbtnLock=new Set<string>()
+function errorDetail(cause:unknown,fallback:string):string{
+  if(typeof cause==='object'&&cause!==null&&'message' in cause&&typeof (cause as {message?:unknown}).message==='string'&&(cause as {message:string}).message)return (cause as {message:string}).message
+  return asAppError(cause).message||fallback
+}
 
 export async function menuTrashSelectFile(istree: boolean, isDelete: boolean, ispic: boolean = false) {
   const selectedData = PanDAL.GetPanSelectedData(istree)
@@ -74,7 +79,7 @@ export async function menuTrashSelectFile(istree: boolean, isDelete: boolean, is
     // Native file command synchronizes confirmed deletions with the video catalog before returning IDs.
   } catch (err: any) {
     if (!selectedData.isCurrent()) return
-    message.error(err.message)
+    message.error(errorDetail(err, '删除操作失败'))
     DebugLog.mSaveDanger('menuTrashSelectFile', err)
   } finally { topbtnLock.delete('menuTrashSelectFile') }
 }
@@ -125,7 +130,7 @@ export async function topRestoreSelectedFile() {
     TreeStore.ClearDirSize(selectedData.drive_id, Array.from(pset))
   } catch (err: any) {
     if (!selectedData.isCurrent()) return
-    message.error(err.message)
+    message.error(errorDetail(err, '还原文件操作失败'))
     DebugLog.mSaveDanger('topRestoreSelectedFile', err)
   } finally { topbtnLock.delete('topRestoreSelectedFile') }
 }
@@ -141,6 +146,6 @@ export async function topTrashDeleteAll(){
   if(!selectedData.isCurrent())return
   message.success('清空回收站 成功!',3,loadingKey)
   if(usePanTreeStore().selectDir.file_id==='trash')await PanDAL.aReLoadOneDirToShow('', 'refresh', false)
- }catch(cause){if(selectedData.isCurrent())message.error(cause instanceof Error?cause.message:'清空回收站失败',3,loadingKey)}
+ }catch(cause){if(selectedData.isCurrent())message.error(errorDetail(cause,'清空回收站失败'),3,loadingKey)}
  finally{if(!selectedData.isCurrent())progress.close();topbtnLock.delete('topTrashDeleteAll')}
 }

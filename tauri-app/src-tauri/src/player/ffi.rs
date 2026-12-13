@@ -14,6 +14,10 @@ pub struct Event {
     pub data: *mut c_void,
 }
 pub const ERROR_LOADING_FAILED: i32 = -13;
+pub const ERROR_UNKNOWN_FORMAT: i32 = -17;
+pub(super) fn is_iso_fallback_error(error: i32) -> bool {
+    matches!(error, ERROR_LOADING_FAILED | ERROR_UNKNOWN_FORMAT)
+}
 pub(super) const EVENT_COMMAND_REPLY: i32 = 5;
 pub(super) const EVENT_START_FILE: i32 = 6;
 pub(super) const EVENT_END_FILE: i32 = 7;
@@ -338,8 +342,10 @@ impl Mpv {
             disc.cancel();
         }
         if remote_disc {
-            let uri = self.disc_uri(DiscImage::Remote(url.to_owned()))?;
-            return self.replace_file(&uri).map(|_| ());
+            if let Ok(uri) = self.disc_uri(DiscImage::Remote(url.to_owned())) {
+                return self.load_disc_with_fallback(&uri, url);
+            }
+            return self.replace_file(url).map(|_| ());
         }
         let path = Path::new(url);
         if path.is_absolute() && path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("iso")) {
@@ -350,12 +356,16 @@ impl Mpv {
                 self.disc_uri(DiscImage::Local(path.to_owned())).ok()
             };
             if let Some(disc) = disc {
-                let entry = self.replace_file(&disc)?;
-                self.iso_fallback = Some((entry, url.to_owned()));
-                return Ok(());
+                return self.load_disc_with_fallback(&disc, url);
             }
         }
         self.replace_file(url).map(|_| ())
+    }
+
+    fn load_disc_with_fallback(&mut self, disc: &str, fallback: &str) -> Result<(), AppError> {
+        let entry = self.replace_file(disc)?;
+        self.iso_fallback = Some((entry, fallback.to_owned()));
+        Ok(())
     }
 
     fn disc_uri(&mut self, image: super::disc::DiscImage) -> Result<String, AppError> {
@@ -372,6 +382,9 @@ impl Mpv {
         let Some((_, path)) = self.iso_fallback.take() else {
             return Ok(false);
         };
+        if let Some(disc) = &self.disc {
+            disc.cancel();
+        }
         self.replace_file(&path)?;
         Ok(true)
     }
@@ -846,6 +859,14 @@ mod raw_screenshot_tests {
         assert_eq!(shot.rgb.len(), 320 * 180 * 3);
         assert_eq!(&shot.rgb[0..3], &[255, 0, 0]);
         assert_eq!(&shot.rgb[shot.rgb.len() - 3..], &[0, 0, 255]);
+    }
+
+    #[test]
+    fn iso_fallback_matches_loading_failed_and_unknown_format() {
+        assert!(is_iso_fallback_error(ERROR_LOADING_FAILED));
+        assert!(is_iso_fallback_error(ERROR_UNKNOWN_FORMAT));
+        assert!(!is_iso_fallback_error(0));
+        assert!(!is_iso_fallback_error(-1));
     }
 
     #[test]

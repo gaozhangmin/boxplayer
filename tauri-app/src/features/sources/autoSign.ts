@@ -2,10 +2,18 @@ import type { Account } from './contracts'
 import { nativeCall } from '@/platform/native'
 import { text,type ResponseData } from './transport'
 export interface SignResult {day:number;count:number;reward:string;officialClaim:boolean}
+export interface AutoSignRunOptions {interactive?:boolean}
 const MEMBER='https://member.aliyundrive.com'
+const UNCONFIRMED_PREFIX='boxplayer.autosign.unconfirmed:'
+function readUnconfirmed(key:string):boolean{
+ try{return typeof localStorage!=='undefined'&&localStorage.getItem(UNCONFIRMED_PREFIX+key)==='1'}catch{return false}
+}
+function markUnconfirmed(key:string){
+ try{if(typeof localStorage!=='undefined')localStorage.setItem(UNCONFIRMED_PREFIX+key,'1')}catch{}
+}
 export function createAutoSigner(report:(message:string)=>void){
- const pending=new Set<string>(),attempted=new Set<string>()
- return async(accounts:Account[],enabled:boolean)=>{
+ const pending=new Set<string>(),attempted=new Set<string>(),unconfirmed=new Set<string>()
+ return async(accounts:Account[],enabled:boolean,options?:AutoSignRunOptions)=>{
   if(!enabled)return
   for(const account of accounts.filter(a=>a.providerId==='aliyun')){
    const now=new Date(),key=`${account.id}:${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`
@@ -17,7 +25,12 @@ export function createAutoSigner(report:(message:string)=>void){
     // Do not stamp a different day if a request crossed midnight.
     if(new Date().toDateString()===now.toDateString())await nativeCall('auto_sign_date',{accountId:account.id,completed:true})
     report(`${account.name}：签到成功${result.officialClaim?'，奖励请前往官方客户端领取':''}`)
-   }catch{report(`${account.name}：签到未确认，请稍后在官方客户端查看`)}finally{pending.delete(account.id)}
+   }catch{
+    if(options?.interactive&&!unconfirmed.has(key)&&!readUnconfirmed(key)){
+     unconfirmed.add(key);markUnconfirmed(key)
+     report(`${account.name}：签到未确认，请稍后在官方客户端查看`)
+    }
+   }finally{pending.delete(account.id)}
   }
  }
 }

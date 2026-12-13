@@ -11,6 +11,7 @@ import {apiPikPakFileDetail} from './electron/providers/pikpakMetadata'
 import type {Account,SourceEntry} from '@/features/sources/contracts'
 import type {IAliGetFileModel} from './electron/aliapi/alimodels'
 import {playable} from '@/features/sources/transport'
+import {asAppError} from '@/platform/native'
 import {mutationAccount,googleDriveRequest,boxApiRequest} from './providerTransport'
 import {apiBoxDeleteBatch,apiBoxTrashListPage,apiBoxTrashRestore,apiBoxTrashPurge} from './electron/providers/box'
 import {apiGoogleTrashBatch,apiGoogleTrashRestoreBatch,apiGoogleDeleteBatch,apiGoogleEmptyTrash} from './electron/providers/google'
@@ -97,7 +98,10 @@ export async function mutateTrash(account:Account,files:IAliGetFileModel[],opera
    }
    if(!confirmed)throw Error('提供商未确认操作成功')
    success.push(file.file_id)
-  }catch(cause){failures.push(file.name+'：'+(cause instanceof Error?cause.message:'操作失败'))}
+  }catch(cause){
+   const detail=(cause&&typeof cause==='object'&&'message' in cause&&typeof (cause as {message?:unknown}).message==='string'&&(cause as {message:string}).message)||asAppError(cause).message
+   failures.push(file.name+'：'+(detail||'操作失败'))
+  }
  }
  return {success,failures}
 }
