@@ -75,18 +75,21 @@ DispatchQueue.global(qos: .userInitiated).async {
     }
     guard loaded >= 0 else { fail("cannot open Blu-ray sample") }
     let deadline = ProcessInfo.processInfo.systemUptime + 10
-    while ProcessInfo.processInfo.systemUptime < deadline {
-        var position: Double = 0
-        var duration: Double = 0
-        if get(mpv, "time-pos", 5, &position) >= 0, position >= 0.2,
-           get(mpv, "duration", 5, &duration) >= 0, (4.0...8.0).contains(duration),
-           DispatchQueue.main.sync(execute: { hasEmbeddedSurface(in: host) }) {
-            print("Packaged libmpv played Blu-ray to \(position)s of \(duration)s inside the host NSView")
-            fflush(stdout)
-            _exit(0)
+    DispatchQueue.main.async {
+        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                fail("the sample did not advance in an embedded Metal surface")
+            }
+            var position: Double = 0
+            var duration: Double = 0
+            if get(mpv, "time-pos", 5, &position) >= 0, position >= 0.2,
+               get(mpv, "duration", 5, &duration) >= 0, (4.0...8.0).contains(duration),
+               hasEmbeddedSurface(in: host) {
+                print("Packaged libmpv played Blu-ray to \(position)s of \(duration)s inside the host NSView")
+                fflush(stdout)
+                _exit(0)
+            }
         }
-        Thread.sleep(forTimeInterval: 0.025)
     }
-    fail("the sample did not advance in an embedded Metal surface")
 }
 application.run()
