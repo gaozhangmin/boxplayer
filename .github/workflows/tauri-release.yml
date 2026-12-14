@@ -228,6 +228,18 @@ jobs:
           python-version: '3.13'
           architecture: ${{ matrix.arch }}
 
+      - name: Cache Homebrew packages for macOS libmpv runtime
+        if: matrix.os_id == 'macos'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/Homebrew
+            /usr/local/Cellar
+            /opt/homebrew/Cellar
+          key: ${{ runner.os }}-${{ matrix.target }}-homebrew-mpv-v1
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-homebrew-mpv-
+
       - name: Prepare macOS libmpv runtime
         if: matrix.os_id == 'macos'
         shell: bash
