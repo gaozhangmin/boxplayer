@@ -273,7 +273,7 @@ watch(() => props.mode, mode => {
       </section>
 
       <section class="settings-section">
-        <h2>{{ text('跳过片头与片尾', 'Intro & credits skipping') }}</h2>
+        <h2>{{ text('跳过设置', 'Skip settings') }}</h2>
         <div class="settings-card">
           <label class="setting-row">
             <span>{{ text('片头', 'Intro') }}</span>
@@ -317,6 +317,12 @@ watch(() => props.mode, mode => {
               <ChevronDown :size="14" />
             </span>
           </label>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2>{{ text('分段来源', 'Segment sources') }}</h2>
+        <div class="settings-card">
           <label class="setting-row">
             <span>{{ text('查询 TheIntroDB 社区片段', 'Look up TheIntroDB segments') }}</span>
             <SwitchRoot class="settings-switch" :disabled="disabled" :model-value="preferences.communitySegments"
@@ -324,6 +330,13 @@ watch(() => props.mode, mode => {
               <SwitchThumb class="settings-switch-thumb" />
             </SwitchRoot>
           </label>
+        </div>
+        <p class="settings-card-note">{{ text('优先使用 Jellyfin / Emby / Plex 服务器分段；服务器未提供时，开启后将查询 TheIntroDB 社区片段。', 'Uses Jellyfin, Emby, or Plex server segments first. When unavailable, queries TheIntroDB community segments if enabled.') }}</p>
+      </section>
+
+      <section class="settings-section">
+        <h2>{{ text('固定时长兜底', 'Fixed duration fallback') }}</h2>
+        <div class="settings-card">
           <label v-for="field in playerSeekingFields" :key="field.key" class="setting-row">
             <span>{{ text(field.zh, field.en) }}</span>
             <span class="playback-number">
@@ -332,7 +345,7 @@ watch(() => props.mode, mode => {
             </span>
           </label>
         </div>
-        <p class="settings-card-note">{{ text('优先使用 Jellyfin / Emby / Plex 服务器分段或 TheIntroDB 社区片段；默认片头/片尾时长仅在无精准分段时生效，设为 0 秒关闭。', 'Uses Jellyfin, Emby, Plex, or TheIntroDB segments first. Default durations apply only when no precise segments exist; set to 0 to turn off.') }}</p>
+        <p class="settings-card-note">{{ text('仅在当前影片没有手动标记且没有服务器或社区分段时生效，设为 0 秒关闭。', 'Applies only when no manual markers, server segments, or community segments exist; set to 0 seconds to turn off.') }}</p>
       </section>
 
       <section class="settings-section">
