@@ -232,8 +232,6 @@ jobs:
         if: matrix.os_id == 'macos'
         shell: bash
         working-directory: tauri-app
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           brew install mpv ffmpeg dylibbundler meson ninja pkgconf molten-vk
           bash scripts/prepare-macos-release-runtime.sh .local/runtime/macos
