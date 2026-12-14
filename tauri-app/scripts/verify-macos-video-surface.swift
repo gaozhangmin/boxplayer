@@ -1,10 +1,10 @@
 import AppKit
+import Metal
 import QuartzCore
 
 // Run against the extracted bundle's dylib. The host view must contain a
 // drawable Metal layer, so decoding into an unrelated window cannot pass.
 typealias Create = @convention(c) () -> OpaquePointer?
-typealias Destroy = @convention(c) (OpaquePointer) -> Void
 typealias Initialize = @convention(c) (OpaquePointer) -> CInt
 typealias SetOption = @convention(c) (
     OpaquePointer, UnsafePointer<CChar>, UnsafePointer<CChar>
@@ -41,6 +41,12 @@ func hasEmbeddedSurface(in view: NSView) -> Bool {
 guard CommandLine.arguments.count == 3 else { fail("expected runtime library and Blu-ray sample paths") }
 let libraryPath = CommandLine.arguments[1]
 let sample = "bd://longest/\(CommandLine.arguments[2])"
+// Hosted VMs without a Metal device can only run the preceding decode check.
+if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
+   MTLCreateSystemDefaultDevice() == nil {
+    print("::warning::No Metal device. Verify the extracted package on a physical Mac before publishing.")
+    exit(0)
+}
 let application = NSApplication.shared
 application.setActivationPolicy(.accessory)
 let frame = NSRect(x: 0, y: 0, width: 320, height: 240)
@@ -57,7 +63,6 @@ DispatchQueue.global(qos: .userInitiated).async {
         fail("cannot load packaged libmpv")
     }
     let create = symbol(library, "mpv_create", Create.self)
-    let destroy = symbol(library, "mpv_terminate_destroy", Destroy.self)
     let initialize = symbol(library, "mpv_initialize", Initialize.self)
     let set = symbol(library, "mpv_set_option_string", SetOption.self)
     let command = symbol(library, "mpv_command", Command.self)

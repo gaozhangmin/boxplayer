@@ -115,3 +115,53 @@ it('only looks up community segments for an opted-in, identified episode and sel
   await expect(loadServerSegments(owner.id, item, version, signal, true)).resolves.toEqual([])
   expect(nativeCall).toHaveBeenCalledTimes(1)
 })
+
+it('falls back to series TMDB/IMDb IDs when TVDB ID is absent on episodes', async () => {
+  vi.mocked(nativeCall).mockReset().mockResolvedValue([{ kind: 'outro', start: 4197, end: 4497, isToEnd: true }])
+  const owner = { id: 'owner', providerId: 'emby' as const, userId: 'user', name: 'Server', baseUrl: 'https://example.test/emby', authOrigins: ['https://example.test'] }
+  const detail = {
+    Id: 'ep1', Type: 'Episode', SeriesId: 'series1', ParentIndexNumber: 1, IndexNumber: 1,
+    MediaSources: [{ Id: 'src1', RunTimeTicks: 44_975_000_000 }],
+    ProviderIds: {},
+  }
+  const series = { Id: 'series1', Type: 'Series', DisplayOrder: 'Aired', ProviderIds: { Tmdb: '106379' } }
+  vi.mocked(accountsList).mockResolvedValue([owner])
+  vi.mocked(json).mockResolvedValueOnce({ Id: 'ep1', MediaSources: [{ Id: 'src1', Chapters: [] }] })
+    .mockResolvedValueOnce(detail).mockResolvedValueOnce(series)
+  const result = await loadServerSegments(owner.id, 'ep1', 'src1', new AbortController().signal, true)
+  expect(result).toEqual([{ kind: 'outro', start: 4197, end: 4497, isToEnd: true }])
+  expect(nativeCall).toHaveBeenCalledExactlyOnceWith('community_segment_lookup', {
+    lookup: { tmdbId: 106379, durationMs: 4_497_500, season: 1, episode: 1, mapping: 'official' },
+  })
+})
+
+it('evaluates skip modes, open-ended credits, and fixed fallback priority', async () => {
+  const { evaluateSkipSegment } = await import('@/features/player/serverSegments')
+  const segments = [
+    { kind: 'intro' as const, start: 10, end: 40 },
+    { kind: 'outro' as const, start: 100, end: 120, isToEnd: true },
+  ]
+  const btn = evaluateSkipSegment({
+    segments, consumedIds: new Set(), position: 15, duration: 120,
+    introMode: 'button', recapMode: 'off', outroMode: 'button',
+    defaultIntroSeconds: 20, defaultOutroSeconds: 10,
+    loadingSegments: false, allowFallbackIntro: true,
+  })
+  expect(btn).toEqual({ type: 'prompt', prompt: { id: 'seg-intro-10000-40000', kind: 'intro', action: { type: 'seek', target: 40 } } })
+
+  const autoOutro = evaluateSkipSegment({
+    segments, consumedIds: new Set(), position: 105, duration: 120,
+    introMode: 'button', recapMode: 'button', outroMode: 'auto',
+    defaultIntroSeconds: 0, defaultOutroSeconds: 0,
+    loadingSegments: false, allowFallbackIntro: false,
+  })
+  expect(autoOutro).toEqual({ type: 'auto', prompt: { id: 'seg-outro-100000-120000', kind: 'outro', action: { type: 'nextItem' } } })
+
+  const whileLoading = evaluateSkipSegment({
+    segments: [], consumedIds: new Set(), position: 2, duration: 120,
+    introMode: 'auto', recapMode: 'button', outroMode: 'button',
+    defaultIntroSeconds: 20, defaultOutroSeconds: 0,
+    loadingSegments: true, allowFallbackIntro: true,
+  })
+  expect(whileLoading).toEqual({ type: 'none' })
+})

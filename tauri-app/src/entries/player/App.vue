@@ -14,7 +14,7 @@ import PlaybackQueue from '@/features/player/PlaybackQueue.vue'
 import { defaultDanmakuPresentation, type DanmakuPresentation } from '@/features/player/electronPlaybackModel'
 import { formatTime } from '@/features/player/formatTime'
 import { usePlayer } from '@/features/player/usePlayer'
-import { activeServerSegment, loadServerSegments, type ServerSegment } from '@/features/player/serverSegments'
+import { evaluateSkipSegment, loadServerSegments, type ServerSegment, type SkipPrompt } from '@/features/player/serverSegments'
 import { usePlaybackPreferences } from '@/features/player/usePlaybackPreferences'
 import { resolvePlayerShortcut } from '@/features/player/shortcutPreferences'
 import { useI18n } from '@/lib/i18n'
@@ -31,8 +31,16 @@ const { snapshot, error, control, navigateQueue } = usePlayer()
 const settings = useSettingsStore()
 const active = computed(() => snapshot.value && !['idle', 'error'].includes(snapshot.value.state))
 const serverSegments = ref<ServerSegment[]>([])
+const loadingSegments = ref(false)
+const consumedSkipIds = ref<Set<string>>(new Set())
 const skipSegmentLabel = { intro: 'skipIntroSegment', outro: 'skipOutroSegment', recap: 'skipRecapSegment' } as const
+const skipAutoLabel = { intro: 'skipAutoIntro', outro: 'skipAutoOutro', recap: 'skipAutoRecap' } as const
 const skipPending = ref(false)
+const didUserRestartFromBeginning = ref(false)
+const resumeBannerSeconds = ref<number | null>(null)
+const pendingResumeAskSeconds = ref<number | null>(null)
+const resumeHandledKey = ref('')
+let resumeBannerTimer: ReturnType<typeof setTimeout> | undefined
 const segmentMediaSource = computed(() => snapshot.value?.serverMediaSourceId ?? snapshot.value?.serverPlayback?.mediaSourceId)
 const catalogSegmentDuration = computed(() => !segmentMediaSource.value && snapshot.value?.videoReady
   ? Math.round(snapshot.value.duration) * 1_000 : 0)
@@ -41,10 +49,13 @@ watch(
     () => settings.value.playbackPreferences?.communitySegments ?? true, catalogSegmentDuration],
   async ([session, account, item, mediaSource, communityEnabled, durationMs], _, onCleanup) => {
     serverSegments.value = []
+    consumedSkipIds.value = new Set()
     skipPending.value = false
+    loadingSegments.value = false
     if (!session || !account || !item || (!mediaSource && (!communityEnabled || !durationMs))) return
     const request = new AbortController()
-    onCleanup(() => request.abort())
+    onCleanup(() => { request.abort(); loadingSegments.value = false })
+    loadingSegments.value = true
     try {
       const segments = mediaSource
         ? await loadServerSegments(account, item, mediaSource, request.signal, communityEnabled)
@@ -52,25 +63,109 @@ watch(
       if (!request.signal.aborted) serverSegments.value = Array.isArray(segments) ? segments : []
     } catch {
       // Segments are optional. Playback and the user's fixed offsets still work.
+    } finally {
+      if (!request.signal.aborted) loadingSegments.value = false
     }
   },
 )
-const skipSegment = computed(() => {
+watch(
+  [() => snapshot.value?.sessionId, () => snapshot.value?.itemId, () => snapshot.value?.resumedFrom, () => snapshot.value?.state],
+  ([sessionId, itemId, resumedFrom, state]) => {
+    if (!sessionId || !itemId) {
+      resumeBannerSeconds.value = null
+      pendingResumeAskSeconds.value = null
+      resumeHandledKey.value = ''
+      didUserRestartFromBeginning.value = false
+      clearTimeout(resumeBannerTimer)
+      return
+    }
+    const key = `${sessionId}:${itemId}`
+    if (resumeHandledKey.value === key) return
+    if (typeof resumedFrom !== 'number' || !Number.isFinite(resumedFrom) || resumedFrom < 5) {
+      resumeBannerSeconds.value = null
+      pendingResumeAskSeconds.value = null
+      return
+    }
+    if (!state || !['playing', 'paused'].includes(state)) return
+    resumeHandledKey.value = key
+    didUserRestartFromBeginning.value = false
+    const mode = settings.value.playbackPreferences?.resumeMode ?? 'auto'
+    if (mode === 'ask') {
+      pendingResumeAskSeconds.value = resumedFrom
+      resumeBannerSeconds.value = null
+    } else if (mode === 'auto') {
+      pendingResumeAskSeconds.value = null
+      resumeBannerSeconds.value = resumedFrom
+      clearTimeout(resumeBannerTimer)
+      resumeBannerTimer = setTimeout(() => { resumeBannerSeconds.value = null }, 4000)
+    }
+  },
+)
+async function restartFromBeginning() {
+  clearTimeout(resumeBannerTimer)
+  resumeBannerSeconds.value = null
+  pendingResumeAskSeconds.value = null
+  didUserRestartFromBeginning.value = true
+  await control('seek', 0)
+  if (snapshot.value?.state === 'paused') await control('play')
+}
+async function continueFromResumeAsk() {
+  const target = pendingResumeAskSeconds.value
+  pendingResumeAskSeconds.value = null
+  if (target != null) await control('seek', target)
+  await control('play')
+}
+const skipEvaluation = computed(() => {
   const media = snapshot.value
-  if (!media || !['playing', 'paused'].includes(media.state)) return
-  return activeServerSegment(serverSegments.value, media.position, media.duration)
+  if (!media || !['playing', 'paused'].includes(media.state) || pendingResumeAskSeconds.value != null) {
+    return { type: 'none' as const }
+  }
+  const prefs = settings.value.playbackPreferences
+  return evaluateSkipSegment({
+    segments: serverSegments.value,
+    consumedIds: consumedSkipIds.value,
+    position: media.position,
+    duration: media.duration,
+    introMode: prefs?.introSkipMode ?? 'button',
+    recapMode: prefs?.recapSkipMode ?? 'button',
+    outroMode: prefs?.outroSkipMode ?? 'button',
+    defaultIntroSeconds: prefs?.skipIntroSeconds ?? 0,
+    defaultOutroSeconds: prefs?.skipOutroSeconds ?? 0,
+    loadingSegments: loadingSegments.value,
+    allowFallbackIntro: didUserRestartFromBeginning.value || !(media.resumedFrom && media.resumedFrom >= 5),
+  })
 })
-async function skipCurrentServerSegment() {
-  const segment = skipSegment.value
+const skipSegment = computed<SkipPrompt | undefined>(() =>
+  skipEvaluation.value.type === 'prompt' ? skipEvaluation.value.prompt : undefined,
+)
+async function executeSkipPrompt(prompt: SkipPrompt, isAuto: boolean) {
   const current = snapshot.value
-  if (!segment || !current || skipPending.value) return
+  if (!current || skipPending.value) return
   const version = segmentMediaSource.value
+  const nextConsumed = new Set(consumedSkipIds.value)
+  nextConsumed.add(prompt.id)
+  consumedSkipIds.value = nextConsumed
   skipPending.value = true
   try {
-    await control('seek', Math.min(segment.end, current.duration))
+    if (isAuto) showOsd(t(skipAutoLabel[prompt.kind]))
+    if (prompt.action.type === 'seek') {
+      await control('seek', Math.min(prompt.action.target, current.duration))
+    } else if (current.queueLength > 1 && current.queueIndex + 1 < current.queueLength) {
+      await navigateQueue('next')
+    } else if (current.duration > 1) {
+      await control('seek', Math.max(0, current.duration - 0.5))
+    }
   } finally {
     if (isCurrentFile(current.sessionId, current.itemId) && segmentMediaSource.value === version) skipPending.value = false
   }
+}
+watch(skipEvaluation, value => {
+  if (value.type === 'auto' && snapshot.value?.state === 'playing' && !skipPending.value) {
+    void executeSkipPrompt(value.prompt, true)
+  }
+})
+async function skipCurrentServerSegment() {
+  if (skipSegment.value) await executeSkipPrompt(skipSegment.value, false)
 }
 const videoReady = computed(() => {
   const media = snapshot.value
@@ -518,6 +613,19 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
       </div>
       <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
       <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
+      <div v-if="resumeBannerSeconds != null && !miniMode" class="soia-resume-banner" data-testid="resume-banner">
+        <span>{{ t('resumeLocated') }} {{ formatTime(resumeBannerSeconds) }}</span>
+        <span class="soia-resume-divider" />
+        <button type="button" class="soia-resume-action" @click.stop="restartFromBeginning">{{ t('resumeStartOver') }}</button>
+      </div>
+      <div v-if="pendingResumeAskSeconds != null && !miniMode" class="soia-resume-ask" data-testid="resume-ask">
+        <div class="soia-resume-ask-title">{{ t('resumeAskTitle') }}</div>
+        <div class="soia-resume-ask-msg">{{ t('resumeAskMessage') }} {{ formatTime(pendingResumeAskSeconds) }}</div>
+        <div class="soia-resume-ask-actions">
+          <button type="button" class="soia-open-another" @click.stop="restartFromBeginning">{{ t('resumeStartOver') }}</button>
+          <button type="button" class="soia-retry-btn" @click.stop="continueFromResumeAsk">{{ t('resumeContinue') }}</button>
+        </div>
+      </div>
       <button v-if="skipSegment && !miniMode" class="soia-skip-segment" :class="{ 'is-panel-open': playbackPanelOpen }" :disabled="skipPending" @click.stop="skipCurrentServerSegment">
         {{ t(skipSegmentLabel[skipSegment.kind]) }}
       </button>
@@ -543,6 +651,13 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 .soia-container.video-background { background: #000; transition: none; }
 .soia-skip-segment{position:absolute;right:32px;bottom:112px;z-index:2040;border-radius:999px;padding:8px 18px;background:rgba(20,22,26,.88);color:#fff;border:1px solid rgba(255,255,255,.25);cursor:pointer;transition:right .2s ease}
 .soia-skip-segment.is-panel-open{right:min(372px, calc(44vw + 32px))}
+.soia-resume-banner{position:absolute;left:32px;bottom:112px;z-index:2040;display:flex;align-items:center;gap:10px;border-radius:999px;padding:8px 16px;background:rgba(20,22,26,.86);color:#fff;border:1px solid rgba(255,255,255,.24);font-size:13px;backdrop-filter:blur(8px)}
+.soia-resume-divider{width:1px;height:14px;background:rgba(255,255,255,.32)}
+.soia-resume-action{background:none;border:none;color:#4ade80;font-weight:600;cursor:pointer;padding:0;font-size:13px}
+.soia-resume-ask{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2060;min-width:260px;padding:18px 22px;border-radius:16px;background:rgba(20,22,26,.92);color:#fff;border:1px solid rgba(255,255,255,.22);text-align:center;backdrop-filter:blur(10px)}
+.soia-resume-ask-title{font-size:16px;font-weight:600;margin-bottom:6px}
+.soia-resume-ask-msg{font-size:13px;color:rgba(255,255,255,.8);margin-bottom:14px}
+.soia-resume-ask-actions{display:flex;justify-content:center;gap:10px}
 @media (max-width: 700px){.soia-skip-segment.is-panel-open{right:32px}}
 .soia-loading{position:absolute;inset:0;pointer-events:none}
 .soia-playback-failure { margin: auto; text-align: center; color: #fff; }

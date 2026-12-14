@@ -86,7 +86,7 @@ describe('subtitleApi', () => {
 
     const results = await searchSubtitles('movie', 'en', fetchMock as any)
 
-    expect(results.map((item) => [item.fileId, item.format])).toEqual([[21, 'srt'], [22, 'ass'], [23, 'unknown']])
+    expect(results.map((item) => [item.fileId, item.format])).toEqual([[21, 'srt'], [22, 'ass'], [23, 'sub']])
   })
 
   it('loads download details and derives subtitle extension', async () => {

@@ -159,6 +159,8 @@ pub struct Snapshot {
     pub embedded: bool,
     pub sequence: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle_translation: Option<subtitle_translate::SubtitleTranslationState>,
 }
 impl Default for Snapshot {
@@ -198,6 +200,7 @@ impl Default for Snapshot {
             engine_version: String::new(),
             embedded: false,
             sequence: 0,
+            resumed_from: None,
             subtitle_translation: None,
         }
     }
@@ -535,6 +538,15 @@ impl Player {
         };
         target.validate(&state)?;
         Ok(target)
+    }
+
+    pub(crate) fn current_media_identity(&self) -> Option<(String, String)> {
+        let state = self.snapshot.lock().unwrap();
+        if state.source_id.is_empty() || state.item_id.is_empty() {
+            None
+        } else {
+            Some((state.source_id.clone(), state.item_id.clone()))
+        }
     }
 
     pub(crate) fn add_subtitle(
@@ -929,9 +941,12 @@ fn load(
     let resume = resume_position(&preferences, library, item, original_media)?;
     snapshot.item_id = item.media.file_id.clone();
     snapshot.source_id = item.media.source_id.clone();
-    snapshot.position = resume;
+    let ask_resume = preferences.resume_mode == "ask" && resume >= 5.0;
+    snapshot.resumed_from = (resume >= 5.0).then_some(resume);
+    let initial_start = if ask_resume { 0.0 } else { resume };
+    snapshot.position = initial_start;
     if resume > 0.0 {
-        log::info!("Resuming playback at {:.3} seconds", resume);
+        log::info!("Resuming playback at {:.3} seconds (mode={})", resume, preferences.resume_mode);
     }
     snapshot.cloud_quality = snapshot.server_selection.as_ref().map(|selection| selection.quality.clone());
     snapshot.server_playback = snapshot.server_selection.as_ref().and_then(|selection| selection.context.clone());
@@ -941,7 +956,7 @@ fn load(
     mpv.set("secondary-sid", "no")?;
     preferences::apply(&preferences,|key,value|mpv.set(key,value))?;
     mpv.set("pause", "yes")?;
-    mpv.set("start", &resume.to_string())?;
+    mpv.set("start", &initial_start.to_string())?;
     for property in ["vid", "aid", "sid"] {
         mpv.set(property, "auto")?;
     }
@@ -1311,6 +1326,8 @@ fn run_worker(
                             sidecars.primary = None;
                             sidecars.remember_local(&mpv, path_text.into_owned(), media.file_id.clone());
                             remote_subtitles.push(Subtitle { title, media });
+                            state.tracks = tracks(&mpv);
+                            owner.publish(app, state.clone());
                             Ok(())
                         })
                     };
@@ -1789,11 +1806,37 @@ fn run_worker(
                                 crate::commands::discover_media_subtitles(&app, queue_id, media, hint).await
                             }) as sidecars::DiscoveryTask
                         });
+                        let mut initial_subtitles: Vec<Subtitle> = queue[index]
+                            .subtitles
+                            .iter()
+                            .chain(remote_subtitles.iter())
+                            .cloned()
+                            .collect();
+                        for (saved_title, saved_path) in crate::subtitle_tools::saved_user_subtitles(
+                            app,
+                            &queue[index].media.source_id,
+                            &queue[index].media.file_id,
+                        ) {
+                            if let Ok(file_url) = url::Url::from_file_path(&saved_path) {
+                                let mut media = queue[index].media.clone();
+                                media.file_id = crate::storage::identity(&saved_path.to_string_lossy());
+                                media.url = file_url.to_string();
+                                media.headers.clear();
+                                initial_subtitles.push(Subtitle { title: saved_title, media });
+                            }
+                        }
                         sidecars.start(
                             gateway.clone(), &load_cancel,
-                            queue[index].subtitles.iter().chain(remote_subtitles.iter()).cloned().collect(),
+                            initial_subtitles,
                             discovery,
                         );
+                        if completed_quality.is_none()
+                            && playback_defaults.resume_mode == "ask"
+                            && state.resumed_from.is_some()
+                        {
+                            want_paused = true;
+                            intro_pending = false;
+                        }
                         mpv.set("pause", if want_paused { "yes" } else { "no" })?;
                         state.state = if want_paused { "paused" } else { "playing" }.into();
                         if let Some(change) = completed_quality {
@@ -1916,7 +1959,10 @@ fn run_worker(
                 state.duration = v.max(0.0)
             }
             if intro_pending {
-                if let Some(target)=preferences::loaded_start_position(&playback_defaults,state.position,state.duration) {
+                let delegates_to_segments = state.server_media_source_id.is_some() || playback_defaults.community_segments;
+                if delegates_to_segments {
+                    intro_pending = false;
+                } else if let Some(target)=preferences::loaded_start_position(&playback_defaults,state.position,state.duration) {
                     intro_pending=false;
                     if (target-state.position).abs()>0.05 {
                         seek_exact(&mut mpv, &mut pending_seek, target)?;
@@ -1971,7 +2017,8 @@ fn run_worker(
                 }
                 .into();
             }
-            if preferences::outro_reached(&playback_defaults,state.position,state.duration,state.state=="playing") {
+            let delegates_outro_to_segments = state.server_media_source_id.is_some() || playback_defaults.community_segments;
+            if !delegates_outro_to_segments && preferences::outro_reached(&playback_defaults,state.position,state.duration,state.state=="playing") {
                 // Use the existing ended/queue path and persisted completion semantics.
                 // Do not overwrite a user's paused state or skip very short clips in full.
                 mpv.set("pause","yes")?;

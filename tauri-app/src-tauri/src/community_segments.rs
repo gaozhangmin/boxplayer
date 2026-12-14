@@ -35,24 +35,16 @@ impl Lookup {
             return None;
         }
         let mut endpoint = Url::parse("https://api.theintrodb.org/v4/media").ok()?;
-        let is_tv = matches!(
-            (self.season, self.episode, self.mapping.as_deref()),
-            (Some(_), Some(_), Some(_))
-        );
         if self.tvdb_id > 0 {
             endpoint
                 .query_pairs_mut()
                 .append_pair("tvdb_id", &self.tvdb_id.to_string());
-        } else if !is_tv {
-            if let Some(tmdb_id) = self.tmdb_id.filter(|id| *id > 0) {
-                endpoint
-                    .query_pairs_mut()
-                    .append_pair("tmdb_id", &tmdb_id.to_string());
-            } else if let Some(imdb_id) = normalized_imdb_id(self.imdb_id.as_deref()) {
-                endpoint.query_pairs_mut().append_pair("imdb_id", &imdb_id);
-            } else {
-                return None;
-            }
+        } else if let Some(tmdb_id) = self.tmdb_id.filter(|id| *id > 0) {
+            endpoint
+                .query_pairs_mut()
+                .append_pair("tmdb_id", &tmdb_id.to_string());
+        } else if let Some(imdb_id) = normalized_imdb_id(self.imdb_id.as_deref()) {
+            endpoint.query_pairs_mut().append_pair("imdb_id", &imdb_id);
         } else {
             return None;
         }
@@ -107,10 +99,13 @@ struct Response {
 }
 
 #[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Segment {
     kind: &'static str,
     start: f64,
     end: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_to_end: bool,
 }
 
 impl Response {
@@ -138,6 +133,17 @@ impl Response {
             ("outro", self.credits),
         ] {
             for span in spans {
+                if kind == "outro" && span.end_ms.is_none() {
+                    if let Some(start) = span.start_ms.filter(|s| *s > 0 && *s < lookup.duration_ms) {
+                        segments.push(Segment {
+                            kind,
+                            start: start as f64 / 1000.0,
+                            end: lookup.duration_ms as f64 / 1000.0,
+                            is_to_end: true,
+                        });
+                    }
+                    continue;
+                }
                 let Some(start) = span.start_ms.or((kind != "outro").then_some(0)) else {
                     continue;
                 };
@@ -151,6 +157,7 @@ impl Response {
                     kind,
                     start: start as f64 / 1000.0,
                     end: end as f64 / 1000.0,
+                    is_to_end: false,
                 });
             }
         }
@@ -267,9 +274,23 @@ fn catalog_lookups(item: &serde_json::Value, duration_ms: u64) -> Vec<Lookup> {
             _ => Vec::new(),
         };
     }
-    if media_type != "movie" {
-        return Vec::new();
-    }
+    let (season, episode, mapping) = match media_type {
+        "movie" => (None, None, None),
+        "tv" => {
+            let Some(season) = item["seasonNumber"].as_u64().and_then(|v| u32::try_from(v).ok()) else {
+                return Vec::new();
+            };
+            let Some(episode) = item["episodeNumber"]
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|number| *number > 0)
+            else {
+                return Vec::new();
+            };
+            (Some(season), Some(episode), Some("default".to_string()))
+        }
+        _ => return Vec::new(),
+    };
     let mut lookups = Vec::new();
     if let Some(tmdb_id) = positive_u64(&item["tmdbId"]) {
         lookups.push(Lookup {
@@ -277,10 +298,10 @@ fn catalog_lookups(item: &serde_json::Value, duration_ms: u64) -> Vec<Lookup> {
             tmdb_id: Some(tmdb_id),
             imdb_id: None,
             duration_ms,
-            season: None,
-            episode: None,
+            season,
+            episode,
             episode_id: None,
-            mapping: None,
+            mapping: mapping.clone(),
         });
     }
     let imdb = normalized_imdb_id(
@@ -294,10 +315,10 @@ fn catalog_lookups(item: &serde_json::Value, duration_ms: u64) -> Vec<Lookup> {
             tmdb_id: None,
             imdb_id: Some(imdb_id),
             duration_ms,
-            season: None,
-            episode: None,
+            season,
+            episode,
             episode_id: None,
-            mapping: None,
+            mapping,
         });
     }
     lookups
@@ -381,7 +402,9 @@ mod tests {
         assert_eq!(movie_lookups[1].imdb_id.as_deref(), Some("tt0133093"));
         assert!(movie_lookups[1].url().unwrap().query_pairs().any(|(k, v)| k == "imdb_id" && v == "tt0133093"));
         assert!(catalog_lookup(&serde_json::json!({"type":"movie","tmdbId":-42}), 120_000).is_none());
-        assert!(catalog_lookup(&serde_json::json!({"type":"tv","tmdbId":42,"seasonNumber":3,"episodeNumber":1}), 120_000).is_none());
+        let tv_tmdb = catalog_lookup(&serde_json::json!({"type":"tv","tmdbId":42,"seasonNumber":3,"episodeNumber":1}), 120_000).unwrap();
+        assert_eq!(tv_tmdb.tmdb_id, Some(42));
+        assert!(tv_tmdb.url().unwrap().query_pairs().any(|(k, v)| k == "tmdb_id" && v == "42"));
         assert!(catalog_lookup(&serde_json::json!({"type":"tv","communityTvdbId":"42","seasonNumber":3}), 120_000).is_none());
         saved.items.push(serde_json::json!({"id":"3","sourceId":"other","fileId":"video","type":"movie","communityTvdbId":"32"}));
         crate::catalog::save(&library, saved.revision, saved).unwrap();
@@ -418,12 +441,20 @@ mod tests {
                 Segment {
                     kind: "intro",
                     start: 0.0,
-                    end: 12.0
+                    end: 12.0,
+                    is_to_end: false,
                 },
                 Segment {
                     kind: "outro",
                     start: 3400.0,
-                    end: 3410.0
+                    end: 3410.0,
+                    is_to_end: false,
+                },
+                Segment {
+                    kind: "outro",
+                    start: 3432.904,
+                    end: 3471.93,
+                    is_to_end: true,
                 },
             ]
         );

@@ -8,12 +8,18 @@ export type Language = 'zh-CN' | 'en'
 export interface ServerPlaybackSettings { quality: MediaServerPlaybackQuality; compatibility: MediaServerPlaybackCompatibility; customProfile: MediaServerCustomDeviceProfile }
 export const defaultServerPlayback = (): ServerPlaybackSettings => ({ quality:'max', compatibility:'auto', customProfile:{Action:'add',DirectPlayProfiles:[],TranscodingProfiles:[]} })
 export interface ProxySettings { mode: 'system'|'direct'|'custom'; url: string }
+export type PlaybackSkipMode = 'off' | 'button' | 'auto'
+export type PlaybackResumeMode = 'auto' | 'ask' | 'fromBeginning'
 export interface PlaybackPreferences {
   seekForwardSeconds: number
   seekBackwardSeconds: number
   resumeOffsetSeconds: number
+  resumeMode?: PlaybackResumeMode
   skipIntroSeconds: number
   skipOutroSeconds: number
+  introSkipMode?: PlaybackSkipMode
+  recapSkipMode?: PlaybackSkipMode
+  outroSkipMode?: PlaybackSkipMode
   communitySegments: boolean
   plexTextSubtitles: boolean
   hardwareDecode: boolean
@@ -36,7 +42,9 @@ export interface PlaybackPreferences {
   customPlayerPath?: string
 }
 export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
-  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, skipIntroSeconds:0, skipOutroSeconds:0, communitySegments:true, plexTextSubtitles:false,
+  seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, resumeMode:'auto',
+  skipIntroSeconds:0, skipOutroSeconds:0, introSkipMode:'button', recapSkipMode:'button', outroSkipMode:'button',
+  communitySegments:true, plexTextSubtitles:false,
   hardwareDecode:true, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
   autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'',
   aiSubtitleEnabled:false, aiSubtitleTargetLang:'', aiSubtitleMode:'bilingual', aiSubtitleTranslatedOnTop:true,
@@ -157,6 +165,7 @@ export interface PlayerSnapshot {
   chapters?: { start: number; title: string }[]
   captions?: { primary: string; secondary: string; secondaryId: number; primaryBilingual?: [string, string] }
   subtitleTranslation?: SubtitleTranslationState | null
+  resumedFrom?: number | null
   error: string | null; runtime: string; engineVersion?: string; embedded: boolean; sequence: number
 }
 

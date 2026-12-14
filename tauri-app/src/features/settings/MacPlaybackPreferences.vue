@@ -117,9 +117,19 @@ const playerControlFields: NumberField[] = [
   { key: 'seekBackwardSeconds', zh: '快退时间', en: 'Rewind step', min: 1, max: 600, step: 1, unit: 'seconds' },
 ]
 const playerSeekingFields: NumberField[] = [
-  { key: 'skipIntroSeconds', zh: '跳过片头', en: 'Skip intro', min: 0, max: 600, step: 1, unit: 'seconds' },
-  { key: 'skipOutroSeconds', zh: '跳过片尾', en: 'Skip outro', min: 0, max: 600, step: 1, unit: 'seconds' },
-  { key: 'resumeOffsetSeconds', zh: '续播回退', en: 'Resume rewind', min: 0, max: 600, step: 1, unit: 'seconds' },
+  { key: 'skipIntroSeconds', zh: '默认片头时长', en: 'Default intro duration', min: 0, max: 600, step: 1, unit: 'seconds' },
+  { key: 'skipOutroSeconds', zh: '默认片尾时长', en: 'Default credits duration', min: 0, max: 600, step: 1, unit: 'seconds' },
+]
+const resumeOffsetField: NumberField = { key: 'resumeOffsetSeconds', zh: '续播回退', en: 'Resume rewind', min: 0, max: 600, step: 1, unit: 'seconds' }
+const skipModeOptions: { value: 'off' | 'button' | 'auto'; zh: string; en: string }[] = [
+  { value: 'off', zh: '关闭', en: 'Off' },
+  { value: 'button', zh: '显示跳过按钮', en: 'Show skip button' },
+  { value: 'auto', zh: '自动跳过', en: 'Auto skip' },
+]
+const resumeModeOptions: { value: 'auto' | 'ask' | 'fromBeginning'; zh: string; en: string }[] = [
+  { value: 'auto', zh: '自动继续播放', en: 'Resume automatically' },
+  { value: 'ask', zh: '每次询问', en: 'Ask every time' },
+  { value: 'fromBeginning', zh: '始终从头播放', en: 'Always start from beginning' },
 ]
 const audioDelayField: NumberField = { key: 'audioDelay', zh: '音频延迟', en: 'Audio delay', min: -30, max: 30, step: 0.1, unit: 'seconds' }
 const subtitleSizeField: NumberField = { key: 'subtitleSize', zh: '字幕字号', en: 'Subtitle size', min: 8, max: 120, step: 1, unit: 'size' }
@@ -263,13 +273,48 @@ watch(() => props.mode, mode => {
       </section>
 
       <section class="settings-section">
-        <h2>{{ text('跳转与续播', 'Seeking & resume') }}</h2>
+        <h2>{{ text('跳过片头与片尾', 'Intro & credits skipping') }}</h2>
         <div class="settings-card">
-          <label v-for="field in playerSeekingFields" :key="field.key" class="setting-row">
-            <span>{{ text(field.zh, field.en) }}</span>
-            <span class="playback-number">
-              <input type="number" :data-testid="'playback-' + field.key" :value="preferences[field.key]" :min="field.min" :max="field.max" :step="field.step" @change="numberChange(field, $event)" />
-              <span>{{ text('秒', 's') }}</span>
+          <label class="setting-row">
+            <span>{{ text('片头', 'Intro') }}</span>
+            <span class="settings-select">
+              <select
+                :disabled="disabled"
+                :value="preferences.introSkipMode ?? 'button'"
+                data-testid="playback-introSkipMode"
+                @change="save('introSkipMode', ($event.target as HTMLSelectElement).value as 'off' | 'button' | 'auto', $event.target as HTMLSelectElement)"
+              >
+                <option v-for="opt in skipModeOptions" :key="opt.value" :value="opt.value">{{ text(opt.zh, opt.en) }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+          <label class="setting-row">
+            <span>{{ text('前情提要', 'Recap') }}</span>
+            <span class="settings-select">
+              <select
+                :disabled="disabled"
+                :value="preferences.recapSkipMode ?? 'button'"
+                data-testid="playback-recapSkipMode"
+                @change="save('recapSkipMode', ($event.target as HTMLSelectElement).value as 'off' | 'button' | 'auto', $event.target as HTMLSelectElement)"
+              >
+                <option v-for="opt in skipModeOptions" :key="opt.value" :value="opt.value">{{ text(opt.zh, opt.en) }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+          <label class="setting-row">
+            <span>{{ text('片尾', 'Credits') }}</span>
+            <span class="settings-select">
+              <select
+                :disabled="disabled"
+                :value="preferences.outroSkipMode ?? 'button'"
+                data-testid="playback-outroSkipMode"
+                @change="save('outroSkipMode', ($event.target as HTMLSelectElement).value as 'off' | 'button' | 'auto', $event.target as HTMLSelectElement)"
+              >
+                <option v-for="opt in skipModeOptions" :key="opt.value" :value="opt.value">{{ text(opt.zh, opt.en) }}</option>
+              </select>
+              <ChevronDown :size="14" />
             </span>
           </label>
           <label class="setting-row">
@@ -279,8 +324,43 @@ watch(() => props.mode, mode => {
               <SwitchThumb class="settings-switch-thumb" />
             </SwitchRoot>
           </label>
+          <label v-for="field in playerSeekingFields" :key="field.key" class="setting-row">
+            <span>{{ text(field.zh, field.en) }}</span>
+            <span class="playback-number">
+              <input type="number" :data-testid="'playback-' + field.key" :value="preferences[field.key]" :min="field.min" :max="field.max" :step="field.step" @change="numberChange(field, $event)" />
+              <span>{{ text('秒', 's') }}</span>
+            </span>
+          </label>
         </div>
-        <p class="settings-card-note">{{ text('续播回退和片头片尾设置用于之后打开的视频，设为 0 秒时关闭对应行为。', 'Resume rewind and intro/outro skipping apply to videos opened afterwards. Set to 0 to turn off.') }}</p>
+        <p class="settings-card-note">{{ text('优先使用 Jellyfin / Emby / Plex 服务器分段或 TheIntroDB 社区片段；默认片头/片尾时长仅在无精准分段时生效，设为 0 秒关闭。', 'Uses Jellyfin, Emby, Plex, or TheIntroDB segments first. Default durations apply only when no precise segments exist; set to 0 to turn off.') }}</p>
+      </section>
+
+      <section class="settings-section">
+        <h2>{{ text('续播设置', 'Resume playback') }}</h2>
+        <div class="settings-card">
+          <label class="setting-row">
+            <span>{{ text('有播放进度时', 'When progress exists') }}</span>
+            <span class="settings-select">
+              <select
+                :disabled="disabled"
+                :value="preferences.resumeMode ?? 'auto'"
+                data-testid="playback-resumeMode"
+                @change="save('resumeMode', ($event.target as HTMLSelectElement).value as 'auto' | 'ask' | 'fromBeginning', $event.target as HTMLSelectElement)"
+              >
+                <option v-for="opt in resumeModeOptions" :key="opt.value" :value="opt.value">{{ text(opt.zh, opt.en) }}</option>
+              </select>
+              <ChevronDown :size="14" />
+            </span>
+          </label>
+          <label class="setting-row">
+            <span>{{ text(resumeOffsetField.zh, resumeOffsetField.en) }}</span>
+            <span class="playback-number">
+              <input type="number" :data-testid="'playback-' + resumeOffsetField.key" :value="preferences[resumeOffsetField.key]" :min="resumeOffsetField.min" :max="resumeOffsetField.max" :step="resumeOffsetField.step" @change="numberChange(resumeOffsetField, $event)" />
+              <span>{{ text('秒', 's') }}</span>
+            </span>
+          </label>
+        </div>
+        <p class="settings-card-note">{{ text('自动继续播放时会在左下角短暂提示「从头播放」入口；续播回退在恢复播放时向前多退几秒。', 'Auto resume briefly shows a Start Over action; resume rewind steps back a few seconds when resuming.') }}</p>
       </section>
 
       <section class="settings-section">

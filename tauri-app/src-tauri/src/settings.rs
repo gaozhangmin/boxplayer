@@ -42,6 +42,8 @@ pub struct Settings {
 
 fn default_metadata_language()->String { "zh-CN".into() }
 fn default_true()->bool { true }
+fn default_skip_mode()->String { "button".into() }
+fn default_resume_mode()->String { "auto".into() }
 fn default_player_engine()->String { "mpv".into() }
 fn valid_track_language(value:&str)->bool {
     value.is_empty() || value.len()<=35 && value.split('-').all(|part|!part.is_empty()&&part.len()<=8&&part.bytes().all(|c|c.is_ascii_alphanumeric()))
@@ -60,8 +62,16 @@ pub struct PlaybackPreferences {
     pub seek_forward_seconds: u32,
     pub seek_backward_seconds: u32,
     pub resume_offset_seconds: u32,
+    #[serde(default = "default_resume_mode")]
+    pub resume_mode: String,
     pub skip_intro_seconds: u32,
     pub skip_outro_seconds: u32,
+    #[serde(default = "default_skip_mode")]
+    pub intro_skip_mode: String,
+    #[serde(default = "default_skip_mode")]
+    pub recap_skip_mode: String,
+    #[serde(default = "default_skip_mode")]
+    pub outro_skip_mode: String,
     #[serde(default = "default_true")]
     pub community_segments: bool,
     pub plex_text_subtitles: bool,
@@ -92,8 +102,12 @@ impl Default for PlaybackPreferences {
         seek_forward_seconds: 5,
         seek_backward_seconds: 5,
         resume_offset_seconds: 0,
+        resume_mode: default_resume_mode(),
         skip_intro_seconds: 0,
         skip_outro_seconds: 0,
+        intro_skip_mode: default_skip_mode(),
+        recap_skip_mode: default_skip_mode(),
+        outro_skip_mode: default_skip_mode(),
         community_segments: true,
         plex_text_subtitles: false,
         hardware_decode: true,
@@ -126,6 +140,10 @@ impl PlaybackPreferences {
             || !self.subtitle_color[1..].bytes().all(|b|b.is_ascii_hexdigit())
             || !self.auto_hide_seconds.is_finite() || !(0.0..=60.0).contains(&self.auto_hide_seconds)
             || !["Show","Editable","Hidden"].contains(&self.playback_title_mode.as_str())
+            || !["off","button","auto"].contains(&self.intro_skip_mode.as_str())
+            || !["off","button","auto"].contains(&self.recap_skip_mode.as_str())
+            || !["off","button","auto"].contains(&self.outro_skip_mode.as_str())
+            || !["auto","ask","fromBeginning"].contains(&self.resume_mode.as_str())
             || !valid_track_language(&self.audio_language) || !valid_track_language(&self.subtitle_language)
             || !valid_track_language(&self.ai_subtitle_target_lang)
             || !["bilingual","translatedOnly","originalOnly"].contains(&self.ai_subtitle_mode.as_str())
@@ -145,8 +163,12 @@ pub struct PlaybackPreferencesPatch {
     pub seek_forward_seconds: Option<u32>,
     pub seek_backward_seconds: Option<u32>,
     pub resume_offset_seconds: Option<u32>,
+    pub resume_mode: Option<String>,
     pub skip_intro_seconds: Option<u32>,
     pub skip_outro_seconds: Option<u32>,
+    pub intro_skip_mode: Option<String>,
+    pub recap_skip_mode: Option<String>,
+    pub outro_skip_mode: Option<String>,
     pub community_segments: Option<bool>,
     pub plex_text_subtitles: Option<bool>,
     pub hardware_decode: Option<bool>,
@@ -173,8 +195,12 @@ impl PlaybackPreferencesPatch {
         if let Some(value)=self.seek_forward_seconds { target.seek_forward_seconds=value; }
         if let Some(value)=self.seek_backward_seconds { target.seek_backward_seconds=value; }
         if let Some(value)=self.resume_offset_seconds { target.resume_offset_seconds=value; }
+        if let Some(value)=self.resume_mode { target.resume_mode=value; }
         if let Some(value)=self.skip_intro_seconds { target.skip_intro_seconds=value; }
         if let Some(value)=self.skip_outro_seconds { target.skip_outro_seconds=value; }
+        if let Some(value)=self.intro_skip_mode { target.intro_skip_mode=value; }
+        if let Some(value)=self.recap_skip_mode { target.recap_skip_mode=value; }
+        if let Some(value)=self.outro_skip_mode { target.outro_skip_mode=value; }
         if let Some(value)=self.community_segments { target.community_segments=value; }
         if let Some(value)=self.plex_text_subtitles { target.plex_text_subtitles=value; }
         if let Some(value)=self.hardware_decode { target.hardware_decode=value; }

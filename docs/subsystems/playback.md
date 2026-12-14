@@ -567,3 +567,9 @@ SMB、NFS、FTP、WebDAV 和 AList 的文件页可打开 UTF-8 M3U/M3U8。原生
 ## 2026-12-06 播放窗口状态更新
 
 播放窗口同时接收原生状态事件及定期读取。序列号没有递增时保持当前快照，定期读取与操作后的读取共用一个在途请求。窗口关闭后忽略迟到回调，换片或执行新操作后忽略上一操作的错误反馈。
+
+## 2026-12-13 跳过片头/前情/片尾方案 A1 与有进度续播三档策略
+
+- **跳过设置（方案 A1）**：播放设置新增 `introSkipMode`、`recapSkipMode`、`outroSkipMode` 三档（`off` / `button` / `auto`，默认 `button`），收拢 TheIntroDB 社区片段与默认固定片头/片尾时长兜底。固定时长兜底仅在分段加载结束且无对应精准分段时生效。
+- **TheIntroDB 剧集回退与开放式片尾**：Jellyfin / Emby / Plex 与自建库剧集缺失 TVDB ID 时按优先级回退 `tmdb_id` → `imdb_id`；`credits` 中 `end_ms == null` 映射为 `isToEnd: true` 的片尾分段（按钮或自动跳过时切下一集，无下一集时定位至片尾结束），保留带明确 `end_ms` 的片尾彩蛋分段。
+- **有进度续播**：新增 `resumeMode`（`auto` / `ask` / `fromBeginning`，默认 `auto`）与快照字段 `resumedFrom`。`auto` 自动续播时左下角显示 4 秒轻量胶囊「已定位至 mm:ss | 从头播放」；`ask` 存在有效历史进度（≥5s）时暂停并弹出继续/从头选择卡；`fromBeginning` 始终从 0 开始且不影响片头跳过。

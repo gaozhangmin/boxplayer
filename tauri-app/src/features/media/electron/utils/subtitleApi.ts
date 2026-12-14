@@ -9,7 +9,7 @@ export interface SubtitleSearchResult {
   fileId: number
 }
 
-export type SubtitleSearchFormat = 'srt' | 'ass' | 'vtt' | 'unknown'
+export type SubtitleSearchFormat = 'srt' | 'ass' | 'ssa' | 'vtt' | 'sub' | 'sup' | 'smi' | 'lrc' | 'ttml' | 'unknown'
 
 export interface SubtitleDownloadResult {
   fileName: string
@@ -90,9 +90,15 @@ export async function getSubtitleDownload(fileId: number, fetcher: FetchLike = f
 
 export function getSubtitleSearchFormat(fileName: string): SubtitleSearchFormat {
   const ext = fileName.split('?')[0].split('#')[0].split('.').pop()?.toLowerCase() || 'srt'
-  if (ext === 'ass' || ext === 'ssa') return 'ass'
-  if (ext === 'vtt') return 'vtt'
-  if (ext === 'srt') return 'srt'
+  if (ext === 'ass') return 'ass'
+  if (ext === 'ssa') return 'ssa'
+  if (ext === 'vtt' || ext === 'webvtt') return 'vtt'
+  if (ext === 'srt' || ext === 'subrip') return 'srt'
+  if (ext === 'sub') return 'sub'
+  if (ext === 'sup') return 'sup'
+  if (ext === 'smi' || ext === 'sami') return 'smi'
+  if (ext === 'lrc') return 'lrc'
+  if (ext === 'ttml' || ext === 'dfxp') return 'ttml'
   return 'unknown'
 }
 

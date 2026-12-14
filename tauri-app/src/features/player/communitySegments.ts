@@ -127,9 +127,16 @@ async function jellyfinLookup(account: Account, itemId: string, versionId: strin
   if (!SeriesId || !episodeNumber(season) || !episodeNumber(episode) || (end ?? episode) !== episode) return []
   const series = await item(SeriesId)
   if (series?.Type !== 'Series') return []
-  const tvdbId = jellyfinTvdbId(series)
   const mapping = episodeOrder(series.DisplayOrder)
-  return tvdbId && mapping ? [{ tvdbId, durationMs, season, episode, episodeId: id, mapping }] : []
+  if (!mapping) return []
+  const lookups: Lookup[] = []
+  const tvdbId = jellyfinTvdbId(series)
+  if (tvdbId) lookups.push({ tvdbId, durationMs, season, episode, episodeId: id, mapping })
+  const tmdbId = jellyfinTmdbId(series)
+  if (tmdbId) lookups.push({ tmdbId, durationMs, season, episode, mapping })
+  const imdbId = jellyfinImdbId(series)
+  if (imdbId) lookups.push({ imdbId, durationMs, season, episode, mapping })
+  return lookups
 }
 
 async function plexLookup(account: Account, itemId: string, versionId: string, signal: AbortSignal): Promise<Lookup[]> {
@@ -158,10 +165,17 @@ async function plexLookup(account: Account, itemId: string, versionId: string, s
     return movieLookups
   }
   const { index: episode, parentIndex: season, grandparentRatingKey: showKey } = detail
-  if (!id || detail.type !== 'episode' || !episodeNumber(season) || !episodeNumber(episode) || !showKey) return []
+  if (detail.type !== 'episode' || !episodeNumber(season) || !episodeNumber(episode) || !showKey) return []
   const show = await item(String(showKey))
-  const tvdbId = show?.type === 'show' ? plexTvdbId(show) : undefined
-  return tvdbId ? [{ tvdbId, durationMs, season, episode, episodeId: id, mapping: 'default' }] : []
+  if (show?.type !== 'show') return []
+  const lookups: Lookup[] = []
+  const tvdbId = plexTvdbId(show)
+  if (tvdbId) lookups.push({ tvdbId, durationMs, season, episode, episodeId: id, mapping: 'default' })
+  const tmdbId = plexTmdbId(show)
+  if (tmdbId) lookups.push({ tmdbId, durationMs, season, episode, mapping: 'default' })
+  const imdbId = plexImdbId(show)
+  if (imdbId) lookups.push({ imdbId, durationMs, season, episode, mapping: 'default' })
+  return lookups
 }
 
 export async function loadCommunitySegments(account: Account, itemId: string, versionId: string, signal: AbortSignal) {

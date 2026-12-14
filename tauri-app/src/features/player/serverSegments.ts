@@ -2,7 +2,20 @@ import { accountsList, endpoint, json } from '@/features/sources/transport'
 import type { Account } from '@/features/sources/contracts'
 import { loadCommunitySegments } from './communitySegments'
 
-export type ServerSegment = { kind: 'intro' | 'outro' | 'recap'; start: number; end: number }
+import type { PlaybackSkipMode } from '@/platform/contracts'
+
+export type ServerSegment = { kind: 'intro' | 'outro' | 'recap'; start: number; end: number; isToEnd?: boolean }
+
+export type SkipPrompt = {
+  id: string
+  kind: 'intro' | 'outro' | 'recap'
+  action: { type: 'seek'; target: number } | { type: 'nextItem' }
+}
+
+export type SegmentSkipEvaluation =
+  | { type: 'none' }
+  | { type: 'prompt'; prompt: SkipPrompt }
+  | { type: 'auto'; prompt: SkipPrompt }
 
 export function parseServerSegments(response: unknown): ServerSegment[] {
   if (!response || typeof response !== 'object' || !('Items' in response) || !Array.isArray(response.Items)) return []
@@ -112,4 +125,70 @@ async function loadNativeSegments(account: Account, itemId: string, mediaSourceI
 export function activeServerSegment(segments: ServerSegment[], position: number, duration: number): ServerSegment | undefined {
   if (!Array.isArray(segments) || !Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0) return
   return segments.find(segment => position >= segment.start && position < segment.end && segment.end <= duration + 0.5)
+}
+
+export function evaluateSkipSegment(options: {
+  segments: ServerSegment[]
+  consumedIds: ReadonlySet<string>
+  position: number
+  duration: number
+  introMode: PlaybackSkipMode
+  recapMode: PlaybackSkipMode
+  outroMode: PlaybackSkipMode
+  defaultIntroSeconds: number
+  defaultOutroSeconds: number
+  loadingSegments: boolean
+  allowFallbackIntro: boolean
+}): SegmentSkipEvaluation {
+  const {
+    segments, consumedIds, position, duration,
+    introMode, recapMode, outroMode,
+    defaultIntroSeconds, defaultOutroSeconds,
+    loadingSegments, allowFallbackIntro,
+  } = options
+  if (!Number.isFinite(position) || !Number.isFinite(duration) || duration <= 0 || position < 0 || position >= duration) {
+    return { type: 'none' }
+  }
+  const modeFor = (kind: ServerSegment['kind']) =>
+    kind === 'intro' ? introMode : kind === 'recap' ? recapMode : outroMode
+
+  for (const segment of segments) {
+    if (position < segment.start || position >= segment.end || segment.end > duration + 0.5) continue
+    const id = `seg-${segment.kind}-${Math.round(segment.start * 1000)}-${Math.round(segment.end * 1000)}`
+    if (consumedIds.has(id)) continue
+    const mode = modeFor(segment.kind)
+    if (mode === 'off') continue
+    const target = Math.min(segment.end, duration)
+    if (!segment.isToEnd && target - position < 1) continue
+    const prompt: SkipPrompt = {
+      id,
+      kind: segment.kind,
+      action: segment.kind === 'outro' && segment.isToEnd ? { type: 'nextItem' } : { type: 'seek', target },
+    }
+    return mode === 'auto' ? { type: 'auto', prompt } : { type: 'prompt', prompt }
+  }
+
+  if (loadingSegments) return { type: 'none' }
+
+  const hasPreciseIntro = segments.some(s => (s.kind === 'intro' || s.kind === 'recap') && s.start < duration && s.end <= duration + 0.5)
+  if (allowFallbackIntro && !hasPreciseIntro && defaultIntroSeconds > 0 && introMode !== 'off'
+      && defaultIntroSeconds + 10 < duration && defaultIntroSeconds - position >= 1) {
+    const id = `fallback-intro-${defaultIntroSeconds}`
+    if (!consumedIds.has(id)) {
+      const prompt: SkipPrompt = { id, kind: 'intro', action: { type: 'seek', target: defaultIntroSeconds } }
+      return introMode === 'auto' ? { type: 'auto', prompt } : { type: 'prompt', prompt }
+    }
+  }
+
+  const hasPreciseOutro = segments.some(s => s.kind === 'outro' && s.start < duration && s.end <= duration + 0.5)
+  if (!hasPreciseOutro && defaultOutroSeconds > 0 && outroMode !== 'off'
+      && duration > defaultOutroSeconds && duration - position <= defaultOutroSeconds) {
+    const id = `fallback-outro-${defaultOutroSeconds}`
+    if (!consumedIds.has(id)) {
+      const prompt: SkipPrompt = { id, kind: 'outro', action: { type: 'nextItem' } }
+      return outroMode === 'auto' ? { type: 'auto', prompt } : { type: 'prompt', prompt }
+    }
+  }
+
+  return { type: 'none' }
 }
