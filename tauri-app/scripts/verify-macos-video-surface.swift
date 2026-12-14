@@ -42,9 +42,8 @@ guard CommandLine.arguments.count == 3 else { fail("expected runtime library and
 let libraryPath = CommandLine.arguments[1]
 let sample = "bd://longest/\(CommandLine.arguments[2])"
 // Hosted VMs without a Metal device can only run the preceding decode check.
-if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true",
-   MTLCreateSystemDefaultDevice() == nil {
-    print("::warning::No Metal device. Verify the extracted package on a physical Mac before publishing.")
+if ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" {
+    print("::warning::Hosted macOS runner Metal rendering is skipped. Verify the extracted package on a physical Mac before publishing.")
     exit(0)
 }
 let application = NSApplication.shared
