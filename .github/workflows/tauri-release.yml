@@ -136,7 +136,7 @@ jobs:
             appimage_arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ matrix.target_id == 'macos-x64' && 330 || 75 }}
+    timeout-minutes: 75
     env:
       NODE_OPTIONS: --max-old-space-size=6144
 
@@ -228,21 +228,22 @@ jobs:
           python-version: '3.13'
           architecture: ${{ matrix.arch }}
 
-      - name: Restore bundled macOS runtime
+      - name: Fetch pinned macOS runtime
         if: matrix.os_id == 'macos'
-        id: mac_runtime
-        uses: actions/cache/restore@v4
-        with:
-          path: tauri-app/.local/runtime/macos
-          key: libmpv-v1-${{ matrix.runner }}-${{ matrix.target_id }}-${{ hashFiles('tauri-app/scripts/prepare-macos-release-runtime.sh') }}
-
-      - name: Prepare macOS libmpv runtime
-        if: matrix.os_id == 'macos' && steps.mac_runtime.outputs.cache-hit != 'true'
-        shell: bash
         working-directory: tauri-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          brew install mpv ffmpeg dylibbundler meson ninja pkgconf molten-vk
-          bash scripts/prepare-macos-release-runtime.sh .local/runtime/macos
+          set -euo pipefail
+          manifest=scripts/macos-runtime.json
+          asset=$(jq -er --arg arch "$ARCH" '.[$arch].asset | numbers' "$manifest")
+          digest=$(jq -er --arg arch "$ARCH" '.[$arch].sha256 | select(test("^[a-f0-9]{64}$"))' "$manifest")
+          archive="$RUNNER_TEMP/runtime.tar.gz"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$asset" -o "$archive"
+          echo "$digest  $archive" | shasum -a 256 -c -
+          mkdir -p .local/runtime/macos
+          tar -xzf "$archive" -C .local/runtime/macos
 
       - name: Verify macOS runtime architecture and loading
         if: matrix.os_id == 'macos'
@@ -251,13 +252,6 @@ jobs:
           test -s MoltenVK_icd.json
           lipo libmpv.dylib -verify_arch "$(uname -m)"
           python3 -c 'import ctypes; ctypes.CDLL("./libMoltenVK.dylib"); ctypes.CDLL("./libmpv.dylib")'
-
-      - name: Save verified runtime before application build
-        if: matrix.os_id == 'macos' && steps.mac_runtime.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: tauri-app/.local/runtime/macos
-          key: ${{ steps.mac_runtime.outputs.cache-primary-key }}
 
       - name: Setup MSYS2 libmpv and ffmpeg on Windows
         if: matrix.os_id == 'windows'
