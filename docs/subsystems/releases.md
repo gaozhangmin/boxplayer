@@ -8,11 +8,11 @@
 
 三端 QA 稀疏检出 `tauri-app/`，用合成应用注册配置调用 Tauri CLI。Windows 使用 LZMA 生成 NSIS 安装程序，和 Linux 一样随包附带 Soia v0.41.0-r20 对应的 libmpv、libsoia_utils 及依赖。Linux 按架构核对上游归档 SHA-256，使用包内成对运行库。Windows 与 Linux 原生窗口测试运行从安装器提取的程序，打开生成的样片并检查视频尺寸和播放进度。macOS 生成包含 libmpv 及其动态库的应用压缩包。工作流核对原生程序和 sidecar，并运行前端、sidecar、Rust、UI 与播放器测试。
 
-发行工作流在上传产物前，从每个最终 NSIS、DEB、RPM、AppImage、DMG 和 macOS 更新归档中验证运行库。检查已暂存的依赖是否都进入包内。Linux 还逐一核对包内共享库和别名的 ELF 架构，防止系统同名库掩盖随包库错误。对应原生架构加载 libmpv 和所需的 Soia 导出符号，确认生成样片的播放时间推进。Universal DMG 另检查双架构切片。恢复既有草稿时同样要求来源工作流的七个构建任务均已通过这一步；来源未执行、跳过或失败均停止。
+发行工作流在上传产物前，从每个最终 NSIS、DEB、RPM、AppImage、DMG 和 macOS 更新归档中验证运行库。检查已暂存的依赖是否都进入包内。Linux 还逐一核对包内共享库和别名的 ELF 架构，防止系统同名库掩盖随包库错误。对应原生架构加载 libmpv 和所需的 Soia 导出符号，确认生成样片的播放时间推进。macOS 分别提供 Apple Silicon 和 Intel 安装包。恢复既有草稿时同样要求来源工作流的六个构建任务均已通过这一步；来源未执行、跳过或失败均停止。
 
 手动运行发行工作流时，可指定 `verify_only=true` 执行相同的打包和验证。产物只保存在工作流中，GitHub Release 保持原状。
 
-已完成的发行运行中，若六个架构的最终安装包已通过播放检查，可用 `source_run` 恢复 Universal 打包。工作流核对原始运行、提交、版本和六项播放检查，复用原始包并重新合并、签名和验证 Universal DMG。草稿继续指向原始包的源码提交。
+使用 `source_run` 可复用已通过成品播放验证的六个架构安装包。若 macOS ARM64 包来自另一轮构建，用 `arm64_run` 指定来源。工作流核对两轮应用源码一致后生成草稿，草稿指向 `source_run` 的源码提交。
 
 桌面安装包仅携带一份编译后的 Bun 宿主 `boxplayer-host`。媒体获取与传输分别启动独立进程，传输以 `--transfer` 进入上传协议。
 

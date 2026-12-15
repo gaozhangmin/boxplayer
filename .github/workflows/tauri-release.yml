@@ -21,7 +21,7 @@ on:
         description: Optional verified macOS ARM64 run with identical application sources (requires source_run)
         type: string
       source_run:
-        description: Reuse six verified platform packages from this release run and rebuild Universal
+        description: Reuse six verified platform packages from this release run
         required: false
         type: string
 
@@ -82,7 +82,6 @@ jobs:
                   any(.steps[]; .name=="Post Run actions/setup-node@v4" and .conclusion=="cancelled") and
                   all(.steps[]; .conclusion=="success" or .conclusion=="skipped" or .name=="Post Run actions/setup-node@v4") and
                   any(.steps[]; .name=="Build official release package" and .conclusion=="success") and
-                  any(.steps[]; .name=="Upload unsigned macOS app for Universal merge" and .conclusion=="success") and
                   any(.steps[]; .name=="Upload release artifacts" and .conclusion=="success")
                 )) and
                 any(.steps[]; .name=="Verify playback from final release artifacts" and .conclusion=="success")
@@ -501,8 +500,6 @@ jobs:
               app_bundle="src-tauri/target/release/bundle/macos/BoxPlayer.app"
               test -x "$app_bundle/Contents/MacOS/boxplayer"
               test -x "$app_bundle/Contents/MacOS/boxplayer-host"
-              mkdir -p .local/macos-app
-              ditto -c -k --sequesterRsrc --keepParent "$app_bundle" ".local/macos-app/BoxPlayer-${{ matrix.arch }}.app.zip"
               dmg_out="$out/boxplayer-${RELEASE_VERSION}-mac-${{ matrix.arch }}.dmg"
               if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
                 for lib in "$app_bundle/Contents/Resources/runtime/"*.dylib; do
@@ -659,15 +656,6 @@ jobs:
             python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
           fi
 
-      - name: Upload unsigned macOS app for Universal merge
-        if: matrix.os_id == 'macos'
-        uses: actions/upload-artifact@v4
-        with:
-          name: boxplayer-macos-app-${{ matrix.arch }}
-          path: tauri-app/.local/macos-app/BoxPlayer-${{ matrix.arch }}.app.zip
-          if-no-files-found: error
-          retention-days: 1
-
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -676,173 +664,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  build-macos-universal:
-    name: Build Tauri Release (macos-universal)
-    needs: [prepare-release-notes, build-release]
-    if: ${{ !cancelled() && needs.prepare-release-notes.result == 'success' && (inputs.source_run || needs.build-release.result == 'success') }}
-    runs-on: macos-15
-    timeout-minutes: 45
-    permissions:
-      actions: read
-      contents: read
-    env:
-      RELEASE_VERSION: ${{ needs.prepare-release-notes.outputs.release_version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare-release-notes.outputs.source_sha }}
-          sparse-checkout: |
-            tauri-app/scripts
-            tauri-app/tests/fixtures/bluray-color-bars.iso.gz
-            tauri-app/src-tauri/entitlements.mac.plist
-            tauri-app/THIRD_PARTY_NOTICES.md
-            LICENSE
-
-      - name: Use current architecture-aware verifier for reused packages
-        if: ${{ inputs.source_run }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/tauri-app/scripts/verify-packaged-playback.py?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw+json" > tauri-app/scripts/verify-packaged-playback.py
-
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ inputs.source_run && github.token || '' }}
-          run-id: ${{ inputs.arm64_run || inputs.source_run || github.run_id }}
-          name: boxplayer-macos-app-arm64
-          path: macos-bundles/arm64-zip
-
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ inputs.source_run && github.token || '' }}
-          run-id: ${{ inputs.source_run || github.run_id }}
-          name: boxplayer-macos-app-x64
-          path: macos-bundles/x64-zip
-
-      - name: Import macOS signing certificate (when configured)
-        shell: bash
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-        run: |
-          if [[ -z "${CSC_LINK:-}" ]]; then
-            echo "CSC_LINK not set; macOS universal build will remain unsigned for manual inspection."
-            exit 0
-          fi
-          KEYCHAIN_PATH="$RUNNER_TEMP/boxplayer-universal.keychain-db"
-          KEYCHAIN_PASS="boxplayer-temp-$(date +%s)"
-          CERT_FILE="$RUNNER_TEMP/apple-cert.p12"
-          echo "$CSC_LINK" | base64 --decode > "$CERT_FILE"
-          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security import "$CERT_FILE" -P "$CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
-          if [[ -z "$IDENTITY" ]]; then
-            echo "Developer ID Application certificate not found in CSC_LINK" >&2
-            exit 1
-          fi
-          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
-
-      - name: Merge arm64 & x64 bundles, sign, and package Universal DMG
-        shell: bash
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          mkdir -p macos-bundles/arm64 macos-bundles/x64 macos-bundles/universal out
-          ditto -x -k macos-bundles/arm64-zip/BoxPlayer-arm64.app.zip macos-bundles/arm64
-          ditto -x -k macos-bundles/x64-zip/BoxPlayer-x64.app.zip macos-bundles/x64
-
-          arm_app="macos-bundles/arm64/BoxPlayer.app"
-          x64_app="macos-bundles/x64/BoxPlayer.app"
-          univ_app="macos-bundles/universal/BoxPlayer.app"
-          ditto "$arm_app" "$univ_app"
-
-          lipo -create "$arm_app/Contents/MacOS/boxplayer" "$x64_app/Contents/MacOS/boxplayer" -output "$univ_app/Contents/MacOS/boxplayer"
-          lipo -create "$arm_app/Contents/MacOS/boxplayer-host" "$x64_app/Contents/MacOS/boxplayer-host" -output "$univ_app/Contents/MacOS/boxplayer-host"
-
-          arm_rt="$arm_app/Contents/Resources/runtime"
-          x64_rt="$x64_app/Contents/Resources/runtime"
-          univ_rt="$univ_app/Contents/Resources/runtime"
-          for lib in "$arm_rt/"*.dylib; do
-            [[ -L "$lib" || ! -f "$lib" ]] && continue
-            name="$(basename "$lib")"
-            if [[ -f "$x64_rt/$name" && ! -L "$x64_rt/$name" ]]; then
-              if ! lipo -archs "$lib" | grep -qw x86_64; then
-                lipo -create "$lib" "$x64_rt/$name" -output "$univ_rt/$name"
-              fi
-            fi
-          done
-          for lib in "$x64_rt/"*.dylib; do
-            name="$(basename "$lib")"
-            if [[ ! -e "$univ_rt/$name" && ! -L "$univ_rt/$name" ]]; then
-              if [[ -L "$lib" ]]; then
-                cp -P "$lib" "$univ_rt/$name"
-              else
-                cp -p "$lib" "$univ_rt/$name"
-              fi
-            fi
-          done
-
-          for bin in "$univ_app/Contents/MacOS/boxplayer" "$univ_app/Contents/MacOS/boxplayer-host" "$univ_rt/libmpv.dylib"; do
-            archs="$(lipo -archs "$bin")"
-            echo "$bin -> $archs"
-            grep -qw x86_64 <<<"$archs"
-            grep -qw arm64 <<<"$archs"
-          done
-          python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$univ_rt/libmpv.dylib"
-
-          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-            for lib in "$univ_rt/"*.dylib; do
-              [[ -L "$lib" || ! -f "$lib" ]] && continue
-              codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$lib"
-            done
-            codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$univ_app/Contents/MacOS/boxplayer-host"
-            codesign --force --options runtime --timestamp --entitlements tauri-app/src-tauri/entitlements.mac.plist --sign "$APPLE_SIGNING_IDENTITY" "$univ_app"
-            codesign --verify --deep --strict --verbose=2 "$univ_app"
-          fi
-
-          dmg_out="out/boxplayer-${RELEASE_VERSION}-mac-universal.dmg"
-          hdiutil create -volname "BoxPlayer" -srcfolder "$univ_app" -ov -format UDZO "$dmg_out"
-          if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg_out"
-            if [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
-              xcrun notarytool submit "$dmg_out" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-              xcrun stapler staple "$dmg_out"
-              spctl --assess --type open --context context:primary-signature -v "$dmg_out"
-            fi
-          fi
-          cp LICENSE tauri-app/THIRD_PARTY_NOTICES.md out/
-
-      - name: Verify playback from final release artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          mount=$(mktemp -d)
-          hdiutil attach "out/boxplayer-$RELEASE_VERSION-mac-universal.dmg" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"; rmdir "$mount"' EXIT
-          bundle="$mount/BoxPlayer.app/Contents"
-          test -x "$bundle/MacOS/boxplayer"
-          lipo "$bundle/MacOS/boxplayer" -verify_arch arm64 x86_64
-          lipo "$bundle/Resources/runtime/libmpv.dylib" -verify_arch arm64 x86_64
-          python3 tauri-app/scripts/verify-packaged-playback.py "$bundle/Resources/runtime" arm64
-
-      - name: Upload Universal macOS release artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: boxplayer-release-macos-universal
-          path: out/
-          if-no-files-found: error
-          retention-days: 14
-
   publish-draft:
     name: Create Draft GitHub Release (Manual Publish Required)
-    needs: [prepare-release-notes, build-macos-universal]
-    if: ${{ !cancelled() && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && needs.build-macos-universal.result == 'success' }}
+    needs: [prepare-release-notes, build-release]
+    if: ${{ !cancelled() && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && (inputs.source_run || needs.build-release.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -864,14 +689,8 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
           path: artifacts
-          pattern: ${{ inputs.arm64_run && 'boxplayer-release-{windows-*,linux-*,macos-x64}' || 'boxplayer-release-*' }}
+          pattern: ${{ inputs.arm64_run && 'boxplayer-release-{windows-*,linux-*,macos-x64}' || 'boxplayer-release-{windows-*,linux-*,macos-x64,macos-arm64}' }}
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        if: ${{ inputs.source_run }}
-        with:
-          path: artifacts
-          name: boxplayer-release-macos-universal
-
       - uses: actions/download-artifact@v4
         if: ${{ inputs.arm64_run }}
         with:
