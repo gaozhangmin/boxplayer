@@ -80,8 +80,49 @@ on:
 permissions:
   contents: read
 jobs:
+  preflight:
+    if: >-
+      inputs.preflight &&
+      github.ref == 'refs/heads/main' && github.actor == 'gaozhangmin' &&
+      github.event.repository.private &&
+      ((github.repository == 'gaozhangmin/boxplayer-build' && inputs.arch == 'arm64') ||
+       (github.repository == 'gaozhangmin/XbyVideoHub' && inputs.arch == 'x64'))
+    runs-on: ${{ fromJSON(inputs.arch == 'arm64' && '["self-hosted","macOS","ARM64","boxplayer-tauri"]' || '["self-hosted","macOS","X64"]') }}
+    timeout-minutes: 5
+    env:
+      RELEASE_ARCH: ${{ inputs.arch }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_SOURCE: ${{ inputs.source }}
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      NODE_OPTIONS: --max-old-space-size=6144
+      GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+      GIT_HTTP_LOW_SPEED_TIME: "30"
+      GIT_TERMINAL_PROMPT: "0"
+    steps:
+      - name: Require the requested public main commit and native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -c http.version=HTTP/1.1 ls-remote https://github.com/gaozhangmin/boxplayer.git refs/heads/main | cut -f1)" = "$RELEASE_SOURCE"
+          test "$(uname -m)" = "${RELEASE_ARCH/x64/x86_64}"
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]
+          if [[ "$RELEASE_ARCH" == arm64 ]]; then echo /opt/homebrew/bin; else echo /usr/local/bin; fi >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+      - name: Inspect native build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v brew
+          xcrun --find notarytool
+          xcrun --find stapler
+          for tool in meson ninja pkg-config dylibbundler; do
+            command -v "$tool" || echo "Will install $tool before the first build"
+          done
+          df -h "$RUNNER_TEMP"
   package:
     if: >-
+      !inputs.preflight &&
       github.ref == 'refs/heads/main' && github.actor == 'gaozhangmin' &&
       github.event.repository.private &&
       ((github.repository == 'gaozhangmin/boxplayer-build' && inputs.arch == 'arm64') ||
@@ -97,6 +138,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         id: source
+        timeout-minutes: 15
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: http.version
+          GIT_CONFIG_VALUE_0: HTTP/1.1
+          GIT_HTTP_LOW_SPEED_LIMIT: "1024"
+          GIT_HTTP_LOW_SPEED_TIME: "45"
         with:
           path: desktop-source
           repository: gaozhangmin/boxplayer
@@ -125,36 +173,28 @@ jobs:
           done
           df -h "$RUNNER_TEMP"
       - uses: actions/setup-node@v4
-        if: ${{ !inputs.preflight }}
         with:
           node-version: 22.12.0
           architecture: ${{ inputs.arch }}
       - name: Check release version
-        if: ${{ !inputs.preflight }}
         run: |
           version=$(node -p 'require("./desktop-source/tauri-app/src-tauri/tauri.conf.json").version')
           [[ "$RELEASE_VERSION" == "$version" || "$RELEASE_VERSION" == "$version-"* ]]
       - uses: pnpm/action-setup@v4
-        if: ${{ !inputs.preflight }}
         with:
           version: 10.32.1
           run_install: false
       - id: bun
-        if: ${{ !inputs.preflight }}
         working-directory: desktop-source/tauri-app
         run: echo "version=$(node -p 'require("./package.json").devDependencies["@types/bun"]')" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@v2
-        if: ${{ !inputs.preflight }}
         with:
           bun-version: ${{ steps.bun.outputs.version }}
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ !inputs.preflight }}
       - uses: ./desktop-source/tauri-app/scripts/macos-runtime
-        if: ${{ !inputs.preflight }}
         with:
           root: desktop-source/tauri-app
       - name: Install dependencies & verify release checks
-        if: ${{ !inputs.preflight }}
         shell: bash
         working-directory: desktop-source/tauri-app
         env:
@@ -195,7 +235,6 @@ jobs:
           pnpm tauri build --bundles app -- --locked
 
       - name: Sign, notarize and staple native package
-        if: ${{ !inputs.preflight }}
         shell: bash
         working-directory: desktop-source/tauri-app
         env:
@@ -208,7 +247,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bash scripts/sign-macos-release.sh
       - name: Verify playback from final release artifacts
-        if: ${{ !inputs.preflight }}
         shell: bash
         working-directory: desktop-source/tauri-app
         run: |
@@ -227,7 +265,6 @@ jobs:
           python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
 
       - name: Bind checksums to the verified source
-        if: ${{ !inputs.preflight }}
         working-directory: desktop-source/tauri-app/.local/release-artifacts
         run: |
           python3 - <<'PY'
@@ -244,14 +281,13 @@ jobs:
               version=os.environ["RELEASE_VERSION"], files=files)))
           PY
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.preflight }}
         with:
           name: desktop-${{ inputs.arch }}
           path: desktop-source/tauri-app/.local/release-artifacts/
           if-no-files-found: error
           retention-days: 3
       - name: Clean generated checkout files on persistent runner
-        if: always() && steps.source.outcome == 'success'
+        if: always()
         run: |
           python3 - <<'PY'
           import os, pathlib, shutil
