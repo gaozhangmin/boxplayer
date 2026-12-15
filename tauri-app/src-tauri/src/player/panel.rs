@@ -138,6 +138,7 @@ pub(super) fn apply(
         ]),
         Request::Set(setting) => match setting {
             Setting::Speed(value) if (0.25..=10.0).contains(&value) => {
+                super::dolby::require_pcm(mpv)?;
                 mpv.set("speed", &value.to_string())
             }
             Setting::VideoTrack(id)
@@ -157,6 +158,7 @@ pub(super) fn apply(
                 mpv.set("tone-mapping", if enabled { "auto" } else { "clip" })
             }
             Setting::Equalizer(bands) if bands.iter().all(|gain| (-12..=12).contains(gain)) => {
+                super::dolby::require_pcm(mpv)?;
                 let filters: Vec<String> = FREQUENCIES
                     .iter()
                     .zip(bands)

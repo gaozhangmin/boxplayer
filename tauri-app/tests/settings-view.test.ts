@@ -453,3 +453,21 @@ it('switches playback engine to custom external player and updates path via inpu
     expect(native.updateSettings).toHaveBeenCalledWith(2, { playbackPreferences: { customPlayerPath: '/Applications/IINA.app' } })
   } finally { wrapper.unmount() }
 })
+
+it.each(['Win32', 'Linux x86_64', 'MacIntel'])('gates Dolby passthrough for %s', async platform => {
+  const mock = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+  try {
+    const wrapper = await render()
+    await navigate(wrapper, 'audio')
+    const toggle = wrapper.find('[data-testid="playback-dolbyPassthrough"]')
+    expect(toggle.exists()).toBe(platform !== 'MacIntel')
+    if (toggle.exists()) {
+      await toggle.trigger('click')
+      await flushPromises()
+      expect(native.updateSettings).toHaveBeenCalledWith(0, { playbackPreferences: { dolbyPassthrough: true } })
+    }
+    wrapper.unmount()
+  } finally {
+    mock.mockRestore()
+  }
+})

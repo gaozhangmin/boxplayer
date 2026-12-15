@@ -1422,3 +1422,38 @@ async fn libmpv_mounts_ai_translated_bilingual_ass_and_switches_modes_from_mkv_t
 
     ai_srv.abort();
 }
+
+#[test]
+#[ignore = "Requires bundled libmpv and BOXPLAYER_DOLBY_SAMPLE with E-AC-3 or TrueHD audio"]
+fn libmpv_dolby_passthrough_and_pcm_control() {
+    let path = std::env::var("BOXPLAYER_DOLBY_SAMPLE").unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    for (enabled, pcm_only) in [(true, false), (false, false), (true, true)] {
+        if pcm_only { mpv.set("ao-null-format", "s16").unwrap(); }
+        dolby::configure(&mut mpv, enabled).unwrap();
+        mpv.load_media(&path, false).unwrap();
+        mpv.set("pause", "no").unwrap();
+        let mut monitor = dolby::Monitor::default();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            mpv.wait(0.02);
+            let output = monitor.poll(&mut mpv);
+            if let Some(format) = output.filter(|_| mpv.number("time-pos").unwrap_or(0.0) > 0.25) {
+                let encoded = enabled && !pcm_only;
+                let codec = mpv.string("current-tracks/audio/codec").unwrap();
+                eprintln!("Dolby {codec} enabled={enabled} pcm_only={pcm_only} output={format} ao={:?}", mpv.string("current-ao"));
+                assert_eq!(mpv.string("current-ao").as_deref(), Some("null"));
+                assert!(matches!(codec.as_str(), "eac3" | "truehd"));
+                assert_eq!(format == format!("spdif-{codec}"), encoded);
+                assert_eq!(dolby::require_pcm(&mpv).is_err(), encoded);
+                if pcm_only {
+                    assert_eq!(format, "s16");
+                    assert!(!mpv.string("audio-params/format").unwrap().starts_with("spdif-"));
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "No output, audio-spdif={:?}", mpv.string("audio-spdif"));
+        }
+        mpv.command(&["stop"]).unwrap();
+    }
+}

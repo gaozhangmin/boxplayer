@@ -3,6 +3,7 @@ mod soia;
 #[cfg(target_os = "linux")]
 mod software_linux;
 mod disc;
+mod dolby;
 #[cfg(debug_assertions)]
 mod audit;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -138,6 +139,7 @@ pub struct Snapshot {
     pub duration: f64,
     pub buffered_position: f64,
     pub buffering: bool,
+    pub audio_output_format: Option<String>,
     pub volume: f64,
     pub speed: f64,
     pub tracks: Vec<Track>,
@@ -181,6 +183,7 @@ impl Default for Snapshot {
             duration: 0.0,
             buffered_position: 0.0,
             buffering: false,
+            audio_output_format: None,
             volume: 70.0,
             speed: 1.0,
             tracks: Vec::new(),
@@ -956,6 +959,10 @@ fn load(
     mpv.set("secondary-sid", "no")?;
     preferences::apply(&preferences,|key,value|mpv.set(key,value))?;
     mpv.set("pause", "yes")?;
+    snapshot.audio_output_format = None;
+    if cfg!(any(target_os = "windows", target_os = "linux")) {
+        dolby::configure(mpv, preferences.dolby_passthrough)?;
+    }
     mpv.set("start", &initial_start.to_string())?;
     for property in ["vid", "aid", "sid"] {
         mpv.set(property, "auto")?;
@@ -1202,6 +1209,7 @@ fn run_worker(
     state.engine_version = mpv.string("mpv-version").unwrap_or_default();
     log::info!("Player engine: {}", state.engine_version);
     let mut playback_defaults = preferences::current(app)?;
+    let mut audio_monitor = dolby::Monitor::default();
     let mut first_load = true;
     let mut load_failed = false;
     let mut load_cancel = cancel.child_token();
@@ -1603,8 +1611,8 @@ fn run_worker(
                             }
                             result
                         }
-                        "volume" => mpv.set("volume", &value.clamp(0.0, 100.0).to_string()),
-                        "speed" => mpv.set("speed", &value.clamp(0.25, 4.0).to_string()),
+                        "volume" => dolby::require_pcm(&mpv).and_then(|_| mpv.set("volume", &value.clamp(0.0, 100.0).to_string())),
+                        "speed" => dolby::require_pcm(&mpv).and_then(|_| mpv.set("speed", &value.clamp(0.25, 4.0).to_string())),
                         "zoom" => mpv.set("video-zoom", &value.clamp(-4.0, 2.0).to_string()),
                         "aspect" => mpv.set(
                             "video-aspect-override",
@@ -1737,6 +1745,7 @@ fn run_worker(
                                 remote_subtitles.extend(subtitles);
                             }
                         }
+                        audio_monitor = dolby::Monitor::default();
                         loaded = true;
                         state.buffering = false;
                         tracks_changed = true;
@@ -1976,6 +1985,7 @@ fn run_worker(
                 .unwrap_or(state.position)
                 .max(state.position)
                 .min(state.duration.max(0.0));
+            state.audio_output_format = audio_monitor.poll(&mut mpv);
             state.volume = mpv.number("volume").unwrap_or(state.volume);
             state.speed = mpv.number("speed").unwrap_or(state.speed);
             state.video_width = mpv.number("width").unwrap_or(0.0) as u32;

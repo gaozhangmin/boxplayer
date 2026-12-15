@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dolbyOutput } from './dolbyOutput'
 import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { computed, ref } from 'vue'
 import { Captions, Flag, Search, X } from 'lucide-vue-next'
@@ -10,6 +11,7 @@ import {
   type DanmakuPresentation, type PlaybackTab, type PlaybackTuning, type SubtitleStyle, type VideoFilter,
 } from './electronPlaybackModel'
 
+const passthrough = computed(() => dolbyOutput(props.snapshot.audioOutputFormat))
 const props = defineProps<{
   snapshot: PlayerSnapshot
   tab: PlaybackTab
@@ -98,7 +100,7 @@ const danmakuRows = [
       </section>
       <section>
         <h3>播放</h3>
-        <label><span>速度</span><select :value="snapshot.speed" @change="emit('speed', numeric($event))"><option v-for="speed in playbackSpeeds" :key="speed" :value="speed">{{ speed }}×</option></select></label>
+        <label><span>速度</span><select :disabled="!!passthrough" :value="snapshot.speed" @change="emit('speed', numeric($event))"><option v-for="speed in playbackSpeeds" :key="speed" :value="speed">{{ speed }}×</option></select></label>
         <label><span>单片循环</span><BpSwitch :model-value="Boolean(loopOne)" aria-label="单片循环" @update:model-value="emit('toggleLoop')" /></label>
         <label v-if="snapshot.videoWidth && snapshot.videoHeight"><span>清晰度</span><output>{{ snapshot.videoWidth }} × {{ snapshot.videoHeight }}</output></label>
       </section>
@@ -115,6 +117,10 @@ const danmakuRows = [
       <section><h3>片头 / 片尾</h3><button class="electron-playback-action" type="button" @click="emit('skip')"><Flag :size="15" :stroke-width="1.75" />跳过片头片尾设置</button></section>
     </div>
     <div v-else-if="tab === 'audio'" class="electron-playback-sections">
+      <section v-if="snapshot.audioOutputFormat">
+        <h3>音频输出</h3>
+        <span>{{ passthrough ? passthrough + ' · 原码直通' : 'PCM · ' + snapshot.audioOutputFormat }}</span>
+      </section>
       <section>
         <h3>音频轨道</h3>
         <label v-if="serverAudio.length"><span>服务器音轨</span>
@@ -134,7 +140,7 @@ const danmakuRows = [
         <h3>均衡器</h3>
         <div class="electron-playback-equalizer">
           <label v-for="(frequency, index) in equalizerFrequencies" :key="frequency">
-            <input :aria-label="frequency + ' Hz 增益'" :aria-valuetext="tuning.equalizer[index] + ' dB'" type="range" min="-12" max="12" step="1" :value="tuning.equalizer[index]" @change="emit('equalizer', index, numeric($event))" />
+            <input :disabled="!!passthrough" :aria-label="frequency + ' Hz 增益'" :aria-valuetext="tuning.equalizer[index] + ' dB'" type="range" min="-12" max="12" step="1" :value="tuning.equalizer[index]" @change="emit('equalizer', index, numeric($event))" />
             <span>{{ frequency >= 1000 ? frequency / 1000 + 'k' : frequency }}</span>
           </label>
         </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dolbyOutput } from './dolbyOutput'
 import SubtitleTrackSelect from './SubtitleTrackSelect.vue'
 import { usePlaybackQuality } from './usePlaybackQuality'
 import { useTrickplayPreview } from './trickplay'
@@ -19,6 +20,7 @@ import SkipDialog from './PlaybackSkipDialog.vue'
 import { aspectRatios, defaultSubtitleStyle, defaultTuning, playbackSpeeds, type DanmakuPresentation, type PlaybackPanelRequest, type PlaybackTab, type PlaybackTuning, type SubtitleStyle, type VideoFilter } from './electronPlaybackModel'
 import './electronPlayback.css'
 
+const passthrough = computed(() => dolbyOutput(props.snapshot.audioOutputFormat))
 const props = defineProps<{
   snapshot: PlayerSnapshot
   visible: boolean
@@ -467,7 +469,8 @@ defineExpose({ closeLayer, hasActiveLayer: () => Boolean(menu.value || panel.val
     <div v-show="visible || !playing || menu || panel" class="electron-playback-controls" :class="{ 'electron-panel-open': panel }" @mouseenter="emit('activity')">
       <div class="electron-playback-controller">
         <div class="electron-playback-buttons">
-          <div class="electron-volume-anchor">
+          <span v-if="passthrough" title="原码直通，请用音响控制音量">{{ passthrough }}</span>
+          <div v-else class="electron-volume-anchor">
             <BpTooltip :title="`${t('volume')} (M)`" placement="top" :delay="250">
               <button class="electron-icon" :aria-label="t('volume')" type="button" :aria-expanded="menu === 'volume'" @click="toggleMenu('volume', $event)"><VolumeX v-if="snapshot.volume === 0" :size="19" :stroke-width="1.75" /><Volume2 v-else :size="19" :stroke-width="1.75" /></button>
             </BpTooltip>
@@ -538,7 +541,7 @@ defineExpose({ closeLayer, hasActiveLayer: () => Boolean(menu.value || panel.val
               <button type="button" @click="switchPanel('video')"><Settings :size="16" :stroke-width="1.75" /><span>{{ t('playerPlaybackSettings') }}</span></button>
               <button type="button" @click="switchPanel('subtitle')"><Captions :size="16" :stroke-width="1.75" /><span>{{ t('playerSubtitles') }}</span><ChevronRight :size="16" :stroke-width="1.75" /></button>
               <button type="button" @click="switchPanel('danmaku')"><MessageSquare :size="16" :stroke-width="1.75" /><span>{{ t('playerDanmaku') }}</span><ChevronRight :size="16" :stroke-width="1.75" /></button>
-              <button type="button" data-submenu="speed" @click="menu = 'speed'"><Gauge :size="16" :stroke-width="1.75" /><span>{{ t('speed') }}</span><ChevronRight :size="16" :stroke-width="1.75" /></button>
+              <button type="button" data-submenu="speed" :disabled="!!passthrough" @click="menu = 'speed'"><Gauge :size="16" :stroke-width="1.75" /><span>{{ t('speed') }}</span><ChevronRight :size="16" :stroke-width="1.75" /></button>
               <button type="button" data-submenu="aspect" @click="menu = 'aspect'"><RectangleHorizontal :size="16" :stroke-width="1.75" /><span>{{ t('playerRatio') }}</span><ChevronRight :size="16" :stroke-width="1.75" /></button>
               <button type="button" @click="openSkip"><Flag :size="16" :stroke-width="1.75" /><span>{{ t('playerSkipIntroOutro') }}</span></button>
               <button type="button" @click="switchPanel('chapters')"><ListVideo :size="16" :stroke-width="1.75" /><span>{{ t('playerChapters') }}</span><ChevronRight :size="16" :stroke-width="1.75" /></button>
@@ -547,7 +550,7 @@ defineExpose({ closeLayer, hasActiveLayer: () => Boolean(menu.value || panel.val
               <button type="button" @click="menu = 'more'"><ChevronLeft :size="16" :stroke-width="1.75" /><span>{{ menu === 'speed' ? t('speed') : t('playerRatio') }}</span></button>
               <div class="electron-quick-options">
                 <template v-if="menu === 'speed'">
-                  <button v-for="speed in playbackSpeeds" :key="speed" type="button" @click="setNative({ kind: 'speed', value: speed }); menu = null"><span>{{ speed }}×</span><Check v-if="speed === snapshot.speed" :size="16" :stroke-width="1.75" /></button>
+                  <button v-for="speed in playbackSpeeds" :disabled="!!passthrough" :key="speed" type="button" @click="setNative({ kind: 'speed', value: speed }); menu = null"><span>{{ speed }}×</span><Check v-if="speed === snapshot.speed" :size="16" :stroke-width="1.75" /></button>
                 </template>
                 <template v-else>
                   <button v-for="ratio in aspectRatios" :key="ratio.value" type="button" @click="tune('aspect', ratio.value); menu = null"><span>{{ ratio.label }}</span><Check v-if="ratio.value === tuning.aspect" :size="16" :stroke-width="1.75" /></button>
