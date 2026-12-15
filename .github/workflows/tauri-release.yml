@@ -702,7 +702,8 @@ jobs:
         if: ${{ inputs.source_run }}
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/contents/tauri-app/scripts/verify-packaged-playback.py?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw+json" > tauri-app/scripts/verify-packaged-playback.py
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/tauri-app/scripts/verify-packaged-playback.py?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw+json" > tauri-app/scripts/verify-packaged-playback.py
 
       - uses: actions/download-artifact@v4
         with:
