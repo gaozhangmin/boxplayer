@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+scripts="$(cd "$(dirname "$0")" && pwd)"
 runtime="$1"
 mkdir -p "$runtime"
 runtime="$(cd "$runtime" && pwd)"
@@ -21,6 +22,7 @@ CHECKSUMS
 tar -xzf mpv.tar.gz
 cd mpv-0.41.0
 git apply ../macos-wid.patch
+git apply "$scripts/mpv-0.41.0-coreaudio-dolby.patch"
 meson setup build \
   -Dbuildtype=release -Dlibmpv=true -Dcplayer=false \
   -Dlibbluray=enabled -Dcocoa=enabled -Dvulkan=enabled -Dswift-build=enabled

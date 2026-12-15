@@ -5,11 +5,31 @@ use crate::settings::AppError;
 use std::time::{Duration, Instant};
 
 pub(super) fn configure(mpv: &mut Mpv, enabled: bool) -> Result<(), AppError> {
-    let compatible = enabled
+    let formats = if !enabled {
+        ""
+    } else if cfg!(target_os = "macos") {
+        coreaudio_formats(mpv.string("coreaudio-dolby-formats").as_deref())
+    } else {
+        "eac3,truehd"
+    };
+    configure_formats(mpv, formats)
+}
+
+fn coreaudio_formats(value: Option<&str>) -> &'static str {
+    match value {
+        Some("eac3") => "eac3",
+        Some("truehd") => "truehd",
+        Some("eac3,truehd") => "eac3,truehd",
+        _ => "",
+    }
+}
+
+pub(super) fn configure_formats(mpv: &mut Mpv, formats: &str) -> Result<(), AppError> {
+    let compatible = !formats.is_empty()
         && mpv.number("speed").unwrap_or(1.0) == 1.0
         && mpv.string("af").unwrap_or_default().is_empty()
         && mpv.number("volume") != Some(0.0);
-    mpv.set("audio-spdif", if compatible { "eac3,truehd" } else { "" })
+    mpv.set("audio-spdif", if compatible { formats } else { "" })
 }
 
 fn encoded(format: &str) -> bool {
@@ -71,6 +91,16 @@ impl Monitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn coreaudio_allows_only_advertised_carriers() {
+        for value in [None, Some(""), Some("ac3"), Some("eac3,unknown")] {
+            assert_eq!(coreaudio_formats(value), "");
+        }
+        for value in ["eac3", "truehd", "eac3,truehd"] {
+            assert_eq!(coreaudio_formats(Some(value)), value);
+        }
+    }
+
     #[test]
     fn only_persistent_encoded_mismatch_needs_recovery() {
         let mut monitor = Monitor::default();

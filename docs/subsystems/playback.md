@@ -573,3 +573,11 @@ SMB、NFS、FTP、WebDAV 和 AList 的文件页可打开 UTF-8 M3U/M3U8。原生
 - **跳过设置（方案 A1）**：播放设置新增 `introSkipMode`、`recapSkipMode`、`outroSkipMode` 三档（`off` / `button` / `auto`，默认 `button`），收拢 TheIntroDB 社区片段与默认固定片头/片尾时长兜底。固定时长兜底仅在分段加载结束且无对应精准分段时生效。
 - **TheIntroDB 剧集回退与开放式片尾**：Jellyfin / Emby / Plex 与自建库剧集缺失 TVDB ID 时按优先级回退 `tmdb_id` → `imdb_id`；`credits` 中 `end_ms == null` 映射为 `isToEnd: true` 的片尾分段（按钮或自动跳过时切下一集，无下一集时定位至片尾结束），保留带明确 `end_ms` 的片尾彩蛋分段。
 - **有进度续播**：新增 `resumeMode`（`auto` / `ask` / `fromBeginning`，默认 `auto`）与快照字段 `resumedFrom`。`auto` 自动续播时左下角显示 4 秒轻量胶囊「已定位至 mm:ss | 从头播放」；`ask` 存在有效历史进度（≥5s）时暂停并弹出继续/从头选择卡；`fromBeginning` 始终从 0 开始且不影响片头跳过。
+
+## macOS 杜比直通（2026-12-15）
+
+在 `tauri-app` 执行 `bash scripts/prepare-macos-release-runtime.sh <独立空目录>`，再把 `BOXPLAYER_MPV_RUNTIME` 指向该目录启动开发版。脚本在 mpv 0.41 的窗口嵌入补丁后应用 CoreAudio 补丁。正式发布使用 `scripts/macos-runtime.json` 固定的资产。发布前分别重建、验收 arm64 和 x64 运行库，更新资产及 SHA-256。旧库缺少 `coreaudio-dolby-formats` 属性，隐藏开关并使用 PCM。
+
+音频设置页查询默认输出，每次打开视频重新检测。开关默认关闭。只向声明匹配压缩格式的 HDMI 或 DisplayPort 设备尝试独占输出。E-AC-3 使用 192 kHz 双声道载波，TrueHD 使用 768 kHz 双声道 MAT 载波。设备格式标识属于非公开实现，系统版本和硬件可能影响可用性。能力列表不能证明接收端正在解码 Atmos。
+
+在 `src-tauri` 设置 `BOXPLAYER_DOLBY_SAMPLE` 为单音轨 E-AC-3 JOC 或 TrueHD 文件路径，运行 `cargo test --lib libmpv_dolby -- --ignored --nocapture --test-threads=1`。此测试检查属性、模拟输出和 PCM 恢复。实体验收需先调低接收端音量，连接兼容设备并选为默认输出，打开直通后重新播放。核对 `current-ao=coreaudio_exclusive`、`audio-out-params/format=spdif-eac3` 或 `spdif-truehd`、播放时间推进及接收端输入信号。Atmos 音轨还需接收端确认 Atmos。切回扬声器验证 PCM 和设备独占释放。

@@ -11,7 +11,15 @@ import SystemFontPicker from './SystemFontPicker.vue'
 import { trackLanguageChoices } from './trackLanguages'
 
 const props = defineProps<{ mode: 'player' | 'video' | 'audio' | 'subtitle' }>()
-const supportsDolby = /^(Win|Linux)/i.test(navigator.platform)
+const coreAudioFormats = ref<string | null>(null)
+const supportsDolby = computed(() => /^(Win|Linux)/i.test(navigator.platform) || coreAudioFormats.value !== null)
+watch(() => props.mode, async (mode, _, onCleanup) => {
+  if (mode !== 'audio' || !/^Mac/i.test(navigator.platform) || !isNative()) return
+  let active = true
+  onCleanup(() => { active = false })
+  const formats = await nativeCall<string | null>('player_coreaudio_dolby').catch(() => null)
+  if (active) coreAudioFormats.value = typeof formats === 'string' ? formats : null
+}, { immediate: true })
 const settings = useSettingsStore()
 const sources = useFileSourcesStore()
 const en = computed(() => settings.value.language === 'en')
@@ -468,6 +476,11 @@ watch(() => props.mode, mode => {
             </SwitchRoot>
           </label>
         </div>
+        <p v-if="coreAudioFormats !== null" class="settings-card-note" data-testid="coreaudio-formats">
+          {{ coreAudioFormats
+            ? text('当前输出设备支持 ', 'Current output supports ') + coreAudioFormats.split(',').map(f => f === 'eac3' ? 'Dolby Digital Plus' : 'TrueHD').join(' / ')
+            : text('当前输出设备未报告可用的杜比直通格式，将使用 PCM。', 'No compatible Dolby formats reported by the current output. Playback will use PCM.') }}
+        </p>
         <p class="settings-card-note">{{ text('重新打开视频后，尝试将 Dolby Digital Plus 和 TrueHD（含 Atmos 音轨）交给兼容的 HDMI 音响解码。请先调低音响音量。直通时由音响控制音量，播放器倍速和均衡器不可用。', 'Reopen the video to send Dolby Digital Plus and TrueHD, including Atmos tracks, to compatible HDMI equipment. Lower receiver volume first. During passthrough, use receiver volume controls. Playback speed and EQ are unavailable.') }}</p>
       </section>
       <section class="settings-section">

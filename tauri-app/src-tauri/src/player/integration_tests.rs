@@ -68,6 +68,19 @@ fn stopping_a_waiting_worker_drops_its_gateway_resolution() {
     assert_eq!(runtime.block_on(gateway.test_resource_count()), 0);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "Requires the patched macOS libmpv runtime"]
+fn libmpv_dolby_coreaudio_capabilities() {
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    let formats = mpv.string("coreaudio-dolby-formats").expect("missing CoreAudio patch");
+    assert!(matches!(formats.as_str(), "" | "eac3" | "truehd" | "eac3,truehd"));
+    dolby::configure(&mut mpv, true).unwrap();
+    assert_eq!(mpv.string("audio-spdif"), Some(formats));
+    dolby::configure(&mut mpv, false).unwrap();
+    assert_eq!(mpv.string("audio-spdif").as_deref(), Some(""));
+}
+
 fn test_mpv_runtime() -> PathBuf {
     if let Some(dir) = std::env::var_os("BOXPLAYER_MPV_RUNTIME") {
         return PathBuf::from(dir);
@@ -1430,7 +1443,8 @@ fn libmpv_dolby_passthrough_and_pcm_control() {
     let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
     for (enabled, pcm_only) in [(true, false), (false, false), (true, true)] {
         if pcm_only { mpv.set("ao-null-format", "s16").unwrap(); }
-        dolby::configure(&mut mpv, enabled).unwrap();
+        // The null backend simulates a receiver independently of host hardware.
+        dolby::configure_formats(&mut mpv, if enabled { "eac3,truehd" } else { "" }).unwrap();
         mpv.load_media(&path, false).unwrap();
         mpv.set("pause", "no").unwrap();
         let mut monitor = dolby::Monitor::default();

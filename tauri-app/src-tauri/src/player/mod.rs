@@ -960,7 +960,7 @@ fn load(
     preferences::apply(&preferences,|key,value|mpv.set(key,value))?;
     mpv.set("pause", "yes")?;
     snapshot.audio_output_format = None;
-    if cfg!(any(target_os = "windows", target_os = "linux")) {
+    if cfg!(any(target_os = "windows", target_os = "linux", target_os = "macos")) {
         dolby::configure(mpv, preferences.dolby_passthrough)?;
     }
     mpv.set("start", &initial_start.to_string())?;
@@ -2276,6 +2276,14 @@ mod queue_mode_tests {
         assert_eq!(next_queue_index(0,0,true),None);
     }
 }
+#[tauri::command]
+pub async fn player_coreaudio_dolby(app: tauri::AppHandle) -> Option<String> {
+    let runtime = runtime_directory(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        ffi::Mpv::new(&runtime, None).ok()?.string("coreaudio-dolby-formats")
+    }).await.ok().flatten()
+}
+
 pub fn runtime_directory(app: &tauri::AppHandle) -> PathBuf {
     if let Some(path) = std::env::var_os("BOXPLAYER_MPV_RUNTIME") {
         return path.into();

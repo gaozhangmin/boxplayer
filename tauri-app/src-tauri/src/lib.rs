@@ -781,6 +781,7 @@ pub fn run() {
             commands::player_show_main,
             commands::player_control,
             player::panel::player_panel_set,
+            player::player_coreaudio_dolby,
             player::panel::player_panel_stats,
             player::panel::player_panel_add_track,
             player::quality::player_cloud_qualities,

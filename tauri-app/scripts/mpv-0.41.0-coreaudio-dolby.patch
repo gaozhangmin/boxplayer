@@ -1,0 +1,264 @@
+--- a/audio/out/ao_coreaudio_exclusive.c
++++ b/audio/out/ao_coreaudio_exclusive.c
+@@ -78,6 +78,8 @@
+
+     // Output s16 physical format, float32 virtual format, ac3/dts mpv format
+     bool spdif_hack;
++    bool dolby_active;
++    bool restore_format;
+
+     bool changed_mixing;
+
+@@ -98,7 +100,11 @@
+     AudioStreamBasicDescription f;
+     OSErr err = CA_GET(p->stream, kAudioStreamPropertyVirtualFormat, &f);
+     CHECK_CA_WARN("could not get stream format");
+-    if (err != noErr || !ca_asbd_equals(&p->stream_asbd, &f)) {
++    AudioDeviceID current = 0;
++    bool route_changed = p->dolby_active &&
++        (CA_GET(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice,
++                &current) != noErr || current != p->device);
++    if (route_changed || err != noErr || !ca_asbd_equals(&p->stream_asbd, &f)) {
+         if (atomic_compare_exchange_strong(&p->reload_requested,
+                                            &(bool){false}, true))
+         {
+@@ -115,13 +121,18 @@
+     struct priv *p = ao->priv;
+
+     uint32_t selectors[] = {kAudioDevicePropertyDeviceHasChanged,
+-                            kAudioHardwarePropertyDevices};
++                            kAudioHardwarePropertyDevices,
++                            kAudioHardwarePropertyDefaultOutputDevice,
++                            kAudioStreamPropertyVirtualFormat};
+     AudioDeviceID devs[] = {p->device,
+-                            kAudioObjectSystemObject};
++                            kAudioObjectSystemObject,
++                            kAudioObjectSystemObject,
++                            p->stream};
+     static_assert(MP_ARRAY_SIZE(selectors) == MP_ARRAY_SIZE(devs), "");
+
+     OSStatus status = noErr;
+-    for (int n = 0; n < MP_ARRAY_SIZE(devs); n++) {
++    int count = p->dolby_active ? MP_ARRAY_SIZE(devs) : 2;
++    for (int n = 0; n < count; n++) {
+         AudioObjectPropertyAddress addr = {
+             .mScope    = kAudioObjectPropertyScopeGlobal,
+             .mElement  = kAudioObjectPropertyElementMain,
+@@ -169,7 +180,11 @@
+ {
+     struct ao *ao    = ctx;
+     struct priv *p   = ao->priv;
++    if (p->stream_idx < 0 || p->stream_idx >= out_data->mNumberBuffers)
++        return kAudioHardwareUnspecifiedError;
+     AudioBuffer buf  = out_data->mBuffers[p->stream_idx];
++    if (p->dolby_active && (!buf.mData || atomic_load(&p->reload_requested)))
++        return noErr;
+     int requested    = buf.mDataByteSize;
+     int sstride      = p->spdif_hack ? 4 * ao->channels.num : ao->sstride;
+
+@@ -191,6 +206,73 @@
+         bad_hack_mygodwhy(buf.mData, pseudo_frames * ao->channels.num);
+
+     return noErr;
++}
++
++// CoreAudio advertises IEC 61937 burst layouts, not the decoded channel count.
++// Keep mpv's TrueHD 8 x 192 kHz stride. A 2 x 768 kHz MAT carrier consumes
++// exactly the same bytes per second, with no conversion of the compressed burst.
++static int dolby_rank(int format, const AudioStreamBasicDescription *f)
++{
++    bool mat = format == AF_FORMAT_S_TRUEHD;
++    if ((!mat && format != AF_FORMAT_S_EAC3) || f->mChannelsPerFrame != 2 ||
++        f->mSampleRate != (mat ? 768000 : 192000) ||
++        f->mFramesPerPacket != (mat ? 15360 : 6144) ||
++        f->mBytesPerPacket != f->mFramesPerPacket * 4 ||
++        (f->mBytesPerFrame && f->mBytesPerFrame != 4))
++        return 0;
++    if (mat)
++        return f->mFormatID == 'mtc+' ? 2 : f->mFormatID == 'mtct';
++    return f->mFormatID == 'cc+3' ? 3 : f->mFormatID == 'cd+3' ? 2 :
++           f->mFormatID == 'cec3';
++}
++
++static bool select_dolby(struct priv *p, int format, AudioStreamBasicDescription *best)
++{
++    uint32_t transport = 0;
++    if (p->spdif_hack ||
++        CA_GET(p->device, kAudioDevicePropertyTransportType, &transport) != noErr ||
++        (transport != kAudioDeviceTransportTypeHDMI &&
++         transport != kAudioDeviceTransportTypeDisplayPort))
++        return false;
++
++    AudioStreamID *streams = NULL;
++    size_t count = 0;
++    if (CA_GET_ARY_O(p->device, kAudioDevicePropertyStreams, &streams, &count) != noErr)
++        return false;
++    int rank = 0;
++    for (size_t i = 0; i < count; i++) {
++        AudioStreamRangedDescription *formats = NULL;
++        size_t n = 0;
++        if (CA_GET_ARY(streams[i], kAudioStreamPropertyAvailablePhysicalFormats,
++                       &formats, &n) != noErr)
++            continue;
++        for (size_t j = 0; j < n; j++) {
++            int score = dolby_rank(format, &formats[j].mFormat);
++            if (score > rank) {
++                rank = score;
++                *best = formats[j].mFormat;
++                p->stream = streams[i];
++                p->stream_idx = i;
++            }
++        }
++        talloc_free(formats);
++    }
++    talloc_free(streams);
++    return rank > 0;
++}
++
++// Query without locking the device or switching its output format.
++const char *boxplayer_coreaudio_dolby_formats(void);
++const char *boxplayer_coreaudio_dolby_formats(void)
++{
++    struct priv probe = {0};
++    AudioStreamBasicDescription best = {0};
++    if (CA_GET(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice,
++               &probe.device) != noErr)
++        return "";
++    bool plus = select_dolby(&probe, AF_FORMAT_S_EAC3, &best);
++    bool mat = select_dolby(&probe, AF_FORMAT_S_TRUEHD, &best);
++    return plus ? (mat ? "eac3,truehd" : "eac3") : (mat ? "truehd" : "");
+ }
+
+ // Apparently, audio devices can have multiple sub-streams. It's not clear to
+@@ -286,6 +368,8 @@
+ {
+     struct priv *p = ao->priv;
+     int original_format = ao->format;
++    AudioStreamBasicDescription hwfmt = {0};
++    p->dolby_active = ao->format == AF_FORMAT_S_EAC3 || ao->format == AF_FORMAT_S_TRUEHD;
+
+     OSStatus err = ca_select_device(ao, ao->device, &p->device);
+     CHECK_CA_ERROR_L(coreaudio_error_nounlock, "failed to select device");
+@@ -316,17 +400,23 @@
+     if (!is_alive)
+         MP_WARN(ao, "device is not alive\n");
+
++    if (p->dolby_active && (!is_alive || !select_dolby(p, ao->format, &hwfmt) ||
++        (double)ao->samplerate * ao->channels.num != hwfmt.mSampleRate * 2)) {
++        MP_VERBOSE(ao, "No matching HDMI Dolby carrier; retry with PCM.\n");
++        goto coreaudio_error_nounlock;
++    }
+     err = ca_lock_device(p->device, &p->hog_pid);
++    if (p->dolby_active && err != noErr)
++        goto coreaudio_error_nounlock;
+     CHECK_CA_WARN("failed to set hogmode");
+
+     err = ca_disable_mixing(ao, p->device, &p->changed_mixing);
+     CHECK_CA_WARN("failed to disable mixing");
+
+-    if (select_stream(ao) < 0)
+-        goto coreaudio_error;
+-
+-    AudioStreamBasicDescription hwfmt;
+-    if (find_best_format(ao, &hwfmt) < 0)
++    if (!p->dolby_active && select_stream(ao) < 0)
++        goto coreaudio_error;
++
++    if (!p->dolby_active && find_best_format(ao, &hwfmt) < 0)
+         goto coreaudio_error;
+
+     err = CA_GET(p->stream, kAudioStreamPropertyPhysicalFormat,
+@@ -335,9 +425,19 @@
+
+     // Even if changing the physical format fails, we can try using the current
+     // virtual format.
+-    ca_change_physical_format_sync(ao, p->stream, hwfmt);
+-
+-    if (!ca_init_chmap(ao, p->device))
++    p->restore_format = ca_change_physical_format_sync(ao, p->stream, hwfmt);
++    if (p->dolby_active) {
++        AudioStreamBasicDescription physical;
++        bool switched = p->restore_format;
++        // A timed-out HAL request may still complete asynchronously.
++        p->restore_format = true;
++        if (!switched ||
++            CA_GET(p->stream, kAudioStreamPropertyPhysicalFormat, &physical) != noErr ||
++            !ca_asbd_equals(&physical, &hwfmt) || !dolby_rank(ao->format, &physical))
++            goto coreaudio_error;
++    }
++
++    if (!p->dolby_active && !ca_init_chmap(ao, p->device))
+         goto coreaudio_error;
+
+     err = CA_GET(p->stream, kAudioStreamPropertyVirtualFormat, &p->stream_asbd);
+@@ -349,6 +449,13 @@
+         MP_ERR(ao, "unsupported number of channels: %d > %d.\n",
+                p->stream_asbd.mChannelsPerFrame, MP_NUM_CHANNELS);
+         goto coreaudio_error;
++    }
++
++    if (p->dolby_active) {
++        if (p->stream_asbd.mFormatID != hwfmt.mFormatID ||
++            !dolby_rank(ao->format, &p->stream_asbd))
++            goto coreaudio_error;
++        goto setup_callback;
+     }
+
+     int new_format = ca_asbd_to_mp_format(&p->stream_asbd);
+@@ -388,6 +495,7 @@
+         MP_WARN(ao, "Using spdif passthrough hack. This could produce noise.\n");
+     }
+
++setup_callback:
+     p->hw_latency_ns = ca_get_device_latency_ns(ao, p->device);
+     MP_VERBOSE(ao, "base latency: %lld nanoseconds\n", p->hw_latency_ns);
+
+@@ -405,6 +513,9 @@
+ coreaudio_error:
+     err = enable_property_listener(ao, false);
+     CHECK_CA_WARN("can't remove format change listener");
++    if (p->restore_format)
++        ca_change_physical_format_sync(ao, p->stream, p->original_asbd);
++    ca_enable_mixing(ao, p->device, p->changed_mixing);
+     err = ca_unlock_device(p->device, &p->hog_pid);
+     CHECK_CA_WARN("can't release hog mode");
+ coreaudio_error_nounlock:
+--- a/audio/out/ao_coreaudio_utils.c
++++ b/audio/out/ao_coreaudio_utils.c
+@@ -365,7 +365,7 @@
+ {
+     if (*pid == getpid()) {
+         *pid = -1;
+-        return CA_SET(device, kAudioDevicePropertyHogMode, &pid);
++        return CA_SET(device, kAudioDevicePropertyHogMode, pid);
+     }
+     return noErr;
+ }
+--- a/player/command.c
++++ b/player/command.c
+@@ -1854,6 +1854,15 @@
+     return m_property_read_list(action, arg, list->num_devices,
+                                 get_device_entry, list);
+ }
++
++#if HAVE_COREAUDIO
++extern const char *boxplayer_coreaudio_dolby_formats(void);
++static int mp_property_dolby_formats(void *ctx, struct m_property *p, int action, void *arg)
++{
++    return m_property_strdup_ro(action, arg,
++        action == M_PROPERTY_GET ? boxplayer_coreaudio_dolby_formats() : "");
++}
++#endif
+
+ static int mp_property_ao(void *ctx, struct m_property *p, int action, void *arg)
+ {
+@@ -4439,6 +4448,9 @@
+     {"aid", mp_property_switch_track, .priv = (void *)(const int[]){0, STREAM_AUDIO}},
+     {"audio-device", mp_property_audio_device},
+     {"audio-device-list", mp_property_audio_devices},
++#if HAVE_COREAUDIO
++    {"coreaudio-dolby-formats", mp_property_dolby_formats},
++#endif
+     {"current-ao", mp_property_ao},
+
+     // Video
