@@ -1,0 +1,262 @@
+name: Native signed macOS package
+on:
+  workflow_call:
+    inputs:
+      preflight:
+        description: Check the native builder without signing or packaging
+        type: boolean
+        default: false
+      arch:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
+    secrets:
+      ALIYUN_APP_ID:
+        required: true
+      ALIYUN_APP_SECRET:
+        required: true
+      BAIDU_APP_ID:
+        required: true
+      BAIDU_APP_SECRET:
+        required: true
+      BAIDU_PCS_APP_ID:
+        required: true
+      CLOUD123_APP_ID:
+        required: true
+      CLOUD123_APP_SECRET:
+        required: true
+      DRIVE115_APP_ID:
+        required: true
+      DRIVE115_APP_SECRET:
+        required: true
+      ONEDRIVE_CLIENT_ID:
+        required: true
+      GOOGLE_CLIENT_ID:
+        required: true
+      GOOGLE_CLIENT_SECRET:
+        required: true
+      DROPBOX_APP_KEY:
+        required: true
+      DROPBOX_APP_SECRET:
+        required: true
+      BOX_CLIENT_ID:
+        required: true
+      BOX_CLIENT_SECRET:
+        required: true
+      GUANGYA_CLIENT_ID:
+        required: true
+      CLOUD189_APP_ID:
+        required: true
+      PIKPAK_CLIENT_ID:
+        required: true
+      PIKPAK_CLIENT_SECRET:
+        required: true
+      TRAKT_CLIENT_ID:
+        required: true
+      SUBTITLE_DOWNLOAD_API_KEY:
+        required: true
+      SUBTITLE_SEARCH_API_KEY:
+        required: true
+      CSC_LINK:
+        required: true
+      CSC_KEY_PASSWORD:
+        required: true
+      APPLE_ID:
+        required: true
+      APPLE_APP_SPECIFIC_PASSWORD:
+        required: true
+      APPLE_TEAM_ID:
+        required: true
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: true
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+jobs:
+  package:
+    if: >-
+      github.ref == 'refs/heads/main' && github.actor == 'gaozhangmin' &&
+      github.event.repository.private &&
+      ((github.repository == 'gaozhangmin/boxplayer-build' && inputs.arch == 'arm64') ||
+       (github.repository == 'gaozhangmin/XbyVideoHub' && inputs.arch == 'x64'))
+    runs-on: ${{ fromJSON(inputs.arch == 'arm64' && '["self-hosted","macOS","ARM64","boxplayer-tauri"]' || '["self-hosted","macOS","X64"]') }}
+    timeout-minutes: 145
+    env:
+      RELEASE_ARCH: ${{ inputs.arch }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_SOURCE: ${{ inputs.source }}
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+      NODE_OPTIONS: --max-old-space-size=6144
+    steps:
+      - uses: actions/checkout@v4
+        id: source
+        with:
+          path: desktop-source
+          repository: gaozhangmin/boxplayer
+          ref: main
+          persist-credentials: false
+          sparse-checkout: tauri-app
+      - name: Require the requested public main commit and native architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C desktop-source rev-parse HEAD)" = "$RELEASE_SOURCE"
+          test "$(uname -m)" = "${RELEASE_ARCH/x64/x86_64}"
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]
+          if [[ "$RELEASE_ARCH" == arm64 ]]; then echo /opt/homebrew/bin; else echo /usr/local/bin; fi >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          xcodebuild -version
+      - name: Inspect native build prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v brew
+          xcrun --find notarytool
+          xcrun --find stapler
+          for tool in meson ninja pkg-config dylibbundler; do
+            command -v "$tool" || echo "Will install $tool before the first build"
+          done
+          df -h "$RUNNER_TEMP"
+      - uses: actions/setup-node@v4
+        if: ${{ !inputs.preflight }}
+        with:
+          node-version: 22.12.0
+          architecture: ${{ inputs.arch }}
+      - name: Check release version
+        if: ${{ !inputs.preflight }}
+        run: |
+          version=$(node -p 'require("./desktop-source/tauri-app/src-tauri/tauri.conf.json").version')
+          [[ "$RELEASE_VERSION" == "$version" || "$RELEASE_VERSION" == "$version-"* ]]
+      - uses: pnpm/action-setup@v4
+        if: ${{ !inputs.preflight }}
+        with:
+          version: 10.32.1
+          run_install: false
+      - id: bun
+        if: ${{ !inputs.preflight }}
+        working-directory: desktop-source/tauri-app
+        run: echo "version=$(node -p 'require("./package.json").devDependencies["@types/bun"]')" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ !inputs.preflight }}
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ !inputs.preflight }}
+      - uses: ./desktop-source/tauri-app/scripts/macos-runtime
+        if: ${{ !inputs.preflight }}
+        with:
+          root: desktop-source/tauri-app
+      - name: Install dependencies & verify release checks
+        if: ${{ !inputs.preflight }}
+        shell: bash
+        working-directory: desktop-source/tauri-app
+        env:
+          BOXPLAYER_ALIYUN_APP_ID: ${{ secrets.ALIYUN_APP_ID }}
+          BOXPLAYER_ALIYUN_APP_SECRET: ${{ secrets.ALIYUN_APP_SECRET }}
+          BOXPLAYER_BAIDU_APP_ID: ${{ secrets.BAIDU_APP_ID }}
+          BOXPLAYER_BAIDU_APP_SECRET: ${{ secrets.BAIDU_APP_SECRET }}
+          BOXPLAYER_BAIDU_PCS_APP_ID: ${{ secrets.BAIDU_PCS_APP_ID }}
+          BOXPLAYER_CLOUD123_APP_ID: ${{ secrets.CLOUD123_APP_ID }}
+          BOXPLAYER_CLOUD123_APP_SECRET: ${{ secrets.CLOUD123_APP_SECRET }}
+          BOXPLAYER_DRIVE115_APP_ID: ${{ secrets.DRIVE115_APP_ID }}
+          BOXPLAYER_DRIVE115_APP_SECRET: ${{ secrets.DRIVE115_APP_SECRET }}
+          BOXPLAYER_ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
+          BOXPLAYER_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          BOXPLAYER_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          BOXPLAYER_DROPBOX_APP_KEY: ${{ secrets.DROPBOX_APP_KEY }}
+          BOXPLAYER_DROPBOX_APP_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
+          BOXPLAYER_BOX_CLIENT_ID: ${{ secrets.BOX_CLIENT_ID }}
+          BOXPLAYER_BOX_CLIENT_SECRET: ${{ secrets.BOX_CLIENT_SECRET }}
+          BOXPLAYER_GUANGYA_CLIENT_ID: ${{ secrets.GUANGYA_CLIENT_ID }}
+          BOXPLAYER_CLOUD189_APP_ID: ${{ secrets.CLOUD189_APP_ID }}
+          BOXPLAYER_PIKPAK_CLIENT_ID: ${{ secrets.PIKPAK_CLIENT_ID }}
+          BOXPLAYER_PIKPAK_CLIENT_SECRET: ${{ secrets.PIKPAK_CLIENT_SECRET }}
+          BOXPLAYER_BOXPLAYER_SITE_URL: https://boxplayer.cc
+          BOXPLAYER_TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          BOXPLAYER_SUBTITLE_DOWNLOAD_API_KEY: ${{ secrets.SUBTITLE_DOWNLOAD_API_KEY }}
+          BOXPLAYER_SUBTITLE_SEARCH_API_KEY: ${{ secrets.SUBTITLE_SEARCH_API_KEY }}
+        run: |
+          set -euo pipefail
+          pnpm --ignore-workspace install --frozen-lockfile
+          pnpm typecheck
+          node scripts/check-soia-upstream.mjs
+          pnpm build:boxplayer
+          pnpm build
+          pnpm test
+          pnpm test:boxplayer
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+          pnpm tauri build --bundles app -- --locked
+
+      - name: Sign, notarize and staple native package
+        if: ${{ !inputs.preflight }}
+        shell: bash
+        working-directory: desktop-source/tauri-app
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash scripts/sign-macos-release.sh
+      - name: Verify playback from final release artifacts
+        if: ${{ !inputs.preflight }}
+        shell: bash
+        working-directory: desktop-source/tauri-app
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          mount="$work/dmg"
+          mkdir -p "$mount" "$work/updater"
+          hdiutil attach ".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"; rm -rf "$work"' EXIT
+          test -x "$mount/BoxPlayer.app/Contents/MacOS/boxplayer"
+          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
+          archive=".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.app.tar.gz"
+          test -s "$archive"
+          tar -xzf "$archive" -C "$work/updater"
+          test -x "$work/updater/BoxPlayer.app/Contents/MacOS/boxplayer"
+          python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
+
+      - name: Bind checksums to the verified source
+        if: ${{ !inputs.preflight }}
+        working-directory: desktop-source/tauri-app/.local/release-artifacts
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          files = {}
+          for path in pathlib.Path(".").glob("boxplayer-*"):
+              digest = hashlib.sha256()
+              with path.open("rb") as f:
+                  for block in iter(lambda: f.read(1048576), b""):
+                      digest.update(block)
+              files[path.name] = digest.hexdigest()
+          pathlib.Path("receipt.json").write_text(json.dumps(dict(
+              source=os.environ["RELEASE_SOURCE"], arch=os.environ["RELEASE_ARCH"],
+              version=os.environ["RELEASE_VERSION"], files=files)))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.preflight }}
+        with:
+          name: desktop-${{ inputs.arch }}
+          path: desktop-source/tauri-app/.local/release-artifacts/
+          if-no-files-found: error
+          retention-days: 3
+      - name: Clean generated checkout files on persistent runner
+        if: always() && steps.source.outcome == 'success'
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, shutil
+          root = pathlib.Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          target = root / "desktop-source"
+          if target.resolve() == target and (target / ".git").is_dir():
+              shutil.rmtree(target)
+          PY

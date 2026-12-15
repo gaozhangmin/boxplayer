@@ -1,0 +1,61 @@
+name: Prepare patched macOS playback runtime
+description: Cache by native architecture, dependency versions, patches and build recipe.
+inputs:
+  root:
+    description: Tauri app path relative to the checkout workspace
+    default: tauri-app
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      shell: bash
+      working-directory: ${{ inputs.root }}
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+      run: |
+        set -euo pipefail
+        packages=(mpv ffmpeg dylibbundler meson ninja pkgconf molten-vk)
+        missing=()
+        for package in "${packages[@]}"; do
+          if [[ ! -d "$(brew --prefix "$package")" ]]; then missing+=("$package"); fi
+        done
+        if (( ${#missing[@]} )); then brew install --force-bottle "${missing[@]}"; fi
+        fingerprint=$({
+          uname -m
+          xcodebuild -version
+          xcrun --show-sdk-version
+          deps=$(brew deps --installed --union "${packages[@]}")
+          brew list --versions "${packages[@]}" $deps | LC_ALL=C sort
+          shasum -a 256 scripts/prepare-macos-release-runtime.sh scripts/mpv-*.patch scripts/macos-runtime/action.yml
+        } | shasum -a 256 | awk '{print $1}')
+        echo "key=mpv-mac-$fingerprint" >> "$GITHUB_OUTPUT"
+    - id: runtime
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.root }}/.local/runtime/macos
+        key: ${{ steps.inputs.outputs.key }}
+    - if: steps.runtime.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ inputs.root }}
+      env:
+        MACOSX_DEPLOYMENT_TARGET: "11.0"
+      run: bash scripts/prepare-macos-release-runtime.sh .local/runtime/macos
+    - shell: bash
+      working-directory: ${{ inputs.root }}
+      run: |
+        runtime="$PWD/.local/runtime/macos"
+        arch=$(uname -m)
+        test -s "$runtime/MoltenVK_icd.json"
+        for lib in "$runtime/"*.dylib; do
+          lipo "$lib" -verify_arch "$arch"
+          codesign --verify "$lib"
+        done
+        python3 scripts/verify-packaged-playback.py "$runtime" "${arch/x86_64/x64}" --macos-headless
+        echo "BOXPLAYER_MPV_RUNTIME=$runtime" >> "$GITHUB_ENV"
+    - if: steps.runtime.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.root }}/.local/runtime/macos
+        key: ${{ steps.inputs.outputs.key }}

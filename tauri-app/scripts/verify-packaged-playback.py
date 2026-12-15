@@ -222,6 +222,11 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
         if macos:
             check(set_option(context, b"bluray-device", b""), "Check native Blu-ray reader")
         check(initialize(context), "Initialize packaged libmpv")
+        if macos:
+            formats = ctypes.c_char_p()
+            check(get_property(context, b"coreaudio-dolby-formats", 1, ctypes.byref(formats)),
+                  "Check CoreAudio Dolby patch")
+            bind(mpv, "mpv_free", None, handle)(formats)
         renderer = software_output(mpv, context, check) if linux else nullcontext(lambda: True)
         with renderer as picture_ready, tempfile.TemporaryDirectory(prefix="boxplayer-release-playback-") as temporary:
             if linux:
