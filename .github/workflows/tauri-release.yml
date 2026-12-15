@@ -76,7 +76,15 @@ jobs:
                 selected="$jobs"
               fi
               jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[];
-                .name==$target and .conclusion=="success" and
+                .name==$target and
+                (.conclusion=="success" or (
+                  $target=="Build Tauri Release (macos-x64)" and .conclusion=="cancelled" and
+                  any(.steps[]; .name=="Post Run actions/setup-node@v4" and .conclusion=="cancelled") and
+                  all(.steps[]; .conclusion=="success" or .conclusion=="skipped" or .name=="Post Run actions/setup-node@v4") and
+                  any(.steps[]; .name=="Build official release package" and .conclusion=="success") and
+                  any(.steps[]; .name=="Upload unsigned macOS app for Universal merge" and .conclusion=="success") and
+                  any(.steps[]; .name=="Upload release artifacts" and .conclusion=="success")
+                )) and
                 any(.steps[]; .name=="Verify playback from final release artifacts" and .conclusion=="success")
               )' <<<"$selected"
             done
