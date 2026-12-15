@@ -87,9 +87,42 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  stage-runtime:
+    needs: prepare-release-notes
+    if: ${{ !inputs.source_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    strategy:
+      matrix:
+        arch: [arm64, x64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tauri-app/scripts
+      - name: Fetch pinned macOS runtime
+        working-directory: tauri-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          manifest=scripts/macos-runtime.json
+          asset=$(jq -er --arg arch "$ARCH" '.[$arch].asset | numbers' "$manifest")
+          digest=$(jq -er --arg arch "$ARCH" '.[$arch].sha256 | select(test("^[a-f0-9]{64}$"))' "$manifest")
+          archive="$RUNNER_TEMP/runtime.tar.gz"
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$asset" -o "$archive"
+          echo "$digest  $archive" | shasum -a 256 -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.arch }}
+          path: ${{ runner.temp }}/runtime.tar.gz
+          retention-days: 1
+
   build-release:
     name: Build Tauri Release (${{ matrix.target_id }})
-    needs: prepare-release-notes
+    needs: [prepare-release-notes, stage-runtime]
     if: ${{ !inputs.source_run }}
     strategy:
       fail-fast: false
@@ -228,19 +261,19 @@ jobs:
           python-version: '3.13'
           architecture: ${{ matrix.arch }}
 
-      - name: Fetch pinned macOS runtime
+      - uses: actions/download-artifact@v4
+        if: matrix.os_id == 'macos'
+        with:
+          name: runtime-${{ matrix.arch }}
+          path: ${{ runner.temp }}/mac-runtime
+      - name: Verify and unpack runtime
         if: matrix.os_id == 'macos'
         working-directory: tauri-app
         env:
-          GH_TOKEN: ${{ github.token }}
           ARCH: ${{ matrix.arch }}
         run: |
-          set -euo pipefail
-          manifest=scripts/macos-runtime.json
-          asset=$(jq -er --arg arch "$ARCH" '.[$arch].asset | numbers' "$manifest")
-          digest=$(jq -er --arg arch "$ARCH" '.[$arch].sha256 | select(test("^[a-f0-9]{64}$"))' "$manifest")
-          archive="$RUNNER_TEMP/runtime.tar.gz"
-          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$asset" -o "$archive"
+          archive="$RUNNER_TEMP/mac-runtime/runtime.tar.gz"
+          digest=$(jq -er --arg arch "$ARCH" '.[$arch].sha256' scripts/macos-runtime.json)
           echo "$digest  $archive" | shasum -a 256 -c -
           mkdir -p .local/runtime/macos
           tar -xzf "$archive" -C .local/runtime/macos
