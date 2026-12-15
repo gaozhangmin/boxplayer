@@ -17,6 +17,9 @@ on:
         description: Build and verify the release packages without creating or updating a GitHub Release
         default: false
         type: boolean
+      arm64_run:
+        description: Optional verified macOS ARM64 run with identical application sources (requires source_run)
+        type: string
       source_run:
         description: Reuse six verified platform packages from this release run and rebuild Universal
         required: false
@@ -45,21 +48,37 @@ jobs:
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
+          ARM_RUN: ${{ inputs.arm64_run }}
           SOURCE_RUN: ${{ inputs.source_run }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           source_sha="$GITHUB_SHA"
+          if [[ -n "$ARM_RUN" ]]; then
+            [[ "$ARM_RUN" =~ ^[1-9][0-9]*$ && -n "$SOURCE_RUN" ]]
+          fi
           if [[ -n "$SOURCE_RUN" ]]; then
             [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
             source_sha=$(jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed") | .head_sha' <<<"$run")
             jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100")
+            if [[ -n "$ARM_RUN" ]]; then
+              arm_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARM_RUN" |
+                jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed" and .event=="workflow_dispatch") | .head_sha')
+              git diff --exit-code --stat "$source_sha" "$arm_sha" -- . \
+                ':(exclude).github/workflows/*' ':(exclude)release-notes/*' ':(exclude)tauri-app/scripts/macos-runtime.json'
+              arm_jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARM_RUN/jobs?per_page=100")
+            fi
             for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64; do
+              if [[ "$target" == macos-arm64 && -n "$ARM_RUN" ]]; then
+                selected="$arm_jobs"
+              else
+                selected="$jobs"
+              fi
               jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[];
                 .name==$target and .conclusion=="success" and
                 any(.steps[]; .name=="Verify playback from final release artifacts" and .conclusion=="success")
-              )' <<<"$jobs"
+              )' <<<"$selected"
             done
           fi
           version=$(git show "$source_sha:tauri-app/src-tauri/tauri.conf.json" | jq -er '.version')
@@ -673,7 +692,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ inputs.source_run && github.token || '' }}
-          run-id: ${{ inputs.source_run || github.run_id }}
+          run-id: ${{ inputs.arm64_run || inputs.source_run || github.run_id }}
           name: boxplayer-macos-app-arm64
           path: macos-bundles/arm64-zip
 
@@ -829,13 +848,21 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
           path: artifacts
-          pattern: boxplayer-release-*
+          pattern: ${{ inputs.arm64_run && 'boxplayer-release-{windows-*,linux-*,macos-x64}' || 'boxplayer-release-*' }}
           merge-multiple: true
       - uses: actions/download-artifact@v4
         if: ${{ inputs.source_run }}
         with:
           path: artifacts
           name: boxplayer-release-macos-universal
+
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.arm64_run }}
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.arm64_run }}
+          path: artifacts
+          name: boxplayer-release-macos-arm64
 
       - name: Generate updater manifest, SHA256SUMS, and upload to Draft GitHub Release
         env:
