@@ -576,7 +576,7 @@ SMB、NFS、FTP、WebDAV 和 AList 的文件页可打开 UTF-8 M3U/M3U8。原生
 
 ## macOS 杜比直通（2026-12-15）
 
-在 `tauri-app` 执行 `bash scripts/prepare-macos-release-runtime.sh <独立空目录>`，再把 `BOXPLAYER_MPV_RUNTIME` 指向该目录启动开发版。脚本在 mpv 0.41 的窗口嵌入补丁后应用 CoreAudio 补丁。正式发布使用 `scripts/macos-runtime.json` 固定的资产。发布前分别重建、验收 arm64 和 x64 运行库，更新资产及 SHA-256。旧库缺少 `coreaudio-dolby-formats` 属性，隐藏开关并使用 PCM。
+在 `tauri-app` 执行 `bash scripts/prepare-macos-release-runtime.sh <独立空目录>`，再把 `BOXPLAYER_MPV_RUNTIME` 指向该目录启动开发版。脚本在 mpv 0.41 的窗口嵌入补丁后应用 CoreAudio 补丁。正式发布时，两台自有 Mac 分别根据架构、编译依赖和补丁指纹恢复缓存或重建。打包前和成品验证时都检查 CoreAudio 属性，不再维护资产编号。旧库缺少 `coreaudio-dolby-formats` 属性，隐藏开关并使用 PCM。
 
 音频设置页查询默认输出，每次打开视频重新检测。开关默认关闭。只向声明匹配压缩格式的 HDMI 或 DisplayPort 设备尝试独占输出。E-AC-3 使用 192 kHz 双声道载波，TrueHD 使用 768 kHz 双声道 MAT 载波。设备格式标识属于非公开实现，系统版本和硬件可能影响可用性。能力列表不能证明接收端正在解码 Atmos。
 

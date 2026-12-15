@@ -8,6 +8,8 @@ on:
     paths:
       - 'tauri-app/**'
       - '.github/workflows/tauri-qa.yml'
+      - '.github/workflows/tauri-release.yml'
+      - '.github/workflows/macos-native.yml'
   workflow_dispatch:
     inputs:
       run_playback_tests:
@@ -22,6 +24,8 @@ on:
     paths:
       - 'tauri-app/**'
       - '.github/workflows/tauri-qa.yml'
+      - '.github/workflows/tauri-release.yml'
+      - '.github/workflows/macos-native.yml'
 
 jobs:
   tauri-typecheck:
@@ -44,6 +48,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: tauri-app/pnpm-lock.yaml
 
+      - name: Test desktop release guards
+        run: |
+          python3 -B tauri-app/tests/test_desktop_release.py
+          python3 -B tauri-app/tests/test_packaged_linux_runtime.py
+          python3 -B scripts/tests/test_reviewed_release_notes.py
       - name: Run vue-tsc and soia upstream check
         working-directory: tauri-app
         run: |
@@ -125,6 +134,22 @@ jobs:
             libpulse0 \
             ffmpeg
 
+      - name: Resolve native playback archive fingerprint
+        if: matrix.os_id != 'macos'
+        id: playback
+        shell: bash
+        working-directory: tauri-app
+        run: |
+          fingerprint=$(node scripts/fetch-playback-runtime.mjs --fingerprint)
+          echo "digest=$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned upstream playback archive
+        if: matrix.os_id != 'macos'
+        uses: actions/cache@v4
+        with:
+          path: tauri-app/.local/mpv-archive
+          key: mpv-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playback.outputs.digest }}
+
       - name: Stage the same Linux playback runtime as Release
         if: matrix.os_id == 'linux'
         shell: bash
@@ -133,15 +158,7 @@ jobs:
 
       - name: Build the same macOS playback runtime as Release
         if: matrix.os_id == 'macos'
-        shell: bash
-        working-directory: tauri-app
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          brew install mpv ffmpeg dylibbundler meson ninja pkgconf molten-vk
-          runtime="$PWD/.local/runtime/macos"
-          bash scripts/prepare-macos-release-runtime.sh "$runtime"
-          echo "BOXPLAYER_MPV_RUNTIME=$runtime" >> "$GITHUB_ENV"
+        uses: ./tauri-app/scripts/macos-runtime
 
       - name: Setup MSYS2 libmpv and ffmpeg on Windows
         if: matrix.os_id == 'windows'
@@ -179,18 +196,11 @@ jobs:
           Write-Host "Using MSYS2 runtime dir: $bin"
           $runtime = Join-Path $PWD ".local/runtime/windows"
           $readobj = Join-Path $env:ProgramFiles 'LLVM/bin/llvm-readobj.exe'
-          $release = "v0.41.0-r20"
-          $asset = "libmpv-0.41.0-r20-windows-mingw64-x86_64.tar.gz"
           $source = Join-Path $env:RUNNER_TEMP "boxplayer-soia-windows"
           New-Item -ItemType Directory -Path $source | Out-Null
-          $archive = Join-Path $source $asset
-          $url = "https://github.com/FengZeng/mpv/releases/download/$release/$asset"
-          Invoke-WebRequest $url -OutFile $archive
-          $expected = "5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978"
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
-            throw "Soia runtime checksum mismatch"
-          }
-          tar -xzf $archive -C $source
+          node scripts/fetch-playback-runtime.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Playback download or checksum failed" }
+          tar -xzf .local/mpv-archive/runtime.tar.gz -C $source
           if ($LASTEXITCODE -ne 0) { throw "Could not extract the Soia runtime" }
           node scripts/stage-windows-mpv.mjs (Join-Path $source 'bin') $runtime $readobj (Join-Path $env:SystemRoot 'System32')
           if ($LASTEXITCODE -ne 0) { throw "Could not stage the libmpv runtime" }

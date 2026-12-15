@@ -2,6 +2,22 @@
 
 
 
+## 桌面统一发布（2026-12-15）
+
+有两种调度方式，使用同一套构建、成品校验和草稿脚本。
+
+- 本机入口使用已登录三个仓库的最新版 gh、Python 3.11+、Node 和 jq。在当前公开仓库 main 执行 `python3 tauri-app/scripts/release-desktop.py v6.0.5`，按版本替换标签。添加 `--verify-only` 仅验证，添加 `--prerelease` 创建预发布草稿。本机要保持在线直到任务汇总完成，临时文件结束后自动清理。它自动传入 `local_driver=true`，网页手动发版不要勾选此项。本机入口无需在公开仓库存储跨仓令牌。
+- 网页入口从 `gaozhangmin/boxplayer` 的 main 手动启动 [Tauri Desktop Release](../../.github/workflows/tauri-release.yml)。填写与 tauri.conf.json 一致的版本标签。Windows 和 Linux 仍在 GitHub 托管机打包。两个 macOS 任务在 Ubuntu 上调度，编译、测试、签名、公证、DMG 和更新包的播放检查全部在私仓的自有 Mac 执行。六个目标均验证成功才能创建草稿，正式发布仍需人工操作。
+
+| 架构 | 私仓 | 自有 runner 标签 |
+| --- | --- | --- |
+| Apple Silicon | gaozhangmin/boxplayer-build | self-hosted, macOS, ARM64, boxplayer-tauri |
+| Intel | gaozhangmin/XbyVideoHub | self-hosted, macOS, X64 |
+
+两个私仓的 `desktop-runtime.yml` 调用同一个 [macos-native.yml](../../.github/workflows/macos-native.yml)。只接受所有者从私仓 main 发起的任务，只编译与传入 SHA 一致的公开仓库 main。若等待期间 main 已前移，重新发起。私仓仅传入桌面白名单密钥。网页入口调度使用公开仓库的 `MACOS_BUILD_TOKEN`，由 gaozhangmin 签发，仅给上述两个私仓 Actions 读写权限。签名和公证凭据在两个私仓各自维护，轮换时同步更新。不能用公开仓库默认 GITHUB_TOKEN 调度私仓。单独检查机器时，用 `gh workflow run desktop-runtime.yml -R gaozhangmin/<私仓> --ref main -f source=<公开仓库main完整SHA> -f version=<不带v版本> -f request=<唯一标识> -f preflight=true`。预检不安装依赖、不签名、不公证。完整构建需 Xcode、Homebrew 和可用的登录图形会话。
+
+Windows 和 Linux 的 QA 与发布共用 `tauri-app/scripts/playback-runtimes.json`，恢复压缩包后重新核对 SHA-256。macOS 使用同一个复合操作，按架构、Xcode、SDK、Homebrew 依赖、mpv 构建脚本和补丁计算缓存键，缓存未命中时自动构建。缓存按仓库隔离，公开 QA 与私仓不共享二进制缓存。每次发布验证架构、加载、CoreAudio 属性和实际播放。私仓只回传 DMG、更新包、签名及校验清单。调度端检查唯一请求、工作流、主分支、原生 runner、成品播放步骤、源码、版本、架构、文件集合和 SHA-256。任一失败即停止生成草稿。
+
 ## CI
 
 `main` 使用 [Tauri QA](../../.github/workflows/tauri-qa.yml) 验证新桌面端。旧 Electron 构建与发布工作流保留在 [`electron` 分支](https://github.com/gaozhangmin/boxplayer/tree/electron/.github/workflows)。GitHub 的手动触发要求工作流存在于默认分支。旧 Electron 流程从 `main` 移除后，原有手动发布入口停用。Tauri 正式产物须采用独立的发布流程。[GitHub 手动触发说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)

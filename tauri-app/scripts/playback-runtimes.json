@@ -1,0 +1,7 @@
+{
+  "release": "v0.41.0-r20",
+  "win32-x64": ["windows-mingw64-x86_64", "5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978"],
+  "win32-arm64": ["windows-clangarm64-arm64", "fd0a336b38064a06de5a0f11d05af98d2a0bf9da3a5cb0f5180ceb524649ca27"],
+  "linux-x64": ["linux-x86_64", "b47ff313ecd21c0f05dbb4fbd24094e4f70de28336eeda42d4672807424c8a88"],
+  "linux-arm64": ["linux-arm64", "6febebb080804bbf39f206c3705183b10f8b3d278c5d83ee82f34792516c38c3"]
+}

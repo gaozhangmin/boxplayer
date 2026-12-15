@@ -6,7 +6,7 @@ on:
       tag:
         description: Release tag (must match or start with v + tauri.conf.json version)
         required: true
-        default: v6.0.2
+        default: v6.0.5
         type: string
       prerelease:
         description: Mark GitHub Release draft as prerelease
@@ -17,6 +17,10 @@ on:
         description: Build and verify the release packages without creating or updating a GitHub Release
         default: false
         type: boolean
+      local_driver:
+        description: Only for release-desktop.py (external macOS coordination, no draft here)
+        type: boolean
+        default: false
       arm64_run:
         description: Optional verified macOS ARM64 run with identical application sources (requires source_run)
         type: string
@@ -32,6 +36,7 @@ concurrency:
 jobs:
   prepare-release-notes:
     name: Verify notes for the exact source and previous stable release
+    if: github.ref == 'refs/heads/main' && github.repository == 'gaozhangmin/boxplayer'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -44,6 +49,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check private macOS workflow access before building
+        if: ${{ !inputs.source_run && !inputs.local_driver }}
+        env:
+          GH_TOKEN: ${{ secrets.MACOS_BUILD_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Set MACOS_BUILD_TOKEN with Actions read/write for both private builders}"
+          for repo in boxplayer-build XbyVideoHub; do
+            gh api "repos/gaozhangmin/$repo/actions/workflows/desktop-runtime.yml" --jq .state | grep -Fx active
+          done
       - name: Resolve source and verify any reused platform packages
         id: source
         env:
@@ -66,7 +81,7 @@ jobs:
               arm_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARM_RUN" |
                 jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed" and .event=="workflow_dispatch") | .head_sha')
               git diff --exit-code --stat "$source_sha" "$arm_sha" -- . \
-                ':(exclude).github/workflows/*' ':(exclude)release-notes/*' ':(exclude)tauri-app/scripts/macos-runtime.json'
+                ':(exclude).github/workflows/*' ':(exclude)release-notes/*'
               arm_jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARM_RUN/jobs?per_page=100")
             fi
             for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64; do
@@ -113,43 +128,41 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  stage-runtime:
+  macos-release:
+    name: Build Tauri Release (macos-${{ matrix.arch }})
     needs: prepare-release-notes
-    if: ${{ !inputs.source_run }}
-    runs-on: ubuntu-latest
+    if: ${{ !inputs.local_driver && !inputs.source_run && needs.prepare-release-notes.result == 'success' }}
     permissions:
-      contents: write
+      contents: read
     strategy:
+      fail-fast: false
       matrix:
         arch: [arm64, x64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout: tauri-app/scripts
-      - name: Fetch pinned macOS runtime
-        working-directory: tauri-app
+      - name: Verify playback from final release artifacts
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.MACOS_BUILD_TOKEN }}
           ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          manifest=scripts/macos-runtime.json
-          asset=$(jq -er --arg arch "$ARCH" '.[$arch].asset | numbers' "$manifest")
-          digest=$(jq -er --arg arch "$ARCH" '.[$arch].sha256 | select(test("^[a-f0-9]{64}$"))' "$manifest")
-          archive="$RUNNER_TEMP/runtime.tar.gz"
-          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$asset" -o "$archive"
-          echo "$digest  $archive" | shasum -a 256 -c -
-      - uses: actions/upload-artifact@v4
+          RELEASE_VERSION: ${{ needs.prepare-release-notes.outputs.release_version }}
+        run: python3 tauri-app/scripts/dispatch-macos.py
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
         with:
-          name: runtime-${{ matrix.arch }}
-          path: ${{ runner.temp }}/runtime.tar.gz
-          retention-days: 1
+          name: boxplayer-release-macos-${{ matrix.arch }}
+          path: packages/
+          if-no-files-found: error
+          retention-days: 14
 
   build-release:
     name: Build Tauri Release (${{ matrix.target_id }})
-    needs: [prepare-release-notes, stage-runtime]
-    if: ${{ !inputs.source_run }}
+    needs: prepare-release-notes
+    if: ${{ !inputs.source_run && needs.prepare-release-notes.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -161,8 +174,6 @@ jobs:
             msys_system: CLANG64
             msys_prefix: clang64
             msys_arch: x86_64
-            mpv_asset: libmpv-0.41.0-r20-windows-mingw64-x86_64.tar.gz
-            mpv_sha256: 5d4a3dd3aeca6610c10a4b25080b9fb04f3768237bfabf496ab5a394403e9978
           - target_id: windows-arm64
             os_id: windows
             arch: arm64
@@ -170,16 +181,6 @@ jobs:
             msys_system: CLANGARM64
             msys_prefix: clangarm64
             msys_arch: aarch64
-            mpv_asset: libmpv-0.41.0-r20-windows-clangarm64-arm64.tar.gz
-            mpv_sha256: fd0a336b38064a06de5a0f11d05af98d2a0bf9da3a5cb0f5180ceb524649ca27
-          - target_id: macos-arm64
-            os_id: macos
-            arch: arm64
-            runner: macos-15
-          - target_id: macos-x64
-            os_id: macos
-            arch: x64
-            runner: macos-15-intel
           - target_id: linux-x64
             os_id: linux
             arch: x64
@@ -275,6 +276,22 @@ jobs:
             libpulse0 \
             ffmpeg
 
+      - name: Resolve native playback archive fingerprint
+        if: matrix.os_id != 'macos'
+        id: playback
+        shell: bash
+        working-directory: tauri-app
+        run: |
+          fingerprint=$(node scripts/fetch-playback-runtime.mjs --fingerprint)
+          echo "digest=$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pinned upstream playback archive
+        if: matrix.os_id != 'macos'
+        uses: actions/cache@v4
+        with:
+          path: tauri-app/.local/mpv-archive
+          key: mpv-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playback.outputs.digest }}
+
       - name: Stage the paired Linux playback and renderer runtime
         if: matrix.os_id == 'linux'
         shell: bash
@@ -286,31 +303,6 @@ jobs:
         with:
           python-version: '3.13'
           architecture: ${{ matrix.arch }}
-
-      - uses: actions/download-artifact@v4
-        if: matrix.os_id == 'macos'
-        with:
-          name: runtime-${{ matrix.arch }}
-          path: ${{ runner.temp }}/mac-runtime
-      - name: Verify and unpack runtime
-        if: matrix.os_id == 'macos'
-        working-directory: tauri-app
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          archive="$RUNNER_TEMP/mac-runtime/runtime.tar.gz"
-          digest=$(jq -er --arg arch "$ARCH" '.[$arch].sha256' scripts/macos-runtime.json)
-          echo "$digest  $archive" | shasum -a 256 -c -
-          mkdir -p .local/runtime/macos
-          tar -xzf "$archive" -C .local/runtime/macos
-
-      - name: Verify macOS runtime architecture and loading
-        if: matrix.os_id == 'macos'
-        working-directory: tauri-app/.local/runtime/macos
-        run: |
-          test -s MoltenVK_icd.json
-          lipo libmpv.dylib -verify_arch "$(uname -m)"
-          python3 -c 'import ctypes; ctypes.CDLL("./libMoltenVK.dylib"); ctypes.CDLL("./libmpv.dylib")'
 
       - name: Setup MSYS2 libmpv and ffmpeg on Windows
         if: matrix.os_id == 'windows'
@@ -357,48 +349,14 @@ jobs:
             }
           }
           if (-not $readobj) { throw "llvm-readobj.exe not found" }
-          $release = "v0.41.0-r20"
-          $asset = "${{ matrix.mpv_asset }}"
           $source = Join-Path $env:RUNNER_TEMP "boxplayer-soia-windows"
           New-Item -ItemType Directory -Path $source | Out-Null
-          $archive = Join-Path $source $asset
-          Invoke-WebRequest "https://github.com/FengZeng/mpv/releases/download/$release/$asset" -OutFile $archive
-          $expected = "${{ matrix.mpv_sha256 }}"
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
-            throw "Soia runtime checksum mismatch"
-          }
-          tar -xzf $archive -C $source
+          node scripts/fetch-playback-runtime.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Playback download or checksum failed" }
+          tar -xzf .local/mpv-archive/runtime.tar.gz -C $source
           if ($LASTEXITCODE -ne 0) { throw "Could not extract libmpv runtime" }
           node scripts/stage-windows-mpv.mjs (Join-Path $source 'bin') $runtime $readobj (Join-Path $env:SystemRoot 'System32')
           if ($LASTEXITCODE -ne 0) { throw "Could not stage libmpv runtime" }
-
-      - name: Import macOS signing certificate (when configured)
-        if: matrix.os_id == 'macos'
-        shell: bash
-        env:
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-        run: |
-          if [[ -z "${CSC_LINK:-}" ]]; then
-            echo "CSC_LINK not set; macOS build will remain unsigned for manual inspection."
-            exit 0
-          fi
-          KEYCHAIN_PATH="$RUNNER_TEMP/boxplayer-release.keychain-db"
-          KEYCHAIN_PASS="boxplayer-temp-$(date +%s)"
-          CERT_FILE="$RUNNER_TEMP/apple-cert.p12"
-          echo "$CSC_LINK" | base64 --decode > "$CERT_FILE"
-          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          security import "$CERT_FILE" -P "$CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
-          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
-          if [[ -z "$IDENTITY" ]]; then
-            echo "Developer ID Application certificate not found in CSC_LINK" >&2
-            exit 1
-          fi
-          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
 
       - name: Install dependencies & verify release checks
         shell: bash
@@ -469,9 +427,6 @@ jobs:
           BOXPLAYER_TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
           BOXPLAYER_SUBTITLE_DOWNLOAD_API_KEY: ${{ secrets.SUBTITLE_DOWNLOAD_API_KEY }}
           BOXPLAYER_SUBTITLE_SEARCH_API_KEY: ${{ secrets.SUBTITLE_SEARCH_API_KEY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -489,41 +444,6 @@ jobs:
               cp "$exe_src" "$out/boxplayer-${RELEASE_VERSION}-win-${{ matrix.arch }}.exe"
               if [[ -f "${exe_src}.sig" ]]; then
                 cp "${exe_src}.sig" "$out/boxplayer-${RELEASE_VERSION}-win-${{ matrix.arch }}.exe.sig"
-              fi
-              ;;
-            macos)
-              APPLE_ID_BAK="${APPLE_ID:-}"
-              APPLE_PASSWORD_BAK="${APPLE_PASSWORD:-}"
-              APPLE_TEAM_ID_BAK="${APPLE_TEAM_ID:-}"
-              unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-              pnpm tauri build --bundles app -- --locked
-              app_bundle="src-tauri/target/release/bundle/macos/BoxPlayer.app"
-              test -x "$app_bundle/Contents/MacOS/boxplayer"
-              test -x "$app_bundle/Contents/MacOS/boxplayer-host"
-              dmg_out="$out/boxplayer-${RELEASE_VERSION}-mac-${{ matrix.arch }}.dmg"
-              if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-                for lib in "$app_bundle/Contents/Resources/runtime/"*.dylib; do
-                  codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$lib"
-                done
-                codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$app_bundle/Contents/MacOS/boxplayer-host"
-                codesign --force --options runtime --timestamp --entitlements src-tauri/entitlements.mac.plist --sign "$APPLE_SIGNING_IDENTITY" "$app_bundle"
-                codesign --verify --deep --strict --verbose=2 "$app_bundle"
-              fi
-              if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-                app_tar="$out/boxplayer-${RELEASE_VERSION}-mac-${{ matrix.arch }}.app.tar.gz"
-                COPYFILE_DISABLE=1 tar -czf "$app_tar" -C "$(dirname "$app_bundle")" "$(basename "$app_bundle")"
-                pnpm tauri signer sign "$app_tar"
-                test -f "${app_tar}.sig"
-              fi
-              rm -f "$dmg_out"
-              hdiutil create -volname "BoxPlayer" -srcfolder "$app_bundle" -ov -format UDZO "$dmg_out"
-              if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-                codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg_out"
-                if [[ -n "${APPLE_ID_BAK}" && -n "${APPLE_PASSWORD_BAK}" && -n "${APPLE_TEAM_ID_BAK}" ]]; then
-                  xcrun notarytool submit "$dmg_out" --apple-id "$APPLE_ID_BAK" --password "$APPLE_PASSWORD_BAK" --team-id "$APPLE_TEAM_ID_BAK" --wait
-                  xcrun stapler staple "$dmg_out"
-                  spctl --assess --type open --context context:primary-signature -v "$dmg_out"
-                fi
               fi
               ;;
             linux)
@@ -634,28 +554,6 @@ jobs:
           python scripts/verify-packaged-playback.py (Join-Path $installed 'runtime') $env:RELEASE_ARCH --staged-runtime .local/runtime/windows
           if ($LASTEXITCODE -ne 0) { throw "Installed playback runtime failed verification" }
 
-      - name: Verify playback from final release artifacts
-        if: matrix.os_id == 'macos'
-        shell: bash
-        working-directory: tauri-app
-        env:
-          RELEASE_ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d)
-          mount="$work/dmg"
-          mkdir -p "$mount" "$work/updater"
-          hdiutil attach ".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.dmg" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"; rm -rf "$work"' EXIT
-          test -x "$mount/BoxPlayer.app/Contents/MacOS/boxplayer"
-          python3 scripts/verify-packaged-playback.py "$mount/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
-          archive=".local/release-artifacts/boxplayer-$RELEASE_VERSION-mac-$RELEASE_ARCH.app.tar.gz"
-          if [[ -f "$archive" ]]; then
-            tar -xzf "$archive" -C "$work/updater"
-            test -x "$work/updater/BoxPlayer.app/Contents/MacOS/boxplayer"
-            python3 scripts/verify-packaged-playback.py "$work/updater/BoxPlayer.app/Contents/Resources/runtime" "$RELEASE_ARCH" --staged-runtime .local/runtime/macos
-          fi
-
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -666,8 +564,8 @@ jobs:
 
   publish-draft:
     name: Create Draft GitHub Release (Manual Publish Required)
-    needs: [prepare-release-notes, build-release]
-    if: ${{ !cancelled() && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && (inputs.source_run || needs.build-release.result == 'success') }}
+    needs: [prepare-release-notes, build-release, macos-release]
+    if: ${{ !cancelled() && !inputs.local_driver && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && (inputs.source_run || (needs.build-release.result == 'success' && needs.macos-release.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -699,77 +597,21 @@ jobs:
           path: artifacts
           name: boxplayer-release-macos-arm64
 
+      - uses: actions/checkout@v4
+        with:
+          path: release-tools
+          sparse-checkout: tauri-app/scripts
+          persist-credentials: false
       - name: Generate updater manifest, SHA256SUMS, and upload to Draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_VERSION: ${{ needs.prepare-release-notes.outputs.release_version }}
           RELEASE_SOURCE: ${{ needs.prepare-release-notes.outputs.source_sha }}
           RELEASE_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
           RELEASE_REPO: ${{ github.repository }}
           RELEASE_NOTES: ${{ runner.temp }}/tauri-release-notes.md
         shell: bash
         run: |
           cd artifacts
-          node - <<'JS'
-          const fs = require('node:fs')
-          const ver = process.env.RELEASE_VERSION
-          const tag = process.env.RELEASE_TAG
-          const repo = process.env.RELEASE_REPO
-          const base = `https://github.com/${repo}/releases/download/${tag}`
-          const candidates = {
-            'darwin-aarch64': `boxplayer-${ver}-mac-arm64.app.tar.gz`,
-            'darwin-x86_64': `boxplayer-${ver}-mac-x64.app.tar.gz`,
-            'windows-x86_64': `boxplayer-${ver}-win-x64.exe`,
-            'windows-aarch64': `boxplayer-${ver}-win-arm64.exe`,
-            'linux-x86_64': `boxplayer-${ver}-linux-x86_64.AppImage`,
-            'linux-aarch64': `boxplayer-${ver}-linux-arm64.AppImage`,
-          }
-          const platforms = {}
-          for (const [target, file] of Object.entries(candidates)) {
-            const sigPath = `${file}.sig`
-            if (fs.existsSync(file) && fs.existsSync(sigPath)) {
-              platforms[target] = {
-                url: `${base}/${file}`,
-                signature: fs.readFileSync(sigPath, 'utf8').trim(),
-              }
-            }
-          }
-          if (Object.keys(platforms).length > 0) {
-            const manifest = {
-              version: ver,
-              notes: fs.readFileSync(process.env.RELEASE_NOTES, 'utf8').replace(/^<!-- tauri-release-notes: .* -->\n\n/, ''),
-              pub_date: new Date().toISOString(),
-              platforms,
-            }
-            fs.writeFileSync('latest.json', JSON.stringify(manifest, null, 2) + '\n')
-            console.log('Generated latest.json for targets:', Object.keys(platforms).join(', '))
-          } else {
-            console.log('No updater signatures found; skipping latest.json')
-          }
-          JS
-          sha_inputs=(boxplayer-* LICENSE THIRD_PARTY_NOTICES.md)
-          if [[ -f latest.json ]]; then
-            sha_inputs+=(latest.json)
-          fi
-          sha256sum "${sha_inputs[@]}" > SHA256SUMS.txt
-          TAG="$RELEASE_TAG"
-          PRERELEASE_FLAG=""
-          if [[ "${{ inputs.prerelease }}" == "true" ]]; then
-            PRERELEASE_FLAG="--prerelease"
-          fi
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            if ! gh release view "$TAG" --repo "$RELEASE_REPO" --json isDraft,targetCommitish | \
-              jq -e --arg sha "$RELEASE_SOURCE" '.isDraft and .targetCommitish == $sha'; then
-              echo "Release $TAG must be a draft for this exact source" >&2
-              exit 1
-            fi
-            gh release edit "$TAG" --repo "$RELEASE_REPO" --notes-file "$RELEASE_NOTES"
-            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber ./*
-          else
-            gh release create "$TAG" --repo "${{ github.repository }}" \
-              --target "$RELEASE_SOURCE" \
-              --title "BoxPlayer ${TAG}" \
-              --notes-file "$RELEASE_NOTES" \
-              --draft ${PRERELEASE_FLAG} \
-              ./*
-          fi
+          bash ../release-tools/tauri-app/scripts/desktop-draft.sh

@@ -11,10 +11,14 @@ cd "$work"
 
 # The upstream macvk backend needs Frame's NSView embedding patch to render
 # inside the application window. Both inputs are pinned and checksum-verified.
-curl -fsSL --retry 3 -o mpv.tar.gz \
+curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o mpv.tar.gz \
   https://codeload.github.com/mpv-player/mpv/tar.gz/refs/tags/v0.41.0
-curl -fsSL --retry 3 -o macos-wid.patch \
-  https://raw.githubusercontent.com/risenxxx/frame-player/a65601039f4a37f0465f92f1f8b45ac41511c646/patches/mpv-0.41.0-macos-wid-embedding.patch
+wid_rev=a65601039f4a37f0465f92f1f8b45ac41511c646
+wid_patch=patches/mpv-0.41.0-macos-wid-embedding.patch
+curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 -o macos-wid.patch \
+  "https://raw.githubusercontent.com/risenxxx/frame-player/$wid_rev/$wid_patch" ||
+  curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 -o macos-wid.patch \
+    "https://cdn.jsdelivr.net/gh/risenxxx/frame-player@$wid_rev/$wid_patch"
 shasum -a 256 -c <<'CHECKSUMS'
 ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209  mpv.tar.gz
 355f994299b9ff26e9e28efc1d5b7a89f0725d5cb6ef808da165d99f7e383451  macos-wid.patch
