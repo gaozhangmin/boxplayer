@@ -693,9 +693,16 @@ jobs:
           ref: ${{ needs.prepare-release-notes.outputs.source_sha }}
           sparse-checkout: |
             tauri-app/scripts
+            tauri-app/tests/fixtures/bluray-color-bars.iso.gz
             tauri-app/src-tauri/entitlements.mac.plist
             tauri-app/THIRD_PARTY_NOTICES.md
             LICENSE
+
+      - name: Use current architecture-aware verifier for reused packages
+        if: ${{ inputs.source_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/contents/tauri-app/scripts/verify-packaged-playback.py?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw+json" > tauri-app/scripts/verify-packaged-playback.py
 
       - uses: actions/download-artifact@v4
         with:
