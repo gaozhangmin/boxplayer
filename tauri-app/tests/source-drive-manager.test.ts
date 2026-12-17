@@ -357,16 +357,22 @@ it('keeps filter editing and toolbar focus separate from row keyboard focus',asy
  try{await flushPromises();const input=wrapper.get('input[placeholder="快速筛选"]');(input.element as HTMLInputElement).focus();await input.trigger('click');expect(document.activeElement).toBe(input.element);outside.focus();await wrapper.get('.fileitem button.source-star').trigger('click');expect(document.activeElement).not.toBe(wrapper.element);outside.focus();const sort=wrapper.findAll('button').find(button=>button.text().includes('名称'))!;await sort.trigger('click');expect(document.activeElement).not.toBe(wrapper.element)}finally{wrapper.unmount();outside.remove()}
 })
 
-it('uses the retained 450ms folder preview and twelve-entry cap without changing navigation',async()=>{
+it('requires Alt for the 450ms folder preview and twelve-entry cap without changing navigation',async()=>{
  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']})
  const wrapper=mount(SourceDriveManager,{props:{sourceId:'local-fixture',local:true,name:'Fixture'},global,attachTo:document.body})
  try{
   await flushPromises();const original=vi.mocked(nativeCall).getMockImplementation()!
   vi.mocked(nativeCall).mockImplementation(async(command,args)=>args?.relativePath==='Folder'?{sourceId:'local-fixture',relativePath:'Folder',parentPath:'',entries:Array.from({length:15},(_,i)=>({id:String(i),relativePath:'Folder/'+i+'.mp4',name:i+'.mp4',isDirectory:false,size:1,modified:1,playable:true}))}:original(command,args))
-  vi.mocked(nativeCall).mockClear();await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(449);expect(nativeCall).not.toHaveBeenCalled()
+  vi.mocked(nativeCall).mockClear()
+  await wrapper.get('.fileitem').trigger('mouseover')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(nativeCall).not.toHaveBeenCalled()
+  expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(false)
+  await wrapper.get('.fileitem').trigger('mouseout')
+  await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(449);expect(nativeCall).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(1);await flushPromises();expect(wrapper.findAll('.folderPreviewCell')).toHaveLength(12);expect(wrapper.get('.folderPreviewName').text()).toBe('Folder');expect(getDrivePane().store.ListDataShow).toHaveLength(3)
   await wrapper.get('.fileitem').trigger('mouseout');await vi.advanceTimersByTimeAsync(180);expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(false)
-  await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(450);await flushPromises();expect(vi.mocked(nativeCall).mock.calls.filter(call=>call[1]?.relativePath==='Folder')).toHaveLength(1)
+  await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(450);await flushPromises();expect(vi.mocked(nativeCall).mock.calls.filter(call=>call[1]?.relativePath==='Folder')).toHaveLength(1)
  }finally{wrapper.unmount();vi.useRealTimers()}
 })
 
@@ -374,8 +380,8 @@ it('cancels short folder hovers and respects the preview preference',async()=>{
  vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']})
  const wrapper=mount(SourceDriveManager,{props:{sourceId:'local-fixture',local:true,name:'Fixture'},global,attachTo:document.body})
  try{
-  await flushPromises();vi.mocked(nativeCall).mockClear();await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(200);await wrapper.get('.fileitem').trigger('mouseout');await vi.advanceTimersByTimeAsync(500);expect(nativeCall).not.toHaveBeenCalled()
-  getDrivePane().settings.uiFolderPreviewEnabled=false;await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(500);expect(nativeCall).not.toHaveBeenCalled();expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(false)
+  await flushPromises();vi.mocked(nativeCall).mockClear();await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(200);await wrapper.get('.fileitem').trigger('mouseout');await vi.advanceTimersByTimeAsync(500);expect(nativeCall).not.toHaveBeenCalled()
+  getDrivePane().settings.uiFolderPreviewEnabled=false;await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(500);expect(nativeCall).not.toHaveBeenCalled();expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(false)
  }finally{wrapper.unmount();vi.useRealTimers()}
 })
 
@@ -385,7 +391,7 @@ it('does not show a late folder preview after switching source',async()=>{
  try{
   await flushPromises();let finish!:(value:any)=>void;const original=vi.mocked(nativeCall).getMockImplementation()!
   vi.mocked(nativeCall).mockImplementation((command,args)=>args?.relativePath==='Folder'?new Promise(resolve=>{finish=resolve}):original(command,args))
-  await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(450);expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(true)
+  await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(450);expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(true)
   await wrapper.setProps({sourceId:'other-local'});await flushPromises();finish({sourceId:'local-fixture',relativePath:'Folder',entries:[{id:'late',relativePath:'Folder/late.mkv',name:'late.mkv',isDirectory:false,size:1,modified:1,playable:true}]});await flushPromises()
   expect(wrapper.get('.folderPreviewPanel').isVisible()).toBe(false);expect(wrapper.find('.folderPreviewCell').exists()).toBe(false)
  }finally{wrapper.unmount();vi.useRealTimers()}
@@ -399,10 +405,10 @@ it('reads remote preview through the existing source driver and invalidates cach
  vi.mocked(driver).mockReturnValue({list,resolve:vi.fn()})
  const wrapper=mount(SourceDriveManager,{props:{sourceId:source.id,name:source.name},global,attachTo:document.body})
  try{
-  await flushPromises();await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(450);await flushPromises();expect(wrapper.get('.folderPreviewLabel').text()).toBe('child.mkv');expect(list.mock.calls.at(-1)![1]).toBe('folder')
+  await flushPromises();await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(450);await flushPromises();expect(wrapper.get('.folderPreviewLabel').text()).toBe('child.mkv');expect(list.mock.calls.at(-1)![1]).toBe('folder')
   await wrapper.get('.fileitem').trigger('mouseout');await vi.advanceTimersByTimeAsync(180)
   useFileSourcesStore(global.plugins[0]).accounts=[{...source,userId:'replacement-owner'}];await flushPromises()
-  await wrapper.get('.fileitem').trigger('mouseover');await vi.advanceTimersByTimeAsync(450);await flushPromises()
+  await wrapper.get('.fileitem').trigger('mouseover',{altKey:true});await vi.advanceTimersByTimeAsync(450);await flushPromises()
   expect(list.mock.calls.filter(call=>call[1]==='folder')).toHaveLength(2)
  }finally{wrapper.unmount();vi.useRealTimers()}
 })

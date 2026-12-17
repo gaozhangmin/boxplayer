@@ -653,6 +653,7 @@ function dismissMenuKey(event:KeyboardEvent){
 watch(dialog,()=>folderPreview.value?.cancel())
 watch(()=>[JSON.stringify(account.value),settings.uiFolderPreviewEnabled],()=>folderPreview.value?.cancel())
 function hoverFolder(event:MouseEvent){
+ if(!event.altKey)return
  const target=event.target instanceof Element?event.target:null,row=target?.closest<HTMLElement>('.fileitem,.griditem')
  if(!row||!settings.uiFolderPreviewEnabled||event.relatedTarget instanceof Node&&row.contains(event.relatedTarget))return
  const title=row.querySelector('button.select')?.getAttribute('title')
