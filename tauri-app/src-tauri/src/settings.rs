@@ -5,12 +5,34 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AccentColor {
+    #[default]
+    Amber,
+    Blue,
+    Emerald,
+    Crimson,
+    Violet,
+    Rose,
+    Teal,
+    Gold,
+}
+
+impl AccentColor {
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Amber)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub schema_version: u32,
     pub revision: u64,
     pub theme: Theme,
+    #[serde(default, skip_serializing_if = "AccentColor::is_default")]
+    pub accent_color: AccentColor,
     #[serde(default, skip_serializing_if = "AppIcon::is_default")]
     pub app_icon: AppIcon,
     pub language: Language,
@@ -393,6 +415,7 @@ impl Default for Settings {
             schema_version: 1,
             revision: 0,
             theme: Theme::System,
+            accent_color: AccentColor::Amber,
             app_icon: AppIcon::Default,
             language: Language::ZhCn,
             metadata_language: default_metadata_language(),
@@ -416,6 +439,7 @@ impl Default for Settings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SettingsPatch {
     pub theme: Option<Theme>,
+    pub accent_color: Option<AccentColor>,
     pub app_icon: Option<AppIcon>,
     pub language: Option<Language>,
     pub metadata_language: Option<String>,
@@ -507,6 +531,9 @@ impl SettingsStore {
         let mut next = self.current.clone();
         if let Some(v) = patch.theme {
             next.theme = v;
+        }
+        if let Some(accent) = patch.accent_color {
+            next.accent_color = accent;
         }
         if let Some(icon) = patch.app_icon {
             next.app_icon = icon;
@@ -663,6 +690,24 @@ mod tests {
         reopened.commit(next).unwrap();
         assert_eq!(SettingsStore::open(dir.path()).unwrap().current.app_icon, AppIcon::Default);
         assert!(serde_json::from_value::<SettingsPatch>(serde_json::json!({ "appIcon": "/tmp/custom.png" })).is_err());
+    }
+
+    #[test]
+    fn accent_color_defaults_for_legacy_settings_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let legacy = Settings::default();
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("accentColor"));
+        let mut store = SettingsStore::open(dir.path()).unwrap();
+        assert_eq!(store.current.accent_color, AccentColor::Amber);
+
+        let patch: SettingsPatch = serde_json::from_value(serde_json::json!({ "accentColor": "emerald" })).unwrap();
+        let next = store.prepare(0, patch).unwrap();
+        store.commit(next).unwrap();
+        assert_eq!(SettingsStore::open(dir.path()).unwrap().current.accent_color, AccentColor::Emerald);
+
+        assert!(serde_json::from_value::<SettingsPatch>(serde_json::json!({ "accentColor": "neon" })).is_err());
     }
 
     #[test]

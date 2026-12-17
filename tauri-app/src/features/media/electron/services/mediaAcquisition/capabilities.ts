@@ -38,6 +38,7 @@ export function normalizeMediaAcquisitionPlatform(platform: string): string {
 export function normalizeMediaAcquisitionRootFolder(platform: string, folderId: string | undefined): string {
   const normalizedPlatform = normalizeMediaAcquisitionPlatform(platform)
   const value = String(folderId || '')
+  if (normalizedPlatform === 'aliyun' && (!value || value === 'aliyun' || value === 'alipan' || value === 'alipan_root' || value === 'root' || value === 'backup_root' || value === 'resource_root')) return 'root'
   if (normalizedPlatform === '115' && (!value || value === 'drive115' || value === 'drive115_root' || value === 'root')) return 'drive115_root'
   if (normalizedPlatform === 'pikpak' && (!value || value === 'pikpak' || value === 'pikpak_root' || value === 'root')) return 'pikpak_root'
   if (normalizedPlatform === 'quark' && (!value || value === 'quark' || value === 'quark_root' || value === 'root')) return 'quark_root'

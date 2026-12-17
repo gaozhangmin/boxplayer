@@ -82,7 +82,7 @@ export default function getFileIcon(category: string | undefined, ext: string | 
   if (category == 'video') {
     return ['video', 'iconfile_video']
   }
-  if (ext == '.ts.' && size > 5 * 1024 * 1024) return ['video2', 'iconfile_video']
+  if (ext == '.ts.') return ['video2', 'iconfile_video']
   if (';.3iv.cpk.divx.hdv.fli.f4v.f4p.m2t.m2ts.mts.trp.mkv.mp4.mpg4.nsv.nut.nuv.rm.rmvb.vob.wmv.mk3d.hevc.yuv.y4m.mov.avi.flv.mpg.3gp.m4v.mpeg.asf.wmz.webm.pmp.mpga'.indexOf(ext) > 0) {
     return ['video2', 'iconfile_video']
   }

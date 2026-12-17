@@ -141,6 +141,36 @@ pub struct HttpResponse {
 pub type RefreshFuture = Pin<Box<dyn Future<Output = Result<ResolvedMedia, AppError>> + Send>>;
 pub type RefreshHook = Arc<dyn Fn(ResolvedMedia) -> RefreshFuture + Send + Sync>;
 pub type IdentityHook = Arc<dyn Fn(&ResolvedMedia) -> Result<ResolvedMedia, AppError> + Send + Sync>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProxyFailure {
+    HttpStatus(u16),
+    Error { code: &'static str, message: String },
+}
+
+impl ProxyFailure {
+    fn describe(&self) -> String {
+        match self {
+            Self::HttpStatus(401) => {
+                "媒体源未授权访问（HTTP 401），请重新登录或刷新账号授权".into()
+            }
+            Self::HttpStatus(403) => {
+                "媒体源拒绝访问（HTTP 403），可能是登录态失效、链接过期或触发风控".into()
+            }
+            Self::HttpStatus(404 | 410) => {
+                let status = match self { Self::HttpStatus(code) => *code, _ => 404 };
+                format!("媒体文件不存在或直链已失效（HTTP {status}）")
+            }
+            Self::HttpStatus(416) => "媒体分段请求范围无效（HTTP 416）".into(),
+            Self::HttpStatus(429) => "媒体源请求过于频繁，已被限流（HTTP 429），请稍后重试".into(),
+            Self::HttpStatus(status) if *status >= 500 => {
+                format!("媒体服务器返回错误（HTTP {status}），请稍后重试")
+            }
+            Self::HttpStatus(status) => format!("媒体源请求失败（HTTP {status}）"),
+            Self::Error { message, .. } => message.clone(),
+        }
+    }
+}
+
 struct Resource {
     recovery_pending: AtomicBool,
     startup_retryable: AtomicBool,
@@ -150,6 +180,7 @@ struct Resource {
     hls: crate::hls::HlsKey,
     media: AsyncMutex<ResolvedMedia>,
     refresh_lock: AsyncMutex<()>,
+    last_failure: Mutex<Option<ProxyFailure>>,
     cancel: CancellationToken,
 }
 struct RequestCancellation {
@@ -472,6 +503,7 @@ impl Gateway {
                 hls: crate::hls::HlsKey::new()?,
                 media: AsyncMutex::new(media),
                 refresh_lock: AsyncMutex::new(()),
+                last_failure: Mutex::new(None),
                 cancel,
             }),
         );
@@ -481,7 +513,22 @@ impl Gateway {
     pub(crate) async fn test_resource_count(&self) -> usize {
         self.resources.read().await.len()
     }
-    pub(crate) async fn owns_url(&self,value:&str)->bool{let Some(base)=self.base.get()else{return false};let Some(token)=value.strip_prefix(&format!("{base}/media/"))else{return false};!token.contains('/')&&self.resources.read().await.contains_key(token)}
+    async fn resource_for_url(&self, url: &str) -> Option<Arc<Resource>> {
+        let base = self.base.get()?;
+        let token = url.strip_prefix(&format!("{base}/media/"))?;
+        if token.contains('/') {
+            return None;
+        }
+        self.resources.read().await.get(token).cloned()
+    }
+    pub(crate) async fn owns_url(&self, value: &str) -> bool {
+        self.resource_for_url(value).await.is_some()
+    }
+    pub(crate) async fn last_failure_reason(&self, url: &str) -> Option<String> {
+        let resource = self.resource_for_url(url).await?;
+        let failure = resource.last_failure.lock().unwrap().clone()?;
+        Some(failure.describe())
+    }
     pub async fn revoke(&self, url: &str) {
         if let Some(token) = url.rsplit('/').next() {
             if let Some(resource) = self.resources.write().await.remove(token) {
@@ -513,6 +560,7 @@ impl Gateway {
                 if resolved.url != current.url {
                     resource.hls.invalidate_session();
                 }
+                *resource.last_failure.lock().unwrap() = None;
                 *current = resolved;
                 Ok(true)
             } => result,
@@ -1079,6 +1127,7 @@ async fn proxy(
         Err(error) => matches!(error.code, "HTTP_NETWORK" | "TIMEOUT" | "HLS_BODY"),
     };
     resource.startup_retryable.store(retryable, Ordering::SeqCst);
+    record_proxy_outcome(&resource, &result);
     match result {
         Ok(response) => {
             if !response.status().is_success() {
@@ -1117,9 +1166,10 @@ async fn proxy_hls(
     let result = tokio::select! {
         biased;
         _ = cancelled.cancelled() => Err(failure("CANCELLED", "Media cancelled")),
-        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource, method, headers, &token, Some((target, generation)))) =>
+        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, Some((target, generation)))) =>
             result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|value| value),
     };
+    record_proxy_outcome(&resource, &result);
     match result {
         Ok(response) => response,
         Err(error) => Response::builder()
@@ -1129,6 +1179,22 @@ async fn proxy_hls(
             .unwrap(),
     }
 }
+
+fn record_proxy_outcome(resource: &Resource, result: &Result<Response, AppError>) {
+    let mut guard = resource.last_failure.lock().unwrap();
+    match result {
+        Ok(response) if response.status().is_success() => *guard = None,
+        Ok(response) => *guard = Some(ProxyFailure::HttpStatus(response.status().as_u16())),
+        Err(error) if error.code == "CANCELLED" => {}
+        Err(error) => {
+            *guard = Some(ProxyFailure::Error {
+                code: error.code,
+                message: error.message.clone(),
+            })
+        }
+    }
+}
+
 pub fn provider_headers(provider: &str, url: &str, headers: &mut Headers) {
     // Auth remains account-scoped at the caller; never use a global selected-account token.
     let host = Url::parse(url)
@@ -1151,6 +1217,9 @@ pub fn provider_headers(provider: &str, url: &str, headers: &mut Headers) {
     }
     if provider == "123" {
         default_header("user-agent", "BoxPlayer/6.0");
+    }
+    if provider == "trakt" {
+        default_header("user-agent", concat!("BoxPlayer/", env!("CARGO_PKG_VERSION")));
     }
     if matches!(provider, "aliyun" | "alipan-open")
         && (host.ends_with(".aliyundrive.com") || host.ends_with(".alipan.com"))

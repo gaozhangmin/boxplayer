@@ -154,15 +154,15 @@ const grouped = computed(()=>{const g:{key:string;name:string;color:string;items
   .ph-group-grid{--gs-grid-min:720px}
 }
 
-:global(body[arco-theme='dark']) .ph-group-name{color:rgba(255,255,255,.92)}
-:global(body[arco-theme='dark']) .ph-group-count{color:rgba(255,255,255,.56);background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.075)}
-:global(body[arco-theme='dark']) .ph-card{background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.035));border-color:rgba(255,255,255,.085);box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
-:global(body[arco-theme='dark']) .ph-card:hover{border-color:var(--platform-color);box-shadow:0 18px 44px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.05)}
-:global(body[arco-theme='dark']) .ph-card-title{color:rgba(255,255,255,.9)}
-:global(body[arco-theme='dark']) .ph-card-kicker{background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.075)}
-:global(body[arco-theme='dark']) .ph-meta-tag{color:rgba(255,255,255,.52);background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.065)}
-:global(body[arco-theme='dark']) .ph-meta-pwd{color:#9ea9ff;background:rgba(105,121,255,.12);border-color:rgba(105,121,255,.22)}
-:global(body[arco-theme='dark']) .ph-action-btn{color:rgba(255,255,255,.58);background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.075)}
-:global(body[arco-theme='dark']) .ph-action-btn:hover{color:#fff;background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.14)}
-:global(body[arco-theme='dark']) .ph-save-btn{color:var(--platform-color)}
+body[arco-theme='dark'] .ph-group-name{color:rgba(255,255,255,.92)}
+body[arco-theme='dark'] .ph-group-count{color:rgba(255,255,255,.56);background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.075)}
+body[arco-theme='dark'] .ph-card{background:linear-gradient(145deg,rgba(255,255,255,.075),rgba(255,255,255,.035));border-color:rgba(255,255,255,.085);box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+body[arco-theme='dark'] .ph-card:hover{border-color:var(--platform-color);box-shadow:0 18px 44px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.05)}
+body[arco-theme='dark'] .ph-card-title{color:rgba(255,255,255,.9)}
+body[arco-theme='dark'] .ph-card-kicker{background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.075)}
+body[arco-theme='dark'] .ph-meta-tag{color:rgba(255,255,255,.52);background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.065)}
+body[arco-theme='dark'] .ph-meta-pwd{color:#9ea9ff;background:rgba(105,121,255,.12);border-color:rgba(105,121,255,.22)}
+body[arco-theme='dark'] .ph-action-btn{color:rgba(255,255,255,.58);background:rgba(255,255,255,.055);border-color:rgba(255,255,255,.075)}
+body[arco-theme='dark'] .ph-action-btn:hover{color:#fff;background:rgba(255,255,255,.09);border-color:rgba(255,255,255,.14)}
+body[arco-theme='dark'] .ph-save-btn{color:var(--platform-color)}
 </style>

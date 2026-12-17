@@ -65,6 +65,7 @@ mod oauth;
 mod oauth_route;
 mod open_requests;
 mod community_segments;
+mod video_notes;
 mod video_playlist;
 mod pikpak;
 mod player;
@@ -780,6 +781,14 @@ pub fn run() {
             commands::player_state,
             commands::player_show_main,
             commands::player_control,
+            video_notes::video_notes_list,
+            video_notes::video_notes_capture_frame,
+            video_notes::video_notes_add,
+            video_notes::video_notes_update,
+            video_notes::video_notes_delete,
+            video_notes::video_notes_thumbnail,
+            video_notes::video_notes_export_markdown,
+            video_notes::video_notes_arm_seek,
             player::panel::player_panel_set,
             player::player_coreaudio_dolby,
             player::panel::player_panel_stats,

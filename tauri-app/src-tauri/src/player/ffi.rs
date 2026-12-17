@@ -614,13 +614,18 @@ impl Mpv {
     }
     /// In-memory RGB frame capture without requiring an FFmpeg image encoder.
     pub(crate) fn screenshot_raw(&self) -> Option<RawScreenshot> {
+        self.screenshot_raw_max_side(THUMBNAIL_MAX_SIDE)
+    }
+
+    pub(crate) fn screenshot_raw_max_side(&self, max_side: usize) -> Option<RawScreenshot> {
+        let max_side = max_side.clamp(1, RAW_SCREENSHOT_MAX_SIDE);
         unsafe {
             let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
             let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), std::ptr::null()];
             let mut result = Node { value: Value { int64: 0 }, format: 0 };
             let code = command(self.ctx, args.as_ptr(), &mut result);
             let frame = if code >= 0 {
-                raw_screenshot_node(&result)
+                raw_screenshot_node(&result, max_side)
             } else {
                 None
             };
@@ -635,7 +640,7 @@ const RAW_SCREENSHOT_MAX_SIDE: usize = 8192;
 const RAW_SCREENSHOT_MAX_STRIDE: usize = 65536;
 const RAW_SCREENSHOT_MAX_BYTES: usize = 140 * 1024 * 1024;
 
-unsafe fn raw_screenshot_node(node: &Node) -> Option<RawScreenshot> {
+unsafe fn raw_screenshot_node(node: &Node, max_side: usize) -> Option<RawScreenshot> {
     let int = |key| {
         let value = map_field(node, key)?;
         (value.format == 4).then(|| value.value.int64)
@@ -672,18 +677,18 @@ unsafe fn raw_screenshot_node(node: &Node) -> Option<RawScreenshot> {
     }
     let data = std::slice::from_raw_parts(bytes.data as *const u8, bytes.size);
 
-    let (out_w, out_h) = if width <= THUMBNAIL_MAX_SIDE && height <= THUMBNAIL_MAX_SIDE {
+    let (out_w, out_h) = if width <= max_side && height <= max_side {
         (width, height)
     } else if width >= height {
-        let scaled_h = ((height as u64 * THUMBNAIL_MAX_SIDE as u64 + width as u64 / 2)
+        let scaled_h = ((height as u64 * max_side as u64 + width as u64 / 2)
             / width as u64)
-            .clamp(1, THUMBNAIL_MAX_SIDE as u64) as usize;
-        (THUMBNAIL_MAX_SIDE, scaled_h)
+            .clamp(1, max_side as u64) as usize;
+        (max_side, scaled_h)
     } else {
-        let scaled_w = ((width as u64 * THUMBNAIL_MAX_SIDE as u64 + height as u64 / 2)
+        let scaled_w = ((width as u64 * max_side as u64 + height as u64 / 2)
             / height as u64)
-            .clamp(1, THUMBNAIL_MAX_SIDE as u64) as usize;
-        (scaled_w, THUMBNAIL_MAX_SIDE)
+            .clamp(1, max_side as u64) as usize;
+        (scaled_w, max_side)
     };
 
     let mut rgb = Vec::with_capacity(out_w * out_h * 3);
@@ -821,7 +826,15 @@ mod raw_screenshot_tests {
             values: values.as_mut_ptr(),
             keys: keys.as_mut_ptr(),
         };
-        unsafe { raw_screenshot_node(&Node { format: 8, value: Value { list: &mut list } }) }
+        unsafe {
+            raw_screenshot_node(
+                &Node {
+                    format: 8,
+                    value: Value { list: &mut list },
+                },
+                THUMBNAIL_MAX_SIDE,
+            )
+        }
     }
 
     #[test]

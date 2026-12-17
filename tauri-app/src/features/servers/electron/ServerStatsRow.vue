@@ -58,16 +58,16 @@ const t=(key:string)=>({'mediaServer.libraryCount':'媒体库','mediaServer.movi
   }
 }
 
-:global(html.dark) .stat-card {
+html.dark .stat-card {
   background: rgba(255, 255, 255, 0.04);
   border-color: rgba(255, 255, 255, 0.08);
 }
 
-:global(html.dark) .stat-card strong {
+html.dark .stat-card strong {
   color: rgba(244, 247, 252, 0.96);
 }
 
-:global(html.dark) .stat-card span {
+html.dark .stat-card span {
   color: rgba(191, 201, 216, 0.72);
 }
 </style>

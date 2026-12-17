@@ -88,5 +88,5 @@ onUnmounted(() => { version++ })
 .local-file-overview{font-size:13px;color:var(--color-text-2);line-height:1.5;margin:8px 0 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 </style>
 <style>
-:global(:root.dark) .local-file-card .local-file-art{background:var(--bp-surface-subtle)}
+:root.dark .local-file-card .local-file-art{background:var(--bp-surface-subtle)}
 </style>

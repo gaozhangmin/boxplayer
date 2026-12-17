@@ -1,5 +1,6 @@
 import { publicSearchGroups } from '../tools/publicSearchSummary'
 import {shareImportTool,openShareImport} from '../tools/shareImport'
+import {panhubSaveShareTool,openPanHubShareSave} from '../tools/panhubSaveShare'
 import { createMediaAcquisitionRun } from '@/features/media/electron/services/mediaAcquisition/client'
 import {
   normalizeMediaAcquisitionPlatform,
@@ -110,6 +111,7 @@ export interface AgentToolRuntimeContext {
 
 export const AGENT_TOOL_DEFINITIONS: AgentToolDefinition[] = [
   shareImportTool,
+  panhubSaveShareTool,
   {
     name: 'get_active_context',
     description: '读取当前目录上下文及已连接来源列表 connectedSources（仅ID、名称、协议）。指定其他来源时从该列表取得真实sourceId；锁定目录不限制查询其他已连接来源。',
@@ -497,6 +499,7 @@ export async function executeAgentTool(
 
   switch (name) {
     case 'share_import_open': return openShareImport(ctx)
+    case 'panhub_save_share': return openPanHubShareSave(ctx, rawArgs)
     case 'get_active_context': {
       const payload = {
         ...(ctx.contextSnapshot || { kind: 'files_root', note: '当前无活动目录上下文' }),

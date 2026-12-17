@@ -55,7 +55,10 @@
 }
 
 .source-drive-manager .fileicon .iconfile-folder {
-    color: #ffb74d !important;
+    width: 21px;
+    height: 21px;
+    color: var(--bp-brand-primary) !important;
+    fill: color-mix(in srgb, var(--bp-brand-primary) 24%, transparent) !important;
 }
 
 .source-drive-manager .iconfile_video,
@@ -445,7 +448,8 @@
 }
 
 .source-drive-manager .gridicon .iconfile-folder {
-    color: #ffb74d !important;
+    color: var(--bp-brand-primary) !important;
+    fill: color-mix(in srgb, var(--bp-brand-primary) 24%, transparent) !important;
 }
 
 .source-drive-manager .gridicon img {

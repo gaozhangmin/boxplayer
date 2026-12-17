@@ -70,25 +70,34 @@ const emit = defineEmits<{ inspect: [card: Card]; select: [card: Card] }>()
 </template>
 
 <style scoped>
-/* Interactive information cards keep a content surface, including when selected. */
+/* Interactive information cards use a translucent surface so poster ambient hues show through. */
 .scraped-media-info-section .detail-media-card[data-glass-control='off'] {
   border-radius: var(--bp-radius-lg);
   box-shadow: none !important;
-  background: var(--bp-surface-elevated) !important;
-  border-color: var(--bp-border-subtle) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.scraped-media-info-section .detail-media-card[data-glass-control='off']:hover {
+  background: rgba(255, 255, 255, 0.11) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
 }
 .scraped-media-info-section .detail-media-card[data-glass-control='off'].selected {
-  background: var(--bp-brand-tint) !important;
-  border-color: var(--bp-brand-primary) !important;
+  background: rgba(var(--bp-brand-primary-rgb), 0.14) !important;
+  border-color: rgba(var(--bp-brand-primary-rgb), 0.65) !important;
 }
 body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off'] {
-  background: var(--bp-surface-subtle) !important;
-  border-color: var(--bp-border-subtle) !important;
+  background: rgba(255, 255, 255, 0.62) !important;
+  border-color: rgba(24, 28, 36, 0.12) !important;
+}
+body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off']:hover {
+  background: rgba(255, 255, 255, 0.80) !important;
+  border-color: rgba(24, 28, 36, 0.20) !important;
 }
 body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[data-glass-control='off'].selected {
-  background: var(--bp-brand-tint) !important;
+  background: color-mix(in srgb, var(--bp-brand-tint) 65%, rgba(255, 255, 255, 0.72)) !important;
   border-color: var(--bp-brand-primary) !important;
 }
 </style>
@@ -96,6 +105,7 @@ body:not([arco-theme='dark']) .scraped-media-info-section .detail-media-card[dat
 <style scoped>
 .detail-media-card-entry { position:relative; display:flex; flex:0 0 auto; }
 .detail-media-card-entry.inspectable .detail-media-card { padding-bottom:46px; }
-.detail-media-card-inspect { position:absolute; inset-inline-end:14px; inset-block-end:10px; z-index:1; min-height:28px; padding:2px 10px; border:1px solid var(--bp-border-subtle); border-radius:var(--bp-radius-xs); background:var(--bp-surface-subtle); color:var(--bp-text-primary); font:inherit; cursor:pointer; }
+.detail-media-card-inspect { position:absolute; inset-inline-end:14px; inset-block-end:10px; z-index:1; min-height:28px; padding:2px 10px; border:1px solid rgba(255, 255, 255, 0.18); border-radius:var(--bp-radius-xs); background:rgba(255, 255, 255, 0.10); color:var(--bp-text-primary); font:inherit; cursor:pointer; }
+body:not([arco-theme='dark']) .detail-media-card-inspect { border-color:rgba(24, 28, 36, 0.14); background:rgba(255, 255, 255, 0.76); }
 .detail-media-card-inspect:focus-visible { outline:var(--bp-stroke-focus) solid var(--bp-border-focus); outline-offset:2px; }
 </style>

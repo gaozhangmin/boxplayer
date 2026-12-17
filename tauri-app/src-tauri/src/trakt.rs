@@ -308,6 +308,7 @@ impl Trakt {
             ("content-type".into(), "application/json".into()),
             ("trakt-api-key".into(), self.client_id.clone()),
             ("trakt-api-version".into(), "2".into()),
+            ("user-agent".into(), concat!("BoxPlayer/", env!("CARGO_PKG_VERSION")).into()),
         ]);
         if let Some(t) = token {
             headers.insert("authorization".into(), format!("Bearer {t}"));

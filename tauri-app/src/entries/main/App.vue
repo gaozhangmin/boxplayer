@@ -8,6 +8,7 @@ import {toggleFolderFavorite} from '@/features/files/folderFavorites'
 import GlobalSearchWorkspace from '@/features/intelligence/GlobalSearchWorkspace.vue'
 import DocumentAIHost from '@/features/intelligence/DocumentAIHost.vue'
 import PdfToolsHost from '@/features/intelligence/PdfToolsHost.vue'
+import IntelligenceDriveDialogHost from '@/features/files/drive/IntelligenceDriveDialogHost.vue'
 import type {GlobalSearchResult} from '@/features/media/electron/utils/globalSearch'
 import {defineAsyncComponent,h} from 'vue'
 const MediaWorkspace=defineAsyncComponent({
@@ -203,7 +204,12 @@ watch(cloudEntries,entries=>{
 })
 function openCloud(id?:string) {
   const source=preferredCloudEntry(cloudEntries.value,id||localStorage.getItem(lastCloudAccountKey))
-  if(!source){if(id)selectSourceId(id);return}
+  if(!source){
+    if(id){selectSourceId(id);return}
+    filePageTitle.value='';fileCanBack.value=false
+    navigate({key:'files',route:cloudRoute})
+    return
+  }
   if(source?.sourceId)localStorage.setItem(lastCloudAccountKey,source.sourceId)
   filePageTitle.value='';fileCanBack.value=false
   navigate({key:'files',route:cloudRoute,source})
@@ -588,6 +594,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
     </div>
     <DocumentAIHost/>
     <PdfToolsHost/>
+    <IntelligenceDriveDialogHost/>
     <ElectronModal v-if="showVideoUrl" :title="playUrlLabel" :busy="openingVideoUrl" @close="showVideoUrl = false">
       <form class="video-url-form" @submit.prevent="openVideoUrl">
         <input v-model="videoUrl" type="url" :aria-label="playUrlLabel" placeholder="https://"

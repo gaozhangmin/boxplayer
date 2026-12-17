@@ -3,7 +3,9 @@ import { sameTimeline, timelineArgument } from '@/features/player/timelineTarget
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {danmakuPreferences,danmakuPreferencesError,initializeDanmakuPreferences,setDanmakuPreference} from '@/features/player/danmakuPreferences'
 import SubtitleTools from '@/features/player/SubtitleTools.vue'
+import { NotebookPen } from 'lucide-vue-next'
 import DanmakuOverlay from '@/features/player/DanmakuOverlay.vue'
+import PlayerNotesDrawer from '@/features/player/PlayerNotesDrawer.vue'
 import {nativeCall} from '@/platform/native'
 import { computed,watch, onMounted, onUnmounted, onErrorCaptured, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -227,7 +229,7 @@ const fullscreen = ref(false)
 async function dragPlayerHeader(event: MouseEvent) {
   if (!isNative() || fullscreen.value || event.button !== 0 || event.ctrlKey) return
   if (!(event.target instanceof Element)) return
-  if (event.target.closest('button, a, label, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"]), [data-window-no-drag], .top-bar__info-panel')) return
+  if (event.target.closest('button, a, label, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"]), [data-window-no-drag], .top-bar__info-panel, .player-notes-drawer, .soia-notes-toggle')) return
   if (event.target instanceof HTMLInputElement && !event.target.readOnly) return
   event.preventDefault()
   try {
@@ -534,6 +536,21 @@ function key(event: KeyboardEvent) {
     }
     return
   }
+  if (notesOpen.value) {
+    if (event.code === 'Escape') {
+      event.preventDefault()
+      notesOpen.value = false
+      return
+    }
+  }
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === 'KeyN') {
+    if (active.value && !miniMode.value) {
+      event.preventDefault()
+      notesOpen.value = !notesOpen.value
+      wake()
+    }
+    return
+  }
   if (event.code === 'Escape') {
     if (electronPlaybackRef.value?.hasActiveLayer()) {
       event.preventDefault()
@@ -553,7 +570,7 @@ function key(event: KeyboardEvent) {
     }
   }
   // Window capture runs before the open layer's own key handler.
-  if (event.target instanceof Element && event.target.closest('dialog[open], [aria-modal="true"], .electron-playback-panel, .electron-options-menu, .electron-volume-menu, .top-bar__info-panel')) return
+  if (event.target instanceof Element && event.target.closest('dialog[open], [aria-modal="true"], .electron-playback-panel, .electron-options-menu, .electron-volume-menu, .top-bar__info-panel, .player-notes-drawer')) return
   if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable="true"],[role="listbox"]')) return
   if (event.code === 'Space' && event.target instanceof Element && event.target.closest('button,[role="button"]')) return
   const action = resolvePlayerShortcut(event)
@@ -591,6 +608,11 @@ function key(event: KeyboardEvent) {
   wake()
 }
 const playbackPanelOpen = ref(false)
+const notesOpen = ref(false)
+function seekFromNote(seconds: number) {
+  void control('seek', seconds)
+  wake()
+}
 onErrorCaptured(e => { error.value = asAppError(e).message; return false })
 onMounted(async () => { window.addEventListener('keydown', key, true); wake(); void initializeDanmakuPreferences().catch(cause=>{error.value=asAppError(cause).message}); if (isNative()) { fullscreen.value = await getCurrentWindow().isFullscreen(); unresize = await getCurrentWindow().onResized(async () => { fullscreen.value = await getCurrentWindow().isFullscreen() }) } })
 onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTimer) clearTimeout(hideTimer); if (osdTimer) clearTimeout(osdTimer); unresize?.() })
@@ -626,6 +648,11 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
           <button type="button" class="soia-retry-btn" @click.stop="continueFromResumeAsk">{{ t('resumeContinue') }}</button>
         </div>
       </div>
+      <button v-if="active && snapshot?.sessionId && !miniMode && (controlsVisible || notesOpen)" type="button" class="soia-notes-toggle" :class="{ 'is-open': notesOpen }" data-testid="player-notes-toggle" title="视频笔记 (Cmd/Ctrl+Shift+N)" @click.stop="notesOpen = !notesOpen; wake()">
+        <NotebookPen :size="15" />
+        <span>笔记</span>
+      </button>
+      <PlayerNotesDrawer :snapshot="snapshot" :open="notesOpen" @close="notesOpen = false" @seek="seekFromNote" />
       <button v-if="skipSegment && !miniMode" class="soia-skip-segment" :class="{ 'is-panel-open': playbackPanelOpen }" :disabled="skipPending" @click.stop="skipCurrentServerSegment">
         {{ t(skipSegmentLabel[skipSegment.kind]) }}
       </button>
@@ -651,6 +678,9 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 .soia-container.video-background { background: #000; transition: none; }
 .soia-skip-segment{position:absolute;right:32px;bottom:112px;z-index:2040;border-radius:999px;padding:8px 18px;background:rgba(20,22,26,.88);color:#fff;border:1px solid rgba(255,255,255,.25);cursor:pointer;transition:right .2s ease}
 .soia-skip-segment.is-panel-open{right:min(372px, calc(44vw + 32px))}
+.soia-notes-toggle{position:absolute;top:58px;right:22px;z-index:2140;display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(20,22,26,.82);color:#fff;font-size:13px;font-weight:500;cursor:pointer;backdrop-filter:blur(10px);transition:right .2s ease,background .15s ease}
+.soia-notes-toggle:hover,.soia-notes-toggle.is-open{background:var(--bp-brand-primary,#8b5cf6);border-color:transparent}
+.soia-notes-toggle.is-open{right:min(380px, calc(42vw + 20px))}
 .soia-resume-banner{position:absolute;left:32px;bottom:112px;z-index:2040;display:flex;align-items:center;gap:10px;border-radius:999px;padding:8px 16px;background:rgba(20,22,26,.86);color:#fff;border:1px solid rgba(255,255,255,.24);font-size:13px;backdrop-filter:blur(8px)}
 .soia-resume-divider{width:1px;height:14px;background:rgba(255,255,255,.32)}
 .soia-resume-action{background:none;border:none;color:#4ade80;font-weight:600;cursor:pointer;padding:0;font-size:13px}
@@ -660,7 +690,8 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 .soia-resume-ask-actions{display:flex;justify-content:center;gap:10px}
 @media (max-width: 700px){.soia-skip-segment.is-panel-open{right:32px}}
 .soia-loading{position:absolute;inset:0;pointer-events:none}
-.soia-playback-failure { margin: auto; text-align: center; color: #fff; }
+.soia-playback-failure { margin: auto; padding: 0 24px; text-align: center; color: #fff; }
+.soia-playback-error { max-width: min(460px, calc(100vw - 48px)); margin: 0 auto 14px; font-size: 14px; line-height: 1.55; }
 .soia-failure-actions { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 8px; }
 .soia-retry-btn { color: var(--bp-brand-on-primary, #1a0d02); background: var(--primary, #f3903f); border: 1px solid transparent; border-radius: var(--bp-radius-sm); padding: 8px 16px; font: inherit; font-weight: 500; cursor: pointer; transition: opacity .15s; }
 .soia-retry-btn:hover:not(:disabled) { opacity: .9; }

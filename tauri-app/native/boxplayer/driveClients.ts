@@ -32,7 +32,6 @@ export async function createBoxPlayerDriveClient(input: { platform: string; user
   const platform = normalizeBoxPlayerPlatform(input.platform)
   if (!(BOXPLAYER_HOSTED_PLATFORMS as readonly string[]).includes(platform)) throw new Error(`${input.platform} 不由 BoxPlayer 网盘执行器处理`)
   const provider = await loadCliDriveProvider(platform)
-  const driveId = platform === 'aliyun' ? input.driveId : undefined
   const token = () => resolveCliToken(platform, input.userId, provider)
   const call = async <T>(work: (token: CliToken) => Promise<T>): Promise<T> => {
     try {
@@ -41,25 +40,42 @@ export async function createBoxPlayerDriveClient(input: { platform: string; user
       throw asDriveAuthError(error)
     }
   }
+  let resolvedAliyunDriveId = platform === 'aliyun' && /^\d+$/.test(String(input.driveId || '').trim())
+    ? String(input.driveId).trim()
+    : ''
+  const getAliyunDriveId = async (t: CliToken): Promise<string> => {
+    if (platform !== 'aliyun') return ''
+    if (resolvedAliyunDriveId) return resolvedAliyunDriveId
+    const resp = await fetch('https://user.aliyundrive.com/v2/user/get', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t.access_token}` },
+      body: '{}'
+    })
+    const info = await resp.json().catch(() => ({})) as { resource_drive_id?: string; default_drive_id?: string; code?: string; message?: string }
+    const driveId = String(info?.resource_drive_id || info?.default_drive_id || '').trim()
+    if (!resp.ok || !driveId) throw new Error(info?.message || info?.code || '无法获取阿里云盘空间标识 (drive_id)')
+    resolvedAliyunDriveId = driveId
+    return driveId
+  }
   return {
     label: LABELS[platform],
     rootId: PROVIDER_ROOTS[platform],
-    listFiles: directoryId => call(async t => (await provider.files.list({ token: t, driveId, parentFileId: directoryId })).map(toDriveItem)),
+    listFiles: directoryId => call(async t => (await provider.files.list({ token: t, driveId: platform === 'aliyun' ? await getAliyunDriveId(t) : undefined, parentFileId: directoryId })).map(toDriveItem)),
     createDirectory: (parentId, name) => call(async t => {
-      const created = await provider.files.mkdir({ token: t, driveId, parentId, name })
+      const created = await provider.files.mkdir({ token: t, driveId: platform === 'aliyun' ? await getAliyunDriveId(t) : undefined, parentId, name })
       if (!created?.fileId) throw new Error(`${LABELS[platform]} 创建目录失败：${name}`)
       return created.fileId
     }),
-    renameFile: (fileId, newName) => call(async t => assertBatchSucceeded(await provider.files.renameBatch({ token: t, driveId, renames: [{ fileId, newName }] }), '重命名')),
-    moveFiles: (fileIds, targetDirectoryId) => call(async t => assertBatchSucceeded(await provider.files.moveBatch({ token: t, driveId, moves: fileIds.map(fileId => ({ fileId, toParentId: targetDirectoryId })) }), '移动')),
-    trashFiles: fileIds => call(async t => { await provider.files.trash({ token: t, driveId, items: fileIds.map(fileId => ({ fileId })) }) }),
-    ...transferCapabilities(platform, input.driveId, call)
+    renameFile: (fileId, newName) => call(async t => assertBatchSucceeded(await provider.files.renameBatch({ token: t, driveId: platform === 'aliyun' ? await getAliyunDriveId(t) : undefined, renames: [{ fileId, newName }] }), '重命名')),
+    moveFiles: (fileIds, targetDirectoryId) => call(async t => assertBatchSucceeded(await provider.files.moveBatch({ token: t, driveId: platform === 'aliyun' ? await getAliyunDriveId(t) : undefined, moves: fileIds.map(fileId => ({ fileId, toParentId: targetDirectoryId })) }), '移动')),
+    trashFiles: fileIds => call(async t => { await provider.files.trash({ token: t, driveId: platform === 'aliyun' ? await getAliyunDriveId(t) : undefined, items: fileIds.map(fileId => ({ fileId })) }) }),
+    ...transferCapabilities(platform, getAliyunDriveId, call)
   }
 }
 
-function transferCapabilities(platform: string, driveId: string, call: <T>(work: (token: CliToken) => Promise<T>) => Promise<T>): Partial<BoxPlayerDriveClient> {
+function transferCapabilities(platform: string, getAliyunDriveId: (token: CliToken) => Promise<string>, call: <T>(work: (token: CliToken) => Promise<T>) => Promise<T>): Partial<BoxPlayerDriveClient> {
   if (platform === 'aliyun') {
-    return { shareTypes: ['aliyun'], importShare: ({ url, password, directoryId }) => call(t => importAliyunShare(t, driveId, url, password, directoryId)) }
+    return { shareTypes: ['aliyun'], importShare: ({ url, password, directoryId }) => call(async t => importAliyunShare(t, await getAliyunDriveId(t), url, password, directoryId)) }
   }
   if (platform === 'pikpak') {
     return {

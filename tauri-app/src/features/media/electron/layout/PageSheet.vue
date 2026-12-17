@@ -122,63 +122,82 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <a-layout style="height: 100vh; background: var(--bp-surface-canvas, #f2f4f7)" draggable="false">
-    <a-layout-header id="xbyhead" draggable="false">
-      <div id="xbyhead2" class="q-electron-drag">
-        <a-button type="text" tabindex="-1">
-          <BpIcon name="iconfile-xsl" :size="18" />
-        </a-button>
-        <div class="title">{{ appStore.pageSheet?.file_name || '表格预览' }}</div>
-        <div class="sheet-tabs q-electron-drag--exception">
-          <a-button
-            v-for="name in sheetNames"
-            :key="name"
-            :type="name === activeSheet ? 'primary' : 'outline'"
-            size="mini"
-            @click="handleSheetClick(name)"
-          >
-            {{ name }}
-          </a-button>
-        </div>
-        <div class="flexauto"></div>
-        <a-button type='text' tabindex='-1' title='最小化 Alt+M' @click='handleMinClick'>
-          <BpIcon name="Minus" :size="16" />
-        </a-button>
-        <a-button type='text' tabindex='-1' title='最大化 Alt+Enter' @click='handleMaxClick'>
-          <BpIcon name="Square" :size="14" />
-        </a-button>
-        <a-button type='text' tabindex='-1' title='关闭 Alt+F4' @click='handleHideClick'>
-          <BpIcon name="close" :size="16" />
+  <div class="sheet-preview-page">
+    <header class="preview-subbar">
+      <BpIcon name="iconfile-xsl" :size="18" />
+      <span class="preview-subbar-title" :title="appStore.pageSheet?.file_name || '表格预览'">{{ appStore.pageSheet?.file_name || '表格预览' }}</span>
+      <div v-if="sheetNames.length" class="sheet-tabs">
+        <a-button
+          v-for="name in sheetNames"
+          :key="name"
+          :type="name === activeSheet ? 'primary' : 'outline'"
+          size="mini"
+          @click="handleSheetClick(name)"
+        >
+          {{ name }}
         </a-button>
       </div>
-    </a-layout-header>
-    <a-layout-content style="height: calc(100vh - 42px); background: var(--bp-surface-canvas, #f2f4f7)">
-      <div class="sheet-preview-shell">
-        <ContentLoading v-if="loading" class="sheet-loading" :size="32" />
-        <div v-if="!loading && errorText" class="sheet-error document-recovery"><p role="alert">{{errorText}}</p><button type="button" @click="loadSheet">{{t('retry')}}</button></div>
-        <div v-if="!loading && !errorText" class="sheet-grid-wrap">
-          <div v-if="truncated" class="sheet-limit">文件较大，只显示前 {{ MAX_ROWS }} 行、前 {{ MAX_COLS }} 列</div>
-          <table class="sheet-grid">
-            <thead>
-              <tr>
-                <th class="sheet-row-index"></th>
-                <th v-for="col in maxColumnCount" :key="col">{{ col }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, rowIndex) in visibleRows" :key="rowIndex">
-                <th class="sheet-row-index">{{ rowIndex + 1 }}</th>
-                <td v-for="col in maxColumnCount" :key="col">{{ row[col - 1] ?? '' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+    </header>
+    <div class="sheet-preview-shell">
+      <ContentLoading v-if="loading" class="sheet-loading" :size="32" />
+      <div v-if="!loading && errorText" class="sheet-error document-recovery"><p role="alert">{{errorText}}</p><button type="button" @click="loadSheet">{{t('retry')}}</button></div>
+      <div v-if="!loading && !errorText" class="sheet-grid-wrap">
+        <div v-if="truncated" class="sheet-limit">文件较大，只显示前 {{ MAX_ROWS }} 行、前 {{ MAX_COLS }} 列</div>
+        <table class="sheet-grid">
+          <thead>
+            <tr>
+              <th class="sheet-row-index"></th>
+              <th v-for="col in maxColumnCount" :key="col">{{ col }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, rowIndex) in visibleRows" :key="rowIndex">
+              <th class="sheet-row-index">{{ rowIndex + 1 }}</th>
+              <td v-for="col in maxColumnCount" :key="col">{{ row[col - 1] ?? '' }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
-    </a-layout-content>
-  </a-layout>
+    </div>
+  </div>
 </template>
 
 <style scoped>
+.sheet-preview-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bp-surface-canvas, #f2f4f7);
+}
+
+.preview-subbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  min-height: 40px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-elevated);
+  color: var(--bp-text-primary);
+}
+
+.preview-subbar svg {
+  flex: none;
+  color: var(--bp-brand-primary);
+}
+
+.preview-subbar-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .sheet-tabs {
   display: flex;
   align-items: center;
@@ -190,8 +209,9 @@ onBeforeUnmount(() => {
 
 .sheet-preview-shell {
   position: relative;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   overflow: hidden;
 }
 

@@ -222,30 +222,30 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   background: rgba(24, 24, 24, 0.12);
 }
 
-:global(:root.dark) .home-card-context-menu {
+:root.dark .home-card-context-menu {
   background: var(--bp-surface-overlay);
   border-color: var(--bp-border-subtle);
   box-shadow: var(--bp-elevation-overlay);
 }
 
-:global(:root.dark) .home-card-context-item {
+:root.dark .home-card-context-item {
   color: var(--bp-text-primary);
 }
 
-:global(:root.dark) .home-card-context-item:hover {
+:root.dark .home-card-context-item:hover {
   background: var(--bp-surface-hover);
 }
 
-:global(:root.dark) .home-card-context-icon {
+:root.dark .home-card-context-icon {
   color: var(--bp-text-secondary);
 }
 
-:global(:root.dark) .context-icon-filled {
+:root.dark .context-icon-filled {
   background: var(--bp-brand-primary);
   color: var(--bp-brand-on-primary);
 }
 
-:global(:root.dark) .home-card-context-divider {
+:root.dark .home-card-context-divider {
   background: var(--bp-border-subtle);
 }
 
@@ -452,58 +452,58 @@ const resolveOverlay=(item:ServerItem)=>item.childCount?String(item.childCount):
   }
 }
 
-:global(:root.dark) .home-section-header h4,
-:global(:root.dark) .poster-row-header h4,
-:global(:root.dark) .poster-meta h5 {
+:root.dark .home-section-header h4,
+:root.dark .poster-row-header h4,
+:root.dark .poster-meta h5 {
   color: var(--bp-text-primary);
 }
 
-:global(:root.dark) .home-section-header,
-:global(:root.dark) .poster-row-header {
+:root.dark .home-section-header,
+:root.dark .poster-row-header {
   text-shadow: none;
 }
 
-:global(:root.dark) .home-section-header span,
-:global(:root.dark) .poster-row-header p,
-:global(:root.dark) .poster-meta p,
-:global(:root.dark) .poster-empty,
-:global(:root.dark) .row-action {
+:root.dark .home-section-header span,
+:root.dark .poster-row-header p,
+:root.dark .poster-meta p,
+:root.dark .poster-empty,
+:root.dark .row-action {
   color: var(--bp-text-secondary);
 }
 
-:global(:root.dark) .row-error {
+:root.dark .row-error {
   border-color: var(--bp-border-subtle);
   background: var(--bp-status-danger-bg);
 }
 
-:global(:root.dark) .row-error strong,
-:global(:root.dark) .row-error p {
+:root.dark .row-error strong,
+:root.dark .row-error p {
   color: var(--bp-status-danger);
 }
 
-:global(:root.dark) .poster-image {
+:root.dark .poster-image {
   background: var(--bp-surface-subtle);
   border-color: var(--bp-border-subtle);
   box-shadow: var(--bp-elevation-sm);
 }
 
-:global(:root.dark) .poster-tile:hover .poster-image {
+:root.dark .poster-tile:hover .poster-image {
   border-color: var(--bp-brand-primary);
   box-shadow: var(--bp-elevation-overlay);
 }
 
-:global(:root.dark) .poster-placeholder,
-:global(:root.dark) .skeleton-block {
+:root.dark .poster-placeholder,
+:root.dark .skeleton-block {
   background: var(--bp-surface-subtle);
 }
 
-:global(:root.dark) .section-error-card :deep(.arco-btn) {
+:root.dark .section-error-card :deep(.arco-btn) {
   background: var(--bp-surface-subtle);
   border-color: var(--bp-border-subtle);
   color: var(--bp-text-primary);
 }
 
-:global(:root.dark) .section-error-card {
+:root.dark .section-error-card {
   background: var(--bp-status-danger-bg);
   border-color: var(--bp-border-subtle);
 }

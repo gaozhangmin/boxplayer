@@ -21,6 +21,7 @@ import ServerListing from './electron/ServerListing.vue'
 import AnchoredMenu from '../library/AnchoredMenu.vue'
 import WorkspaceContextMenu from '../library/WorkspaceContextMenu.vue'
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { useWorkspaceAmbient } from '@/components/media-detail/useWorkspaceAmbient'
 import type { Account } from '../sources/contracts'
 import {getServerPlaybackSource} from '../sources/serverVersions'
 import { serverFavorite } from '../sources/mediaServer'
@@ -485,10 +486,15 @@ function onWorkspaceKeydown(event: KeyboardEvent) {
   }
 }
 defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate({ kind: 'root', title: '媒体库' }), openCategory: (category: Category, title?: string) => navigate(categoryRoute(category, title || categories.find(c => c.id === category)?.title || category)), playServerCategory, favoriteSelectedLibraries, openFavorite: (favorite: Favorite) => navigate(favorite.content ? { ...favorite.route, kind: 'detail' } : favorite.route), getPreferences: () => JSON.parse(JSON.stringify(preferences.value)) as ServerPreferences })
+const { ambientStyle: serverAmbientStyle } = useWorkspaceAmbient({
+  containerRef: serverRegion,
+  resetKey: () => `${props.account.id}|${route.value.kind}|${route.value.id ?? ''}|${route.value.category ?? ''}|${route.value.facet ?? ''}|${route.value.value ?? ''}`,
+  disabled: () => detailActive.value || route.value.kind === 'person',
+})
 </script>
 
 <template>
-<section ref="serverRegion" tabindex="-1" :aria-label="title" class="server-workspace" :class="{ 'server-workspace-detail': detailActive }" :aria-busy="loading || working" @click.capture="captureMenu" @contextmenu.capture="captureMenu" @keydown="onWorkspaceKeydown">
+<section ref="serverRegion" tabindex="-1" :aria-label="title" class="server-workspace" :class="{ 'server-workspace-detail': detailActive, 'has-workspace-ambient': Object.keys(serverAmbientStyle).length > 0 }" :style="serverAmbientStyle" :aria-busy="loading || working" @click.capture="captureMenu" @contextmenu.capture="captureMenu" @keydown="onWorkspaceKeydown">
   <AnchoredMenu v-if="sortMenu" compact :x="sortMenu.x" :y="sortMenu.y" label="服务器排序" @close="sortMenu=undefined"><div class="server-sort-menu"><button v-for="(value,id) in sortFields" :key="id" role="menuitemradio" :aria-checked="options.sort===id" @click="chooseSort(id)"><ArrowDown v-if="options.descending" :size="13" :style="{visibility:options.sort===id?'visible':'hidden'}"/><ArrowUp v-else :size="13" :style="{visibility:options.sort===id?'visible':'hidden'}"/><span>{{value[0]}}</span></button></div></AnchoredMenu>
   <Teleport v-if="toolbarReady" :disabled="!toolbarTarget" :to="toolbarTarget || 'body'"><div v-if="!['detail','person'].includes(route.kind)" class="server-toolbar" @click.capture="captureMenu">
     <template v-if="route.kind==='home'"><button class="round-button" aria-label="媒体管理" @click="manager=true"><List :size="18"/></button><button class="round-button" aria-label="横版海报" @click="changePreference({portrait:false})"><Grid2X2 :size="18"/></button><button class="round-button" aria-label="竖版海报" @click="changePreference({portrait:true})"><List :size="18"/></button><ServerSwitcher :account="account" @select="emit('switch-account',$event)"/></template>
@@ -576,6 +582,8 @@ defineExpose({ goBack, navigate, refresh: load, openLibraryRoot: () => navigate(
 <style scoped>
 .server-page-end{min-height:1px;text-align:center}
 .server-page-end :deep(.content-loading){min-height:48px;height:auto}
+.server-workspace.has-workspace-ambient{background-color:var(--workspace-ambient-light-bg, var(--bp-surface-canvas));background-image:radial-gradient(ellipse 95% 48% at 50% 0%, var(--workspace-ambient-light-glow, transparent), transparent 72%);transition:background-color .26s ease}
+:root.dark .server-workspace.has-workspace-ambient,body[arco-theme='dark'] .server-workspace.has-workspace-ambient{background-color:var(--workspace-ambient-dark-bg, var(--bp-surface-canvas));background-image:radial-gradient(ellipse 95% 48% at 50% 0%, var(--workspace-ambient-dark-glow, transparent), transparent 72%)}
 .server-workspace.server-workspace-detail{padding:0}
 .server-workspace-detail:has(> .media-detail){height:100%}
 .server-load-indicator.content-loading{position:sticky;top:calc(50vh - 54px);height:0;min-height:0;overflow:visible;z-index:2;pointer-events:none}

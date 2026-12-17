@@ -94,40 +94,60 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <a-layout style="height: 100vh; background: var(--bp-surface-canvas, #f2f4f7)" draggable="false">
-    <a-layout-header id="xbyhead" draggable="false">
-      <div id="xbyhead2" class="q-electron-drag">
-        <a-button type="text" tabindex="-1">
-          <BpIcon name="iconfile-doc" :size="18" />
-        </a-button>
-        <div class="title">{{ appStore.pageDocx?.file_name || 'Word 预览' }}</div>
-        <div class="flexauto"></div>
-        <a-button type='text' tabindex='-1' title='最小化 Alt+M' @click='handleMinClick'>
-          <BpIcon name="Minus" :size="16" />
-        </a-button>
-        <a-button type='text' tabindex='-1' title='最大化 Alt+Enter' @click='handleMaxClick'>
-          <BpIcon name="Square" :size="14" />
-        </a-button>
-        <a-button type='text' tabindex='-1' title='关闭 Alt+F4' @click='handleHideClick'>
-          <BpIcon name="close" :size="16" />
-        </a-button>
-      </div>
-    </a-layout-header>
-    <a-layout-content style="height: calc(100vh - 42px); background: var(--bp-surface-canvas, #f2f4f7)">
-      <div class="docx-preview-shell">
-        <ContentLoading v-if="loading" class="docx-loading" :size="32" />
-        <div v-if="!loading && errorText" class="docx-error document-recovery"><p role="alert">{{errorText}}</p><button type="button" @click="loadDocx">{{t('retry')}}</button></div>
-        <div ref="viewerRef" class="docx-viewer"></div>
-      </div>
-    </a-layout-content>
-  </a-layout>
+  <div class="docx-preview-page">
+    <header class="preview-subbar">
+      <BpIcon name="iconfile-doc" :size="18" />
+      <span class="preview-subbar-title" :title="appStore.pageDocx?.file_name || 'Word 预览'">{{ appStore.pageDocx?.file_name || 'Word 预览' }}</span>
+    </header>
+    <div class="docx-preview-shell">
+      <ContentLoading v-if="loading" class="docx-loading" :size="32" />
+      <div v-if="!loading && errorText" class="docx-error document-recovery"><p role="alert">{{errorText}}</p><button type="button" @click="loadDocx">{{t('retry')}}</button></div>
+      <div ref="viewerRef" class="docx-viewer"></div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
+.docx-preview-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bp-surface-canvas, #f2f4f7);
+}
+
+.preview-subbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 40px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-elevated);
+  color: var(--bp-text-primary);
+}
+
+.preview-subbar svg {
+  flex: none;
+  color: var(--bp-brand-primary);
+}
+
+.preview-subbar-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .docx-preview-shell {
   position: relative;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
   overflow: auto;
   padding: 16px;
   box-sizing: border-box;

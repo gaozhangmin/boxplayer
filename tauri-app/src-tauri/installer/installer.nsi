@@ -611,6 +611,12 @@ Function .onInit
 FunctionEnd
 
 Section WebView2
+  ; Respect custom WebView2 fixed runtime path configured via environment variable.
+  ReadEnvStr $5 "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"
+  ${If} $5 != ""
+    IfFileExists "$5\msedgewebview2.exe" webview2_env_present
+  ${EndIf}
+
   ; Check if Webview2 is already installed and skip this section
   ${If} ${RunningX64}
     ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2APPGUID}" "pv"
@@ -700,6 +706,7 @@ Section WebView2
       ${EndIf}
     !endif
   ${EndIf}
+  webview2_env_present:
 SectionEnd
 
 Section Install

@@ -97,7 +97,19 @@ describe('Design System single-source tokens & light/dark guard', () => {
       const html = readFileSync(resolve(file), 'utf8')
       expect(html).toContain('prefers-color-scheme: dark')
       expect(html).toContain('bp:theme')
+      expect(html).toContain('bp:accent')
     }
+  })
+
+  it('defines all 8 cross-platform semantic accent presets in tokens.css', () => {
+    const tokens = readFileSync(resolve('src/styles/tokens.css'), 'utf8')
+    for (const preset of ['blue', 'emerald', 'crimson', 'violet', 'rose', 'teal', 'gold']) {
+      expect(tokens).toContain(`:root[data-bp-accent='${preset}']`)
+      expect(tokens).toContain(`:root.dark[data-bp-accent='${preset}']`)
+      expect(tokens).toContain(`:root[data-bp-accent='${preset}'] .bp-player-surface`)
+    }
+    expect(tokens).toContain('--bp-brand-tint: rgba(var(--bp-brand-primary-rgb), 0.11);')
+    expect(tokens).toContain('--bp-border-focus: var(--bp-brand-primary);')
   })
 
   it('enforces Color Audit Guard across src/ while excluding fixed color settings and stages', () => {
@@ -168,5 +180,22 @@ describe('Design System single-source tokens & light/dark guard', () => {
       expect(content, `${rel} off-scale border-radius`).not.toMatch(offScaleRadius)
       expect(content, `${rel} raw font-family stack`).not.toMatch(legacyFontStack)
     }
+  })
+
+  it('binds drive and file browser folder icons to the dynamic accent token', () => {
+    const fileItemCss = readFileSync(resolve('src/features/files/drive/fileitem.css'), 'utf8')
+    const driveGlobalCss = readFileSync(resolve('src/features/files/drive/global.css'), 'utf8')
+    const fileSourceBrowserVue = readFileSync(resolve('src/features/files/electron/FileSourceBrowser.vue'), 'utf8')
+    const selectPanDirVue = readFileSync(resolve('src/features/files/drive/electron/pan/topbtns/SelectPanDirModal.vue'), 'utf8')
+
+    expect(fileItemCss).not.toContain('#ffb74d')
+    expect(fileItemCss).toContain('.source-drive-manager .fileicon .iconfile-folder')
+    expect(fileItemCss).toContain('.source-drive-manager .gridicon .iconfile-folder')
+    expect(fileItemCss).toContain('color: var(--bp-brand-primary) !important;')
+    expect(fileItemCss).toContain('fill: color-mix(in srgb, var(--bp-brand-primary) 24%, transparent) !important;')
+    expect(driveGlobalCss).toContain('.source-drive-manager .select .iconfont.iconpic2')
+    expect(driveGlobalCss).toContain('color: var(--bp-text-tertiary) !important;')
+    expect(fileSourceBrowserVue).toContain('.source-file-row>svg,.source-file-row .iconfile-folder{color:var(--bp-brand-primary)')
+    expect(selectPanDirVue).toContain('.source-drive-dialog .pandirtree .ant-tree-icon__customize .iconfile-folder {\n  color: var(--bp-brand-primary);')
   })
 })

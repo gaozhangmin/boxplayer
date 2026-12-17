@@ -14,3 +14,13 @@ export function reorderCard(ids: string[], source: string, target: string): stri
 
 const providerIcons:Record<string,string>={alist:'alist',webdav:'webdav',smb:'smb',nfs:'nfs',ftp:'ftp','139':'cloud139','189':'cloud189','alipan-open':'aliyun',aliyun:'aliyun',baidu:'baidu','123':'cloud123','115':'drive115',quark:'quark',pikpak:'pikpak',onedrive:'onedrive',google:'google-drive',dropbox:'dropbox',box:'box',jellyfin:'jellyfin',emby:'emby',plex:'plex',guangya:'guangya'}
 export function providerIcon(provider?:string){return provider&&providerIcons[provider]?'/source-icons/'+providerIcons[provider]+(['webdav','smb','nfs'].includes(provider)?'.png':'.svg'):undefined}
+export function networkProtocolBadgeLabel(providerOrIcon?: string): string | undefined {
+  if (!providerOrIcon) return undefined
+  const key = providerOrIcon.replace(/^.*\//, '').replace(/\.(png|svg)$/i, '').toLowerCase()
+  if (key === 'webdav') return 'DAV'
+  if (key === 'smb') return 'SMB'
+  if (key === 'nfs') return 'NFS'
+  if (key === 'ftp') return 'FTP'
+  if (key === 'sftp') return 'SFTP'
+  return undefined
+}

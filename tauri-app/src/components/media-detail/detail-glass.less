@@ -81,21 +81,45 @@ body .media-detail.media-detail .detail-header-actions .action-button:has(> svg 
   gap: 3px;
 }
 
-/* The previous double white fade left no artwork for the glass to transmit. */
+/* Ambient light wash fade so poster color blends naturally into the light surface. */
 body:not([arco-theme='dark']) .media-detail .hero-section::before {
-  background: linear-gradient(180deg, transparent 30%, rgba(250, 250, 250, .12) 58%, rgba(250, 250, 250, .68) 85%, #fafafa 100%) !important;
+  background:
+    radial-gradient(ellipse at 22% 88%, var(--scraped-detail-glow, rgba(250, 250, 250, 0.24)) 0%, transparent 56%),
+    linear-gradient(180deg, transparent 28%, rgba(250, 250, 250, .14) 56%, var(--scraped-detail-fade, rgba(250, 250, 250, .68)) 84%, var(--scraped-detail-surface, #fafafa) 100%) !important;
 }
 body:not([arco-theme='dark']) .media-detail .hero-section::after {
-  background: linear-gradient(180deg, transparent 40%, #fafafa 100%) !important;
+  background: linear-gradient(180deg, transparent 36%, var(--scraped-detail-surface, #fafafa) 100%) !important;
+}
+
+.media-detail .play-button {
+  --app-control-radius: 12px;
+  --app-control-fill: #f0f0f2;
+  --app-control-ink: #141418;
+  --app-control-edge: rgba(255, 255, 255, 0.22);
+  --app-control-reflection: none;
+}
+
+:root:not(.dark) .media-detail .play-button {
+  --app-control-fill: #181c24;
+  --app-control-ink: #ffffff;
+  --app-control-edge: #181c24;
+}
+
+.media-detail .version-button,
+.media-detail .action-buttons .action-button {
+  --app-control-radius: 12px;
 }
 
 .media-detail .action-buttons {
-  grid-template-columns: none;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 
 .media-detail .action-buttons .action-button {
-  height: auto;
-  aspect-ratio: 1;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
 }
 
 .media-detail .play-button .play-button-label {

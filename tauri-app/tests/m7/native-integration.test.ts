@@ -10,7 +10,9 @@ beforeEach(()=>vi.mocked(nativeCall).mockReset())
 describe('M7 native entry boundaries',()=>{
  it('routes original formats into independent windows and leaves videos on the player path',async()=>{
   for(const [name,view]of [['song.flac','music'],['book.epub','reader'],['a.docx','docx'],['a.xlsx','sheet'],['photo.png','image'],['code.rs','code'],['slide.pptx','office'],['archive.mht','mhtml']] as const)expect(fileView(name)).toBe(view)
+  expect(fileView('Ghost.in.the.Shell.SAC2045.S01E06.DIS.ts')).toBeUndefined()
   expect(await openMediaFile({sourceId:'local',fileId:'sub/movie.mkv',name:'movie.mkv'})).toBe(false)
+  expect(await openMediaFile({sourceId:'account',fileId:'video-ts',name:'Ghost.in.the.Shell.SAC2045.S01E06.DIS.ts'})).toBe(false)
   await openMediaFile({sourceId:'account',fileId:'private/id',name:'song.flac'})
   expect(nativeCall).toHaveBeenCalledTimes(1);expect(nativeCall).toHaveBeenCalledWith('media_window_open',expect.objectContaining({kind:'music',payload:expect.objectContaining({track:expect.objectContaining({user_id:'account',file_id:'private/id'})})}))
  })

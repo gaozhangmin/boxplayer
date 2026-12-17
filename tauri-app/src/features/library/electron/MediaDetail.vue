@@ -4,6 +4,11 @@ import OperationProgressDialog from '../detailDialogs/OperationProgressDialog.vu
 import {nativeItems} from '../adapters/libraryData'
 import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import MediaDetailInfo from '@/components/media-detail/MediaDetailInfo.vue'
+import MediaDetailNotesSection from '@/components/media-detail/MediaDetailNotesSection.vue'
+import { armVideoNoteSeek, listVideoNotes, type VideoNote } from '@/features/video-notes/store'
+import { listen } from '@tauri-apps/api/event'
+import { isNative } from '@/platform/native'
+import { useVideoCatalog } from '../catalog'
 import FolderExtras from './FolderExtras.vue'
 import { seriesPreferences, orderedVersions, playbackVersions, generalPreferences, displayScopeAllows } from './seriesVersionPreferences'
 import MediaPosterPlaceholder from './MediaPosterPlaceholder.vue'
@@ -41,7 +46,7 @@ import { openCustomSeries } from '../adapters/customSeries'
 import type { CustomSeriesDetail, SeriesMedia } from '../adapters/customSeries'
 import CustomSeriesDetailRail from './CustomSeriesDetailRail.vue'
 import { detailCollectionTarget, detailCollectionMovies, playlistSelection, applyPlaylistSelection } from './detailCollections'
-import { Bookmark, ChevronDown, Download, Ellipsis, Eye, EyeOff, GalleryVerticalEnd, ListPlus, Pencil, Play, Plus, RefreshCw, Repeat, Share, Shuffle, Star, UserRound } from 'lucide-vue-next'
+import { Bookmark, Captions, ChevronDown, Download, Ellipsis, Eye, EyeOff, GalleryVerticalEnd, ListPlus, Pencil, Play, Plus, RefreshCw, Repeat, Share, Shuffle, Star, UserRound } from 'lucide-vue-next'
 import { isContinueWatchingMember, toggleContinueWatching } from '../adapters/continueWatching'
 import { openPersonalRating } from '../adapters/detailActions'
 import { openMediaShare } from '../adapters/detailActions'
@@ -206,6 +211,65 @@ watchEffect(() => {
     selectedEpisode.value = episode.episodeNumber
   }
 })
+
+const videoCatalog = useVideoCatalog()
+const allDetailNotes = ref<VideoNote[]>([])
+async function loadDetailVideoNotes() {
+  allDetailNotes.value = await listVideoNotes()
+}
+let unlistenDetailNotes: (() => void) | undefined
+onMounted(async () => {
+  await loadDetailVideoNotes()
+  if (isNative()) {
+    try {
+      unlistenDetailNotes = await listen('video-notes:changed', () => void loadDetailVideoNotes())
+    } catch {
+      // ignore in browser preview
+    }
+  }
+})
+onBeforeUnmount(() => {
+  unlistenDetailNotes?.()
+})
+const detailPlaybackRefs = computed(() => {
+  const driveIds = new Set<string>()
+  for (const file of activeMediaItem.value.driveFiles || []) {
+    if (file.id) driveIds.add(file.id)
+  }
+  for (const season of activeMediaItem.value.seasons || []) {
+    for (const ep of season.episodes || []) {
+      for (const file of ep.driveFiles || []) {
+        if (file.id) driveIds.add(file.id)
+      }
+    }
+  }
+  const pairs = new Map<string, string>()
+  for (const item of videoCatalog.items) {
+    if (driveIds.has(item.id)) {
+      pairs.set(`${item.sourceId}:${item.fileId}`, item.id)
+    }
+  }
+  return pairs
+})
+const detailNotes = computed(() =>
+  allDetailNotes.value.filter(
+    (note) =>
+      detailPlaybackRefs.value.has(`${note.sourceId}:${note.itemId}`) ||
+      note.mediaKey === String(activeMediaItem.value.id),
+  ),
+)
+async function playVideoNoteAt(note: VideoNote) {
+  await armVideoNoteSeek(note)
+  const driveId = detailPlaybackRefs.value.get(`${note.sourceId}:${note.itemId}`)
+  if (activeMediaItem.value.type === 'tv') {
+    const ep = findEpisodeByFileId(driveId) ?? currentEpisode.value
+    if (ep) {
+      playEpisode(ep)
+      return
+    }
+  }
+  playMovie()
+}
 
 const totalEpisodeCount = computed(() => {
   if (activeMediaItem.value.type !== 'tv' || !activeMediaItem.value.seasons) return 0
@@ -407,6 +471,21 @@ const cloudDriveLabel = (file: DriveFileItem) => {
   return '未知来源'
 }
 
+const DISABLED_SUBTITLE_ID = '__disabled__'
+const selectedLibrarySubtitleId = ref<string>(DISABLED_SUBTITLE_ID)
+
+const detailAmbientImageUrl = computed(() => {
+  if (activeMediaItem.value.backdropUrl) return detailBackdropUrl(activeMediaItem.value.backdropUrl)
+  return activeMediaItem.value.posterUrl || ''
+})
+
+watch(() => selectedDriveFile.value?.id, () => {
+  const firstSub = selectedDriveFile.value?.subtitleFiles?.[0]
+  selectedLibrarySubtitleId.value = firstSub
+    ? `subtitle:${firstSub.id || firstSub.path || firstSub.name || '0'}`
+    : DISABLED_SUBTITLE_ID
+}, { immediate: true })
+
 const detailMediaInfoCards = computed<MediaServerMediaInfoCard[]>(() => {
   const file = selectedDriveFile.value
   if (!file) return []
@@ -439,11 +518,13 @@ const detailMediaInfoCards = computed<MediaServerMediaInfoCard[]>(() => {
     const id = subtitle.id || subtitle.path || subtitle.name || String(index)
     if (seenSubtitleIds.has(id)) continue
     seenSubtitleIds.add(id)
+    const cardId = `subtitle:${id}`
     const subtitleFormat = mediaFileExtension(subtitle.name)
     cards.push({
-      id: `subtitle:${id}`,
+      id: cardId,
       kind: 'subtitle',
       title: subtitle.name || `字幕 ${index + 1}`,
+      selected: selectedLibrarySubtitleId.value === cardId,
       rows: [
         { label: '语言', value: inferSubtitleLanguage(subtitle.name) },
         ...(subtitleFormat ? [{ label: 'Codec', value: subtitleFormat }] : []),
@@ -455,6 +536,17 @@ const detailMediaInfoCards = computed<MediaServerMediaInfoCard[]>(() => {
   }
   return cards
 })
+
+const librarySubtitleCards = computed(() => detailMediaInfoCards.value.filter(card => card.kind === 'subtitle'))
+const selectedLibrarySubtitleLabel = computed(() => {
+  if (selectedLibrarySubtitleId.value === DISABLED_SUBTITLE_ID) return '禁用'
+  return librarySubtitleCards.value.find(card => card.id === selectedLibrarySubtitleId.value)?.title || '禁用'
+})
+function selectLibraryMediaCard(card: MediaServerMediaInfoCard) {
+  if (card.kind === 'subtitle') {
+    selectedLibrarySubtitleId.value = selectedLibrarySubtitleId.value === card.id ? DISABLED_SUBTITLE_ID : card.id
+  }
+}
 
 const detailFileSummary = computed(() => mediaFileSummary(
   selectedDriveFile.value ? formatMediaFileSize(selectedDriveFile.value.fileSize) : undefined,
@@ -886,7 +978,7 @@ function castAvatarFailed(path: string) {
 
 <template>
   <MediaDetailPage class="library-media-detail" :item-key="String(activeMediaItem.id)" :title="activeMediaItem.name"
-    :backdrop-style="backgroundStyle" :play-label="playButtonLabel" :progress="playProgressPercent"
+    :backdrop-style="backgroundStyle" :ambient-image-url="detailAmbientImageUrl" :play-label="playButtonLabel" :progress="playProgressPercent"
     :has-version="detailVersionFiles.length > 1" :play-disabled="!selectedDriveFile" @back="handleBackClick" @play="playMainContent">
     <template #header-actions>
       <button class="action-button" :title="isWatchlisted ? '从待看列表移除' : '加入待看列表'" @click="toggleWatchlist"><Bookmark :size="20" :fill="isWatchlisted ? 'currentColor' : 'none'" /></button>
@@ -928,7 +1020,12 @@ function castAvatarFailed(path: string) {
       <div v-if="detailHeading" class="hero-episode-title" :title="detailHeading">{{ detailHeading }}</div>
 
       <div class="hero-meta">
-        <MediaSourceRatings :rating="activeMediaItem.rating" :is-movie="activeMediaItem.type === 'movie'" />
+        <MediaSourceRatings
+          :rating="activeMediaItem.rating"
+          :imdb-id="activeMediaItem.imdbId"
+          :tmdb-id="activeMediaItem.tmdbId"
+          :is-movie="activeMediaItem.type === 'movie'"
+        />
         <span v-if="activeMediaItem.type === 'tv' && totalEpisodeCount" class="meta-episodes">
           共 {{ totalEpisodeCount }} 集
         </span>
@@ -1011,6 +1108,41 @@ function castAvatarFailed(path: string) {
         </button>
         <button class="action-button" title="加入系列" :disabled="!currentCollectionTarget" @click="addToCustomSeries"><GalleryVerticalEnd :size="20" /></button>
         <button class="action-button" title="播放列表" @click="togglePlaylist"><ListPlus :size="20"/></button>
+      </div>
+    </template>
+    <template v-if="librarySubtitleCards.length > 0" #streams>
+      <div class="detail-stream-pickers">
+        <ElectronTrigger v-if="librarySubtitleCards.length > 0">
+          <button type="button" class="detail-stream-pill" data-stream-picker="subtitle" :title="`字幕：${selectedLibrarySubtitleLabel}`">
+            <Captions :size="14" aria-hidden="true" />
+            <span>{{ selectedLibrarySubtitleLabel }}</span>
+            <ChevronDown :size="12" aria-hidden="true" />
+          </button>
+          <template #content>
+            <div class="detail-more-action-menu">
+              <button
+                type="button"
+                class="detail-more-action-item"
+                :class="{ active: selectedLibrarySubtitleId === DISABLED_SUBTITLE_ID }"
+                @click="selectedLibrarySubtitleId = DISABLED_SUBTITLE_ID"
+              >
+                <span>禁用</span>
+                <span v-if="selectedLibrarySubtitleId === DISABLED_SUBTITLE_ID" class="detail-version-option-current">当前</span>
+              </button>
+              <button
+                v-for="card in librarySubtitleCards"
+                :key="card.id"
+                type="button"
+                class="detail-more-action-item"
+                :class="{ active: selectedLibrarySubtitleId === card.id }"
+                @click="selectedLibrarySubtitleId = card.id"
+              >
+                <span>{{ card.title }}</span>
+                <span v-if="selectedLibrarySubtitleId === card.id" class="detail-version-option-current">当前</span>
+              </button>
+            </div>
+          </template>
+        </ElectronTrigger>
       </div>
     </template>
 
@@ -1173,7 +1305,13 @@ function castAvatarFailed(path: string) {
     <MediaDetailInfo :cards="detailMediaInfoCards" :file="selectedDriveFile ? {
       source: cloudDriveLabel(selectedDriveFile), path: selectedMediaPath,
       name: selectedDriveFile.name, summary: detailFileSummary
-    } : undefined" />
+    } : undefined" :interactive="librarySubtitleCards.length > 0" :selectable="librarySubtitleCards.length > 0" @select="selectLibraryMediaCard" />
+    <MediaDetailNotesSection
+      :notes="detailNotes"
+      :media-title="activeMediaItem.name"
+      @play-at="playVideoNoteAt"
+      @changed="loadDetailVideoNotes"
+    />
     <template #dialogs>
       <DownloadChoiceDialog v-if="downloadChoices" :single-disabled="!canDownloadCurrent" @close="downloadChoices=false" @choose="chooseDetailDownload"/>
       <MediaMetadataEditorModal

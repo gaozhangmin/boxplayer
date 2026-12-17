@@ -116,7 +116,18 @@ async function chooseFolder() {
     Object.assign(account.token, ready)
     account.driveId = GetDriveID(ready.user_id, '') || ready.resource_drive_id || ready.default_drive_id || account.driveId
     modalSelectPanDir('selectdir', targetFolderId.value, (_userId, _driveId, folder) => {
-      targetFolderId.value = String(folder?.file_id || targetFolderId.value)
+      const rawId = String(folder?.file_id || targetFolderId.value)
+      let resolvedFolderId = rawId
+      if (rawId.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawId) as { driveId?: string; fileId?: string }
+          if (typeof parsed.driveId === 'string' && parsed.driveId) account.driveId = parsed.driveId
+          if (typeof parsed.fileId === 'string' && parsed.fileId) resolvedFolderId = parsed.fileId
+        } catch {}
+      } else if (typeof folder?.drive_id === 'string' && folder.drive_id && folder.drive_id !== account.token.user_id) {
+        account.driveId = folder.drive_id
+      }
+      targetFolderId.value = normalizeMediaAcquisitionRootFolder(account.token.tokenfrom, resolvedFolderId) || resolvedFolderId
       targetFolderName.value = String(folder?.path || folder?.name || t('media.selectedFolder'))
     }, undefined, undefined, { user_id: ready.user_id, drive_id: account.driveId })
   } catch (error: any) {

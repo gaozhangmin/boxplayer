@@ -297,43 +297,18 @@ function getImageUrl(item: OneImageModel) {
 </script>
 
 <template>
-  <a-layout style="height: 100vh; background: var(--bp-surface-canvas)" draggable="false">
-    <a-layout-header v-show="!isPlaying" id="xbyhead" draggable="false">
-      <div id="xbyhead2" class="q-electron-drag">
-        <a-button type="text" tabindex="-1">
-          <BpIcon name="iconfile-img" :size="18" />
-        </a-button>
-        <div class="title">{{ showName }}</div>
-        <div class="flexauto"></div>
-        <a-button type='text' tabindex='-1' :title="t('common.minimize') + ' Alt+M'" @click='handleMinClick'>
-          <BpIcon name="Minus" :size="16" />
-        </a-button>
-        <a-button type='text' tabindex='-1' :title="t('common.maximize') + ' Alt+Enter'" @click='handleMaxClick'>
-          <BpIcon name="Square" :size="14" />
-        </a-button>
-        <a-button type='text' tabindex='-1' :title="t('common.close') + ' Alt+F4'" @click='handleHideClick'>
-          <BpIcon name="close" :size="16" />
-        </a-button>
+  <div class="image-preview-page">
+    <header v-show="!isPlaying" class="preview-subbar">
+      <BpIcon name="iconfile-img" :size="18" />
+      <span class="preview-subbar-title" :title="showName">{{ showName }}</span>
+      <div class="image-preview-actions">
+        <a-button type="text" size="small" tabindex="-1" @click="modeChange('fill')">{{ t('image.albumMode') }}</a-button>
+        <a-button type="text" size="small" tabindex="-1" @click="goRefreshImage"><BpIcon name="refresh" :size="15" />{{ t('user.refresh') }}</a-button>
+        <a-button type="text" size="small" tabindex="-1" @click="goLastImage"><BpIcon name="back" :size="15" />{{ t('image.previous') }}</a-button>
+        <a-button type="text" size="small" tabindex="-1" @click="goNextImage"><BpIcon name="chevronRight" :size="15" />{{ t('image.next') }}</a-button>
       </div>
-    </a-layout-header>
-    <a-layout-content style="height: calc(100vh - 42px); padding: 12px 16px 12px 16px; background: var(--bp-surface-canvas)">
-      <div class="toppanbtns" style="margin-bottom: 8px">
-        <div class="flexauto"></div>
-        <div class="toppanbtn">
-          <a-button type="text" tabindex="-1" @click="modeChange('fill')"> {{ t('image.albumMode') }}</a-button>
-        </div>
-        <div class="toppanbtn">
-          <a-button type="text" tabindex="-1" @click="goRefreshImage"><BpIcon name="refresh" :size="15" />{{ t('user.refresh') }}
-          </a-button>
-        </div>
-        <div class="toppanbtn">
-          <a-button type="text" tabindex="-1" @click="goLastImage"><BpIcon name="back" :size="15" />{{ t('image.previous') }}
-          </a-button>
-          <a-button type="text" tabindex="-1" @click="goNextImage"><BpIcon name="chevronRight" :size="15" />{{ t('image.next') }}
-          </a-button>
-        </div>
-      </div>
-      <div id="doc-preview" class="doc-preview" style="width: 100%; height: calc(100% - 26px - 8px)">
+    </header>
+    <div id="doc-preview" class="doc-preview image-preview-shell">
         <div v-if="pageImage.mode == 'width'" id="fullwidthimage" class="fullwidthimage scroll">
           <a-image v-if="rawImageList.length > 0" id="imagewidth" width="100%" referrerPolicy="no-referrer"
                    :src="rawImageList[showIndex].bigUrl" :preview="false">
@@ -355,9 +330,68 @@ function getImageUrl(item: OneImageModel) {
           </li>
         </ul>
       </div>
-    </a-layout-content>
-  </a-layout>
+    </div>
+  </div>
 </template>
+
+<style scoped>
+.image-preview-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bp-surface-canvas);
+}
+
+.preview-subbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 40px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-elevated);
+  color: var(--bp-text-primary);
+}
+
+.preview-subbar svg {
+  flex: none;
+  color: var(--bp-brand-primary);
+}
+
+.preview-subbar-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.image-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.image-preview-actions :deep(.arco-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--bp-text-primary);
+}
+
+.image-preview-shell {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+</style>
 
 <style>
 .fullwidthimage {

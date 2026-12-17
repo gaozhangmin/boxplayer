@@ -559,6 +559,11 @@ const handleOK = () => {
   margin-right: 2px;
 }
 
+.source-drive-dialog .pandirtree .ant-tree-icon__customize .iconfile-folder {
+  color: var(--bp-brand-primary);
+  fill: color-mix(in srgb, var(--bp-brand-primary) 24%, transparent);
+}
+
 .source-drive-dialog .pandirtree .ant-tree-node-content-wrapper {
   flex: auto;
   display: flex !important;

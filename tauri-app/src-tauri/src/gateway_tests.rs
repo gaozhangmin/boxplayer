@@ -49,6 +49,18 @@ fn server_media_user_agent_matches_ios_host_policy() {
         assert!(headers.is_empty());
     }
 }
+#[test]
+fn trakt_provider_sets_default_user_agent_without_overwriting_existing() {
+    let mut headers = Headers::new();
+    provider_headers("trakt", "https://api.trakt.tv/users/settings", &mut headers);
+    assert_eq!(
+        headers.get("user-agent").map(String::as_str),
+        Some(concat!("BoxPlayer/", env!("CARGO_PKG_VERSION")))
+    );
+    let mut custom = Headers::from([("User-Agent".into(), "CustomAgent/1.0".into())]);
+    provider_headers("trakt", "https://api.trakt.tv/users/settings", &mut custom);
+    assert_eq!(custom.get("User-Agent").map(String::as_str), Some("CustomAgent/1.0"));
+}
 #[tokio::test]
 async fn webview_audio_fetch_exposes_range_only_to_application_origins() {
     let f = fixture().await;
@@ -1113,10 +1125,38 @@ async fn gateway_resumes_range_and_marks_startup_retryable_after_429_rate_limit(
     // 2. Startup 429 marks startup_retryable so refresh_failed_start succeeds
     let start_url = gateway.register(media(&base, "/ratelimit-start")).await.unwrap();
     assert_eq!(client.get(&start_url).send().await.unwrap().status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        gateway.last_failure_reason(&start_url).await.as_deref(),
+        Some("媒体源请求过于频繁，已被限流（HTTP 429），请稍后重试")
+    );
     assert!(gateway.refresh_failed_start(&start_url).await.unwrap());
+    assert_eq!(gateway.last_failure_reason(&start_url).await, None);
     let ok = client.get(&start_url).header("Range", "bytes=0-7").send().await.unwrap();
     assert_eq!(ok.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(ok.bytes().await.unwrap().as_ref(), &SAMPLE[..8]);
     gateway.revoke(&start_url).await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn gateway_records_terminal_403_reason_for_player_errors() {
+    let app = Router::new().route(
+        "/forbidden",
+        get(|| async { (StatusCode::FORBIDDEN, "AccessDenied") }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let base = format!("http://{addr}");
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let url = gateway.register(media(&base, "/forbidden")).await.unwrap();
+
+    let resp = Client::new().get(&url).send().await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        gateway.last_failure_reason(&url).await.as_deref(),
+        Some("媒体源拒绝访问（HTTP 403），可能是登录态失效、链接过期或触发风控")
+    );
+    gateway.revoke(&url).await;
     server.abort();
 }

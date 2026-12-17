@@ -77,5 +77,7 @@ describe('server season episodes, detail line-clamp and cast popover alignment',
     expect(mediaDetailVue).not.toContain('.episode-select .episode-name')
     expect(mediaDetailLess).toMatch(/\.media-detail \.episode-name\s*\{[^}]*display:\s*-webkit-box[^}]*-webkit-line-clamp:\s*2/s)
     expect(electronPlaybackCss).toMatch(/\.electron-playing \.top-bar \.cast-popover__panel\s*\{[^}]*left:\s*0;[^}]*right:\s*auto;/s)
+    expect(electronPlaybackCss).toMatch(/\.electron-playback-panel\s*\{[^}]*inset:\s*0 0 0 auto;/s)
+    expect(electronPlaybackCss).not.toMatch(/\.electron-playback-panel\s*\{[^}]*(?:border-top:|border-top-left-radius:)/s)
   })
 })

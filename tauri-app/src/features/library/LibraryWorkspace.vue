@@ -28,6 +28,7 @@ import {openCustomSeries} from './adapters/customSeries'
 import HomeShelfViewport from './electron/HomeShelfViewport.vue'
 import MediaServerIcon from '@/features/files/electron/MediaServerIcon.vue'
 import SourceEmptyState from '@/features/files/electron/SourceEmptyState.vue'
+import { useWorkspaceAmbient } from '@/components/media-detail/useWorkspaceAmbient'
 import MediaLoadingIndicator from '@/features/files/electron/MediaLoadingIndicator.vue'
 import LibraryObjectActions from './electron/LibraryObjectActions.vue'
 import {originalItem,originalLibrary,nativeItem,nativeItems,setCatalogWatched,updateOriginal} from './adapters/libraryData'
@@ -82,6 +83,7 @@ import {visibleHomeItems,withFixedHomeMenus,type HomeManagementItem,type Unified
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {playSource} from '@/features/sources/drivers'
 import {supportsSourceShare,createSourceShare} from '@/features/sources/share'
+import VideoNotesWorkspace from '@/features/video-notes/VideoNotesWorkspace.vue'
 import {serverFavorite} from '@/features/sources/mediaServer'
 import {endpoint,request} from '@/features/sources/transport'
 const props=defineProps<{route:string;query?:string;toolbarTarget?:string;origin?:'home'|'library'}>()
@@ -842,9 +844,37 @@ function finishFavoritePointer(event: PointerEvent) {
  draggedFavoriteKey.value = ''
 }
 
+const workspaceRootRef = ref<HTMLElement>()
+const workspaceAmbientUrl = computed(() => {
+ if (current.value || activePerson.value) return ''
+ if (section.value === 'home') {
+  const lead = homeResumeItems.value[0] || homeRecentItems.value[0]
+  if (lead) {
+   const art = artworkFor(lead, true) || artworkFor(lead, false)
+   if (art) return art
+  }
+  for (const row of homeRows.value) {
+   const card = row.cards.find(entry => entry.image)
+   if (card?.image) return card.image
+  }
+  return ''
+ }
+ const rowCard = selectedHomeRow.value?.cards.find(entry => entry.image)
+ if (rowCard?.image) return rowCard.image
+ const categoryFirst = filter(props.route)[0]
+ if (categoryFirst) return artworkFor(categoryFirst, true) || artworkFor(categoryFirst, false) || ''
+ return ''
+})
+const { ambientStyle: workspaceAmbientStyle } = useWorkspaceAmbient({
+ containerRef: workspaceRootRef,
+ resetKey: () => `${props.route}|${section.value}|${selectedHomeRowKey.value}`,
+ explicitUrl: () => workspaceAmbientUrl.value,
+ disabled: () => Boolean(current.value || activePerson.value || props.route === 'library' || selectedHomeRowKey.value === 'library-index'),
+})
+
 </script>
 <template>
- <section id="xbybody" class="video-workspace" :class="{'library-settings-page':route==='library'}" :aria-label="title" @keydown.esc="context=undefined;menu=false">
+ <section id="xbybody" ref="workspaceRootRef" class="video-workspace" :class="{'library-settings-page':route==='library', 'has-workspace-ambient': Object.keys(workspaceAmbientStyle).length > 0}" :style="workspaceAmbientStyle" :aria-label="title" @keydown.esc="context=undefined;menu=false">
   <UnifiedFilesPage ref="fileMenu" menus-only @select-source="id=>emit('source',id)" @open-folder="folder=>emit('folder',folder)" @server-route="(id,route)=>emit('server',id,route)" @reorder-favorites="startFavoriteReordering"/><MediaMetadataEditorModal :visible="!!editing" :item="metadataTarget" @close="editing=undefined" @save="saveOriginalMetadata"/><MediaPersonalRatingModal/><CustomMediaSeriesModal/><MediaShareModal/><TraktAccount v-if="traktVisible" :visible="traktVisible" @close="traktVisible=false" @progress="importTrakt"/>
   <Teleport to="body"><div v-if="context&&!context.item" class="source-context-dismiss" @pointerdown="context=undefined" @contextmenu.prevent="context=undefined"><div class="source-context-menu" role="menu" :style="{left:context.x+'px',top:context.y+'px'}" @pointerdown.stop><LibraryObjectActions :route="context.route==='library-shortcuts'?'library':context.route" @action="context=undefined"/></div></div></Teleport>
   <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
@@ -966,7 +996,7 @@ function finishFavoritePointer(event: PointerEvent) {
           </div>
         </div>
 
-  <UnifiedMediaRow v-else-if="selectedHomeRow" :row="selectedHomeRow" :mode="mode" :show-more="false"/><UnifiedLibraryBrowser v-else-if="route!=='home'&&route!=='library'" ref="libraryBrowser" :route="route==='library-shortcuts'?'library':route" :mode="collectionMode" :sort="browseSort" :sort-descending="browseSortDescending" :local-only="localOnly" :daily-items="dailyRecommendations" :card="localCard" :selection="browseSelection?selectedObjectKeys:undefined" @navigate="showCatalog" @title="catalogTitle=$event" @play="playCatalog" @custom-series="showCustomSeries" @placement="handleCatalogPlacement"/>
+  <UnifiedMediaRow v-else-if="selectedHomeRow" :row="selectedHomeRow" :mode="mode" :show-more="false"/><VideoNotesWorkspace v-else-if="route==='video-notes'" /><UnifiedLibraryBrowser v-else-if="route!=='home'&&route!=='library'" ref="libraryBrowser" :route="route==='library-shortcuts'?'library':route" :mode="collectionMode" :sort="browseSort" :sort-descending="browseSortDescending" :local-only="localOnly" :daily-items="dailyRecommendations" :card="localCard" :selection="browseSelection?selectedObjectKeys:undefined" @navigate="showCatalog" @title="catalogTitle=$event" @play="playCatalog" @custom-series="showCustomSeries" @placement="handleCatalogPlacement"/>
   </template>
   <section v-if="reorderRoute" class="shelf"><h2>重新排序</h2><div v-for="item in filter(reorderRoute)" :key="item.id" class="source-option"><span>{{item.name}}</span><Button variant="ghost" aria-label="上移成员" @click="reorder(item.id,-1)"><ArrowUp :size="15" :stroke-width="1.75" /></Button><Button variant="ghost" aria-label="下移成员" @click="reorder(item.id,1)"><ArrowDown :size="15" :stroke-width="1.75" /></Button></div><Button @click="reorderRoute=''">完成</Button></section>
   <div v-if="selected.length||selectionMode" class="poster-selection-bar"><span>{{t('posterMenu.selectedCount',{count:selected.length})}}</span><button @click="selectionMode=false;selected=[]">{{t('common.cancel')}}</button></div>
@@ -1031,10 +1061,12 @@ button{font:inherit;color:inherit;cursor:pointer}
 
 .unified-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.unified-toolbar{height:var(--bp-toolbar-height);flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--bp-border-subtle)}
 .unified-toolbar h1{font-size:var(--bp-type-section-title-size);font-weight:var(--bp-weight-semibold);margin:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.unified-toolbar{gap:12px}.round-button{display:grid;place-items:center;border:1px solid var(--bp-border-subtle);background:var(--bp-surface-subtle);border-radius:var(--bp-radius-pill);width:var(--bp-btn-toolbar);height:var(--bp-btn-toolbar);flex-shrink:0}.round-button:disabled{cursor:wait;opacity:var(--bp-disabled-opacity)}.add-source{display:inline-flex;align-items:center;gap:6px;height:var(--bp-btn-md);border:0;border-radius:var(--bp-radius-pill);padding:0 14px;background:var(--bp-brand-primary);color:var(--bp-brand-on-primary);font-weight:var(--bp-weight-semibold)}button:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus);outline-offset:2px}
-.unified-home{flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:none;padding:24px var(--bp-space-page-x)}.home-row{margin-bottom:var(--bp-section-gap)}h2{font-size:var(--bp-type-section-title-size);font-weight:var(--bp-weight-semibold);margin:0 0 14px}
+.unified-home{flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior-y:none;padding:24px var(--bp-space-page-x);transition:background-color .42s ease}.home-row{margin-bottom:var(--bp-section-gap)}h2{font-size:var(--bp-type-section-title-size);font-weight:var(--bp-weight-semibold);margin:0 0 14px}
+.video-workspace.has-workspace-ambient{background-color:var(--workspace-ambient-light-bg, var(--bp-surface-canvas));background-image:radial-gradient(ellipse 95% 48% at 50% 0%, var(--workspace-ambient-light-glow, transparent), transparent 72%);transition:background-color .26s ease}
+:root.dark .video-workspace.has-workspace-ambient,body[arco-theme='dark'] .video-workspace.has-workspace-ambient{background-color:var(--workspace-ambient-dark-bg, var(--bp-surface-canvas));background-image:radial-gradient(ellipse 95% 48% at 50% 0%, var(--workspace-ambient-dark-glow, transparent), transparent 72%)}
+.video-workspace.has-workspace-ambient .unified-home:not(.library-settings-page){background:transparent}
 :global(#xbybody .unified-library .music-pane > .unified-toolbar) { background:var(--bp-surface-canvas)!important; color:var(--bp-text-primary); border-bottom-color:var(--bp-border-subtle); }
 :global(:root.dark #xbybody .unified-library .music-pane > .unified-toolbar) { background:var(--bp-surface-canvas)!important; color:var(--bp-text-primary); border-bottom-color:var(--bp-border-subtle); }
-:global(:root.dark #xbybody .unified-library .unified-home:not(.category-collection)){background:var(--bp-surface-canvas)!important}
 :global(:root.dark .search-pane){background:var(--bp-surface-canvas)}.search-pane .unified-toolbar{border-bottom:0}.search-pane .sidebar-search-results{padding-top:0}
 .sidebar-search-results{height:100%;min-height:0}.search-result-group{margin:0 12px 32px}.search-result-group>h2{font-size:22px;margin:0 0 14px}.search-clear{padding:0!important;min-width:20px}.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(8,minmax(0,1fr));gap:var(--bp-grid-gap-y) var(--bp-grid-gap-x)}@media(max-width:1400px){.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(6,minmax(0,1fr))}}@media(max-width:1050px){.search-result-group :deep(.mode-grid .horizontal-row){grid-template-columns:repeat(4,minmax(0,1fr))}}
 .collection-empty-folder{border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-lg);background:var(--bp-surface-canvas);min-height:100%}

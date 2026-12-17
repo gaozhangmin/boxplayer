@@ -36,3 +36,27 @@ it('explains a corrupt Word file without parser jargon and retries the same file
  await view.get('.document-recovery button').trigger('click')
  await vi.waitFor(()=>expect(view!.text()).toContain('BoxPlayer M7 DOCX fixture'));expect(read).toHaveBeenCalledTimes(2)
 })
+
+it('shows recoverable errors on code preview and avoids legacy #xbyhead window chrome across preview views',async()=>{
+ const fetchSpy=vi.fn().mockRejectedValueOnce(new Error('网络不可达')).mockResolvedValueOnce(new Response('console.log("ok")'))
+ vi.stubGlobal('fetch',fetchSpy)
+ useAppStore().pageCode={file_name:'demo.js',code_ext:'js',user_id:'fixture',drive_id:'fixture',file_id:'demo.js',file_size:18} as any
+ view=mount(PageCode)
+ await vi.waitFor(()=>expect(view!.get('[role=alert]').text()).toContain('网络不可达'))
+ expect(view.find('#xbyhead').exists()).toBe(false)
+ await view.get('.document-recovery button').trigger('click')
+ await vi.waitFor(()=>expect(view!.text()).toContain('console.log("ok")'))
+ expect(fetchSpy).toHaveBeenCalledTimes(2)
+
+ for (const rel of [
+  'src/features/media/electron/layout/PageCode.vue',
+  'src/features/media/electron/layout/PageDocx.vue',
+  'src/features/media/electron/layout/PageSheet.vue',
+  'src/features/media/electron/layout/PageImage.vue',
+ ]) {
+  const src = await readFile(rel, 'utf8')
+  expect(src).not.toContain('id="xbyhead"')
+ }
+ const workspaceSrc = await readFile('src/features/media/MediaWorkspace.vue', 'utf8')
+ expect(workspaceSrc).toContain('.media-host:not(.embedded)>:deep(.window-bar.mac-bar){padding-left:78px}')
+})

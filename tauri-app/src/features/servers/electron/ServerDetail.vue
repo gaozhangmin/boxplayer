@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import { listen } from '@tauri-apps/api/event'
 import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import MediaDetailInfo from '@/components/media-detail/MediaDetailInfo.vue'
-import {nativeCall} from '@/platform/native'
+import MediaDetailNotesSection from '@/components/media-detail/MediaDetailNotesSection.vue'
+import { armVideoNoteSeek, listVideoNotes, type VideoNote } from '@/features/video-notes/store'
+import { isNative, nativeCall } from '@/platform/native'
 import WatchedIndicator from '../../library/electron/WatchedIndicator.vue'
 import PosterRatingBadge from '../../library/electron/PosterRatingBadge.vue'
 import ElectronModal from '@/components/dialog/ElectronModal.vue'
-import {ListPlus,Ellipsis,ChevronDown,Eye,EyeOff,Star,Heart,Download,Play,UserRound} from 'lucide-vue-next'
+import {ListPlus,Ellipsis,ChevronDown,Eye,EyeOff,Star,Heart,Download,Play,UserRound,Film,Headphones,Captions} from 'lucide-vue-next'
 import ServerArtwork from '../ServerArtwork.vue'
 import MediaPosterMenu from './MediaPosterMenu.vue'
 import MediaSourceRatings from '../../library/electron/MediaSourceRatings.vue'
@@ -50,15 +53,33 @@ watch([() => props.account.id, () => props.account.baseUrl, () => props.account.
 }, { immediate: true })
 const versions=computed(()=>displayed.value.versions||[])
 const selectedSourceOption=computed(()=>versions.value.find(v=>v.id===selectedVersion.value)||versions.value[0])
+const DISABLED_STREAM_ID = '__disabled__'
 const selectedCards=ref<Partial<Record<StreamKind,string>>>({})
 watch([()=>displayed.value.id,()=>selectedSourceOption.value?.id],()=>{selectedCards.value={}},{flush:'post'})
-const streamCards=computed(()=>(selectedSourceOption.value?.mediaInfoCards||[]).map(card=>({
- ...card,selected:selectedCards.value[card.kind] ? selectedCards.value[card.kind]===card.id : card.selected
-})))
+const streamCards=computed(()=>(selectedSourceOption.value?.mediaInfoCards||[]).map(card=>{
+  const explicit = selectedCards.value[card.kind]
+  const selected = explicit === DISABLED_STREAM_ID ? false : explicit ? explicit === card.id : card.selected
+  return { ...card, selected }
+}))
+const videoStreamCards = computed(() => streamCards.value.filter(card => card.kind === 'video'))
+const audioStreamCards = computed(() => streamCards.value.filter(card => card.kind === 'audio'))
+const subtitleStreamCards = computed(() => streamCards.value.filter(card => card.kind === 'subtitle'))
+const selectedVideoLabel = computed(() => videoStreamCards.value.find(c => c.selected)?.title || videoStreamCards.value[0]?.title || '视频')
+const selectedAudioLabel = computed(() => selectedCards.value.audio === DISABLED_STREAM_ID ? '禁用' : (audioStreamCards.value.find(c => c.selected)?.title || '音频'))
+const selectedSubtitleLabel = computed(() => selectedCards.value.subtitle === DISABLED_STREAM_ID ? '禁用' : (subtitleStreamCards.value.find(c => c.selected)?.title || '禁用'))
 function selectStream(card:MediaInfoCard){selectedCards.value={...selectedCards.value,[card.kind]:card.id}}
+function disableStream(kind:'audio'|'subtitle'){selectedCards.value={...selectedCards.value,[kind]:DISABLED_STREAM_ID}}
 function playDetail(){
  const tracks:StreamSelection={}
- for(const card of streamCards.value)if(selectedCards.value[card.kind]===card.id)tracks[card.kind]=card.choice
+ for (const kind of ['video', 'audio', 'subtitle'] as const) {
+   const explicit = selectedCards.value[kind]
+   if (explicit === DISABLED_STREAM_ID && kind !== 'video') {
+     tracks[kind] = { ordinal: 0, disabled: true }
+   } else if (explicit) {
+     const card = streamCards.value.find(entry => entry.kind === kind && entry.id === explicit)
+     if (card) tracks[kind] = card.choice
+   }
+ }
  emit('play',displayed.value,tracks)
 }
 // The play overlay on the current episode must honor the same selected tracks as the main play button.
@@ -101,6 +122,44 @@ watch([() => props.item.id, episodeItems], ([id, episodes], previous) => {
 watch(()=>[displayed.value.id,versions.value] as const,()=>{const existing=getServerPlaybackSource(props.account.id,displayed.value.id);selectedVersion.value=versions.value.find(v=>v.id===existing)?.id||versions.value[0]?.id||'';setServerPlaybackSource(props.account.id,displayed.value.id,selectedVersion.value)},{immediate:true})
 const linkError=ref('')
 async function openLink(url:string){try{await nativeCall('open_media_link',{url})}catch(cause){linkError.value=(cause as Error).message}}
+const allServerNotes = ref<VideoNote[]>([])
+async function loadServerNotes() {
+  allServerNotes.value = await listVideoNotes()
+}
+let unlistenServerNotes: (() => void) | undefined
+onMounted(async () => {
+  await loadServerNotes()
+  if (isNative()) {
+    try {
+      unlistenServerNotes = await listen('video-notes:changed', () => void loadServerNotes())
+    } catch {
+      // ignore
+    }
+  }
+})
+onUnmounted(() => {
+  unlistenServerNotes?.()
+})
+const detailServerNotes = computed(() => {
+  const validIds = new Set<string>([
+    props.item.id,
+    displayed.value.id,
+    ...episodeItems.value.map((e) => e.id),
+    ...props.children.map((c) => c.id),
+  ])
+  return allServerNotes.value.filter(
+    (note) => note.sourceId === props.account.id && validIds.has(note.itemId),
+  )
+})
+async function playServerNoteAt(note: VideoNote) {
+  await armVideoNoteSeek(note)
+  const ep = episodeItems.value.find((e) => e.id === note.itemId)
+  if (ep) {
+    emit('play', ep)
+    return
+  }
+  playDetail()
+}
 </script>
 
 <template>
@@ -147,7 +206,14 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
         {{ currentOverviewText }}
       </p>
       <div class="hero-meta">
-        <MediaSourceRatings server-rating :rating="displayed.rating" :critic-rating="displayed.criticRating" :is-movie="item.kind === 'movie'" />
+        <MediaSourceRatings
+          server-rating
+          :rating="displayed.rating"
+          :critic-rating="displayed.criticRating"
+          :imdb-id="displayed.imdbId || item.imdbId"
+          :tmdb-id="displayed.tmdbId || item.tmdbId"
+          :is-movie="item.kind === 'movie'"
+        />
       </div>
     </template>
 
@@ -199,6 +265,63 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
         <button class="action-button" title="播放列表" @click="emit('action','playlist',displayed)">
           <ListPlus :size="20" />
         </button>
+      </div>
+    </template>
+    <template v-if="videoStreamCards.length > 1 || audioStreamCards.length > 0 || subtitleStreamCards.length > 0" #streams>
+      <div class="detail-stream-pickers">
+        <ElectronTrigger v-if="videoStreamCards.length > 1">
+          <button type="button" class="detail-stream-pill" data-stream-picker="video" :title="`视频流：${selectedVideoLabel}`">
+            <Film :size="14" aria-hidden="true" />
+            <span>{{ selectedVideoLabel }}</span>
+            <ChevronDown :size="12" aria-hidden="true" />
+          </button>
+          <template #content>
+            <div class="server-detail-menu">
+              <button v-for="card in videoStreamCards" :key="card.id" type="button" class="detail-version-option" :class="{ active: card.selected }" @click="selectStream(card)">
+                <span>{{ card.title }}</span>
+                <span v-if="card.selected" class="detail-version-check">当前</span>
+              </button>
+            </div>
+          </template>
+        </ElectronTrigger>
+        <ElectronTrigger v-if="audioStreamCards.length > 0">
+          <button type="button" class="detail-stream-pill" data-stream-picker="audio" :title="`音频流：${selectedAudioLabel}`">
+            <Headphones :size="14" aria-hidden="true" />
+            <span>{{ selectedAudioLabel }}</span>
+            <ChevronDown :size="12" aria-hidden="true" />
+          </button>
+          <template #content>
+            <div class="server-detail-menu">
+              <button type="button" class="detail-version-option" :class="{ active: selectedCards.audio === DISABLED_STREAM_ID }" @click="disableStream('audio')">
+                <span>禁用</span>
+                <span v-if="selectedCards.audio === DISABLED_STREAM_ID" class="detail-version-check">当前</span>
+              </button>
+              <button v-for="card in audioStreamCards" :key="card.id" type="button" class="detail-version-option" :class="{ active: card.selected }" @click="selectStream(card)">
+                <span>{{ card.title }}</span>
+                <span v-if="card.selected" class="detail-version-check">当前</span>
+              </button>
+            </div>
+          </template>
+        </ElectronTrigger>
+        <ElectronTrigger v-if="subtitleStreamCards.length > 0">
+          <button type="button" class="detail-stream-pill" data-stream-picker="subtitle" :title="`字幕：${selectedSubtitleLabel}`">
+            <Captions :size="14" aria-hidden="true" />
+            <span>{{ selectedSubtitleLabel }}</span>
+            <ChevronDown :size="12" aria-hidden="true" />
+          </button>
+          <template #content>
+            <div class="server-detail-menu">
+              <button type="button" class="detail-version-option" :class="{ active: selectedCards.subtitle === DISABLED_STREAM_ID || !subtitleStreamCards.some(c => c.selected) }" @click="disableStream('subtitle')">
+                <span>禁用</span>
+                <span v-if="selectedCards.subtitle === DISABLED_STREAM_ID || !subtitleStreamCards.some(c => c.selected)" class="detail-version-check">当前</span>
+              </button>
+              <button v-for="card in subtitleStreamCards" :key="card.id" type="button" class="detail-version-option" :class="{ active: card.selected }" @click="selectStream(card)">
+                <span>{{ card.title }}</span>
+                <span v-if="card.selected" class="detail-version-check">当前</span>
+              </button>
+            </div>
+          </template>
+        </ElectronTrigger>
       </div>
     </template>
 
@@ -312,6 +435,12 @@ async function openLink(url:string){try{await nativeCall('open_media_link',{url}
       :file="{ source: account.name, path: selectedSourceOption.filePath, name: selectedSourceOption.fileLabel }"
       interactive selectable @select="selectStream" @inspect="mediaInfo = $event" />
     <slot />
+    <MediaDetailNotesSection
+      :notes="detailServerNotes"
+      :media-title="item.name"
+      @play-at="playServerNoteAt"
+      @changed="loadServerNotes"
+    />
 
     <template #dialogs>
       <ElectronModal v-if="mediaInfo" title="媒体元数据" :width="920" @close="mediaInfo=undefined">

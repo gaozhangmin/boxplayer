@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed,ref } from 'vue'
-import { BookOpen, Music2, ChevronDown } from 'lucide-vue-next'
+import { BookOpen, Music2, ChevronDown, NotebookPen } from 'lucide-vue-next'
 import {sidebarRootIcons,sidebarHomeIcon,sidebarCategoryIcon} from './sidebarIcons'
 import './sidebarIconStyle.css'
 import type {BrowseRoute} from '@/features/servers/workspace'
@@ -46,6 +46,7 @@ import {t as electronT} from '@/features/files/electron/i18n'
 </section><section data-sidebar-root="library">      <div class="group-header"><button class="group-heading" :class="{ selected: isLibrarySettingsPage }" :aria-current="(isLibrarySettingsPage) ? 'page' : undefined" :aria-label="electronT('media.library')" :title="collapsed ? electronT('media.library') : undefined" @click="showHomeRow('library-index')"><component :is="sidebarRootIcons.library" :size="18" /><span>{{ electronT('media.library') }}</span></button><button class="group-toggle" :aria-expanded="expanded.library" :aria-label="electronT('unified.expandGroup', { name: electronT('media.library') })" @click="expanded.library = !expanded.library"><ChevronDown :size="14" /></button></div>
       <div v-show="expanded.library" class="nav-children">
         <button v-for="item in librarySidebarCards" :key="item.key" :class="{ selected: selectedHomeRowKey === 'catalog:' + item.key && isCatalogPage || item.key === 'music' && section === 'music' || item.key === 'books' && section === 'book' }" :aria-current="(selectedHomeRowKey === 'catalog:' + item.key && isCatalogPage || item.key === 'music' && section === 'music' || item.key === 'books' && section === 'book') ? 'page' : undefined" :data-testid="item.key === 'music' ? 'unified-nav-music' : item.key === 'books' ? 'unified-nav-book' : undefined" @click="item.action()"><component :is="item.icon" :size="18" /><span>{{ item.title }}</span></button>
+        <button :class="{ selected: selectedRoute === 'video-notes' }" :aria-current="selectedRoute === 'video-notes' ? 'page' : undefined" data-testid="sidebar-video-notes" @click="emit('catalog', 'video-notes', 'library')"><NotebookPen :size="18" /><span>视频笔记</span></button>
 
       </div>
 </section><CloudDriveSidebar :entries="cloudEntries||[]" :collapsed="collapsed" :active="selectedRoute==='cloud-drives'" :selected-id="selectedSourceId" @open="emit('openCloud',$event)"/><FilesSidebar :entries="entries.filter(entry=>!cloudEntries?.some(cloud=>cloud.id===entry.id))" :collapsed="collapsed" :selected-id="selectedRoute==='cloud-drives'?null:selectedSourceId ?? (selectedKey === 'files' ? 'files' : null)" @select-files="emit('select', 'files')" @select-source="emit('selectSource', $event)" /></nav></template>

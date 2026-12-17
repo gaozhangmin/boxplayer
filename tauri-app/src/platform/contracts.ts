@@ -4,6 +4,7 @@ export type StandardIconColor = 'Blue' | 'Green' | 'Orange' | 'Red' | 'Yellow'
 export type AppIcon = StandardIconFamily | `${StandardIconFamily}${Exclude<StandardIconColor, 'Green'>}`
   | 'default' | 'amberCinema' | 'auroraPrism' | 'vinyl' | 'celadon' | 'porcelain'
 export type Theme = 'system' | 'light' | 'dark'
+export type AccentColor = 'amber' | 'blue' | 'emerald' | 'crimson' | 'violet' | 'rose' | 'teal' | 'gold'
 export type Language = 'zh-CN' | 'en'
 export interface ServerPlaybackSettings { quality: MediaServerPlaybackQuality; compatibility: MediaServerPlaybackCompatibility; customProfile: MediaServerCustomDeviceProfile }
 export const defaultServerPlayback = (): ServerPlaybackSettings => ({ quality:'max', compatibility:'auto', customProfile:{Action:'add',DirectPlayProfiles:[],TranscodingProfiles:[]} })
@@ -55,6 +56,7 @@ export interface Settings {
   schemaVersion: 1
   revision: number
   theme: Theme
+  accentColor?: AccentColor
   appIcon?: AppIcon
   language: Language
   metadataLanguage?: string
@@ -98,7 +100,7 @@ export interface AppUpdateProgress {
 }
 export interface OpenRequest { kind: 'file' | 'deepLink'; value: string }
 export interface PlayerProgress { schemaVersion: 1; sessionId: string; itemId: string; positionSeconds: number; durationSeconds: number; state: 'playing' | 'paused' | 'ended' }
-export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0, theme: 'system', language: 'zh-CN', metadataLanguage:'zh-CN', preferOriginalLanguagePosters: false, sidebarCollapsed: false, closeToTray: true, launchAtLogin: false, startHidden: false, nfoScrapingEnabled: false, proxy: {mode:'system',url:''}, serverPlayback: defaultServerPlayback(), playbackPreferences: defaultPlaybackPreferences() })
+export const defaultSettings = (): Settings => ({ schemaVersion: 1, revision: 0, theme: 'system', accentColor: 'amber', language: 'zh-CN', metadataLanguage:'zh-CN', preferOriginalLanguagePosters: false, sidebarCollapsed: false, closeToTray: true, launchAtLogin: false, startHidden: false, nfoScrapingEnabled: false, proxy: {mode:'system',url:''}, serverPlayback: defaultServerPlayback(), playbackPreferences: defaultPlaybackPreferences() })
 
 export interface LocalSource { id: string; name: string; path: string }
 export interface LocalEntry { id: string; name: string; relativePath: string; isDirectory: boolean; size: number; modified: number; playable: boolean }

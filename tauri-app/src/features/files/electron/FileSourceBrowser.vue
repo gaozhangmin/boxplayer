@@ -196,7 +196,7 @@ function onBrowserKeydown(event: KeyboardEvent) {
 </style>
 
 <style scoped>
-.source-file-row{display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--color-border-1)}.source-file-row>span{flex:1}.share-browser-files .source-file-row button{width:auto;border:0;min-height:40px}.share-browser-files .source-file-row .source-file-name{flex:1;min-width:0}.source-file-row .source-star,.source-file-row .source-download{margin-left:auto;padding:8px;color:var(--bp-brand-primary);flex-shrink:0}
+.source-file-row{display:flex;align-items:center;gap:12px;min-height:44px;border-bottom:1px solid var(--color-border-1)}.source-file-row>span{flex:1}.source-file-row>svg,.source-file-row .iconfile-folder{color:var(--bp-brand-primary);fill:color-mix(in srgb,var(--bp-brand-primary) 24%,transparent);flex-shrink:0}.share-browser-files .source-file-row button{width:auto;border:0;min-height:40px}.share-browser-files .source-file-row .source-file-name{flex:1;min-width:0}.source-file-row .source-star,.source-file-row .source-download{margin-left:auto;padding:8px;color:var(--bp-brand-primary);flex-shrink:0}
 </style>
 
 <style scoped>

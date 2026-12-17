@@ -10,7 +10,8 @@ import {readPreferences,writePreferences} from '@/features/servers/preferences'
 import SavedSourceBrowser from '@/features/files/SavedSourceBrowser.vue'
 import {useVideoCatalog} from '@/features/library/catalog'
 import type { FolderCatalog } from '@/features/files/folderFavorites'
-import { providerIcon } from '@/features/files/sourcePresentation'
+import NetworkProtocolBadge from '@/features/files/NetworkProtocolBadge.vue'
+import { networkProtocolBadgeLabel, providerIcon } from '@/features/files/sourcePresentation'
 import QRCode from 'qrcode'
 import { X, ChevronLeft, ChevronRight, ChevronDown, Plus, Folder, Cloud, Server, HardDrive, Monitor, Network, Pencil } from 'lucide-vue-next'
 import { useFileSourcesStore } from '@/stores/fileSources'
@@ -316,7 +317,7 @@ async function save() {
           <button class="saved-source" :class="{ active: !browsing }" type="button" @click="back"><Plus :size="18" />添加…</button>
           <button class="saved-source" :class="{active:browsing==='device'}" type="button" @click="selectSaved('device')"><Monitor :size="20"/><span>{{deviceName}}</span></button>
 
-          <div v-for="account in sources.accounts.filter(a=>a.providerId!=='boxplayer')" :key="account.id" class="saved-source-row"><button class="saved-source" type="button" @click="selectSaved(account.id)"><img v-if="providerIcon(account.providerId)" class="provider-icon" :src="providerIcon(account.providerId)" alt=""/><Cloud v-else :size="18"/><span>{{sources.preferences.names[account.id]||account.name}}</span></button><button type="button" class="saved-source-pencil" :aria-label="'编辑 '+account.name" @click="editSaved(account.id)"><Pencil :size="15"/></button></div>
+          <div v-for="account in sources.accounts.filter(a=>a.providerId!=='boxplayer')" :key="account.id" class="saved-source-row"><button class="saved-source" type="button" @click="selectSaved(account.id)"><NetworkProtocolBadge v-if="networkProtocolBadgeLabel(account.providerId)" class="provider-icon" :label="networkProtocolBadgeLabel(account.providerId)!" /><img v-else-if="providerIcon(account.providerId)" class="provider-icon" :src="providerIcon(account.providerId)" alt=""/><Cloud v-else :size="18"/><span>{{sources.preferences.names[account.id]||account.name}}</span></button><button type="button" class="saved-source-pencil" :aria-label="'编辑 '+account.name" @click="editSaved(account.id)"><Pencil :size="15"/></button></div>
         </aside>
 <OperationProgressDialog v-if="busy&&['smb','nfs','ftp','webdav','alist','emby','jellyfin'].includes(provider)" kind="connection" cancelable @close="cancelConnection"/><ConnectionFailureDialog v-if="error&&['smb','nfs','ftp','webdav','alist','emby','jellyfin'].includes(provider)" :message="error" @close="error=''"/>
         <div class="source-main" :class="{'is-editing-source':!!editingAccount}">
@@ -331,7 +332,7 @@ async function save() {
           <div v-else-if="!provider" class="source-catalog">
             <section><h3>本地共享</h3><div class="provider-group"><button class="provider-row" data-glass-control="off" type="button" @click="chooseProvider('local')"><Folder :size="25" /><span>添加本地文件夹</span><ChevronRight :size="17" /></button></div></section>
             <section v-for="group in groups" :key="group.title"><h3>{{ group.title }}</h3><div class="provider-group">
-              <button v-for="option in group.ids.flatMap(id=>options.filter(item=>item[0]===id))" :key="option[0]" class="provider-row" data-glass-control="off" type="button" @click="chooseProvider(option[0])"><img v-if="providerIcon(option[0])" class="provider-icon" :src="providerIcon(option[0])" alt="" /><component v-else :is="group.title === '媒体服务器' ? Server : group.title === '网络共享' ? Network : Cloud" :size="25" /><span>{{ option[1] }}</span><ChevronRight :size="17" /></button>
+              <button v-for="option in group.ids.flatMap(id=>options.filter(item=>item[0]===id))" :key="option[0]" class="provider-row" data-glass-control="off" type="button" @click="chooseProvider(option[0])"><NetworkProtocolBadge v-if="networkProtocolBadgeLabel(option[0])" class="provider-icon" :label="networkProtocolBadgeLabel(option[0])!" /><img v-else-if="providerIcon(option[0])" class="provider-icon" :src="providerIcon(option[0])" alt="" /><component v-else :is="group.title === '媒体服务器' ? Server : group.title === '网络共享' ? Network : Cloud" :size="25" /><span>{{ option[1] }}</span><ChevronRight :size="17" /></button>
             </div></section>
           </div>
           <form v-else-if="plexDiscovery" class="plex-modal" @submit.prevent="savePlex"><p v-if="!plexDiscovery.resources.length" class="plex-empty">没有可用的 Plex 资源</p><div class="plex-resource-list"><button v-for="resource in plexDiscovery.resources" :key="resource.id" type="button" class="plex-resource-row" :class="{selected:plexSelected.includes(resource.id)}" :aria-pressed="plexSelected.includes(resource.id)" @click="plexSelected=plexSelected.includes(resource.id)?plexSelected.filter(id=>id!==resource.id):[...plexSelected,resource.id]"><Server :size="20"/><span><strong>{{resource.name}}</strong><small>{{resource.connections}} 个可用连接</small></span><input type="checkbox" :checked="plexSelected.includes(resource.id)" tabindex="-1" aria-hidden="true"/></button></div><p v-if="error" role="alert">{{error}}</p><footer class="plex-actions"><button type="button" :disabled="busy" @click="back">取消</button><Button type="submit" :disabled="busy||!plexSelected.length">保存</Button></footer></form>

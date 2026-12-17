@@ -4,7 +4,7 @@ import { endpoint, json, request } from '../sources/transport'
 import { mediaServerAccount, serverItemId } from '../sources/playlists'
 
 export type StreamKind = 'video' | 'audio' | 'subtitle'
-export interface StreamChoice { index?: number; ordinal: number; externalId?: string }
+export interface StreamChoice { index?: number; ordinal: number; externalId?: string; disabled?: boolean }
 export type StreamSelection = Partial<Record<StreamKind, StreamChoice>>
 export interface MediaInfoCard { id: string; kind: StreamKind; title: string; rows: {label:string;value:string}[]; selected?: boolean; choice: StreamChoice }
 export interface ServerVersion {id:string;title:string;filePath?:string;fileLabel?:string;mediaInfoCards:MediaInfoCard[]}

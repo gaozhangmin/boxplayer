@@ -343,7 +343,7 @@ async function openRemote(entry: SourceEntry) {
   const navigation = requestSequence
   const current = () => navigation === requestSequence && playback === remotePlaybackRevision && remoteAccount.value?.id === account.id
   try {
-    if (!isMountedPlaylist(account, entry) && await openMediaFile({sourceId: account.id, fileId: entry.id, name: entry.name, size: entry.size, parentId: remotePath.value})) return
+    if (!isMountedPlaylist(account, entry) && !entry.playable && await openMediaFile({sourceId: account.id, fileId: entry.id, name: entry.name, size: entry.size, parentId: remotePath.value})) return
     if (current()) await playSource(account, entry, remoteEntries.value, current)
   } catch (cause) { if (current()) error.value = asAppError(cause).message }
 }
@@ -431,7 +431,7 @@ watch([() => props.source?.id, () => props.source?.sourceId, () => props.searchQ
 async function open(entry: LocalEntry) {if(selection.value){selected.value=selected.value.includes(entry.relativePath)?selected.value.filter(id=>id!==entry.relativePath):[...selected.value,entry.relativePath];return}
   if (entry.isDirectory) { await browse(entry.relativePath, true); return }
   if (!props.source?.sourceId) return
-  try{if(await openMediaFile({sourceId:props.source.sourceId,fileId:entry.relativePath,name:entry.name,size:entry.size}))return}catch(e){error.value=asAppError(e).message;return}
+  try{if(!entry.playable&&await openMediaFile({sourceId:props.source.sourceId,fileId:entry.relativePath,name:entry.name,size:entry.size}))return}catch(e){error.value=asAppError(e).message;return}
   if(!entry.playable)return
   try { await playLocal(props.source.sourceId, entry.relativePath) } catch (e) { message.error(asAppError(e).message) }
 }

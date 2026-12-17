@@ -3,7 +3,7 @@ import { retryWithFocus } from '@/lib/retryFocus'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole, Search, X } from 'lucide-vue-next'
+import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole, Search, X, Check } from 'lucide-vue-next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { toast } from 'vue-sonner'
@@ -32,7 +32,17 @@ import { useSettingsStore } from '@/stores/settings'
 import { membershipBillingPeriod, useMembershipStore } from '@/stores/membership'
 import { useI18n } from '@/lib/i18n'
 import { asAppError, checkAppUpdate, installAppUpdate, isNative, nativeCall, onAppUpdateProgress, revealData, runtimeInfo, exportMigration, importMigration, inspectMigration, openWebsite } from '@/platform/native'
-import type { AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
+import type { AccentColor, AppUpdateInfo, AppUpdateProgress, RuntimeInfo, SettingsPatch, Theme, Language } from '@/platform/contracts'
+const accentColorPresets: ReadonlyArray<{ value: AccentColor; zh: string; en: string; swatch: string; darkSwatch: string; onDark: string }> = [
+  { value: 'amber', zh: '琥珀橙', en: 'Warm Amber', swatch: '#bf560a', darkSwatch: '#f3903f', onDark: '#1a0d02' },
+  { value: 'blue', zh: '海湾蓝', en: 'Ocean Blue', swatch: '#0066cc', darkSwatch: '#4da3ff', onDark: '#061529' },
+  { value: 'emerald', zh: '翡翠绿', en: 'Emerald', swatch: '#127a48', darkSwatch: '#3cd08c', onDark: '#041b10' },
+  { value: 'crimson', zh: '绯红', en: 'Crimson', swatch: '#c82838', darkSwatch: '#ff6b78', onDark: '#220508' },
+  { value: 'violet', zh: '星云紫', en: 'Violet', swatch: '#7a3ec8', darkSwatch: '#b584ff', onDark: '#150826' },
+  { value: 'rose', zh: '玫瑰粉', en: 'Rose', swatch: '#c4256a', darkSwatch: '#ff6ba8', onDark: '#240513' },
+  { value: 'teal', zh: '青黛', en: 'Teal', swatch: '#0b7a7e', darkSwatch: '#36cfd4', onDark: '#031a1b' },
+  { value: 'gold', zh: '流金', en: 'Gold', swatch: '#9a6700', darkSwatch: '#f2be3b', onDark: '#1f1400' },
+]
 const settings = useSettingsStore()
 const membership = useMembershipStore()
 const settingsAccount = computed(() => membership.accounts.find(account => account.id === membership.selectedId))
@@ -162,7 +172,7 @@ async function closeAccountModal() {
 }
 const panelSearchAliases: Record<string, string> = {
   sync: 'icloud trakt account 账号 同步',
-  general: 'appearance theme dark light icon nfo auto sign 外观 主题 深色 浅色 图标 诊断',
+  general: 'appearance theme accent color dark light icon nfo auto sign 外观 主题 主题色 深色 浅色 图标 诊断',
   language: 'locale audio subtitle 界面 音轨 字幕 语言',
   providers: 'ai model api key openai 模型 供应商',
   'add-provider': 'ai model add 添加 供应商',
@@ -454,6 +464,7 @@ onUnmounted(() => { disposed=true;window.removeEventListener('keydown', onSettin
               <section class="settings-section"><h2>{{t('appearance')}}</h2><div class="settings-card">
                 <label class="setting-row"><span>{{en?'Interface language':'界面语言'}}</span><span class="settings-select"><select :value="settings.value.language" data-testid="language" @change="save({ language: ($event.target as HTMLSelectElement).value as Language })"><option value="zh-CN">简体中文</option><option value="en">English</option></select><ChevronDown :size="14"/></span></label>
                 <div class="setting-row"><span>{{t('theme')}}</span><div class="settings-segment" role="radiogroup" :aria-label="t('theme')"><button v-for="option in ([{value:'system',label:t('system'),icon:Monitor},{value:'light',label:t('light'),icon:Sun},{value:'dark',label:t('dark'),icon:Moon}] as const)" :key="option.value" type="button" role="radio" :aria-checked="settings.value.theme===option.value" :data-testid="'theme-'+option.value" @click="save({theme:option.value as Theme})"><component :is="option.icon" :size="15"/>{{option.label}}</button></div></div>
+                <div class="setting-row"><span>{{en?'Accent color':'主题色'}}</span><div class="accent-swatches" role="radiogroup" :aria-label="en?'Accent color':'主题色'"><button v-for="preset in accentColorPresets" :key="preset.value" type="button" role="radio" class="accent-swatch" :class="{'is-selected':(settings.value.accentColor||'amber')===preset.value}" :aria-checked="(settings.value.accentColor||'amber')===preset.value" :aria-label="en?preset.en:preset.zh" :title="en?preset.en:preset.zh" :data-testid="'accent-'+preset.value" :style="{'--swatch-light':preset.swatch,'--swatch-dark':preset.darkSwatch,'--swatch-on-dark':preset.onDark}" @click="save({accentColor:preset.value})"><Check v-if="(settings.value.accentColor||'amber')===preset.value" :size="12" :stroke-width="2.8" /></button></div></div>
                 <AppIconPreferences
                   v-if="supportsAppIcons"
                   :selected="selectedAppIcon"
@@ -629,4 +640,14 @@ onUnmounted(() => { disposed=true;window.removeEventListener('keydown', onSettin
 .settings-nav-search-clear:hover { background:var(--settings-selected); color:var(--foreground); }
 .settings-nav-empty { display:grid; justify-items:start; gap:8px; padding:12px 10px; font-size:12px; color:var(--muted-text); }
 .settings-nav-empty button { border:1px solid var(--border); border-radius:var(--bp-radius-xs); padding:4px 10px; background:var(--background); color:var(--foreground); font-size:12px; cursor:pointer; }
+.accent-swatches { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.accent-swatch {
+  display:grid; place-items:center; width:24px; height:24px; padding:0; border:0; border-radius:var(--bp-radius-pill);
+  background:var(--swatch-light); color:#ffffff; cursor:pointer; transition:transform .14s ease, box-shadow .14s ease;
+}
+:root.dark .accent-swatch { background:var(--swatch-dark); color:var(--swatch-on-dark); }
+.accent-swatch:hover { transform:scale(1.08); }
+.accent-swatch.is-selected { box-shadow:0 0 0 2px var(--bp-surface-elevated), 0 0 0 4px var(--swatch-light); }
+:root.dark .accent-swatch.is-selected { box-shadow:0 0 0 2px var(--bp-surface-elevated), 0 0 0 4px var(--swatch-dark); }
+.accent-swatch:focus-visible { outline:2px solid var(--bp-border-focus); outline-offset:2px; }
 </style>

@@ -17,14 +17,20 @@ export async function mountApp(component: Component, configure?: (app:App)=>void
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   function apply() {
     const dark = settings.value.theme === 'dark' || (settings.value.theme === 'system' && media.matches)
+    const accent = settings.value.accentColor || 'amber'
     document.documentElement.classList.toggle('dark', dark)
+    if (accent === 'amber') document.documentElement.removeAttribute('data-bp-accent')
+    else document.documentElement.setAttribute('data-bp-accent', accent)
     if(dark)document.body.setAttribute('arco-theme','dark');else document.body.removeAttribute('arco-theme')
     document.documentElement.lang = settings.value.language
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
-    try { localStorage.setItem('bp:theme', settings.value.theme) } catch {}
+    try {
+      localStorage.setItem('bp:theme', settings.value.theme)
+      localStorage.setItem('bp:accent', accent)
+    } catch {}
   }
   media.addEventListener('change', apply)
-  watch(() => [settings.value.theme, settings.value.language], apply, { immediate: true })
+  watch(() => [settings.value.theme, settings.value.accentColor, settings.value.language], apply, { immediate: true })
   void settings.initialize()
   app.mount('#app')
 }

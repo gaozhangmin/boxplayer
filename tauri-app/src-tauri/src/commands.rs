@@ -53,6 +53,7 @@ pub struct Backend {
     pub cloud189_sessions: crate::cloud189::Sessions,
     pub plex_sessions: crate::plex_auth::Sessions,
     pub boxplayer_sessions: crate::boxplayer_account::Sessions,
+    pub video_notes: crate::video_notes::Store,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -178,6 +179,7 @@ impl Backend {
             cloud189_sessions: Default::default(),
             plex_sessions: Default::default(),
             boxplayer_sessions: Default::default(),
+            video_notes: crate::video_notes::Store::open(dir),
         })
     }
 
@@ -221,6 +223,7 @@ impl Backend {
             cloud189_sessions: Default::default(),
             plex_sessions: Default::default(),
             boxplayer_sessions: Default::default(),
+            video_notes: crate::video_notes::Store::open(&dir),
         }
     }
 }

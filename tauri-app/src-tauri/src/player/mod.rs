@@ -69,6 +69,8 @@ struct StreamChoice {
     index: Option<i64>,
     ordinal: usize,
     external_id: Option<String>,
+    #[serde(default)]
+    disabled: bool,
 }
 #[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +87,10 @@ impl StreamSelection {
             ("vid", "video", &self.video), ("aid", "audio", &self.audio), ("sid", "sub", &self.subtitle),
         ] {
             let Some(selection) = selection else { continue };
+            if selection.disabled && property != "vid" {
+                mpv.set(property, "no")?;
+                continue;
+            }
             if selection.external_id.is_some() { continue }
             let candidates = list.iter().filter(|track| {
                 track["type"].as_str() == Some(kind) && track["external"].as_bool() != Some(true)
@@ -164,6 +170,8 @@ pub struct Snapshot {
     pub resumed_from: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle_translation: Option<subtitle_translate::SubtitleTranslationState>,
+    #[serde(skip)]
+    note_seek_applied: bool,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -205,6 +213,7 @@ impl Default for Snapshot {
             sequence: 0,
             resumed_from: None,
             subtitle_translation: None,
+            note_seek_applied: false,
         }
     }
 }
@@ -323,6 +332,9 @@ enum Message {
         source: String,
         item: String,
         reply: tokio::sync::oneshot::Sender<Option<panel::PlaybackStats>>,
+    },
+    CaptureNoteFrame {
+        reply: tokio::sync::oneshot::Sender<Option<ffi::RawScreenshot>>,
     },
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Resize(u32, u32),
@@ -592,6 +604,21 @@ impl Player {
         }
         tokio::time::timeout(Duration::from_secs(2), received).await
             .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器未响应", true))?
+            .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))
+    }
+    pub(crate) async fn capture_note_frame(&self) -> Result<Option<ffi::RawScreenshot>, AppError> {
+        let (reply, received) = tokio::sync::oneshot::channel();
+        {
+            let guard = self.worker.lock().unwrap();
+            let Some(worker) = guard.as_ref() else { return Ok(None) };
+            worker
+                .sender
+                .send(Message::CaptureNoteFrame { reply })
+                .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
+        }
+        tokio::time::timeout(Duration::from_secs(2), received)
+            .await
+            .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器截图超时", true))?
             .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))
     }
     async fn switch_stream(
@@ -941,11 +968,26 @@ fn load(
     } else {
         item.title.clone()
     };
-    let resume = resume_position(&preferences, library, item, original_media)?;
+    let pending_note_seek = app
+        .try_state::<crate::commands::Backend>()
+        .and_then(|backend| {
+            backend
+                .video_notes
+                .consume_seek(&item.media.source_id, &item.media.file_id, &item.title)
+        });
+    let resume = match pending_note_seek {
+        Some(position) => position,
+        None => resume_position(&preferences, library, item, original_media)?,
+    };
+    snapshot.note_seek_applied = pending_note_seek.is_some();
     snapshot.item_id = item.media.file_id.clone();
     snapshot.source_id = item.media.source_id.clone();
-    let ask_resume = preferences.resume_mode == "ask" && resume >= 5.0;
-    snapshot.resumed_from = (resume >= 5.0).then_some(resume);
+    let ask_resume = pending_note_seek.is_none() && preferences.resume_mode == "ask" && resume >= 5.0;
+    snapshot.resumed_from = if pending_note_seek.is_some() {
+        None
+    } else {
+        (resume >= 5.0).then_some(resume)
+    };
     let initial_start = if ask_resume { 0.0 } else { resume };
     snapshot.position = initial_start;
     if resume > 0.0 {
@@ -1369,6 +1411,12 @@ fn run_worker(
                         .then(|| panel::playback_stats(&mpv));
                     let _ = reply.send(result);
                 }
+                Message::CaptureNoteFrame { reply } => {
+                    let frame = loaded
+                        .then(|| mpv.screenshot_raw_max_side(960))
+                        .flatten();
+                    let _ = reply.send(frame);
+                }
                 Message::UpdateSubtitleTranslation { session_id, translation } => {
                     if session_id == state.session_id {
                         state.subtitle_translation = translation;
@@ -1753,7 +1801,7 @@ fn run_worker(
                         if let Some(position) = recovery_position.take() {
                             intro_pending=false; // Recovery restores the session, not per-file start defaults.
                             seek_exact(&mut mpv, &mut pending_seek, position)?;
-                        } else { intro_pending=completed_quality.is_none(); }
+                        } else { intro_pending=completed_quality.is_none() && !state.note_seek_applied; }
                         let fresh = gateway.take_subtitles(&queue[index].media);
                         if !fresh.is_empty() {
                             remote_subtitles = fresh
@@ -1912,6 +1960,7 @@ fn run_worker(
                                     state.error = None;
                                     owner.publish(app, state.clone());
                                 } else {
+                                    let mut refresh_failure: Option<String> = None;
                                     if end.error == ffi::ERROR_LOADING_FAILED
                                         && !loaded
                                         && recovery_position.is_none()
@@ -1932,7 +1981,10 @@ fn run_worker(
                                                 Ok(false) => {}
                                                 Err(_) if cancel.is_cancelled() => break 'playback,
                                                 Err(_) if load_cancel.is_cancelled() => continue 'playback,
-                                                Err(error) => log::warn!("Initial media refresh failed: {}", error.code),
+                                                Err(error) => {
+                                                    log::warn!("Initial media refresh failed: {}", error.code);
+                                                    refresh_failure = Some(error.message);
+                                                }
                                             }
                                         }
                                     }
@@ -1942,8 +1994,16 @@ fn run_worker(
                                     state.state = "error".into();
                                     state.queue_recoverable = state.queue_length > 1;
                                     if let Some(report) = diagnostic.take() { report.finish("failed", stage); }
-                                    state.error = Some(format!("mpv playback failed ({})", end.error));
-                                    log::warn!("Media playback ended with mpv error {}", end.error);
+                                    let upstream_reason = proxies.urls.first().and_then(|url| {
+                                        tauri::async_runtime::block_on(gateway.last_failure_reason(url))
+                                    });
+                                    let display_error = format_playback_failure_error(
+                                        end.error,
+                                        upstream_reason.as_deref(),
+                                        refresh_failure.as_deref(),
+                                    );
+                                    state.error = Some(display_error.clone());
+                                    log::warn!("Media playback ended with mpv error {}: {}", end.error, display_error);
                                     owner.publish(app, state.clone());
                                 }
                             } else if end.reason == 0 {
@@ -2590,5 +2650,55 @@ mod timeline_target_tests {
         assert!(old.matches(&state));
         state.session_id = "new-session".into();
         assert!(!old.matches(&state));
+    }
+
+    #[test]
+    fn formats_clear_playback_failure_reasons_from_upstream_and_mpv() {
+        use super::{ffi, format_playback_failure_error};
+        assert_eq!(
+            format_playback_failure_error(
+                ffi::ERROR_UNKNOWN_FORMAT,
+                Some("媒体源拒绝访问（HTTP 403），可能是登录态失效、链接过期或触发风控"),
+                None,
+            ),
+            "媒体源拒绝访问（HTTP 403），可能是登录态失效、链接过期或触发风控（mpv 错误码 -17）"
+        );
+        assert_eq!(
+            format_playback_failure_error(ffi::ERROR_LOADING_FAILED, None, Some("网盘凭证已过期")),
+            "刷新媒体地址失败：网盘凭证已过期（mpv 错误码 -13）"
+        );
+        assert_eq!(
+            format_playback_failure_error(ffi::ERROR_UNKNOWN_FORMAT, None, None),
+            "无法识别的媒体格式或内容无效（mpv 错误码 -17）"
+        );
+        assert_eq!(
+            format_playback_failure_error(ffi::ERROR_LOADING_FAILED, None, None),
+            "无法加载或打开媒体文件（mpv 错误码 -13）"
+        );
+    }
+}
+
+/// Formats a user-facing playback error combining gateway upstream rejections,
+/// initial-link refresh failures, and known libmpv failure codes.
+fn format_playback_failure_error(
+    mpv_error: i32,
+    upstream_reason: Option<&str>,
+    refresh_reason: Option<&str>,
+) -> String {
+    if let Some(upstream) = upstream_reason.map(str::trim).filter(|value| !value.is_empty()) {
+        return format!("{upstream}（mpv 错误码 {mpv_error}）");
+    }
+    if let Some(refresh) = refresh_reason.map(str::trim).filter(|value| !value.is_empty()) {
+        return format!("刷新媒体地址失败：{refresh}（mpv 错误码 {mpv_error}）");
+    }
+    match mpv_error {
+        -12 => format!("不支持的媒体格式或编码（mpv 错误码 {mpv_error}）"),
+        ffi::ERROR_LOADING_FAILED => format!("无法加载或打开媒体文件（mpv 错误码 {mpv_error}）"),
+        -14 => format!("音频输出设备初始化失败（mpv 错误码 {mpv_error}）"),
+        -15 => format!("视频渲染器初始化失败（mpv 错误码 {mpv_error}）"),
+        -16 => format!("没有可播放的音视频轨道（mpv 错误码 {mpv_error}）"),
+        ffi::ERROR_UNKNOWN_FORMAT => format!("无法识别的媒体格式或内容无效（mpv 错误码 {mpv_error}）"),
+        -20 => format!("播放器内部错误（mpv 错误码 {mpv_error}）"),
+        _ => format!("播放失败（mpv 错误码 {mpv_error}）"),
     }
 }

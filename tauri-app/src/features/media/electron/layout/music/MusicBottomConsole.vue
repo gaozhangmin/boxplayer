@@ -181,7 +181,7 @@ const statusText = computed(() => {
 .stage-glass-refraction{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;opacity:.84;filter:blur(.45px) saturate(1.8) brightness(1.16)}
 .controls{position:relative;z-index:1}
 .mineradio-fx-fab{position:absolute;z-index:33;right:22px;bottom:132px;width:54px;height:54px;border-radius:50%;border:1px solid #ffffff38;background:#17191a78;backdrop-filter:blur(20px);color:#eee;display:flex;align-items:center;justify-content:center;box-shadow:inset 0 0 8px #ffffff20,0 8px 25px #0006;cursor:pointer}
-.mineradio-fx-fab.active{background:var(--bp-brand-tint-strong, rgba(243,144,63,.24));border-color:var(--bp-brand-primary, #f3903f);color:var(--bp-brand-primary, #f3903f)}.file-quality{display:inline-flex;margin-left:6px;font-size:11px;padding:1px 5px;border:1px solid #ffffff35;border-radius:4px;color:#d4d4d8;vertical-align:middle}.lyrics-word-icon{font-size:20px;font-weight:600}.control-title{padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.mineradio-fx-fab.active{background:var(--bp-brand-tint-strong, rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.24));border-color:var(--bp-brand-primary, #f3903f);color:var(--bp-brand-primary, #f3903f)}.file-quality{display:inline-flex;margin-left:6px;font-size:11px;padding:1px 5px;border:1px solid #ffffff35;border-radius:4px;color:#d4d4d8;vertical-align:middle}.lyrics-word-icon{font-size:20px;font-weight:600}.control-title{padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer}
 
 .bottom-handle {
   position: absolute;
@@ -250,13 +250,13 @@ const statusText = computed(() => {
 .progress-bar:hover {
   height: 5px;
   background: rgba(255,255,255,.14);
-  box-shadow: 0 0 18px rgba(243,144,63,.16), inset 0 1px 1px rgba(255,255,255,.18);
+  box-shadow: 0 0 18px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.16), inset 0 1px 1px rgba(255,255,255,.18);
 }
 .progress-fill {
   height: 100%;
   border-radius: 999px;
   background: linear-gradient(90deg, rgba(255,255,255,.92), var(--bp-brand-primary, #f3903f));
-  box-shadow: 0 0 16px rgba(243,144,63,.22);
+  box-shadow: 0 0 16px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.22);
   transition: width .12s linear;
 }
 .progress-thumb {
@@ -266,7 +266,7 @@ const statusText = computed(() => {
   height: 13px;
   border-radius: 50%;
   background: radial-gradient(circle at 34% 28%, #fff 0, #fff 40%, var(--bp-brand-primary, #f3903f) 100%);
-  box-shadow: 0 0 0 1px rgba(255,255,255,.34), 0 0 14px rgba(243,144,63,.35);
+  box-shadow: 0 0 0 1px rgba(255,255,255,.34), 0 0 14px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.35);
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, -50%) scale(.72);
@@ -286,7 +286,7 @@ const statusText = computed(() => {
   height: 3px;
   border-radius: 50%;
   background: rgba(255,255,255,.9);
-  box-shadow: 0 0 10px rgba(243,144,63,.45);
+  box-shadow: 0 0 10px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.45);
   opacity: 0;
   transform: translate(-50%, -50%);
 }
@@ -380,7 +380,7 @@ const statusText = computed(() => {
 .control-title:hover,
 .control-artist:hover {
   color: #fff;
-  text-shadow: 0 0 16px rgba(243,144,63,.24);
+  text-shadow: 0 0 16px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.24);
 }
 .ctrl-btn {
   position: relative;
@@ -402,7 +402,7 @@ const statusText = computed(() => {
   color: #fff;
   background: rgba(255,255,255,.045);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
-  text-shadow: 0 0 10px rgba(243,144,63,.16);
+  text-shadow: 0 0 10px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.16);
   transform: translateY(-1px);
 }
 .ctrl-btn:active {
@@ -410,7 +410,7 @@ const statusText = computed(() => {
 }
 .ctrl-btn.active {
   color: var(--bp-brand-primary, #f3903f);
-  text-shadow: 0 0 12px rgba(243,144,63,.2);
+  text-shadow: 0 0 12px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.2);
 }
 .ctrl-btn.liked {
   color: #ff7a90;
@@ -439,7 +439,7 @@ const statusText = computed(() => {
   color: #fff;
   background: rgba(255,255,255,.045);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
-  text-shadow: 0 0 10px rgba(243,144,63,.16);
+  text-shadow: 0 0 10px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.16);
   transform: translateY(-1px);
 }
 .heart-svg {
@@ -454,7 +454,7 @@ const statusText = computed(() => {
 #play-mode-btn[data-mode="shuffle"],
 #play-mode-btn[data-mode="loop-one"] {
   color: var(--bp-brand-primary, #f3903f);
-  text-shadow: 0 0 12px rgba(243,144,63,.2);
+  text-shadow: 0 0 12px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.2);
 }
 #play-btn {
   width: 58px;
@@ -467,7 +467,7 @@ const statusText = computed(() => {
 }
 #play-btn:hover {
   background: rgba(255,255,255,.055);
-  box-shadow: inset 0 0 2px 1px rgba(255,255,255,.42), inset 0 0 12px 5px rgba(255,255,255,.17), 0 12px 34px rgba(0,0,0,.22), 0 0 18px rgba(243,144,63,.18);
+  box-shadow: inset 0 0 2px 1px rgba(255,255,255,.42), inset 0 0 12px 5px rgba(255,255,255,.17), 0 12px 34px rgba(0,0,0,.22), 0 0 18px rgba(var(--bp-brand-primary-rgb, 243, 144, 63),.18);
   transform: translateY(-1px) scale(1.012);
 }
 #time-display {

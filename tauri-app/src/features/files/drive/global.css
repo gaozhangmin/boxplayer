@@ -372,7 +372,29 @@
 .source-drive-manager .select .iconfont {
     font-size: 24px;
     line-height: 34px;
-    color: rgb(var(--primary-6)) !important;
+    color: var(--bp-text-secondary) !important;
+}
+
+.source-drive-manager .select:hover .iconfont,
+.source-drive-manager .select.active .iconfont,
+.source-drive-manager .select .iconfont.iconrsuccess {
+    color: var(--bp-brand-primary) !important;
+}
+
+.source-drive-manager .select .iconfont.iconpic2 {
+    width: 15px;
+    height: 15px;
+    color: var(--bp-text-tertiary) !important;
+    stroke-width: 1.65;
+}
+
+.source-drive-manager .select:hover .iconfont.iconpic2 {
+    color: var(--bp-brand-primary) !important;
+}
+
+.source-drive-manager .select .iconfont.iconrsuccess {
+    width: 16px;
+    height: 16px;
 }
 
 .source-drive-manager .select .iconfont.iconrpic {

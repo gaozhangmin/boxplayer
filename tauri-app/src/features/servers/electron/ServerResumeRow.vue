@@ -210,30 +210,30 @@ function t(key:string,params?:{percent:number}){return key==='mediaServer.watche
   background: rgba(24, 24, 24, 0.12);
 }
 
-:global(:root.dark) .home-card-context-menu {
+:root.dark .home-card-context-menu {
   background: var(--bp-surface-overlay);
   border-color: var(--bp-border-subtle);
   box-shadow: var(--bp-elevation-overlay);
 }
 
-:global(:root.dark) .home-card-context-item {
+:root.dark .home-card-context-item {
   color: var(--bp-text-primary);
 }
 
-:global(:root.dark) .home-card-context-item:hover {
+:root.dark .home-card-context-item:hover {
   background: var(--bp-surface-hover);
 }
 
-:global(:root.dark) .home-card-context-icon {
+:root.dark .home-card-context-icon {
   color: var(--bp-text-secondary);
 }
 
-:global(:root.dark) .context-icon-filled {
+:root.dark .context-icon-filled {
   background: var(--bp-brand-primary);
   color: var(--bp-brand-on-primary);
 }
 
-:global(:root.dark) .home-card-context-divider {
+:root.dark .home-card-context-divider {
   background: var(--bp-border-subtle);
 }
 
@@ -384,57 +384,57 @@ function t(key:string,params?:{percent:number}){return key==='mediaServer.watche
   }
 }
 
-:global(:root.dark) .home-section-header h4,
-:global(:root.dark) .resume-row-header h4,
-:global(:root.dark) .resume-card-body h5 {
+:root.dark .home-section-header h4,
+:root.dark .resume-row-header h4,
+:root.dark .resume-card-body h5 {
   color: var(--bp-text-primary);
 }
 
-:global(:root.dark) .home-section-header span,
-:global(:root.dark) .resume-row-header p,
-:global(:root.dark) .resume-card-body p,
-:global(:root.dark) .resume-empty,
-:global(:root.dark) .resume-more {
+:root.dark .home-section-header span,
+:root.dark .resume-row-header p,
+:root.dark .resume-card-body p,
+:root.dark .resume-empty,
+:root.dark .resume-more {
   color: var(--bp-text-secondary);
 }
 
-:global(:root.dark) .resume-error {
+:root.dark .resume-error {
   border-color: var(--bp-border-subtle);
   background: var(--bp-status-danger-bg);
 }
 
-:global(:root.dark) .resume-error strong,
-:global(:root.dark) .resume-error p {
+:root.dark .resume-error strong,
+:root.dark .resume-error p {
   color: var(--bp-status-danger);
 }
 
-:global(:root.dark) .resume-card-poster {
+:root.dark .resume-card-poster {
   background: var(--bp-surface-subtle);
   border-color: var(--bp-border-subtle);
   box-shadow: var(--bp-elevation-sm);
 }
 
-:global(:root.dark) .resume-card:hover .resume-card-poster {
+:root.dark .resume-card:hover .resume-card-poster {
   border-color: var(--bp-brand-primary);
   box-shadow: var(--bp-elevation-overlay);
 }
 
-:global(:root.dark) .resume-placeholder,
-:global(:root.dark) .skeleton-block {
+:root.dark .resume-placeholder,
+:root.dark .skeleton-block {
   background: var(--bp-surface-subtle);
 }
 
-:global(:root.dark) .resume-badge {
+:root.dark .resume-badge {
   background: var(--bp-surface-player);
 }
 
-:global(:root.dark) .resume-error-card :deep(.arco-btn) {
+:root.dark .resume-error-card :deep(.arco-btn) {
   background: var(--bp-surface-subtle);
   border-color: var(--bp-border-subtle);
   color: var(--bp-text-primary);
 }
 
-:global(:root.dark) .resume-error-card {
+:root.dark .resume-error-card {
   background: var(--bp-status-danger-bg);
   border-color: var(--bp-border-subtle);
 }

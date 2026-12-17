@@ -31,6 +31,12 @@ export function bindDrivePane(value:DrivePanePort){
  pane=value
  return ()=>{if(pane===value)pane=undefined}
 }
+export function overrideDrivePane(value:DrivePanePort){
+ const previous=pane
+ pane=value
+ return ()=>{if(pane===value)pane=previous}
+}
+export function hasDrivePane(){return !!pane}
 export function getDrivePane(){if(!pane)throw Error('The source browser is closed');return pane}
 export function createDriveTree(){
  const state=reactive({user_id:'',drive_id:'',selectDir:{} as IAliGetFileModel & {album_type?:string},selectDirPath:[] as IAliGetFileModel[],navigationOptions:[] as IAliGetFileModel[],PanHistoryCount:0})

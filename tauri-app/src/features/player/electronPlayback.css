@@ -153,14 +153,12 @@
 }
 .electron-playback-panel {
   position: absolute;
-  inset: var(--top-bar-height, 48px) 0 0 auto;
+  inset: 0 0 0 auto;
   width: min(340px, 44vw);
   display: flex;
   flex-direction: column;
   background: var(--playback-panel-bg);
-  border-top: 1px solid var(--playback-panel-border);
   border-left: 1px solid var(--playback-panel-border);
-  border-top-left-radius: var(--bp-radius-md, 12px);
   box-shadow: -10px 0 34px rgb(0 0 0 / 32%);
   pointer-events: auto;
   font-size: 13px;
@@ -258,7 +256,7 @@
 @media (max-width: 700px) {
   .electron-playback-controller { width: calc(100% - 12px); }
   .electron-playback-controls.electron-panel-open { right: 0; }
-  .electron-playback-panel { bottom: 106px; width: min(100%, 340px); }
+  .electron-playback-panel { bottom: 0; width: min(100%, 340px); }
 }
 @media (max-width: 460px) {
   .electron-playback-controls { padding: 0 6px 16px; }
@@ -381,7 +379,7 @@
   display: inline-flex; align-items: center; gap: 3px;
   padding: 2px 7px; border-radius: 999px;
   font-size: 11px; font-weight: 600;
-  color: #1a0d02; background: var(--bp-brand-primary, #f3903f);
+  color: var(--bp-brand-on-primary, #1a0d02); background: var(--bp-brand-primary, #f3903f);
 }
 .ai-subtitle-lang-select { width: auto !important; min-width: 112px; max-width: 170px; flex: 0 1 auto; }
 .ai-subtitle-progress { display: grid; gap: 4px; font-size: 12px; color: #d4d4d8; }
@@ -409,7 +407,7 @@
   border: 1px solid rgb(255 255 255 / 22%); background: rgb(255 255 255 / 10%); color: #fff;
 }
 .ai-subtitle-pro-actions button.primary {
-  background: var(--bp-brand-primary, #f3903f); border-color: transparent; color: #1a0d02;
+  background: var(--bp-brand-primary, #f3903f); border-color: transparent; color: var(--bp-brand-on-primary, #1a0d02);
 }
 .ai-subtitle-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: #d4d4d8; }
 .ai-subtitle-force-btn { padding: 3px 8px; border-radius: var(--bp-radius-xs); border: 1px solid rgb(255 255 255 / 20%); background: rgb(255 255 255 / 8%); color: #fff; font-size: 11.5px; cursor: pointer; }

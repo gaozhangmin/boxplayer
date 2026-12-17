@@ -4,6 +4,8 @@ import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,
 import {Dropdown as ADropdown,Doption as ADoption} from '@arco-design/web-vue'
 import LibraryObjectActions from './LibraryObjectActions.vue'
 import MediaServerIcon from './MediaServerIcon.vue'
+import NetworkProtocolBadge from '../NetworkProtocolBadge.vue'
+import { networkProtocolBadgeLabel } from '../sourcePresentation'
 import NativeFilesDialogs from '../adapters/NativeFilesDialogs.vue'
 import AddFileSourceModal from '../adapters/SourceWindowEntry.vue'
 import SourceEmptyState from './SourceEmptyState.vue'
@@ -205,7 +207,8 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
             <div v-for="card in group.cards" :key="card.key" class="file-source-shell">
               <button :data-source-key="card.key" class="file-source-card" :style="sourceDragStyle(card.key)" :class="{ 'source-selected':fileSourceSelection&&selectedFileSources.includes(card.key),'source-dragging':sourceDragKey===card.key,'source-drop-target':sourceDropKey===card.key&&sourceDragKey!==card.key }" :aria-pressed="fileSourceSelection?selectedFileSources.includes(card.key):undefined" @pointerdown="fileSourceReordering&&startSourcePointer($event,card.key)" @keydown="fileSourceReordering&&sourceReorderKeydown($event,card.key)" @click="openFileSource(card)" @contextmenu.prevent="openFileCardMenu($event,card.key)">
                 <div class="file-source-art">
-                  <img v-if="card.providerIcon&&!failedProviderIcons.has(card.key)" class="file-source-provider-icon" :src="card.providerIcon" alt="" draggable="false" @error="markProviderIconFailed(card.key)"/>
+                  <NetworkProtocolBadge v-if="networkProtocolBadgeLabel(card.providerIcon)" class="file-source-provider-icon" :label="networkProtocolBadgeLabel(card.providerIcon)!" />
+                  <img v-else-if="card.providerIcon&&!failedProviderIcons.has(card.key)" class="file-source-provider-icon" :src="card.providerIcon" alt="" draggable="false" @error="markProviderIconFailed(card.key)"/>
                   <img v-else-if="card.favorite&&favoriteCover(card.key)" :src="favoriteCover(card.key)" alt="" draggable="false"/>
                   <MediaServerIcon v-else-if="card.server" :server="card.server" :size="32"/>
                   <HardDrive v-else-if="card.category==='local'&&!card.favorite" :size="28"/>
@@ -267,8 +270,8 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .file-source-browser.file-sources-empty{display:flex;align-items:stretch}.file-sources-empty>.source-empty-state{flex:1;min-height:0}
 .file-source-browser{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(var(--bp-grid-source-min),100%),1fr));align-content:start;gap:22px;padding:22px var(--bp-space-page-x)}.file-source-card{padding:0;border:0;background:transparent;color:var(--bp-text-primary);text-align:left}.file-source-art{position:relative;aspect-ratio:var(--bp-poster-ratio-portrait);border-radius:var(--bp-card-radius-md);background:var(--bp-surface-subtle);border:1px solid var(--bp-border-subtle);display:grid;place-items:center;color:var(--bp-brand-primary)}.file-source-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit}.file-source-art input{position:absolute;top:8px;right:8px}.file-source-card strong{display:block;font-size:13px;margin-top:10px}.file-source-list{display:flex;flex-direction:column;padding:0 16px;gap:0}.file-source-list .file-source-card{display:flex;align-items:center;gap:16px;padding:16px;border-bottom:1px solid var(--bp-border-subtle)}.file-source-list .file-source-art{width:86px;height:129px;flex-shrink:0;border-radius:var(--bp-card-radius-sm)}.file-source-list strong{margin:0;font-size:var(--bp-type-body-strong-size)}.file-source-subtitle{display:block;margin-top:4px;font-size:var(--bp-type-supporting-size);font-weight:400;color:var(--bp-text-secondary)}.file-source-handle{margin-left:auto;color:var(--bp-text-secondary)}.file-source-add{background:var(--bp-brand-primary)!important;color:var(--bp-brand-on-primary)!important;border-radius:var(--bp-radius-pill)}
 .file-source-art :deep(img.media-server-provider-icon) { position: static; inset: auto; object-fit: contain; border-radius: 0 }
-.file-source-art img.file-source-provider-icon{position:static;width:56px;height:56px;object-fit:contain;border-radius:0}
-.file-source-list .file-source-art img.file-source-provider-icon{width:28px;height:28px}
+.file-source-art img.file-source-provider-icon,.file-source-art .file-source-provider-icon{position:static;width:56px;height:56px;object-fit:contain;border-radius:0}
+.file-source-list .file-source-art img.file-source-provider-icon,.file-source-list .file-source-art .file-source-provider-icon{width:28px;height:28px}
 .file-source-selection-bar{position:fixed;right:20px;bottom:36px;z-index:var(--bp-z-sticky);display:flex;align-items:center;gap:16px;max-width:calc(100vw - 300px);padding:10px 14px;border:1px solid var(--bp-border-subtle);border-radius:var(--bp-radius-pill);background:var(--bp-surface-overlay);color:var(--bp-text-primary);box-shadow:var(--bp-elevation-overlay);overflow-x:auto;white-space:nowrap;font-size:var(--bp-type-supporting-size)}
 .file-source-selection-bar button{display:flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;cursor:pointer;font-size:var(--bp-type-supporting-size);white-space:nowrap}.file-source-selection-bar button svg{color:var(--bp-brand-primary)}.file-source-selection-bar button:disabled{opacity:var(--bp-disabled-opacity);cursor:not-allowed}.file-source-selection-bar .danger svg{color:var(--bp-status-danger)}.file-source-card.source-selected .file-source-art{background:var(--bp-brand-tint)!important;outline:2px solid var(--bp-brand-primary)}.file-source-card.source-selected input{accent-color:var(--bp-brand-primary)}.file-source-browser:has(+ .file-source-selection-bar){padding-bottom:90px}
 .source-context-dismiss{position:fixed;inset:0;z-index:var(--bp-z-menu)}
@@ -300,7 +303,7 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .files-overview .file-source-card:hover{background:var(--bp-surface-hover);border-color:var(--bp-border-strong)}
 .files-overview .file-source-card:focus-visible,.file-source-more:focus-visible,.source-filters button:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus);outline-offset:2px}
 .files-overview .file-source-art{flex-shrink:0;position:relative;width:52px;height:52px;aspect-ratio:1;border-radius:var(--bp-radius-md);background:var(--bp-surface-subtle);color:var(--bp-brand-primary);overflow:hidden}
-.files-overview .file-source-art img.file-source-provider-icon{position:static;width:34px;height:34px;object-fit:contain;border-radius:0}
+.files-overview .file-source-art img.file-source-provider-icon,.files-overview .file-source-art .file-source-provider-icon{position:static;width:34px;height:34px;object-fit:contain;border-radius:0}
 .file-source-copy{min-width:0;flex:1}
 .files-overview .file-source-copy strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--bp-type-body-strong-size);line-height:var(--bp-type-body-strong-lh);font-weight:var(--bp-weight-semibold);margin:0}
 .file-source-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--bp-type-supporting-size);color:var(--bp-text-secondary);margin-top:4px}

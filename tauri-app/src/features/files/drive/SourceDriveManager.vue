@@ -546,7 +546,7 @@ async function action(name:string,args:unknown[]):Promise<any>{
    const source=account.value,row=rawEntries.get(file.file_id),directory=generation
    const current=()=>!disposed&&actionContext===sourceGeneration&&directory===generation&&playback===playbackRevision
    if(row&&isMountedPlaylist(source,row)&&source)return await playSource(source,row,undefined,current)
-   if(await openMediaFile({sourceId:props.sourceId,fileId:file.file_id,name:file.name,size:file.size,parentId:currentPath}))return
+   if(!row?.playable&&await openMediaFile({sourceId:props.sourceId,fileId:file.file_id,name:file.name,size:file.size,parentId:currentPath}))return
    if(!current())return
    if(props.local)return await nativeCall('player_open_local',{sourceId:props.sourceId,relativePath:file.file_id})
    if(!source||!row)throw Error('来源或文件已失效')
