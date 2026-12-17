@@ -278,7 +278,7 @@ pub async fn refresh(
     gateway: &Arc<Gateway>,
     account_id: &str,
 ) -> Result<(), AppError> {
-    let account = accounts
+    let mut account = accounts
         .list()?
         .into_iter()
         .find(|a| a.id == account_id && a.provider_id == "aliyun")
@@ -296,7 +296,9 @@ pub async fn refresh(
     )
     .await?;
     if let Some(subject) = string(token_value(&data), "user_id", "userId") {
-        if subject != account.user_id {
+        if account.user_id.is_empty() {
+            account.user_id = subject;
+        } else if subject != account.user_id {
             return Err(error("刷新响应账号不匹配"));
         }
     }
@@ -309,34 +311,63 @@ pub async fn refresh(
     accounts.save(account, creds)?;
     Ok(())
 }
+// Portable snapshots carry tokens and drive metadata but no local signing identity.
+fn restore_device(account: &mut Account, creds: &mut Credentials) -> Result<Device, AppError> {
+    if account.user_id.trim().is_empty() {
+        return Err(error("缺少阿里云盘用户标识，请重新登录"));
+    }
+    for origin in [API, "https://user.aliyundrive.com", "https://member.aliyundrive.com"] {
+        if !account.auth_origins.iter().any(|v| v == origin) {
+            account.auth_origins.push(origin.into());
+        }
+    }
+    if !account.device_id.is_empty() {
+        if let Ok(device) = serde_json::from_value::<Device>(creds.provider_data.clone()) {
+            if SigningKey::from_slice(&device.private_key).is_ok() {
+                return Ok(device);
+            }
+        }
+    }
+    let mut extra = creds.provider_data.as_object().cloned().unwrap_or_default();
+    extra.remove("private_key");
+    extra.remove("session_expires");
+    let key = signing_key()?;
+    account.device_id = uuid::Uuid::new_v4().to_string();
+    Ok(Device { private_key: key.to_bytes().to_vec(), session_expires: 0, extra })
+}
+
 pub async fn ensure_session(
     accounts: &Accounts,
     gateway: &Arc<Gateway>,
     account_id: &str,
     force: bool,
 ) -> Result<(), AppError> {
-    let account = accounts
+    let mut account = accounts
         .list()?
         .into_iter()
         .find(|a| a.id == account_id && a.provider_id == "aliyun")
         .ok_or_else(|| error("阿里网页账号不存在"))?;
     let mut creds = accounts.credentials(account_id)?;
-    if creds.expires_at.is_some_and(|n| n <= now()) {
+    if creds.expires_at.is_some_and(|n| n <= now())
+        || account.user_id.is_empty() || !creds.headers.contains_key("Authorization")
+    {
         refresh(accounts, gateway, account_id).await?;
         creds = accounts.credentials(account_id)?;
+        account = accounts.list()?.into_iter().find(|a| a.id == account_id && a.provider_id == "aliyun")
+            .ok_or_else(|| error("阿里网页账号不存在"))?;
     }
-    let mut device: Device = serde_json::from_value(creds.provider_data.clone())
-        .map_err(|_| error("设备签名配置缺失，请重新登录"))?;
+    let mut device = restore_device(&mut account, &mut creds)?;
     if !force && device.session_expires > now() {
         return Ok(());
     }
     let key = SigningKey::from_slice(&device.private_key)
         .map_err(|_| error("设备密钥无效，请重新登录"))?;
     let (public, signature) = device_headers(&key, &account.user_id, &account.device_id)?;
-    creds.headers.insert("x-signature".into(), signature);
-    creds
-        .headers
-        .insert("x-device-id".into(), account.device_id.clone());
+    let sign = |credentials: &mut Credentials| {
+        credentials.headers.insert("x-signature".into(), signature.clone());
+        credentials.headers.insert("x-device-id".into(), account.device_id.clone());
+    };
+    sign(&mut creds);
     let endpoint = format!("{API}/users/v1/users/device/create_session");
     let payload = serde_json::json!({"deviceName":"BoxPlayer Desktop","modelName":"桌面网页版","pubKey":public});
     let created = post(gateway, &endpoint, payload.clone(), creds.headers.clone()).await;
@@ -344,6 +375,7 @@ pub async fn ensure_session(
         Err(ref failure) if failure.code == "AUTH_EXPIRED" => {
             refresh(accounts, gateway, account_id).await?;
             creds = accounts.credentials(account_id)?;
+            sign(&mut creds);
             post(gateway, &endpoint, payload, creds.headers.clone()).await?;
         }
         other => {
@@ -371,6 +403,33 @@ pub fn needs_session(response: &HttpResponse) -> bool {
 mod tests {
     use super::*;
     use k256::ecdsa::signature::hazmat::PrehashVerifier;
+    #[test]
+    fn synced_web_device_is_created_once_and_preserves_drive_metadata() {
+        let mut account = Account {
+            id: "local".into(), name: "drive".into(), provider_id: "aliyun".into(),
+            base_url: API.into(), auth_origins: vec![API.into()],
+            device_id: String::new(), user_id: String::new(),
+        };
+        let mut creds = Credentials {
+            provider_data: serde_json::json!({"driveId":"d", "session_expires":999}),
+            ..Default::default()
+        };
+        assert!(restore_device(&mut account, &mut creds).is_err());
+        account.user_id = "user".into();
+        let device = restore_device(&mut account, &mut creds).unwrap();
+        assert_eq!(device.session_expires, 0);
+        assert!(SigningKey::from_slice(&device.private_key).is_ok());
+        assert!(!account.device_id.is_empty());
+        assert!(account.auth_origins.iter().any(|v| v == "https://user.aliyundrive.com"));
+        let id = account.device_id.clone();
+        creds.provider_data = serde_json::to_value(&device).unwrap();
+        assert_eq!(creds.provider_data["driveId"], "d");
+        let next = restore_device(&mut account, &mut creds).unwrap();
+        assert_eq!(id, account.device_id);
+        assert!(device.private_key == next.private_key);
+        assert_eq!(account.auth_origins.len(), 3);
+    }
+
     #[test]
     fn device_signature_is_bound_to_subject_and_device() {
         let key = signing_key().unwrap();
