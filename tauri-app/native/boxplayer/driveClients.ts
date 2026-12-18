@@ -28,6 +28,9 @@ export function providerFolderId(platform: string, folderId: string): string {
   return id
 }
 
+const ALIYUN_PLACEHOLDER_DRIVES = new Set(['', 'root', 'aliyun', 'ali', 'alipan', 'aliyun_root', 'ali_root', 'backup_root', 'resource_root'])
+const UUID_DRIVE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 export async function createBoxPlayerDriveClient(input: { platform: string; userId: string; driveId: string }): Promise<BoxPlayerDriveClient> {
   const platform = normalizeBoxPlayerPlatform(input.platform)
   if (!(BOXPLAYER_HOSTED_PLATFORMS as readonly string[]).includes(platform)) throw new Error(`${input.platform} 不由 BoxPlayer 网盘执行器处理`)
@@ -40,9 +43,11 @@ export async function createBoxPlayerDriveClient(input: { platform: string; user
       throw asDriveAuthError(error)
     }
   }
-  let resolvedAliyunDriveId = platform === 'aliyun' && /^\d+$/.test(String(input.driveId || '').trim())
-    ? String(input.driveId).trim()
-    : ''
+  const rawDriveId = String(input.driveId || '').trim()
+  const needsAliyunLookup = platform === 'aliyun' && (
+    ALIYUN_PLACEHOLDER_DRIVES.has(rawDriveId.toLowerCase()) || UUID_DRIVE_RE.test(rawDriveId)
+  )
+  let resolvedAliyunDriveId = platform === 'aliyun' && !needsAliyunLookup ? rawDriveId : ''
   const getAliyunDriveId = async (t: CliToken): Promise<string> => {
     if (platform !== 'aliyun') return ''
     if (resolvedAliyunDriveId) return resolvedAliyunDriveId
