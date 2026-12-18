@@ -8,16 +8,16 @@ password=$(openssl rand -hex 32)
 # Specify the temporary keychain explicitly. Never replace the user's search list.
 cleanup() {
   security delete-keychain "$chain" || true
-  rm -f "$work/certificate"
+  rm -f "$work/certificate.p12"
   rmdir "$work" || true
 }
 trap cleanup EXIT
 security create-keychain -p "$password" "$chain"
 security set-keychain-settings -lut 3600 "$chain"
 security unlock-keychain -p "$password" "$chain"
-printf '%s' "$CSC_LINK" | base64 -D > "$work/certificate"
-security import "$work/certificate" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign -k "$chain"
-rm -f "$work/certificate"
+printf '%s' "$CSC_LINK" | tr -d '[:space:]' | base64 -D > "$work/certificate.p12"
+security import "$work/certificate.p12" -P "$CSC_KEY_PASSWORD" -f pkcs12 -T /usr/bin/codesign -k "$chain"
+rm -f "$work/certificate.p12"
 unset CSC_LINK CSC_KEY_PASSWORD
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$chain" >/dev/null
 identity=$(security find-identity -v -p codesigning "$chain" | awk -F'"' '/Developer ID Application/{print $2; exit}')
