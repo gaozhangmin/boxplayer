@@ -21,7 +21,11 @@ runs:
         for package in "${packages[@]}"; do
           if [[ ! -d "$(brew --prefix "$package")" ]]; then missing+=("$package"); fi
         done
-        if (( ${#missing[@]} )); then brew install --force-bottle "${missing[@]}"; fi
+        if (( ${#missing[@]} )); then
+          for package in "${missing[@]}"; do
+            brew install --force-bottle "$package" || brew install "$package"
+          done
+        fi
         fingerprint=$({
           uname -m
           xcodebuild -version

@@ -331,7 +331,6 @@ function getImageUrl(item: OneImageModel) {
         </ul>
       </div>
     </div>
-  </div>
 </template>
 
 <style scoped>
