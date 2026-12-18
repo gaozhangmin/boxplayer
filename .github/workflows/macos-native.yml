@@ -223,7 +223,6 @@ jobs:
           BOXPLAYER_SUBTITLE_DOWNLOAD_API_KEY: ${{ secrets.SUBTITLE_DOWNLOAD_API_KEY }}
           BOXPLAYER_SUBTITLE_SEARCH_API_KEY: ${{ secrets.SUBTITLE_SEARCH_API_KEY }}
           NO_PROXY: 127.0.0.1,localhost,::1
-          no_proxy: 127.0.0.1,localhost,::1
         run: |
           set -euo pipefail
           pnpm --ignore-workspace install --frozen-lockfile
