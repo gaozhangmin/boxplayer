@@ -18,14 +18,11 @@ on:
         default: false
         type: boolean
       local_driver:
-        description: Only for release-desktop.py (external macOS coordination, no draft here)
+        description: Only for release-desktop.py (no draft here)
         type: boolean
         default: false
-      arm64_run:
-        description: Optional verified macOS ARM64 run with identical application sources (requires source_run)
-        type: string
       source_run:
-        description: Reuse six verified platform packages from this release run
+        description: Reuse four verified Windows and Linux packages from this release run
         required: false
         type: string
 
@@ -49,58 +46,26 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check private macOS workflow access before building
-        if: ${{ !inputs.source_run && !inputs.local_driver }}
-        env:
-          GH_TOKEN: ${{ secrets.MACOS_BUILD_TOKEN }}
-        run: |
-          set -euo pipefail
-          : "${GH_TOKEN:?Set MACOS_BUILD_TOKEN with Actions read/write for both private builders}"
-          for repo in boxplayer-build XbyVideoHub; do
-            gh api "repos/gaozhangmin/$repo/actions/workflows/desktop-runtime.yml" --jq .state | grep -Fx active
-          done
       - name: Resolve source and verify any reused platform packages
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
-          ARM_RUN: ${{ inputs.arm64_run }}
           SOURCE_RUN: ${{ inputs.source_run }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           source_sha="$GITHUB_SHA"
-          if [[ -n "$ARM_RUN" ]]; then
-            [[ "$ARM_RUN" =~ ^[1-9][0-9]*$ && -n "$SOURCE_RUN" ]]
-          fi
           if [[ -n "$SOURCE_RUN" ]]; then
             [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]]
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
             source_sha=$(jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed") | .head_sha' <<<"$run")
             jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100")
-            if [[ -n "$ARM_RUN" ]]; then
-              arm_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARM_RUN" |
-                jq -er 'select(.path==".github/workflows/tauri-release.yml" and .head_branch=="main" and .status=="completed" and .event=="workflow_dispatch") | .head_sha')
-              git diff --exit-code --stat "$source_sha" "$arm_sha" -- . \
-                ':(exclude).github/workflows/*' ':(exclude)release-notes/*'
-              arm_jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARM_RUN/jobs?per_page=100")
-            fi
-            for target in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-arm64; do
-              if [[ "$target" == macos-arm64 && -n "$ARM_RUN" ]]; then
-                selected="$arm_jobs"
-              else
-                selected="$jobs"
-              fi
+            for target in windows-x64 windows-arm64 linux-x64 linux-arm64; do
               jq -e --arg target "Build Tauri Release ($target)" 'any(.jobs[];
                 .name==$target and
-                (.conclusion=="success" or (
-                  $target=="Build Tauri Release (macos-x64)" and .conclusion=="cancelled" and
-                  any(.steps[]; .name=="Post Run actions/setup-node@v4" and .conclusion=="cancelled") and
-                  all(.steps[]; .conclusion=="success" or .conclusion=="skipped" or .name=="Post Run actions/setup-node@v4") and
-                  any(.steps[]; .name=="Build official release package" and .conclusion=="success") and
-                  any(.steps[]; .name=="Upload release artifacts" and .conclusion=="success")
-                )) and
+                .conclusion=="success" and
                 any(.steps[]; .name=="Verify playback from final release artifacts" and .conclusion=="success")
-              )' <<<"$selected"
+              )' <<<"$jobs"
             done
           fi
           version=$(git show "$source_sha:tauri-app/src-tauri/tauri.conf.json" | jq -er '.version')
@@ -125,37 +90,6 @@ jobs:
         with:
           name: tauri-release-notes
           path: ${{ runner.temp }}/tauri-release-notes.md
-          if-no-files-found: error
-          retention-days: 14
-
-  macos-release:
-    name: Build Tauri Release (macos-${{ matrix.arch }})
-    needs: prepare-release-notes
-    if: ${{ !inputs.local_driver && !inputs.source_run && needs.prepare-release-notes.result == 'success' }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, x64]
-    runs-on: ubuntu-latest
-    timeout-minutes: 175
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-          sparse-checkout: tauri-app/scripts
-      - name: Verify playback from final release artifacts
-        env:
-          GH_TOKEN: ${{ secrets.MACOS_BUILD_TOKEN }}
-          ARCH: ${{ matrix.arch }}
-          RELEASE_VERSION: ${{ needs.prepare-release-notes.outputs.release_version }}
-        run: python3 tauri-app/scripts/dispatch-macos.py
-      - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: boxplayer-release-macos-${{ matrix.arch }}
-          path: packages/
           if-no-files-found: error
           retention-days: 14
 
@@ -564,8 +498,8 @@ jobs:
 
   publish-draft:
     name: Create Draft GitHub Release (Manual Publish Required)
-    needs: [prepare-release-notes, build-release, macos-release]
-    if: ${{ !cancelled() && !inputs.local_driver && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && (inputs.source_run || (needs.build-release.result == 'success' && needs.macos-release.result == 'success')) }}
+    needs: [prepare-release-notes, build-release]
+    if: ${{ !cancelled() && !inputs.local_driver && !inputs.verify_only && needs.prepare-release-notes.result == 'success' && (inputs.source_run || needs.build-release.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -587,15 +521,8 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source_run }}
           path: artifacts
-          pattern: ${{ inputs.arm64_run && 'boxplayer-release-{windows-*,linux-*,macos-x64}' || 'boxplayer-release-{windows-*,linux-*,macos-x64,macos-arm64}' }}
+          pattern: boxplayer-release-{windows-*,linux-*}
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        if: ${{ inputs.arm64_run }}
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.arm64_run }}
-          path: artifacts
-          name: boxplayer-release-macos-arm64
 
       - uses: actions/checkout@v4
         with:

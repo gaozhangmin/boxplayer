@@ -1,19 +1,19 @@
-"""Use the operator's gh login without storing a private repository token in public CI."""
+"""Trigger hosted Windows and Linux builds and assemble a draft GitHub Release."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 import re
-import runpy
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 SCRIPTS = Path(__file__).resolve().parent
-MAC = runpy.run_path(str(SCRIPTS / "dispatch-macos.py"))
-gh = MAC["gh"]
 PUBLIC = "gaozhangmin/boxplayer"
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args], text=True, timeout=600)
 
 
 def hosted(tag, source, verify_only, root):
@@ -55,14 +55,9 @@ def main():
         parser.error("Check out the current public main commit first")
     with TemporaryDirectory(prefix="desktop-release-") as tmp:
         root = Path(tmp)
-        with ThreadPoolExecutor(3) as pool:
-            tasks = [pool.submit(hosted, args.tag, source, args.verify_only, root)]
-            for arch in MAC["BUILDERS"]:
-                tasks.append(pool.submit(MAC["build"], arch, source, args.tag[1:], root / arch))
-            for task in tasks:
-                task.result()
+        hosted(args.tag, source, args.verify_only, root)
         if args.verify_only:
-            print("Verified all six builds. No release created.")
+            print("Verified all four builds. No release created.")
             return
         out = root / "packages"
         out.mkdir()

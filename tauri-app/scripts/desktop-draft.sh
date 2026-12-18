@@ -7,8 +7,6 @@ const tag = process.env.RELEASE_TAG
 const repo = process.env.RELEASE_REPO
 const base = `https://github.com/${repo}/releases/download/${tag}`
 const candidates = {
-  'darwin-aarch64': `boxplayer-${ver}-mac-arm64.app.tar.gz`,
-  'darwin-x86_64': `boxplayer-${ver}-mac-x64.app.tar.gz`,
   'windows-x86_64': `boxplayer-${ver}-win-x64.exe`,
   'windows-aarch64': `boxplayer-${ver}-win-arm64.exe`,
   'linux-x86_64': `boxplayer-${ver}-linux-x86_64.AppImage`,
@@ -24,7 +22,7 @@ for (const [target, file] of Object.entries(candidates)) {
     }
   }
 }
-if (Object.keys(platforms).length !== 6) throw new Error('Expected all six updater signatures')
+if (Object.keys(platforms).length !== 4) throw new Error('Expected all four Windows and Linux updater signatures')
 const manifest = {
   version: ver,
   notes: fs.readFileSync(process.env.RELEASE_NOTES, 'utf8').replace(/^<!-- tauri-release-notes: .* -->\n\n/, ''),

@@ -55,7 +55,7 @@ class DesktopRelease(unittest.TestCase):
             verify(root, "abc", "x64", "1.2.3")
             self.assertFalse(receipt.exists())
 
-    def test_draft_requires_all_six_signed_packages(self):
+    def test_draft_requires_all_four_signed_packages(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             stub = root / "gh"
@@ -63,8 +63,8 @@ class DesktopRelease(unittest.TestCase):
             stub.chmod(0o755)
             for name in ["LICENSE", "THIRD_PARTY_NOTICES.md", "notes"]:
                 (root / name).write_text("fixture")
-            for suffix in ["mac-arm64.app.tar.gz", "mac-x64.app.tar.gz", "win-x64.exe",
-                           "win-arm64.exe", "linux-x86_64.AppImage", "linux-arm64.AppImage"]:
+            for suffix in ["win-x64.exe", "win-arm64.exe",
+                           "linux-x86_64.AppImage", "linux-arm64.AppImage"]:
                 package = root / ("boxplayer-1.2.3-" + suffix)
                 package.write_text("binary")
                 signature = root / (package.name + ".sig")
@@ -78,7 +78,7 @@ class DesktopRelease(unittest.TestCase):
             self.assertFalse((root / "calls").exists())
             signature.write_text("signature")
             subprocess.run(cmd, cwd=tmp, env=env, capture_output=True, check=True)
-            self.assertEqual(len(json.loads((root / "latest.json").read_text())["platforms"]), 6)
+            self.assertEqual(len(json.loads((root / "latest.json").read_text())["platforms"]), 4)
             self.assertIn("--draft", (root / "calls").read_text())
             self.assertIn("latest.json", (root / "SHA256SUMS.txt").read_text())
 
