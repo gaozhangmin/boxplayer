@@ -31,17 +31,29 @@ for exe in boxplayer boxplayer-host; do
   lipo "$app/Contents/MacOS/$exe" -verify_arch "$(uname -m)"
 done
 sign=(codesign --force --timestamp --keychain "$chain" --sign "$identity")
+sign_retry() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    if "${sign[@]}" "$@"; then
+      return 0
+    fi
+    if (( attempt == 4 )); then
+      return 1
+    fi
+    sleep $(( attempt * 3 ))
+  done
+}
 for lib in "$app/Contents/Resources/runtime/"*.dylib; do
-  "${sign[@]}" --options runtime "$lib"
+  sign_retry --options runtime "$lib"
 done
-"${sign[@]}" --options runtime "$app/Contents/MacOS/boxplayer-host"
-"${sign[@]}" --options runtime --entitlements src-tauri/entitlements.mac.plist "$app"
+sign_retry --options runtime "$app/Contents/MacOS/boxplayer-host"
+sign_retry --options runtime --entitlements src-tauri/entitlements.mac.plist "$app"
 codesign --verify --deep --strict "$app"
 COPYFILE_DISABLE=1 tar -czf "$base.app.tar.gz" -C "$(dirname "$app")" BoxPlayer.app
 pnpm tauri signer sign "$base.app.tar.gz"
 test -s "$base.app.tar.gz.sig"
 hdiutil create -volname BoxPlayer -srcfolder "$app" -format UDZO "$base.dmg"
-"${sign[@]}" "$base.dmg"
+sign_retry "$base.dmg"
 xcrun notarytool submit "$base.dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
 xcrun stapler staple "$base.dmg"
 spctl --assess --type open --context context:primary-signature -v "$base.dmg"
