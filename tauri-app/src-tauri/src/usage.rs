@@ -169,11 +169,9 @@ impl Data {
     }
     fn tap(&mut self, view: Uuid, at: u64) -> Uuid {
         let attempt = Uuid::new_v4();
-        self.emit(
-            "purchase_tap",
-            json!({"attempt_id":attempt,"view_id":view,"product_id":"desktop_web"}),
-            at,
-        );
+        let fields = json!({"attempt_id":attempt,"view_id":view,"product_id":"desktop_web"});
+        self.emit("purchase_link", fields.clone(), at);
+        self.emit("purchase_click", fields, at);
         attempt
     }
 }
@@ -222,7 +220,13 @@ impl Usage {
                     now().saturating_sub(e["occurred_at_ms"].as_u64().unwrap_or_default())
                         < 29 * DAY
                 });
-                d.events.iter().take(20).cloned().collect::<Vec<_>>()
+                let server = d.events.iter().any(requires_server);
+                d.events
+                    .iter()
+                    .filter(|row| requires_server(row) == server)
+                    .take(20)
+                    .cloned()
+                    .collect::<Vec<_>>()
             };
             if batch.is_empty() {
                 self.wake.notified().await;
@@ -240,13 +244,72 @@ impl Usage {
         }
     }
 }
+// Old persisted purchase_tap rows still need their original server attribution.
+fn requires_server(row: &Value) -> bool {
+    matches!(
+        row["event_name"].as_str(),
+        Some("profile_snapshot" | "purchase_link" | "purchase_tap" | "purchase_result")
+    )
+}
+
+fn capture(row: &Value, verification: bool) -> Option<Value> {
+    if requires_server(row) {
+        return None;
+    }
+    let name = match (row["event_name"].as_str()?, row["outcome"].as_str()) {
+        ("purchase_click", _) => "purchase_tap",
+        ("paywall_view", Some("ready")) => "paywall_ready",
+        ("paywall_view", Some("unavailable")) => "paywall_unavailable",
+        (name, _) => name,
+    };
+    let mut props = json!({"bp_scope":if verification {"verification"} else {"production"},
+        "$geoip_disable":true, "$process_person_profile":false});
+    for key in [
+        "device",
+        "app_version",
+        "entry",
+        "view_id",
+        "attempt_id",
+        "source",
+        "cohort",
+        "product_id",
+        "outcome",
+    ] {
+        if row[key].is_null() {
+            continue;
+        }
+        let target = match (name, key) {
+            ("play_quality", "cohort") => "startup_bucket",
+            ("feature_used", "source") => "feature",
+            _ => key,
+        };
+        props[target] = row[key].clone();
+    }
+    let timestamp = chrono::DateTime::from_timestamp_millis(row["occurred_at_ms"].as_i64()?)?;
+    Some(json!({"event":format!("bp_{name}"),"uuid":row["event_id"],
+        "timestamp":timestamp.to_rfc3339(),"properties":props,
+        "distinct_id":format!("bp:{}",row["install_id"].as_str()?)}))
+}
+
 async fn send(client: &reqwest::Client, batch: &[Value]) -> bool {
-    client
-        .post("https://api.boxplayer.cc/v1/telemetry/events")
-        .json(&json!({"events":batch}))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success())
+    let server: Vec<_> = batch.iter().filter(|v| requires_server(v)).collect();
+    let direct: Vec<_> = batch
+        .iter()
+        .filter_map(|v| capture(v, cfg!(test)))
+        .collect();
+    if !server.is_empty()
+        && !client
+            .post("https://api.boxplayer.cc/v1/telemetry/events")
+            .json(&json!({"events":server}))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    {
+        return false;
+    }
+    direct.is_empty() || client.post("https://us.i.posthog.com/batch/")
+        .json(&json!({"api_key":"phc_rtGwLryjWwocGSPCSPXcV4nQTpf3fvdgSAS9zVb8Zugn","batch":direct}))
+        .send().await.is_ok_and(|r| r.status().is_success())
 }
 #[tauri::command]
 pub fn usage_event(
@@ -344,6 +407,20 @@ pub fn usage_event(
 mod tests {
     use super::*;
     #[test]
+    fn separate_attribution_and_capture() {
+        let mut d = Data::default();
+        d.install = Some(Uuid::new_v4());
+        d.snapshot(Some("bp_private"), 1);
+        let attempt = d.tap(Uuid::new_v4(), 2);
+        assert!(capture(&d.events[0], true).is_none());
+        assert!(capture(&d.events[1], true).is_none());
+        let direct = capture(&d.events[2], true).unwrap();
+        assert_eq!(direct["event"], "bp_purchase_tap");
+        assert_eq!(direct["properties"]["attempt_id"], attempt.to_string());
+        assert_eq!(direct["uuid"], d.events[2]["event_id"]);
+        assert_eq!(direct["properties"]["bp_scope"], "verification");
+    }
+    #[test]
     fn consent_and_daily_limits() {
         let mut d = Data::default();
         d.activity(0, None);
@@ -399,7 +476,7 @@ mod tests {
         let view = Uuid::new_v4();
         d.wall(view, now(), "settings");
         d.tap(view, now());
-        assert_eq!(d.events.len(), 5);
+        assert_eq!(d.events.len(), 6);
         assert!(send(&reqwest::Client::new(), &d.events).await)
     }
 }
