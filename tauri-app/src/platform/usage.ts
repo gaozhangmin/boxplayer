@@ -1,6 +1,6 @@
 import { isNative, nativeCall } from './native'
 
-export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'limit' | 'tap' | 'progress', params: { ms?: number; view?: string } = {}) {
+export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'limit' | 'tap' | 'progress' | 'feature_used' | 'success' | 'player_failed', params: { ms?: number; view?: string; source?: string } = {}) {
   if (!isNative()) return ''
   try {
     return await nativeCall<string>('usage_event', { action, ...params })
@@ -34,5 +34,37 @@ export function playbackSampler() {
       void usage('progress', { ms: 0 })
     }
     last = playing ? { at, position } : undefined
+  }
+}
+
+export function trackQuality() {
+  let session = ''
+  let started: number | undefined
+  let reported = false
+  const used = new Set<string>()
+  return (media: import('./contracts').PlayerSnapshot) => {
+    const key = JSON.stringify([media.sessionId, media.itemId])
+    if (key !== session) {
+      session = key
+      started = media.state === 'loading' ? performance.now() : undefined
+      reported = false
+      used.clear()
+    }
+    const playing = media.state === 'playing' && !media.buffering && media.position > 0
+    if (!reported && (playing || media.state === 'error')) {
+      const source = media.serverPlayback ? 'media_server' : media.cloudQuality ? 'cloud'
+        : media.displayPath && !media.displayPath.includes('://') ? 'local' : 'unknown'
+      const ms = playing && started !== undefined ? Math.round(performance.now() - started) : undefined
+      void usage(playing ? 'success' : 'player_failed', { source, ms })
+      reported = true
+    }
+    if (!playing) return
+    const feature = (source: string) => {
+      if (used.has(source)) return
+      used.add(source)
+      void usage('feature_used', { source })
+    }
+    if (media.speed > 0 && media.speed !== 1) feature('playback_speed')
+    if (media.captions?.primary || media.captions?.secondary) feature('subtitles')
   }
 }

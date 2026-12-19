@@ -18,3 +18,21 @@ it('rejects seeks and pauses while measuring continuous playback', () => {
   sample(90, false, 1)
   expect(vi.mocked(nativeCall).mock.calls.map(([, args]) => args?.ms)).toEqual([550, 0, 0])
 })
+
+it('reports once per media item without sending paths or identifiers', async () => {
+  const { trackQuality } = await import('../src/platform/usage')
+  vi.mocked(nativeCall).mockClear()
+  const track = trackQuality()
+  const send = (state: string, itemId = 'private') => track({
+    state, itemId, position: 1, speed: 2, displayPath: '/private',
+  } as Parameters<typeof track>[0])
+  send('loading')
+  send('playing')
+  send('playing')
+  send('error', 'next')
+  expect(vi.mocked(nativeCall).mock.calls.map(([, args]) => args)).toEqual([
+    { action: 'success', source: 'local', ms: expect.any(Number) },
+    { action: 'feature_used', source: 'playback_speed' },
+    { action: 'player_failed', source: 'local', ms: undefined },
+  ])
+})

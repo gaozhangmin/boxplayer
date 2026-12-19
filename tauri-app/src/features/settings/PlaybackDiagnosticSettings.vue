@@ -71,7 +71,7 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
             <SwitchThumb class="settings-switch-thumb" />
           </SwitchRoot>
         </div>
-        <div class="settings-card-note">{{ english ? 'Share daily activity, playback milestones and purchase steps with PostHog using a random installation ID.' : '通过 PostHog 共享每日活跃、播放时长里程碑和购买步骤，使用随机安装标识。' }}</div>
+        <div class="settings-card-note">{{ english ? 'Share daily activity, source types, playback quality and milestones, feature use, membership and purchase steps with PostHog using a random installation ID and a pseudonymous account ID when signed in.' : '通过 PostHog 共享每日活跃、资源类型、播放质量和时长里程碑、功能使用、会员状态和购买步骤，使用随机安装标识及登录后的假名账号标识。' }}</div>
       </template>
       <div class="setting-row">
         <label for="auto-playback-diagnostics">

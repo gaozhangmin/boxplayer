@@ -12,9 +12,33 @@ export function asAppError(error: unknown): AppError {
   const raw = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error)
   return { code: 'NATIVE_ERROR', message: raw && raw !== '[object Object]' ? raw : '操作失败，请稍后重试', retryable: false }
 }
+// Only pass a fixed provider name and random attempt ID to the native analytics allowlist.
+function sourceAttempt(command: string, args?: Record<string, unknown>) {
+  if (!['local_save_chosen_source', 'account_save', 'oauth_login', 'server_login', 'pikpak_login',
+    'cloud139_web_login', 'aliyun_login', 'guangya_login'].includes(command)) return
+  const account = args?.account as { providerId?: string; id?: string } | undefined
+  if (account?.id || args?.accountId || args?.replaceAccountId) return
+  const provider = command === 'local_save_chosen_source' ? 'local' : account?.providerId ?? args?.providerId
+  if (provider === 'boxplayer') return
+  const source = typeof provider === 'string' && /^[a-z0-9_]{2,20}$/.test(provider) ? provider : 'unknown'
+  const view = globalThis.crypto?.randomUUID?.()
+  if (!view) return
+  const emit = (action: string) => { void invoke('usage_event', { action, view, source }).catch(() => {}) }
+  emit('source_add_start')
+  return emit
+}
+
 export async function nativeCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   if (!isNative()) throw { code: 'NATIVE_UNAVAILABLE', message: '浏览器预览：原生功能不可用，请运行 pnpm tauri dev。', retryable: false } satisfies AppError
-  try { return await invoke<T>(command, args) } catch (error) { throw asAppError(error) }
+  const attempt = sourceAttempt(command, args)
+  try {
+    const result = await invoke<T>(command, args)
+    attempt?.('source_add_success')
+    return result
+  } catch (error) {
+    attempt?.('source_add_failed')
+    throw asAppError(error)
+  }
 }
 export const getSettings = () => nativeCall<Settings>('settings_get')
 export const updateSettings = (expectedRevision: number, patch: SettingsPatch) => nativeCall<Settings>('settings_update', { expectedRevision, patch })

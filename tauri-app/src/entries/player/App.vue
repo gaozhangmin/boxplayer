@@ -29,12 +29,14 @@ import '@/vendor/soia/styles/app-theme.css'
 import '@/vendor/soia/styles/app-shell.css'
 import '@/vendor/soia/styles/player.css'
 const { t } = useI18n()
-import { playbackSampler, trackForeground } from '@/platform/usage'
+import { playbackSampler, trackForeground, trackQuality } from '@/platform/usage'
 const { snapshot, error, control, navigateQueue } = usePlayer()
 trackForeground()
 const sample = playbackSampler()
+const quality = trackQuality()
 watch(() => [snapshot.value?.position, snapshot.value?.state, snapshot.value?.buffering], () => {
   const media = snapshot.value
+  if (media) quality(media)
   sample(media?.position ?? 0, media?.state === 'playing' && !media.buffering, media?.speed ?? 1)
 })
 const settings = useSettingsStore()
