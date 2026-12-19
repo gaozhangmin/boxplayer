@@ -166,3 +166,7 @@ Tauri 应用图标设置移除“默认／恢复默认”按钮及对应样式�
 
 - `boxplayer_account.rs` 对 `/api/app/device/exchange` 与 `/api/app/auth/refresh` 返回的身份字段单独校验有效 `accessToken` 与稳定标识：除邮箱外，支持后端下发 `userId` / `user_id` / `accountId` / `sub`（以 `uid:<id>` 作为 `Account.user_id`，并以 `displayName` / `name` / `nickname` / `username` / `login` 或脱敏短标识显示名称），仅记录脱敏后的字段存在性与长度特征，细分令牌缺失、HTTP 状态与身份缺失错误提示。
 - `oauth.rs` 为百度网盘 OAuth 授权地址追加 `force_login=1` 与 `qrcode=1`，支持绑定多个百度账号时在授权页切换或扫码登录，并在获取用户信息时兼容 `/baidu_name` 显示名称兜底及清理已关闭的自定义回调槽位。
+
+### 使用分析（2026-12-19）
+
+正式版设置的隐私开关默认关闭。开启后原生 usage.rs 在应用数据目录保存随机安装 ID、每日标记和有界重试队列。通过统一 telemetry 接口发送打开、有效播放、累计十分钟及 Pro 购买步骤。桌面购买将尝试 ID 传给官网，支付确认由后端处理。关闭后清除本机队列。首次同意的安装来源为 unknown，不能当成新增安装。

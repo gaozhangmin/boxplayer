@@ -70,6 +70,7 @@ mod video_playlist;
 mod pikpak;
 mod player;
 mod playback_diagnostics;
+mod usage;
 mod plex_auth;
 mod server_endpoints;
 mod prepared_media;
@@ -524,8 +525,13 @@ async fn app_install_update(
     app_update::install_pending_update(&app, &pending).await
 }
 #[tauri::command]
-fn open_website(app: tauri::AppHandle, target: String) -> Result<(), AppError> {
+fn open_website(app: tauri::AppHandle, target: String, attempt: Option<String>) -> Result<(), AppError> {
+    let attempt = attempt.and_then(|id| uuid::Uuid::parse_str(&id).ok());
     let url = match target.as_str() {
+        "desktop-pro" | "pro" if attempt.is_some() => format!(
+            "{}/pricing/?source=boxplayer-desktop&funnel_attempt={}#{}",
+            provider_config::site_url()?, attempt.unwrap(), target
+        ),
         "help" => format!("{}/guides/", provider_config::site_url()?),
         "feedback" => format!("{}/support/", provider_config::site_url()?),
         "download" => format!("{}/download/", provider_config::site_url()?),
@@ -741,6 +747,7 @@ pub fn run() {
             reveal_data_directory,
             app_check_update,
             app_install_update,
+            usage::usage_event,
             open_website,
             show_context_menu,
             commands::local_sources,
@@ -945,6 +952,7 @@ pub fn run() {
                     .map(PathBuf::from),
             )?;
             let store = SettingsStore::open(&directory)?;
+            app.manage(usage::Usage::open(directory.join("usage.json")));
             let diagnostics = playback_diagnostics::Diagnostics::open(
                 directory.join("playback-diagnostics.json"), app.package_info().version.to_string());
             app.manage(diagnostics.clone());

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usage } from '@/platform/usage'
 import { computed, ref } from 'vue'
 import { ArrowUpRight, MonitorSmartphone, Sparkles, BookOpen, Headphones, X } from 'lucide-vue-next'
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
@@ -9,6 +10,7 @@ import { asAppError, nativeCall } from '@/platform/native'
 const emit = defineEmits<{ close: []; account: [] }>()
 const { language } = useI18n()
 const opening = ref(false)
+const wall = usage('wall')
 const error = ref('')
 const copy = computed(() => language.value === 'en' ? {
   title: 'Upgrade to BoxPlayer Pro',
@@ -45,7 +47,9 @@ async function openPricing(target: 'pro' | 'desktop-pro' = 'pro') {
   opening.value = true
   error.value = ''
   try {
-    await nativeCall('open_website', { target })
+    const view = await wall
+    const attempt = view ? await usage('tap', { view }) : ''
+    await nativeCall('open_website', { target, attempt: attempt || null })
   } catch (cause) {
     error.value = asAppError(cause).message
   } finally {

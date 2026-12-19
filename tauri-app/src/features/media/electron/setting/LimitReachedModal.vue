@@ -5,6 +5,8 @@ import { nativeCall } from '@/platform/native'
 import message from '../utils/message'
 import { t, useLocale } from '../i18n'
 
+import { usage } from '@/platform/usage'
+let wall = Promise.resolve('')
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{ 'update:visible': [v: boolean] }>()
 const locale = useLocale()
@@ -38,6 +40,7 @@ function onKey(event: KeyboardEvent) {
 }
 watch(() => props.visible, async visible => {
   if (visible) {
+    wall = usage('limit')
     previousFocus = document.activeElement as HTMLElement
     window.addEventListener('keydown', onKey)
     await nextTick()
@@ -51,7 +54,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 async function handleUpgrade(desktop = false) {
   if (upgrading.value) return
   upgrading.value = true
-  try { await nativeCall('open_website', { target: desktop ? 'desktop-pro' : 'pro' }) }
+  try {
+    const view = await wall
+    const attempt = view ? await usage('tap', { view }) : ''
+    await nativeCall('open_website', { target: desktop ? 'desktop-pro' : 'pro', attempt: attempt || null })
+  }
   catch (error: any) { message.error(error?.message || t('settings.upgradeOpening')) }
   finally { upgrading.value = false }
 }
