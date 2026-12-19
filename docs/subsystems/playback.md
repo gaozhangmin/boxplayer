@@ -581,3 +581,7 @@ SMB、NFS、FTP、WebDAV 和 AList 的文件页可打开 UTF-8 M3U/M3U8。原生
 音频设置页查询默认输出，每次打开视频重新检测。开关默认关闭。只向声明匹配压缩格式的 HDMI 或 DisplayPort 设备尝试独占输出。E-AC-3 使用 192 kHz 双声道载波，TrueHD 使用 768 kHz 双声道 MAT 载波。设备格式标识属于非公开实现，系统版本和硬件可能影响可用性。能力列表不能证明接收端正在解码 Atmos。
 
 在 `src-tauri` 设置 `BOXPLAYER_DOLBY_SAMPLE` 为单音轨 E-AC-3 JOC 或 TrueHD 文件路径，运行 `cargo test --lib libmpv_dolby -- --ignored --nocapture --test-threads=1`。此测试检查属性、模拟输出和 PCM 恢复。实体验收需先调低接收端音量，连接兼容设备并选为默认输出，打开直通后重新播放。核对 `current-ao=coreaudio_exclusive`、`audio-out-params/format=spdif-eac3` 或 `spdif-truehd`、播放时间推进及接收端输入信号。Atmos 音轨还需接收端确认 Atmos。切回扬声器验证 PCM 和设备独占释放。
+
+## Sentry 播放诊断（2026-12-19）
+
+开启后，同一次尝试在本机汇集为一个事件，失败直报 Sentry playback，恢复按 UUID 首字节小于 13 采样，中断不发送。重试保持原事件编号。查询时去掉诊断 UUID 的连字符。禁止包含标题、路径、URL、请求凭据或响应正文。保留 libmpv 原始错误码、播放位置、缓冲状态、可用的音视频编码及分辨率。

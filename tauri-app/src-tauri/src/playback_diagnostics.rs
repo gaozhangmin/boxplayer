@@ -10,7 +10,7 @@ use std::{
 use tauri::{AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
 
-const ENDPOINT: &str = "https://api.boxplayer.cc/v1/telemetry/events";
+const ENDPOINT: &str = "https://o4511756642484224.ingest.de.sentry.io/api/4512627456409680/envelope/?sentry_key=d194eb32d5a87ba8a0b82e1c6dde50b6&sentry_version=7";
 const LIMIT: usize = 120;
 const MAX_AGE_MS: u64 = 29 * 86_400_000;
 
@@ -33,6 +33,12 @@ struct Event {
     width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     height: Option<u32>,
+    position_seconds: Option<u64>,
+    buffering: Option<bool>,
+    first_frame: Option<bool>,
+    video_codec: Option<String>,
+    audio_codec: Option<String>,
+    engine_version: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -63,6 +69,7 @@ struct Inner {
     stored: Stored,
     generation: u64,
     upload: Option<CancellationToken>,
+    last_sent: Option<Instant>,
 }
 
 pub struct Diagnostics {
@@ -89,6 +96,7 @@ impl Diagnostics {
             inner: Mutex::new(Inner {
                 stored,
                 upload: None,
+                last_sent: None,
                 generation: 0,
             }),
         })
@@ -181,7 +189,6 @@ impl Diagnostics {
     }
 
     async fn upload(self: Arc<Self>, generation: u64, token: CancellationToken) {
-        let mut count = 20;
         let mut delay = 15;
         loop {
             let batch = {
@@ -194,28 +201,43 @@ impl Diagnostics {
                     .stored
                     .events
                     .retain(|row| row.occurred_at_ms >= cutoff);
-                if state.stored.events.is_empty() {
+                let Some(end) = state.stored.events.iter().find(|row| {
+                    matches!(row.event.as_str(), "failed" | "recovered" | "interrupted")
+                }) else {
                     state.upload = None;
                     let _ = self.persist(&state.stored);
                     return;
-                }
+                };
                 state
                     .stored
                     .events
                     .iter()
-                    .take(count)
+                    .filter(|row| row.diagnostic_id == end.diagnostic_id)
                     .cloned()
                     .collect::<Vec<_>>()
             };
-            let request = self.http.post(ENDPOINT).json(&serde_json::json!({
-                "kind": "playback_diagnostics", "events": &batch,
-            }));
-            let code = tokio::select! {
-                _ = token.cancelled() => return,
-                response = request.send() => response.ok().map(|response| response.status().as_u16()),
+            let code = if let Some(body) = envelope(&batch, cfg!(test)) {
+                let last_sent = self.inner.lock().unwrap().last_sent;
+                if let Some(last) = last_sent {
+                    tokio::select! {
+                        _ = token.cancelled() => return,
+                        _ = tokio::time::sleep(Duration::from_secs(10).saturating_sub(last.elapsed())) => {}
+                    }
+                }
+                self.inner.lock().unwrap().last_sent = Some(Instant::now());
+                let request = self
+                    .http
+                    .post(ENDPOINT)
+                    .header("Content-Type", "application/x-sentry-envelope")
+                    .body(body);
+                tokio::select! {
+                    _ = token.cancelled() => return,
+                    response = request.send() => response.ok().map(|response| response.status().as_u16()),
+                }
+            } else {
+                Some(204)
             };
-            let invalid = matches!(code, Some(400 | 413 | 415));
-            if code == Some(204) || (invalid && count == 1) {
+            if matches!(code, Some(200..=299 | 400 | 413 | 415)) {
                 let mut state = self.inner.lock().unwrap();
                 if generation != state.generation {
                     return;
@@ -227,9 +249,6 @@ impl Diagnostics {
                 });
                 let _ = self.persist(&state.stored);
                 delay = 15;
-                count = 20;
-            } else if invalid {
-                count = 1;
             } else {
                 tokio::select! {
                     _ = token.cancelled() => return,
@@ -239,6 +258,62 @@ impl Diagnostics {
             }
         }
     }
+}
+
+fn codec(snapshot: Option<&Snapshot>, kind: &str) -> Option<String> {
+    let track = snapshot?
+        .tracks
+        .iter()
+        .find(|t| t.selected && t.kind == kind)?;
+    match track.codec.as_str() {
+        "h264" | "hevc" | "av1" | "vp9" | "mpeg4" | "mpeg2video" | "aac" | "ac3" | "eac3"
+        | "dts" | "opus" | "flac" | "mp3" => Some(track.codec.clone()),
+        _ => None,
+    }
+}
+
+fn envelope(rows: &[Event], verification: bool) -> Option<String> {
+    use serde_json::json;
+    let end = rows.last()?;
+    let id = uuid::Uuid::parse_str(&end.diagnostic_id).ok()?;
+    if end.event != "failed" && !(end.event == "recovered" && id.as_bytes()[0] < 13) {
+        return None;
+    }
+    let first = rows.iter().find(|row| row.event == "failure")?;
+    let root = rows
+        .iter()
+        .find(|row| row.event == "failure" && row.what.unwrap_or(0) != 0)
+        .unwrap_or(first);
+    let cause = match root.what {
+        Some(-17) => "unknown_format".into(),
+        Some(-13) => "load_failed".into(),
+        Some(-14) => "audio_output_init_failed".into(),
+        Some(-15) => "video_output_init_failed".into(),
+        Some(code) => format!("mpv_{code}"),
+        None => "unknown".into(),
+    };
+    let crumbs: Vec<_> = rows.iter().map(|row| json!({
+        "category":"playback","message":row.event,"timestamp":row.occurred_at_ms as f64/1000.0,"data":row
+    })).collect();
+    let id = id.simple().to_string();
+    let payload = json!({
+        "event_id":id,"platform":"other","logger":"playback",
+        "environment":if verification {"verification"} else {"production"},
+        "timestamp":end.occurred_at_ms as f64 / 1000.0,
+        "level":if end.event=="failed" {"error"} else {"info"},
+        "release":format!("boxplayer-{}@{}",end.device,end.app_version),
+        "message":format!("Playback {} at {}: {}",end.event,root.stage,cause),
+        "fingerprint":["playback",end.device,end.event,root.engine,root.stage,cause],
+        "tags":{"engine":root.engine,"device":root.device,"stage":root.stage,"source":root.source,
+            "result":end.event,"cause":cause},
+        "contexts":{"playback":root},"breadcrumbs":{"values":crumbs}
+    });
+    Some(format!(
+        "{}\n{}\n{}\n",
+        json!({"event_id":id}),
+        json!({"type":"event"}),
+        payload
+    ))
 }
 
 fn now_ms() -> u64 {
@@ -340,6 +415,24 @@ impl Incident {
                 stage: stage.into(),
                 error_domain: code.map(|_| "mpv".to_owned()),
                 what: code,
+                position_seconds: snapshot
+                    .filter(|s| s.position.is_finite() && s.position >= 0.0)
+                    .map(|s| s.position as u64),
+                buffering: snapshot.map(|s| s.buffering),
+                first_frame: snapshot.map(|s| s.video_ready),
+                video_codec: codec(snapshot, "video"),
+                audio_codec: codec(snapshot, "audio"),
+                engine_version: snapshot.and_then(|s| {
+                    let version = s
+                        .engine_version
+                        .trim_start_matches("mpv ")
+                        .split('-')
+                        .next()?;
+                    (version.len() <= 24
+                        && version.contains('.')
+                        && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+                    .then(|| version.to_owned())
+                }),
                 width: snapshot
                     .map(|value| value.video_width)
                     .filter(|value| (1..=16384).contains(value)),
@@ -412,7 +505,55 @@ pub fn playback_diagnostics_set_enabled(
 
 #[cfg(test)]
 mod tests {
-    use super::Stored;
+    use super::*;
+
+    #[test]
+    fn preserves_initial_failure_and_filters_unknown_fields() {
+        let mut row: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id": uuid::Uuid::new_v4().to_string(), "step":1, "occurred_at_ms":now_ms(),
+            "event":"failure","app_version":"0.1","device":device(),"source":"web",
+            "engine":"mpv","stage":"open_input","what":-17,"url":"private"
+        }))
+        .unwrap();
+        let mut rows = vec![row.clone()];
+        assert!(envelope(&rows, true).is_none());
+        row.step = 2;
+        row.event = "failed".into();
+        rows.push(row);
+        let data = envelope(&rows, true).unwrap();
+        assert!(data.contains("unknown_format") && !data.contains("private"));
+    }
+
+    #[tokio::test]
+    #[ignore = "sends a verification event to the playback project"]
+    async fn sends_complete_incident_and_drains_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let diagnostics = Diagnostics::open(dir.path().join("queue.json"), "0.1".into());
+        let id = uuid::Uuid::new_v4();
+        let mut row: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id":id,"step":1,"occurred_at_ms":now_ms(),"event":"failure",
+            "app_version":"0.1","device":device(),"source":"local","engine":"mpv",
+            "stage":"open_input","what":-17,"error_domain":"mpv"
+        }))
+        .unwrap();
+        let token = CancellationToken::new();
+        {
+            let mut state = diagnostics.inner.lock().unwrap();
+            state.upload = Some(token.clone());
+            state.stored.events.push(row.clone());
+            row.step = 2;
+            row.event = "failed".into();
+            state.stored.events.push(row);
+        }
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            diagnostics.clone().upload(0, token),
+        )
+        .await
+        .unwrap();
+        assert!(diagnostics.inner.lock().unwrap().stored.events.is_empty());
+        println!("verification_id={}", id.simple());
+    }
 
     #[test]
     fn diagnostics_default_to_enabled_and_keep_explicit_opt_out() {
