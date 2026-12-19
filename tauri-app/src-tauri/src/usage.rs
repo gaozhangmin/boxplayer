@@ -170,7 +170,6 @@ impl Data {
     fn tap(&mut self, view: Uuid, at: u64) -> Uuid {
         let attempt = Uuid::new_v4();
         let fields = json!({"attempt_id":attempt,"view_id":view,"product_id":"desktop_web"});
-        self.emit("purchase_link", fields.clone(), at);
         self.emit("purchase_click", fields, at);
         attempt
     }
@@ -244,16 +243,15 @@ impl Usage {
         }
     }
 }
-// Old persisted purchase_tap rows still need their original server attribution.
 fn requires_server(row: &Value) -> bool {
     matches!(
         row["event_name"].as_str(),
-        Some("profile_snapshot" | "purchase_link" | "purchase_tap" | "purchase_result")
+        Some("profile_snapshot")
     )
 }
 
 fn capture(row: &Value, verification: bool) -> Option<Value> {
-    if requires_server(row) {
+    if requires_server(row) || row["event_name"] == "purchase_link" {
         return None;
     }
     let name = match (row["event_name"].as_str()?, row["outcome"].as_str()) {
@@ -413,11 +411,12 @@ mod tests {
         d.snapshot(Some("bp_private"), 1);
         let attempt = d.tap(Uuid::new_v4(), 2);
         assert!(capture(&d.events[0], true).is_none());
-        assert!(capture(&d.events[1], true).is_none());
-        let direct = capture(&d.events[2], true).unwrap();
+        assert_eq!(d.events.len(), 2);
+        assert!(!requires_server(&d.events[1]));
+        let direct = capture(&d.events[1], true).unwrap();
         assert_eq!(direct["event"], "bp_purchase_tap");
         assert_eq!(direct["properties"]["attempt_id"], attempt.to_string());
-        assert_eq!(direct["uuid"], d.events[2]["event_id"]);
+        assert_eq!(direct["uuid"], d.events[1]["event_id"]);
         assert_eq!(direct["properties"]["bp_scope"], "verification");
     }
     #[test]

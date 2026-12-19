@@ -177,6 +177,7 @@ Tauri 应用图标设置移除“默认／恢复默认”按钮及对应样式�
 
 资源添加用随机 attempt_id 关联 source_add_start 与 source_add_success 或 source_add_failed，仅覆盖已接入的提交入口。feature_used 记录固定功能类别。play_quality 记录来源、结果及起播耗时区间，没有计时则为 unknown。禁止传入账号、文件名、媒体地址和原始错误。按安装统计的 7 天购买关联仅纳入观察期完整的样本，不能据此推断因果。
 
-## 混合上报（2026-12-19）
+## 购买分析（2026-12-19）
 
-新版客户端经同意后直报使用事件至 PostHog 829571。账号快照、购买结果和旧版事件仍由后端处理。直报不包含会话证明或订单号。点击直报 bp_purchase_tap，并提交同一 attempt_id 的 purchase_link 供后端关联。旧队列的 purchase_tap 仍由后端转发。
+新版 Android 和桌面端直接向 PostHog 发送购买行为，停发 purchase_link。API 忽略旧关联请求，将旧版付费墙、点击和购买结果及 Apple 内购结果直接转给 PostHog。账号快照仍走原流程。
+官网结算和验签后的支付成功由服务端直接上报 PostHog，按 attempt_id 关联客户端事件，同一阶段重试使用同一事件 UUID。Supabase 保留业务订单、退款和权益记录，不再写入新的购买分析数据。旧版分析表只作历史参考。
