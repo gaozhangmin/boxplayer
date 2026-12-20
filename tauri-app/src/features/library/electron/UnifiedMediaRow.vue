@@ -16,8 +16,9 @@ import { t } from '@/features/files/electron/i18n'
 import { categoryBannerArtwork } from './mediaArtwork'
 import { categoryBannerStyle, categoryNetworkLogo } from './categoryBannerTheme'
 
-const props = withDefaults(defineProps<{ row: UnifiedLibraryRow; mode?: 'horizontal' | 'grid' | 'list'; showMore?: boolean; showMoreAction?: boolean; retrying?: boolean; selection?: string[]; reordering?: boolean }>(), { mode: 'horizontal', showMore: true, showMoreAction: true, reordering: false })
+const props = withDefaults(defineProps<{ row: UnifiedLibraryRow; mode?: 'horizontal' | 'grid' | 'list'; showMore?: boolean; showMoreAction?: boolean; retrying?: boolean; selection?: string[]; reordering?: boolean; alwaysShowTitles?: boolean }>(), { mode: 'horizontal', showMore: true, showMoreAction: true, reordering: false, alwaysShowTitles: false })
 const refreshing = computed(() => !!(props.retrying || props.row.loading))
+const showCardTitle = computed(() => !props.row.grouped && (props.alwaysShowTitles || generalPreferences.posterTitles))
 
 function playbackTime(seconds: number) {
   const whole = Math.max(0, Math.floor(seconds))
@@ -224,8 +225,8 @@ onUnmounted(() => { resetCardInteraction(); document.removeEventListener('click'
     <div v-if="row.loading && !itemCount" class="horizontal-row shelf-skeleton" aria-busy="true" :aria-label="t('common.loading')">
       <div v-for="slot in 8" :key="slot" class="media-card skeleton-card" :class="{ landscape: row.landscape, grouped: row.grouped }" aria-hidden="true">
         <div class="artwork skeleton-artwork" />
-        <div v-if="!row.grouped && generalPreferences.posterTitles" class="skeleton-line" />
-        <div v-if="!row.grouped" class="skeleton-sub" />
+        <div v-if="showCardTitle" class="skeleton-line" />
+        <div v-if="showCardTitle || row.key === 'resume'" class="skeleton-sub" />
       </div>
     </div>
     <div v-else-if="row.error && !itemCount" role="status" class="shelf-status shelf-error"><Ban :size="48" aria-hidden="true" /><strong>{{ t('mediaServer.sectionLoadFailed') }}</strong><span>{{ row.error }}</span></div>
@@ -279,8 +280,8 @@ onUnmounted(() => { resetCardInteraction(); document.removeEventListener('click'
           </div>
         </div>
         <template v-else>
-          <strong v-if="!row.grouped && generalPreferences.posterTitles" :title="card.title">{{ card.title }}</strong>
-          <small v-if="card.subtitle">{{ card.subtitle }}</small>
+          <strong v-if="showCardTitle" :title="card.title">{{ card.title }}</strong>
+          <small v-if="card.subtitle && (showCardTitle || row.key === 'resume')">{{ card.subtitle }}</small>
         </template>
       </div>
       <div v-if="range.bottom" class="virtual-spacer" aria-hidden="true" :style="{ height: Math.max(0, range.bottom - geometry.gap) + 'px' }" />

@@ -49,6 +49,9 @@ function publish(patch: Partial<NonNullable<Settings['playbackPreferences']>>, r
 function subtitleAppearanceCalls() {
   return vi.mocked(native.nativeCall).mock.calls.filter(([command]) => command === 'player_subtitle_appearance')
 }
+function nonUsageNativeCalls() {
+  return vi.mocked(native.nativeCall).mock.calls.filter(([command]) => command !== 'usage_event')
+}
 function subtitleVisibilityCalls() {
   return vi.mocked(native.nativeCall).mock.calls.filter(([command, args]) =>
     command === 'player_panel_set' && (args?.setting as { kind?: string })?.kind === 'subtitleVisibility')
@@ -133,7 +136,7 @@ it('applies only changed global style/delay fields and preserves session edits a
   publish({ playbackTitleMode: 'Hidden' })
   await flushPromises()
   expect(controls.props('defaultSubtitleSize')).toBe(64)
-  expect(native.nativeCall).not.toHaveBeenCalled()
+  expect(nonUsageNativeCalls()).toHaveLength(0)
   host.listeners.get('player:state')!({ payload: { ...initial, sessionId: 'session-b', sequence: 3 } })
   await flushPromises()
   expect(controls.props('defaultSubtitleSize')).toBe(72)
@@ -365,7 +368,7 @@ it.each(['session-a', 'session-b'])('compensates P1 captured before blocked B lo
   publish({ compactModeEnabled: false }); await flushPromises()
   expect(engine['sub-font-size']).toBe('64')
   expect(controls.props('defaultSubtitleSize')).toBe(64)
-  expect(native.nativeCall).not.toHaveBeenCalled()
+  expect(nonUsageNativeCalls()).toHaveLength(0)
   expect(native.playerControl).not.toHaveBeenCalled()
 })
 it('uses the shared danmaku preferences for tools and exposes persistence failures', async () => {

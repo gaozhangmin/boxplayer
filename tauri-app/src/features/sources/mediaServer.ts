@@ -4,7 +4,7 @@ import { getSettings } from '@/platform/native'
 import { defaultServerPlayback } from '@/platform/contracts'
 import { buildMediaServerDeviceProfile, getMediaServerMaxStreamingBitrate } from './playbackQuality'
 import type { Account, SourceDriver, SourceEntry } from './contracts'
-import { endpoint, json, request, resolveNativeMedia } from './transport'
+import { endpoint, json, reportMediaServerDecodeFailure, request, resolveNativeMedia } from './transport'
 import {getServerPlaybackSource} from './serverVersions'
 export {setServerPlaybackSource,getServerPlaybackSource} from './serverVersions'
 const segment=encodeURIComponent
@@ -17,16 +17,33 @@ export const mediaServer:SourceDriver={
   const term=query.trim();if(!term)return{entries:[]}
   const start=Number(cursor||0);if(!Number.isSafeInteger(start)||start<0)throw new Error('搜索分页参数无效')
   const params=new URLSearchParams({SearchTerm:term,Recursive:'true',IncludeItemTypes:'Movie,Series,Season,Episode,BoxSet,Folder,Playlist',Fields:'Size',EnableUserData:'true',StartIndex:String(start),Limit:'100',SortBy:'SortName',SortOrder:'Ascending'})
-  const data=await json<Items>(account,'GET',endpoint(account,`Users/${segment(account.userId)}/Items?${params}`),undefined,JSON.parse,{},signal)
-  if(!Array.isArray(data.Items))throw new Error('服务器搜索响应无效')
+  const url = endpoint(account,`Users/${segment(account.userId)}/Items?${params}`)
+  const data=await json<Items>(account,'GET',url,undefined,JSON.parse,{},signal)
+  if(!Array.isArray(data?.Items)){
+   reportMediaServerDecodeFailure(account,'GET',url,'SearchItems',{status:200,headers:{},body:[],finalUrl:url},{decodingKind:'key_not_found',codingPath:'Items',expectedType:'Array',actualType:data?.Items===undefined?'missing':typeof data.Items,parsed:data})
+   throw new Error('服务器搜索响应无效')
+  }
   return{entries:data.Items.map(entry),nextCursor:data.Items.length>0&&start+data.Items.length<data.TotalRecordCount?String(start+data.Items.length):undefined}
  },
  async list(account,parent,cursor,signal){
   if(!account.userId)throw new Error('服务器账号缺少用户标识，请重新登录')
-  if(!parent){const data=await json<Items>(account,'GET',endpoint(account,`Users/${segment(account.userId)}/Views`),undefined,JSON.parse,{},signal);return{entries:data.Items.map(entry)}}
+  if(!parent){
+   const url = endpoint(account,`Users/${segment(account.userId)}/Views`)
+   const data=await json<Items>(account,'GET',url,undefined,JSON.parse,{},signal)
+   if(!Array.isArray(data?.Items)){
+    reportMediaServerDecodeFailure(account,'GET',url,'GetViews',{status:200,headers:{},body:[],finalUrl:url},{decodingKind:'key_not_found',codingPath:'Items',expectedType:'Array',actualType:data?.Items===undefined?'missing':typeof data.Items,parsed:data})
+    return{entries:[]}
+   }
+   return{entries:data.Items.map(entry)}
+  }
   const start=Number(cursor||0);if(!Number.isSafeInteger(start)||start<0)throw new Error('分页参数无效')
   const playlist=parent.startsWith('playlist:');const params=new URLSearchParams({...(playlist?{UserId:account.userId}:{ParentId:parent}),StartIndex:String(start),Limit:'100',Fields:'Size',EnableUserData:'true'})
-  const data=await json<Items>(account,'GET',endpoint(account,`${playlist?'Playlists/'+segment(serverItemId(parent))+'/Items':'Users/'+segment(account.userId)+'/Items'}?${params}`),undefined,JSON.parse,{},signal)
+  const url = endpoint(account,`${playlist?'Playlists/'+segment(serverItemId(parent))+'/Items':'Users/'+segment(account.userId)+'/Items'}?${params}`)
+  const data=await json<Items>(account,'GET',url,undefined,JSON.parse,{},signal)
+  if(!Array.isArray(data?.Items)){
+   reportMediaServerDecodeFailure(account,'GET',url,'GetItems',{status:200,headers:{},body:[],finalUrl:url},{decodingKind:'key_not_found',codingPath:'Items',expectedType:'Array',actualType:data?.Items===undefined?'missing':typeof data.Items,parsed:data})
+   return{entries:[]}
+  }
   return{entries:data.Items.map(entry),nextCursor:data.Items.length>0&&start+data.Items.length<data.TotalRecordCount?String(start+data.Items.length):undefined}
  },
  async resolve(account,item,signal){

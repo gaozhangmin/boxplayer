@@ -1743,6 +1743,7 @@ async fn server_login_inner(
     } else {
         "Authorization"
     };
+    let login_url = format!("{}/Users/AuthenticateByName", base_url.trim_end_matches('/'));
     let response = state
         .gateway
         .request(HttpRequest {
@@ -1750,10 +1751,7 @@ async fn server_login_inner(
             provider_id: provider_id.clone(),
             account_id: String::new(),
             method: "POST".into(),
-            url: format!(
-                "{}/Users/AuthenticateByName",
-                base_url.trim_end_matches('/')
-            ),
+            url: login_url.clone(),
             headers: std::collections::BTreeMap::from([
                 ("Content-Type".into(), "application/json".into()),
                 (auth_name.into(), authorization),
@@ -1773,16 +1771,69 @@ async fn server_login_inner(
             false,
         ));
     }
-    let data: serde_json::Value = serde_json::from_slice(&response.body)
-        .map_err(|_| AppError::new("LOGIN_FAILED", "服务器登录响应无效", false))?;
+    let data: serde_json::Value = match serde_json::from_slice(&response.body) {
+        Ok(value) => value,
+        Err(_) => {
+            if let Some(reporter) = state.gateway.network_diagnostics() {
+                let summary = crate::network_diagnostics::summarize_json_failure(&response.body);
+                reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                    service: provider_id.clone(),
+                    method: "POST".into(),
+                    url: Some(login_url.clone()),
+                    operation: Some("AuthenticateUserByName".into()),
+                    status_code: Some(response.status),
+                    content_type: response.headers.get("content-type").cloned(),
+                    body_bytes: Some(response.body.len()),
+                    server_header: crate::network_diagnostics::extract_server_header(&response.headers),
+                    decoding_kind: Some(summary.decoding_kind.into()),
+                    coding_path: Some("$".into()),
+                    expected_type: Some("AuthenticationResult".into()),
+                    actual_type: Some(summary.actual_type),
+                    response_top_keys: summary.response_top_keys,
+                    failed_node_shape: summary.failed_node_shape,
+                    decoding_hint: summary.decoding_hint,
+                    ..Default::default()
+                });
+            }
+            return Err(AppError::new("LOGIN_FAILED", "服务器登录响应无效", false));
+        }
+    };
+    let report_missing = |path: &str, expected: &str| {
+        if let Some(reporter) = state.gateway.network_diagnostics() {
+            let summary = crate::network_diagnostics::summarize_json_failure(&response.body);
+            reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                service: provider_id.clone(),
+                method: "POST".into(),
+                url: Some(login_url.clone()),
+                operation: Some("AuthenticateUserByName".into()),
+                status_code: Some(response.status),
+                content_type: response.headers.get("content-type").cloned(),
+                body_bytes: Some(response.body.len()),
+                server_header: crate::network_diagnostics::extract_server_header(&response.headers),
+                decoding_kind: Some("key_not_found".into()),
+                coding_path: Some(path.into()),
+                expected_type: Some(expected.into()),
+                actual_type: Some("missing".into()),
+                response_top_keys: summary.response_top_keys,
+                failed_node_shape: summary.failed_node_shape,
+                ..Default::default()
+            });
+        }
+    };
     let token = data["AccessToken"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::new("LOGIN_FAILED", "服务器未返回访问令牌", false))?;
+        .ok_or_else(|| {
+            report_missing("AccessToken", "String");
+            AppError::new("LOGIN_FAILED", "服务器未返回访问令牌", false)
+        })?;
     let user_id = data["User"]["Id"]
         .as_str()
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| AppError::new("LOGIN_FAILED", "服务器未返回用户标识", false))?
+        .ok_or_else(|| {
+            report_missing("User.Id", "String");
+            AppError::new("LOGIN_FAILED", "服务器未返回用户标识", false)
+        })?
         .to_owned();
     let account=crate::accounts::Account{id:existing_account_id.clone().unwrap_or_default(),provider_id,name,base_url,user_id,device_id:device_id.clone(),auth_origins:vec![base.origin().ascii_serialization()]};
     let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers:std::collections::BTreeMap::from([("X-Emby-Token".into(),token.into()),("X-Emby-Authorization".into(),format!("MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"{}\"",device_id,env!("CARGO_PKG_VERSION")))]),..Default::default()};

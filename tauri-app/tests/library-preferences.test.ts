@@ -35,12 +35,12 @@ afterEach(() => {
 describe('library settings panel', () => {
   it('mounts without changing preferences and exposes only supported controls', () => {
     const wrapper = mount(LibraryPreferences)
-    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(17)
+    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(21)
     expect(localStorage.length).toBe(0)
     expect(wrapper.text()).not.toMatch(/自动下载字幕|文件管理|自动选择下一集|匿名错误报告|排列顺序|打开系列/)
   })
 
-  it.each(['showFileNames', 'posterTitles', 'recentlyPlayed', 'watchIndicators', 'hideSpoilers', 'showMissingSeasons', 'showMissingEpisodes'] as const)('persists %s to the existing reactive preferences and broadcasts the existing event', async key => {
+  it.each(['showFileNames', 'posterTitles', 'recentlyPlayed', 'watchIndicators', 'hideSpoilers', 'showMissingSeasons', 'showMissingEpisodes', 'rememberLayout', 'rememberFilter', 'rememberSort'] as const)('persists %s to the existing reactive preferences and broadcasts the existing event', async key => {
     const wrapper = mount(LibraryPreferences, { props: { section: 'library' } })
     const value = !generalPreferences[key]
     const listener = vi.fn()
@@ -84,6 +84,9 @@ describe('library settings panel', () => {
     expect(wrapper.get('[data-testid="general-dailyPicks"]').findAll('option').map(option => option.attributes('value'))).toEqual(['all', 'movie', 'tv'])
     await wrapper.get('[data-testid="general-dailyPicks"]').setValue('tv')
     expect(generalPreferences.dailyPicks).toBe('tv')
+    await wrapper.get('[data-testid="general-defaultLayout"]').setValue('list')
+    expect(generalPreferences.defaultLayout).toBe('list')
+    expect(localStorage.getItem('general.defaultLayout')).toBe('"list"')
   })
 
   it.each(['showMovies', 'showTV', 'useTMDB', 'useCustom', 'mergeVersions'] as const)('writes %s through the existing series preference event', async key => {

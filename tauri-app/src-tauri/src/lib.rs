@@ -59,6 +59,7 @@ mod player_mini;
 mod player_window_drag;
 mod guangya;
 mod hls;
+mod network_diagnostics;
 mod network_proxy;
 mod network_share;
 mod oauth;
@@ -624,6 +625,7 @@ pub fn run() {
             web_preview::web_preview_open,
             playback_diagnostics::playback_diagnostics_settings,
             playback_diagnostics::playback_diagnostics_set_enabled,
+            network_diagnostics::report_network_diagnostic,
             player_mini::player_mini,
             player_mini::player_always_on_top,
             subtitle_tools::player_choose_subtitle,
@@ -952,10 +954,16 @@ pub fn run() {
                     .map(PathBuf::from),
             )?;
             let store = SettingsStore::open(&directory)?;
-            app.manage(usage::Usage::open(directory.join("usage.json")));
             let diagnostics = playback_diagnostics::Diagnostics::open(
                 directory.join("playback-diagnostics.json"), app.package_info().version.to_string());
+            let diagnostics_enabled = diagnostics.settings().enabled;
+            let network_diagnostics = network_diagnostics::NetworkDiagnostics::new(
+                diagnostics.clone(),
+                app.package_info().version.to_string(),
+            );
+            app.manage(usage::Usage::open(directory.join("usage.json"), diagnostics_enabled));
             app.manage(diagnostics.clone());
+            app.manage(network_diagnostics.clone());
             diagnostics.schedule();
             let saved = store.current.clone();
             network_proxy::configure(saved.proxy.clone());
@@ -978,10 +986,12 @@ pub fn run() {
                 pending: Mutex::new(OpenInbox::default()),
                 settings_window: Mutex::new(SettingsWindowNavigation::default()),
             });
-            app.manage(commands::Backend::new(
+            let backend = commands::Backend::new(
                 app.handle().clone(),
                 &app.state::<ShellState>().data_dir,
-            )?);
+            )?;
+            backend.gateway.attach_network_diagnostics(network_diagnostics.clone());
+            app.manage(backend);
             let trakt_client = provider_config::client("trakt", String::new(), None).0;
             app.manage(trakt::Trakt::new(&app.state::<ShellState>().data_dir, app.state::<commands::Backend>().gateway.clone(), trakt_client)?);
             app.manage(boxplayer::BoxPlayer::new(&app.state::<ShellState>().data_dir)?);

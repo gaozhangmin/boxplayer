@@ -39,6 +39,7 @@ import ServerRating from './ServerRating.vue'
 import ServerShare from './ServerShare.vue'
 import { useServerBrowseMode } from './layout'
 import { generalPreferences } from '../library/displayPreferences'
+import { readScopeFilter, readScopeSort, serverBrowseScope, writeScopeFilter, writeScopeSort } from '../library/browsePreferences'
 import { preferenceKey } from './preferences'
 import { serverContainerRoute, serverItemRoute } from './itemRoute'
 import { createServerHomeRequestQueue, homePreviewOutOfView } from './homeRequests'
@@ -51,8 +52,12 @@ const emit = defineEmits<{ title: [title: string]; 'can-go-back': [value: boolea
 const toolbarBrowseSort=ref<'title'|'addedAt'|'premiereDate'>('title')
 function cycleToolbarSort(){chooseSort(options.value.sort||'title');menu.value=undefined}
 const sortMenu=ref<{x:number;y:number}>()
-function openSort(event:MouseEvent){const box=(event.currentTarget as HTMLElement).getBoundingClientRect();sortMenu.value={x:box.right-220,y:box.bottom+6}}
-function chooseSort(value:string){if(options.value.sort===value)options.value.descending=!options.value.descending;else options.value.sort=value as BrowseOptions['sort'];sortMenu.value=undefined;changeSort()}
+const filterMenu=ref<{x:number;y:number}>()
+function openSort(event:MouseEvent){filterMenu.value=undefined;const box=(event.currentTarget as HTMLElement).getBoundingClientRect();sortMenu.value={x:box.right-220,y:box.bottom+6}}
+function openFilter(event:MouseEvent){sortMenu.value=undefined;const box=(event.currentTarget as HTMLElement).getBoundingClientRect();filterMenu.value={x:box.right-180,y:box.bottom+6}}
+function chooseSort(value:string){if(options.value.sort===value)options.value.descending=!options.value.descending;else options.value.sort=value as BrowseOptions['sort'];sortMenu.value=undefined;writeScopeSort(serverBrowseScope(props.account.id,route.value),{sort:options.value.sort||'sortName',descending:!!options.value.descending});changeSort()}
+function toggleRootSort(){options.value.sort='title';options.value.descending=!options.value.descending;writeScopeSort(serverBrowseScope(props.account.id,route.value),{sort:'title',descending:!!options.value.descending});changeSort()}
+function chooseWatchedFilter(watched?:'yes'|'no'){options.value.watched=watched;filterMenu.value=undefined;writeScopeFilter(serverBrowseScope(props.account.id,route.value),extractServerFilter(options.value));void load()}
 const libraryRoot: BrowseRoute = { kind: 'root', title: '媒体库' }
 interface BrowseHistoryEntry { route: BrowseRoute; options: BrowseOptions; seed: number }
 const route = ref<BrowseRoute>({ ...libraryRoot }), history = ref<BrowseHistoryEntry[]>([])
@@ -78,7 +83,7 @@ const menu = ref<{ item?: ServerItem; target: BrowseRoute; favorite?: Favorite;t
 const prompt = ref<{ kind: 'favorite' | 'rename' | 'cover' | 'delete'; route: BrowseRoute; value: string; item?: ServerItem; favorite?: Favorite;toolbar?:boolean }>()
 const downloadChoice=ref<ServerItem>(),favoritePending=ref(false),favoriteFeedbackClosed=ref(false)
 const favoriteQueue = ref<BrowseRoute[]>([]), playlistDialog = ref(false), playlistItem = ref<ServerItem>(), playlists = ref<ServerPlaylist[]>([]), membership = ref<Record<string, boolean>>({}), originalMembership = ref<Record<string, boolean>>({}), playlistName = ref('')
-const { layout, setLayout } = useServerBrowseMode()
+const { layout, setLayout } = useServerBrowseMode(() => serverBrowseScope(props.account.id, route.value))
 const coverChoices = ref<{ path: string; title: string }[]>([])
 const ratingItem = ref<ServerItem>(), shareItem = ref<ServerItem>()
 let generation = 0, operation = 0, alive = true
@@ -97,10 +102,39 @@ function changePreference(patch: Partial<ServerPreferences>) { try { save({ ...p
 function defaultBrowseOptions(target: BrowseRoute): BrowseOptions {
   return target.category === 'latest' ? { sort: 'addedAt', descending: true } : { sort: 'sortName', descending: false }
 }
+const SERVER_FILTER_KEYS = ['type', 'genre', 'studio', 'year', 'certification', 'watched', 'minRating', 'maxRating'] as const
+function normalizeServerFilter(raw: Record<string, unknown>): Partial<BrowseOptions> {
+  const result: Partial<BrowseOptions> = {}
+  for (const key of SERVER_FILTER_KEYS) {
+    const value = raw[key]
+    if (typeof value === 'string' && value) result[key] = value
+  }
+  return result
+}
+function extractServerFilter(value: BrowseOptions): Record<string, unknown> {
+  return normalizeServerFilter(value as Record<string, unknown>)
+}
+function routeSupportsFilter(target: BrowseRoute): boolean {
+  return ['category', 'children'].includes(target.kind) && (!target.facet || !!target.value) && target.category !== 'music'
+}
+function resolveRouteBrowseOptions(target: BrowseRoute, overrides: BrowseOptions = {}): BrowseOptions {
+  const base = defaultBrowseOptions(target)
+  const scope = serverBrowseScope(props.account.id, target)
+  const savedSort = !overrides.sort && ['root', 'category', 'children', 'person'].includes(target.kind)
+    ? readScopeSort(scope, { sort: base.sort || 'sortName', descending: !!base.descending })
+    : undefined
+  const savedFilter = routeSupportsFilter(target) ? readScopeFilter(scope, normalizeServerFilter) : {}
+  return {
+    ...base,
+    ...(savedSort ? { sort: savedSort.sort as BrowseOptions['sort'], descending: savedSort.descending } : {}),
+    ...savedFilter,
+    ...overrides,
+  }
+}
 function rememberRoute() {
   history.value.push({ route: { ...route.value }, options: { ...options.value }, seed: seed.value })
 }
-function navigate(target: BrowseRoute,browseOptions:BrowseOptions={}, replace = false) { if (!replace) rememberRoute(); route.value = { ...target }; selected.value = []; selecting.value = false; menu.value = undefined; options.value = { ...defaultBrowseOptions(target),...browseOptions }; void load() }
+function navigate(target: BrowseRoute,browseOptions:BrowseOptions={}, replace = false) { if (!replace) rememberRoute(); route.value = { ...target }; selected.value = []; selecting.value = false; menu.value = undefined; sortMenu.value = undefined; filterMenu.value = undefined; options.value = resolveRouteBrowseOptions(target, browseOptions); void load() }
 function goBack() { const target = history.value.pop(); if (!target) { emit('go-back'); return false } route.value = target.route; options.value = target.options; seed.value = target.seed; selected.value = []; selecting.value = false; menu.value = undefined; void load(); return true }
 function openPersonSection(kind:string){navigate({...route.value,kind:'category',category:kind==='movie'?'movies':kind==='series'?'shows':'all',title:route.value.title+' - '+(kind==='movie'?'电影':kind==='episode'?'剧集':'电视剧')},{type:kind==='movie'?'Movie':kind==='episode'?'Episode':'Series'})}
 const pageLoadFailed = ref(false)
@@ -438,12 +472,12 @@ watch(() => props.searchRevision, () => {
   navigate({ kind: 'search', title: `搜索：${query}`, query }, {}, route.value.kind === 'search')
 })
 watch([() => props.account.id, () => props.account.providerId, () => props.account.baseUrl, () => props.account.userId, () => JSON.stringify(props.initialRoute), () => props.navigationRevision], () => {
-  generation++; operation++; working.value = false; route.value = { ...(props.initialRoute || libraryRoot) }; history.value = route.value.kind === 'root' ? [] : [{ route: { ...libraryRoot }, options: defaultBrowseOptions(libraryRoot), seed: seed.value }]; preferences.value = readPreferences(props.account.id); options.value = defaultBrowseOptions(route.value); selected.value = []; selecting.value = false; menu.value = undefined; prompt.value = undefined; manager.value = false; playlistDialog.value = false; ratingItem.value = undefined; shareItem.value = undefined; libraries.value = []; favoriteQueue.value = []; status.value = ''
+  generation++; operation++; working.value = false; route.value = { ...(props.initialRoute || libraryRoot) }; history.value = route.value.kind === 'root' ? [] : [{ route: { ...libraryRoot }, options: resolveRouteBrowseOptions(libraryRoot), seed: seed.value }]; preferences.value = readPreferences(props.account.id); options.value = resolveRouteBrowseOptions(route.value); selected.value = []; selecting.value = false; menu.value = undefined; sortMenu.value = undefined; filterMenu.value = undefined; prompt.value = undefined; manager.value = false; playlistDialog.value = false; ratingItem.value = undefined; shareItem.value = undefined; libraries.value = []; favoriteQueue.value = []; status.value = ''
   const query = props.searchQuery?.trim()
   if (query && route.value.kind !== 'search') {
     rememberRoute()
     route.value = { kind: 'search', title: `搜索：${query}`, query }
-    options.value = defaultBrowseOptions(route.value)
+    options.value = resolveRouteBrowseOptions(route.value)
   }
   void load()
 }, { immediate: true })
@@ -452,6 +486,12 @@ window.addEventListener('boxplayer:server-home-changed', syncPreferences); windo
 onBeforeUnmount(() => { alive = false; generation++; operation++; activeLoad?.abort(); stopSeasonLoad(); detailChildrenRequest.value?.abort(); detailChildrenRequest.value = undefined; plexCatalogPager = undefined; window.removeEventListener('boxplayer:server-home-changed', syncPreferences); window.removeEventListener('storage', syncPreferences) })
 function onWorkspaceKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
+    if (filterMenu.value) {
+      filterMenu.value = undefined
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (sortMenu.value) {
       sortMenu.value = undefined
       event.preventDefault()
@@ -496,11 +536,13 @@ const { ambientStyle: serverAmbientStyle } = useWorkspaceAmbient({
 <template>
 <section ref="serverRegion" tabindex="-1" :aria-label="title" class="server-workspace" :class="{ 'server-workspace-detail': detailActive, 'has-workspace-ambient': Object.keys(serverAmbientStyle).length > 0 }" :style="serverAmbientStyle" :aria-busy="loading || working" @click.capture="captureMenu" @contextmenu.capture="captureMenu" @keydown="onWorkspaceKeydown">
   <AnchoredMenu v-if="sortMenu" compact :x="sortMenu.x" :y="sortMenu.y" label="服务器排序" @close="sortMenu=undefined"><div class="server-sort-menu"><button v-for="(value,id) in sortFields" :key="id" role="menuitemradio" :aria-checked="options.sort===id" @click="chooseSort(id)"><ArrowDown v-if="options.descending" :size="13" :style="{visibility:options.sort===id?'visible':'hidden'}"/><ArrowUp v-else :size="13" :style="{visibility:options.sort===id?'visible':'hidden'}"/><span>{{value[0]}}</span></button></div></AnchoredMenu>
+  <AnchoredMenu v-if="filterMenu" compact :x="filterMenu.x" :y="filterMenu.y" label="服务器筛选" @close="filterMenu=undefined"><div class="server-sort-menu"><button v-for="choice in ([{label:'全部',value:undefined},{label:'未观看',value:'no'},{label:'已观看',value:'yes'}] as const)" :key="choice.label" role="menuitemradio" :aria-checked="(options.watched||undefined)===choice.value" @click="chooseWatchedFilter(choice.value)"><Check :size="13" :style="{visibility:(options.watched||undefined)===choice.value?'visible':'hidden'}"/><span>{{choice.label}}</span></button></div></AnchoredMenu>
   <Teleport v-if="toolbarReady" :disabled="!toolbarTarget" :to="toolbarTarget || 'body'"><div v-if="!['detail','person'].includes(route.kind)" class="server-toolbar" @click.capture="captureMenu">
     <template v-if="route.kind==='home'"><button class="round-button" aria-label="媒体管理" @click="manager=true"><List :size="18"/></button><button class="round-button" aria-label="横版海报" @click="changePreference({portrait:false})"><Grid2X2 :size="18"/></button><button class="round-button" aria-label="竖版海报" @click="changePreference({portrait:true})"><List :size="18"/></button><ServerSwitcher :account="account" @select="emit('switch-account',$event)"/></template>
     <template v-else>
     <button class="round-button" :aria-label="layout==='grid'?'列表视图':'网格视图'" @click="changeLayout()"><Grid2X2 v-if="layout==='grid'" :size="18"/><List v-else :size="18"/></button>
-    <button v-if="route.kind==='root'" class="round-button" aria-label="排序" @click="options.sort='title';options.descending=!options.descending;changeSort()"><ArrowDown v-if="options.descending" :size="16"/><ArrowUp v-else :size="16"/></button>
+    <button v-if="routeSupportsFilter(route)" class="round-button" data-testid="server-filter-button" aria-label="筛选" @click="openFilter"><ListFilter :size="16"/></button>
+    <button v-if="route.kind==='root'" class="round-button" aria-label="排序" @click="toggleRootSort"><ArrowDown v-if="options.descending" :size="16"/><ArrowUp v-else :size="16"/></button>
     <button v-else class="round-button sort-button server-sort-button" aria-label="排序" @click="openSort"><span>{{sortFields[options.sort || 'sortName']?.[0] || '标题'}}</span><ArrowDown v-if="options.descending" :size="16"/><ArrowUp v-else :size="16"/></button>
     <button class="round-button more-button" aria-label="更多媒体操作" @click="openMenu(route,undefined,undefined,true)"><MoreHorizontal :size="18"/><ChevronDown :size="10"/></button>
     </template>
@@ -564,7 +606,7 @@ const { ambientStyle: serverAmbientStyle } = useWorkspaceAmbient({
     </p>
   </template>
   <AnchoredMenu v-if="menu" :x="menuAnchor.x" :y="menuAnchor.y" :label="menu.target.title+'菜单'" @close="menu=undefined">
-    <template v-if="menu.target.kind === 'root'"><button v-if="menu.toolbar" role="menuitem" @click="menu=undefined; navigate({kind:'home',title:account.name})">此服务器主屏幕</button><button role="menuitem" @click="selecting = !selecting; selected = []; menu = undefined">{{ selecting ? '完成选择' : '选择' }}</button><button role="menuitem" @click="options.sort = 'title'; options.descending = !options.descending; menu = undefined; load()">排序方式: 名称</button><button role="menuitem" :disabled="!selecting" @click="favoriteSelectedLibraries(); menu = undefined">添加到收藏夹</button><button role="menuitem" disabled>启用密码锁</button></template>
+    <template v-if="menu.target.kind === 'root'"><button v-if="menu.toolbar" role="menuitem" @click="menu=undefined; navigate({kind:'home',title:account.name})">此服务器主屏幕</button><button role="menuitem" @click="selecting = !selecting; selected = []; menu = undefined">{{ selecting ? '完成选择' : '选择' }}</button><button role="menuitem" @click="menu = undefined; toggleRootSort()">排序方式: 名称</button><button role="menuitem" :disabled="!selecting" @click="favoriteSelectedLibraries(); menu = undefined">添加到收藏夹</button><button role="menuitem" disabled>启用密码锁</button></template>
     <template v-else-if="menu.toolbar&&!menu.item"><button role="menuitem" :disabled="working || (!selecting && (!['category','children'].includes(route.kind) || route.category === 'music' || !visibleItems.length || (route.facet && !route.value)))" @click="selecting = !selecting; selected = []; menu = undefined"><SquareCheck :size="14"/>{{ selecting ? '完成选择' : '选择' }}</button><button role="menuitem" @click="cycleToolbarSort"><ArrowDown v-if="options.descending" :size="14"/><ArrowUp v-else :size="14"/>排序方式: {{{title:'片名',addedAt:'添加日期',premiereDate:'上映日期'}[toolbarBrowseSort]}}</button><button v-for="id in ['play','loop','shuffle']" :key="id" role="menuitem" disabled><component :is="id==='play'?Play:id==='loop'?Repeat:Shuffle" :size="14"/>{{{play:'播放',loop:'循环播放',shuffle:'随机播放'}[id]}}</button><template v-if="menu.favorite"><button role="menuitem" @click="mutateFavorite(menu!.favorite!)">从收藏夹中移除</button><button role="menuitem" @click="prompt={kind:'rename',route:menu!.target,favorite:menu!.favorite,value:menu!.favorite!.title};menu=undefined">重命名收藏夹</button><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!,{hiddenOnHome:!menu!.favorite!.hiddenOnHome}))">{{menu.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'}}</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><button v-else role="menuitem" @click="askFavorite(menu!.target)"><Star :size="14"/>添加到收藏夹</button></template>
     <template v-else-if="menu.item&&!['folder','collectionfolder','userview'].includes(menu.item.kind)"><MediaPosterMenu server :tv="['series','show','season'].includes(menu.item.kind)" :watched="menu.item.watched" :favorite="menu.item.favorite" :disabled="[...(menu.item.kind==='season'?['rating' as const]:[]),...(!isServerPlaylistCandidate(menu.item)?['playlist' as const]:[])]" @action="action=>{const item=menu!.item!;menu=undefined;detailAction(action,item)}"/></template>
     <template v-else><button v-for="mode in (['play','loop','shuffle'] as const)" :key="mode" role="menuitem" :disabled="working" @click="play(menu.target,mode,menu.item);menu=undefined">{{{play:'播放',loop:'循环播放',shuffle:'随机播放'}[mode]}}</button><template v-if="menu.favorite?.content"><button role="menuitem" @click="toggleContentFavorite">收藏</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><template v-else-if="menu.favorite"><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!))">从收藏夹中移除</button><button role="menuitem" @click="prompt={kind:'rename',route:menu.target,favorite:menu.favorite,value:menu.favorite.title};menu=undefined">重命名收藏夹</button><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!,{hiddenOnHome:!menu!.favorite!.hiddenOnHome}))">{{menu.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'}}</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><button v-else role="menuitem" @click="askFavorite(menu.target,menu.item)">添加到收藏夹</button></template>

@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { h, KeepAlive, nextTick, ref } from 'vue'
 import UnifiedMediaRow from '@/features/library/electron/UnifiedMediaRow.vue'
+import { generalPreferences } from '@/features/library/electron/seriesVersionPreferences'
 import type { UnifiedLibraryRow } from '@/features/library/electron/types'
 
 const row = (count: number): UnifiedLibraryRow => ({
@@ -243,5 +244,28 @@ it('resolves a waiting pointer activation against the current card after a same-
   } finally {
     wrapper.unmount()
     vi.useRealTimers()
+  }
+})
+
+it('keeps search poster titles visible and does not leave subtitle orphaned when posterTitles is off', async () => {
+  const previousPosterTitles = generalPreferences.posterTitles
+  generalPreferences.posterTitles = false
+  const taggedRow: UnifiedLibraryRow = {
+    key: 'tv/all',
+    title: '所有电视剧',
+    more: () => {},
+    cards: [{ key: 'show-1', title: '权力的游戏', subtitle: '2011  1080p', action: () => {} }],
+  }
+  const wrapper = mount(UnifiedMediaRow, { props: { row: taggedRow, mode: 'grid' } })
+  try {
+    expect(wrapper.find('.media-card strong').exists()).toBe(false)
+    expect(wrapper.find('.media-card small').exists()).toBe(false)
+
+    await wrapper.setProps({ alwaysShowTitles: true })
+    expect(wrapper.get('.media-card strong').text()).toBe('权力的游戏')
+    expect(wrapper.get('.media-card small').text()).toBe('2011  1080p')
+  } finally {
+    generalPreferences.posterTitles = previousPosterTitles
+    wrapper.unmount()
   }
 })

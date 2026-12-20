@@ -1042,12 +1042,36 @@ it('server facet index opens exact child route within the same library', async (
  const wrapper=mount(ServerWorkspace,{props:{account,initialRoute:{kind:'category',category:'movies',id:'library',libraryId:'library',facet:'genre',title:'类型'}},global:{stubs}});await flushPromises()
  expect(serverFacets).toHaveBeenCalledWith(expect.objectContaining({id:account.id}),expect.objectContaining({id:'library',category:'movies',facet:'genre'}));await button(wrapper,'科幻 (3)').trigger('click');await flushPromises();expect(vi.mocked(browseServer).mock.calls.at(-1)?.[1]).toMatchObject({id:'library',libraryId:'library',category:'movies',facet:'genre',value:'科幻'});wrapper.unmount()
 })
-it('layout uses the global key/event across accounts while portrait remains independent', async () => {
- localStorage.setItem('MediaLibrary_BrowseMode','list'); const wrapper=mount(ServerWorkspace,{props:{account},global:{stubs}});await flushPromises();expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list')
- const events:Event[]=[];const listener=(event:Event)=>events.push(event);window.addEventListener('boxplayer:browse-mode-changed',listener)
- await wrapper.get('[aria-label="网格视图"]').trigger('click');expect(localStorage.getItem('MediaLibrary_BrowseMode')).toBe('grid');expect(events).toHaveLength(1)
- localStorage.setItem('MediaLibrary_BrowseMode','list');window.dispatchEvent(new Event('boxplayer:browse-mode-changed'));await flushPromises();expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list')
- await wrapper.setProps({account:{...account,id:'another'}});await flushPromises();expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list');window.removeEventListener('boxplayer:browse-mode-changed',listener);wrapper.unmount()
+it('respects defaultLayout and per-account remembered layout while portrait remains independent', async () => {
+ const { setDisplayPreference, generalPreferences } = await import('@/features/library/displayPreferences')
+ setDisplayPreference('general', 'defaultLayout', 'list')
+ setDisplayPreference('general', 'rememberLayout', false)
+ const wrapper = mount(ServerWorkspace, { props: { account }, global: { stubs } })
+ try {
+  await flushPromises()
+  expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list')
+  await wrapper.get('[aria-label="网格视图"]').trigger('click')
+  expect(generalPreferences.defaultLayout).toBe('list')
+  await wrapper.setProps({ account: { ...account, id: 'another' } })
+  await flushPromises()
+  expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list')
+
+  setDisplayPreference('general', 'defaultLayout', 'grid')
+  setDisplayPreference('general', 'rememberLayout', true)
+  await flushPromises()
+  await wrapper.get('[aria-label="列表视图"]').trigger('click')
+  expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list')
+  await wrapper.setProps({ account: { ...account, id: 'synthetic-b' } })
+  await flushPromises()
+  expect(wrapper.find('.library-shell').classes()).not.toContain('library-shell-list')
+  await wrapper.setProps({ account: { ...account, id: 'another' } })
+  await flushPromises()
+  expect(wrapper.find('.library-shell').classes()).toContain('library-shell-list')
+ } finally {
+  setDisplayPreference('general', 'defaultLayout', 'grid')
+  setDisplayPreference('general', 'rememberLayout', false)
+  wrapper.unmount()
+ }
 })
 it('saving favorites broadcasts the account-specific Home change event', async () => {
  const events:CustomEvent[]=[];const listener=(event:Event)=>events.push(event as CustomEvent);window.addEventListener('boxplayer:server-home-changed',listener)

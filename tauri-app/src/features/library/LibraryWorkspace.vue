@@ -55,6 +55,7 @@ import type {BrowseRoute} from '@/features/servers/workspace'
 import WorkspaceContextMenu from './WorkspaceContextMenu.vue'
 import {posterMenu,objectMenu,playbackItems,orderedWorkspaceVersions,rootCategories,categoryLabels,appendMembers,renameCollection,moveMember,type WorkspaceVideo,type MenuEntry} from './workspaceMenus'
 import {seriesPreferences,generalPreferences,setDisplayPreference} from './displayPreferences'
+import {isBrowsePreferenceStorageKey,libraryBrowseScope,readScopeFilter,readScopeLayout,readScopeSort,writeScopeFilter,writeScopeLayout,writeScopeSort} from './browsePreferences'
 import {serverMetadata} from '@/features/sources/serverMetadata'
 import SourceCardMenu from '@/features/files/SourceCardMenu.vue'
 import ServerArtwork from '@/features/servers/ServerArtwork.vue'
@@ -121,13 +122,14 @@ function handoffMediaDetailToAgent(){
   boundContextJson:JSON.stringify(ctx)
  })
 }
-const mode=ref<'grid'|'list'>('grid'),explicitSort=ref(false),selectionMode=ref(false),detail=ref<string>(),selected=ref<string[]>([]),error=ref(''),busy=ref(false),menu=ref(false),manageHome=ref(false),scanPicker=ref(false)
-try{mode.value=localStorage.getItem('MediaLibrary_BrowseMode')==='list'?'list':'grid'}catch{}
-watch(mode,value=>{try{if(localStorage.getItem('MediaLibrary_BrowseMode')!==value){localStorage.setItem('MediaLibrary_BrowseMode',value);window.dispatchEvent(new Event('boxplayer:browse-mode-changed'))}}catch{}})
-function syncMode(){try{mode.value=localStorage.getItem('MediaLibrary_BrowseMode')==='list'?'list':'grid'}catch{}}
-function storageMode(event:StorageEvent){if(event.key==='MediaLibrary_BrowseMode')syncMode()}
-onMounted(()=>{window.addEventListener('boxplayer:browse-mode-changed',syncMode);window.addEventListener('storage',storageMode)})
-onUnmounted(()=>{window.removeEventListener('boxplayer:browse-mode-changed',syncMode);window.removeEventListener('storage',storageMode)})
+const mode=ref<'grid'|'list'>(readScopeLayout(libraryBrowseScope(props.route))),explicitSort=ref(false),selectionMode=ref(false),detail=ref<string>(),selected=ref<string[]>([]),error=ref(''),busy=ref(false),menu=ref(false),manageHome=ref(false),scanPicker=ref(false)
+function normalizeLibraryFilter(raw:Record<string,unknown>){return{localOnly:raw.localOnly===true}}
+function syncMode(){mode.value=readScopeLayout(libraryBrowseScope(props.route))}
+function setMode(value:'grid'|'list'){mode.value=value;writeScopeLayout(libraryBrowseScope(props.route),value)}
+function toggleMode(){setMode(mode.value==='grid'?'list':'grid')}
+function storageMode(event:StorageEvent){if(isBrowsePreferenceStorageKey(event.key))syncMode()}
+onMounted(()=>{window.addEventListener('boxplayer:general-preferences',syncMode);window.addEventListener('storage',storageMode)})
+onUnmounted(()=>{window.removeEventListener('boxplayer:general-preferences',syncMode);window.removeEventListener('storage',storageMode)})
 const prompt=ref<{kind:'rating'|'renameCollection'|'deleteCollection'|'playlist'|'series'|'rename'|'home'|'favorite'|'remove'|'homeTitle';value:string;route?:string;ids?:string[]}>()
 const sourceContext=ref<{sourceId:string;favoriteId?:string;x:number;y:number}>(),showSourceManager=ref(false)
 const serverFavoriteContext=ref<{account:Account;favorite:Favorite;x:number;y:number}>()
@@ -200,7 +202,7 @@ function isServer(item:VideoItem){return sources.accounts.some(a=>a.id===item.so
 function openContext(event:MouseEvent,route:string,item?:VideoItem,toolbar=false,detailMenu=false){event.preventDefault();const box=toolbar?(event.currentTarget as HTMLElement).getBoundingClientRect():undefined;context.value={x:box?box.right-220:event.clientX,y:box?box.bottom+6:event.clientY,route,item,toolbar,detailMenu};sourceContext.value=undefined;serverFavoriteContext.value=undefined;menu.value=false}
 const sortLabels:Record<string,string>={title:'片名',fileName:'文件名',addedAt:'添加日期',premiereDate:'上映日期'}
 const sortContext=ref<{x:number;y:number}>()
-function selectSort(value:string){const next=value as MediaBrowseSort;if(next===sort.value)descending.value=!descending.value;else {sort.value=next;descending.value=['addedAt','premiereDate'].includes(next)}explicitSort.value=true;sortContext.value=undefined}
+function selectSort(value:string){const next=value as MediaBrowseSort;if(next===sort.value)descending.value=!descending.value;else {sort.value=next;descending.value=['addedAt','premiereDate'].includes(next)}explicitSort.value=true;sortContext.value=undefined;writeScopeSort(libraryBrowseScope(props.route),{sort:sort.value,descending:descending.value})}
 const legacyHomePage=computed(()=>props.origin==='home'&&['recent','unwatched','daily','other'].includes(props.route))
 const contextEntries=computed<MenuEntry[]>(()=>context.value?.item?posterMenu(context.value.item,isServer(context.value.item),context.value.route.startsWith('playlist/')?'playlist':context.value.route.startsWith('custom-series/')?'series':false,context.value.detailMenu):context.value?.route==='library-shortcuts'&&context.value.toolbar?[{id:'select',label:'选择',disabled:true},{id:'nextSort',label:'排序方式: '+sortLabels[sort.value]},...['play','loop','shuffle'].map(id=>({id,label:{play:'播放',loop:'循环播放',shuffle:'随机播放'}[id]!,disabled:true})),...objectMenu('library-shortcuts',placement.state('library-shortcuts').placed,true)]:context.value?.route==='favorites'?[{id:'favoriteTitle',label:'排序方式: 片名'},{id:'hideFavorites',label:'从主页移除'},{id:'renameFavorites',label:'重命名收藏夹'},{id:'favoriteOrder',label:'重新排序'}]:context.value?[...(context.value.toolbar&&legacyHomePage.value?[{id:'select',label:'选择',disabled:props.route==='daily'}]:[]),...(context.value.toolbar&&(isCatalogMediaPage.value||legacyHomePage.value)?[{id:'nextSort',label:'排序方式: '+sortLabels[sort.value]}]:[]),...(context.value.toolbar&&legacyHomePage.value?['play','loop','shuffle'].map(id=>({id,label:{play:'播放',loop:'循环播放',shuffle:'随机播放'}[id]!,disabled:props.route==='daily'})):[]),...objectMenu(context.value.route,placement.state(context.value.route).placed,context.value.toolbar)]:[])
 function collectionAddress(route:string){const [root,...parts]=route.split('/');return {kind:root==='playlist'?'playlists' as const:'series' as const,name:decode(parts.join('/'))}}
@@ -288,12 +290,26 @@ watch(routes,value=>{placement.setCatalog(value);navigation.setItems(value)},{im
 const title=computed(()=>activePerson.value?.name||current.value?.name||home.titles[libraryHomeId(props.route)]||(props.route.startsWith('series/')?movieCollections(catalog.items).find(g=>g.id===props.route.slice(7))?.title:undefined)||(props.origin==='home'?homeRouteTitle(props.route):routeLabel(props.route)))
 watch(title,value=>emit('title',value),{immediate:true})
 const detailTagReturn = ref<{ route: string; origin?: 'home' | 'library'; tagRoute: string; itemId: string }>()
+function applyRouteBrowsePreferences(routeValue:string){
+ const scope=libraryBrowseScope(routeValue)
+ mode.value=readScopeLayout(scope)
+ localOnly.value=readScopeFilter(scope,normalizeLibraryFilter).localOnly
+ const savedSort=readScopeSort(scope)
+ if(savedSort){sort.value=savedSort.sort as MediaBrowseSort;descending.value=savedSort.descending;explicitSort.value=true}
+ else{sort.value='title';descending.value=false;explicitSort.value=false}
+}
+function setLocalOnlyFilter(value:boolean){
+ localOnly.value=value
+ writeScopeFilter(libraryBrowseScope(props.route),{localOnly:value})
+}
+applyRouteBrowsePreferences(props.route)
 watch([() => props.route, () => props.origin], ([route, origin], [previousRoute]) => {
  personVisits.value = []
  const target = detailTagReturn.value
  detail.value = target && previousRoute === target.tagRoute && route === target.route && origin === target.origin ? target.itemId : undefined
  if (target && route !== target.tagRoute) detailTagReturn.value = undefined
- selectionMode.value=false;explicitSort.value=false;selected.value=pendingSelection.value||[];pendingSelection.value=undefined;menu.value=false;context.value=undefined;sourceContext.value=undefined;serverFavoriteContext.value=undefined;reorderRoute.value='';error.value=''})
+ applyRouteBrowsePreferences(route)
+ selectionMode.value=false;selected.value=pendingSelection.value||[];pendingSelection.value=undefined;menu.value=false;context.value=undefined;sourceContext.value=undefined;serverFavoriteContext.value=undefined;reorderRoute.value='';error.value=''})
 onMounted(async()=>{await run(async()=>{await sources.refresh();await catalog.ensureLoaded()});void catalog.loadRanking()})
 
 watch(() => props.route === 'home', (active, _, onCleanup) => {
@@ -877,9 +893,9 @@ const { ambientStyle: workspaceAmbientStyle } = useWorkspaceAmbient({
  <section id="xbybody" ref="workspaceRootRef" class="video-workspace" :class="{'library-settings-page':route==='library', 'has-workspace-ambient': Object.keys(workspaceAmbientStyle).length > 0}" :style="workspaceAmbientStyle" :aria-label="title" @keydown.esc="context=undefined;menu=false">
   <UnifiedFilesPage ref="fileMenu" menus-only @select-source="id=>emit('source',id)" @open-folder="folder=>emit('folder',folder)" @server-route="(id,route)=>emit('server',id,route)" @reorder-favorites="startFavoriteReordering"/><MediaMetadataEditorModal :visible="!!editing" :item="metadataTarget" @close="editing=undefined" @save="saveOriginalMetadata"/><MediaPersonalRatingModal/><CustomMediaSeriesModal/><MediaShareModal/><TraktAccount v-if="traktVisible" :visible="traktVisible" @close="traktVisible=false" @progress="importTrakt"/>
   <Teleport to="body"><div v-if="context&&!context.item" class="source-context-dismiss" @pointerdown="context=undefined" @contextmenu.prevent="context=undefined"><div class="source-context-menu" role="menu" :style="{left:context.x+'px',top:context.y+'px'}" @pointerdown.stop><LibraryObjectActions :route="context.route==='library-shortcuts'?'library':context.route" @action="context=undefined"/></div></div></Teleport>
-  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="mode=mode==='grid'?'list':'grid'"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
-          <button :class="{ active: !localOnly }" :aria-pressed="!localOnly" @click="localOnly = false">{{ t('unified.allSources') }}</button>
-          <button :class="{ active: localOnly }" :aria-pressed="localOnly" @click="localOnly = true">{{ t('unified.localFiles') }}</button>
+  <Teleport v-if="toolbarTarget&&toolbarReady" :to="toolbarTarget"><div v-if="!detail" class="library-tools" :class="{'is-scanning':libraryScanning}"><button v-if="isSearchPage" class="round-button" :aria-label="mode==='grid'?t('mediaServer.listView'):t('mediaServer.gridView')" @click="toggleMode()"><Grid2X2 v-if="mode==='grid'" :size="18"/><List v-else :size="18"/></button>        <div v-if="isCategoryPage && !isSearchPage && !isLibrarySettingsPage && !isServerCategoryPage && !isGenreIndexPage" class="source-scope" role="group" :aria-label="t('unified.sourceScope')">
+          <button :class="{ active: !localOnly }" :aria-pressed="!localOnly" @click="setLocalOnlyFilter(false)">{{ t('unified.allSources') }}</button>
+          <button :class="{ active: localOnly }" :aria-pressed="localOnly" @click="setLocalOnlyFilter(true)">{{ t('unified.localFiles') }}</button>
         </div>
         <button v-if="section === 'home' || libraryScanning" class="round-button" :disabled="refreshing" :aria-label="t('common.refresh')" :aria-busy="refreshing" @click="refresh()">
           <HomeRefreshIndicator v-if="section === 'home'" :size="18" :busy="refreshing" />
@@ -888,7 +904,7 @@ const { ambientStyle: workspaceAmbientStyle } = useWorkspaceAmbient({
         </button>
         <button v-if="section === 'home'" class="round-button" data-testid="unified-manage-home" :aria-label="t('media.manager')" @click="showHomeManagement = true"><List :size="18" /></button>
         <button v-if="section === 'home'" class="round-button" aria-label="Trakt" title="Trakt" @click="showTraktAccount = true"><TraktAvatar v-if="traktStatus.connected" :src="traktAccount?.avatar" :size="32" /><img v-else :src="traktLogo" alt="Trakt" width="26" height="26" /></button>
-        <button v-if="(isCategoryPage || isServerRootPage || isFolderPage || section === 'files') && !isGenreIndexPage && !isLibrarySettingsPage && !isSearchPage" class="round-button" :aria-label="collectionMode === 'grid' ? t('mediaServer.listView') : t('mediaServer.gridView')" @click="collectionMode = collectionMode === 'grid' ? 'list' : 'grid'"><Grid2X2 v-if="collectionMode === 'grid'" :size="18" /><List v-else :size="18" /></button>
+        <button v-if="(isCategoryPage || isServerRootPage || isFolderPage || section === 'files') && !isGenreIndexPage && !isLibrarySettingsPage && !isSearchPage" class="round-button" :aria-label="collectionMode === 'grid' ? t('mediaServer.listView') : t('mediaServer.gridView')" @click="toggleMode()"><Grid2X2 v-if="collectionMode === 'grid'" :size="18" /><List v-else :size="18" /></button>
         <button v-if="section === 'collection' && (browseSelection || playlistReordering)" class="round-button" @click="browseSelection = false; selectedObjectItems = []; playlistReordering = false; libraryBrowser?.finishReorder()">{{ t('unified.reorderDone') }}</button>
         <a-dropdown v-if="isCategoryPage && !isServerCategoryPage && !isGenreIndexPage && !isLibrarySettingsPage && !isSearchPage && (isCatalogPage ? isCatalogMediaPage : !['local:daily', 'local:top-rated', 'local:playlist', 'custom-series'].includes(selectedHomeRowKey) && !selectedHomeRowKey.startsWith('local:playlist:group:'))" trigger="click" position="br">
           <button class="round-button more-button server-sort-button" :aria-label="t('unified.sortLabel')"><span>{{ t(`unified.sort.${browseSort}`) }}</span><ArrowDown v-if="browseSortDescending" :size="16" /><ArrowUp v-else :size="16" /></button>
@@ -927,8 +943,8 @@ const { ambientStyle: workspaceAmbientStyle } = useWorkspaceAmbient({
     <button type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
   </div>
   <div v-if="isSearchPage && (!toolbarTarget || !detail)" class="source-scope search-scopes" @focusin="revealSearchScope" role="group" :aria-label="t('unified.sourceScope')">
-    <button type="button" :class="{active:!localOnly}" :aria-pressed="!localOnly" @click="localOnly=false">媒体库</button>
-    <button type="button" :class="{active:localOnly}" :aria-pressed="localOnly" @click="localOnly=true">本地文件</button>
+    <button type="button" :class="{active:!localOnly}" :aria-pressed="!localOnly" @click="setLocalOnlyFilter(false)">媒体库</button>
+    <button type="button" :class="{active:localOnly}" :aria-pressed="localOnly" @click="setLocalOnlyFilter(true)">本地文件</button>
     <button v-for="server in sources.accounts.filter(a=>['jellyfin','emby','plex'].includes(a.providerId))" :key="server.id" type="button"
       @click="emit('server',server.id,{kind:'search',query:query||'',title:query||'搜索'})">{{server.name}}</button>
   </div>
@@ -996,7 +1012,7 @@ const { ambientStyle: workspaceAmbientStyle } = useWorkspaceAmbient({
           </div>
         </div>
 
-  <UnifiedMediaRow v-else-if="selectedHomeRow" :row="selectedHomeRow" :mode="mode" :show-more="false"/><VideoNotesWorkspace v-else-if="route==='video-notes'" /><UnifiedLibraryBrowser v-else-if="route!=='home'&&route!=='library'" ref="libraryBrowser" :route="route==='library-shortcuts'?'library':route" :mode="collectionMode" :sort="browseSort" :sort-descending="browseSortDescending" :local-only="localOnly" :daily-items="dailyRecommendations" :card="localCard" :selection="browseSelection?selectedObjectKeys:undefined" @navigate="showCatalog" @title="catalogTitle=$event" @play="playCatalog" @custom-series="showCustomSeries" @placement="handleCatalogPlacement"/>
+  <UnifiedMediaRow v-else-if="selectedHomeRow" :row="selectedHomeRow" :mode="mode" :show-more="false" :always-show-titles="isSearchPage"/><VideoNotesWorkspace v-else-if="route==='video-notes'" /><UnifiedLibraryBrowser v-else-if="route!=='home'&&route!=='library'" ref="libraryBrowser" :route="route==='library-shortcuts'?'library':route" :mode="collectionMode" :sort="browseSort" :sort-descending="browseSortDescending" :local-only="localOnly" :daily-items="dailyRecommendations" :card="localCard" :selection="browseSelection?selectedObjectKeys:undefined" @navigate="showCatalog" @title="catalogTitle=$event" @play="playCatalog" @custom-series="showCustomSeries" @placement="handleCatalogPlacement"/>
   </template>
   <section v-if="reorderRoute" class="shelf"><h2>重新排序</h2><div v-for="item in filter(reorderRoute)" :key="item.id" class="source-option"><span>{{item.name}}</span><Button variant="ghost" aria-label="上移成员" @click="reorder(item.id,-1)"><ArrowUp :size="15" :stroke-width="1.75" /></Button><Button variant="ghost" aria-label="下移成员" @click="reorder(item.id,1)"><ArrowDown :size="15" :stroke-width="1.75" /></Button></div><Button @click="reorderRoute=''">完成</Button></section>
   <div v-if="selected.length||selectionMode" class="poster-selection-bar"><span>{{t('posterMenu.selectedCount',{count:selected.length})}}</span><button @click="selectionMode=false;selected=[]">{{t('common.cancel')}}</button></div>

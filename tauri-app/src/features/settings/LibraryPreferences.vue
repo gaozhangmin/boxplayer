@@ -20,6 +20,11 @@ const generalToggles = [
   { key: 'showMissingSeasons', zh: '显示缺失季', en: 'Show missing seasons' },
   { key: 'showMissingEpisodes', zh: '显示缺失集', en: 'Show missing episodes' },
 ] as const
+const rememberToggles = [
+  { key: 'rememberLayout', zh: '记住布局', en: 'Remember layout' },
+  { key: 'rememberFilter', zh: '记住筛选', en: 'Remember filtering' },
+  { key: 'rememberSort', zh: '记住排序', en: 'Remember sorting' },
+] as const
 const seriesToggles = [
   { key: 'showMovies', zh: '电影列表中显示系列', en: 'Show series in movie lists' },
   { key: 'showTV', zh: '电视剧列表中显示系列', en: 'Show series in TV lists' },
@@ -85,6 +90,27 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
             <option v-if="item.key !== 'dailyPicks'" value="off">{{ text('关闭', 'Off') }}</option>
           </select>
         </label>
+        <label class="preference-row">
+          <span>{{ text('默认布局', 'Default layout') }}</span>
+          <select
+            data-testid="general-defaultLayout"
+            :value="generalPreferences.defaultLayout === 'list' ? 'list' : 'grid'"
+            @change="changeSelect('general', 'defaultLayout', $event)"
+          >
+            <option value="grid">{{ text('网格', 'Grid') }}</option>
+            <option value="list">{{ text('列表', 'List') }}</option>
+          </select>
+        </label>
+        <div v-for="item in rememberToggles" :key="item.key" class="preference-row">
+          <span>{{ text(item.zh, item.en) }}</span>
+          <BpSwitch
+            :model-value="Boolean(generalPreferences[item.key])"
+            :data-testid="'general-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleSwitch('general', item.key, value)"
+          />
+        </div>
       </div>
     </fieldset>
     <fieldset v-if="activeSection !== 'library'" :disabled="disabled" data-testid="series-preferences">

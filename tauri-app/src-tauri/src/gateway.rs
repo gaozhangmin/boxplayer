@@ -249,6 +249,7 @@ pub struct Gateway {
     refresh: RefreshHook,
     identity: IdentityHook,
     base: tokio::sync::OnceCell<String>,
+    network_diagnostics: Mutex<Option<Arc<crate::network_diagnostics::NetworkDiagnostics>>>,
 }
 fn failure(code: &'static str, message: &'static str) -> AppError {
     AppError::new(code, message, true)
@@ -383,7 +384,18 @@ impl Gateway {
             refresh,
             identity,
             base: tokio::sync::OnceCell::new(),
+            network_diagnostics: Mutex::new(None),
         }))
+    }
+
+    pub fn attach_network_diagnostics(&self, reporter: Arc<crate::network_diagnostics::NetworkDiagnostics>) {
+        if let Ok(mut slot) = self.network_diagnostics.lock() {
+            *slot = Some(reporter);
+        }
+    }
+
+    pub fn network_diagnostics(&self) -> Option<Arc<crate::network_diagnostics::NetworkDiagnostics>> {
+        self.network_diagnostics.lock().ok().and_then(|g| g.clone())
     }
     pub async fn start(self: &Arc<Self>) -> Result<String, AppError> {
         let base = self
@@ -708,8 +720,18 @@ impl Gateway {
                     .client(&request.account_id)
                     .unwrap_or(crate::network_proxy::client()?)
             };
+            let is_emby_api = request.provider_id == "emby";
             let response = self
-                .send_controlled(&client, method, request.url, headers, request.body,flow, request.provider_id == "emby")
+                .send_controlled(
+                    &client,
+                    method,
+                    request.url,
+                    headers,
+                    request.body,
+                    flow,
+                    is_emby_api,
+                    is_emby_api.then_some("api"),
+                )
                 .await?;
             let status = response.status().as_u16();
             let final_url = response.url().to_string();
@@ -747,21 +769,157 @@ impl Gateway {
             }
         }
     }
-    pub(crate) async fn send(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool)->Result<reqwest::Response,AppError>{self.send_controlled(client,method,url,headers,body,None,emby_compat).await}
+    pub(crate) async fn send(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool)->Result<reqwest::Response,AppError>{
+        let is_emby_stream = headers.keys().any(|k| matches!(k.to_ascii_lowercase().as_str(), "x-emby-token" | "x-emby-authorization"))
+            || url.to_ascii_lowercase().contains("/emby/");
+        self.send_controlled(client,method,url,headers,body,None,emby_compat, is_emby_stream.then_some("playback")).await
+    }
     async fn send_controlled(
+        &self,
+        client: &Client,
+        method: Method,
+        url: String,
+        headers: Headers,
+        body: Option<Vec<u8>>,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+        emby_compat: bool,
+        emby_report_phase: Option<&str>,
+    ) -> Result<reqwest::Response, AppError> {
+        let initial_compat = emby_compat
+            && Url::parse(&url)
+                .ok()
+                .is_some_and(|u| uses_emby_compat_user_agent(&u));
+        let configured_ua = if initial_compat {
+            "senplayer"
+        } else {
+            headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+                .map(|(_, v)| {
+                    let lower = v.to_ascii_lowercase();
+                    if lower.contains("senplayer") {
+                        "senplayer"
+                    } else if lower.contains("boxplayer") {
+                        "boxplayer"
+                    } else {
+                        "custom"
+                    }
+                })
+                .unwrap_or("boxplayer")
+        };
+        let response = self
+            .send_controlled_once(
+                client,
+                method.clone(),
+                url.clone(),
+                headers.clone(),
+                body.clone(),
+                flow.clone(),
+                emby_compat,
+                false,
+            )
+            .await?;
+        let status = response.status().as_u16();
+        let initial_server_header = crate::network_diagnostics::extract_server_header_map(response.headers());
+        let initial_ct = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        if emby_report_phase.is_some() && !initial_compat && status == 403 && flow.is_none() {
+            let retry = self
+                .send_controlled_once(
+                    client,
+                    method.clone(),
+                    url.clone(),
+                    headers,
+                    body,
+                    None,
+                    emby_compat,
+                    true,
+                )
+                .await?;
+            let retry_status = retry.status().as_u16();
+            let retry_header = crate::network_diagnostics::extract_server_header_map(retry.headers())
+                .or(initial_server_header);
+            let retry_ct = retry
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned)
+                .or(initial_ct);
+            if let Some(reporter) = self.network_diagnostics() {
+                let phase = emby_report_phase.unwrap_or("api").to_string();
+                let op = if phase == "playback" { "Playback" } else if url.contains("AuthenticateByName") { "AuthenticateUserByName" } else { "EmbyRequest" };
+                if (200..300).contains(&retry_status) {
+                    reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                        service: "emby".into(),
+                        method: method.to_string(),
+                        url: Some(url),
+                        operation: Some(op.into()),
+                        status_code: Some(403),
+                        retry_status_code: Some(retry_status),
+                        user_agent_retry: Some("recovered".into()),
+                        configured_user_agent_class: Some(configured_ua.into()),
+                        access_phase: Some(phase),
+                        server_header: retry_header,
+                        ..Default::default()
+                    });
+                } else if matches!(retry_status, 403 | 418 | 451) {
+                    reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                        service: "emby".into(),
+                        method: method.to_string(),
+                        url: Some(url),
+                        operation: Some(op.into()),
+                        status_code: Some(403),
+                        retry_status_code: Some(retry_status),
+                        user_agent_retry: Some("failed".into()),
+                        configured_user_agent_class: Some(configured_ua.into()),
+                        access_phase: Some(phase),
+                        content_type: retry_ct,
+                        server_header: retry_header,
+                        ..Default::default()
+                    });
+                }
+            }
+            return Ok(retry);
+        }
+        if let Some(phase) = emby_report_phase {
+            if matches!(status, 403 | 418 | 451) {
+                if let Some(reporter) = self.network_diagnostics() {
+                    let op = if phase == "playback" { "Playback" } else if url.contains("AuthenticateByName") { "AuthenticateUserByName" } else { "EmbyRequest" };
+                    reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                        service: "emby".into(),
+                        method: method.to_string(),
+                        url: Some(url),
+                        operation: Some(op.into()),
+                        status_code: Some(status),
+                        configured_user_agent_class: Some(configured_ua.into()),
+                        access_phase: Some(phase.into()),
+                        content_type: initial_ct,
+                        server_header: initial_server_header,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        Ok(response)
+    }
+    async fn send_controlled_once(
         &self,
         client: &Client,
         mut method: Method,
         url: String,
         mut headers: Headers,
         mut body: Option<Vec<u8>>,
-        flow:Option<crate::transfer::upload::UploadFlow>,
+        flow: Option<crate::transfer::upload::UploadFlow>,
         emby_compat: bool,
+        force_senplayer_ua: bool,
     ) -> Result<reqwest::Response, AppError> {
         let mut url = parsed_url(&url)?;
         for hop in 0..=5 {
             let mut builder = client.request(method.clone(), url.clone());
-            let compat = emby_compat && uses_emby_compat_user_agent(&url);
+            let compat = force_senplayer_ua || (emby_compat && uses_emby_compat_user_agent(&url));
             if compat {
                 builder = builder.header(reqwest::header::USER_AGENT, EMBY_COMPAT_USER_AGENT);
             }

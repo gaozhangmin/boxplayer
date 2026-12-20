@@ -19,6 +19,8 @@ fn now() -> u64 {
 #[derive(Default, Serialize, Deserialize)]
 struct Data {
     install: Option<Uuid>,
+    #[serde(default)]
+    opt_out: bool,
     events: Vec<Value>,
     day: u64,
     opened: bool,
@@ -180,16 +182,35 @@ pub struct Usage {
     wake: tokio::sync::Notify,
 }
 impl Usage {
-    pub fn open(file: PathBuf) -> Arc<Self> {
-        let data = std::fs::read(&file)
+    pub fn open(file: PathBuf, enabled_by_default: bool) -> Arc<Self> {
+        let mut data: Data = std::fs::read(&file)
             .ok()
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
+        let mut changed = false;
+        if !enabled_by_default {
+            if !data.opt_out || data.install.is_some() || !data.events.is_empty() {
+                data = Data {
+                    opt_out: true,
+                    ..Default::default()
+                };
+                changed = true;
+            }
+        } else if !data.opt_out && data.install.is_none() {
+            data.install = Some(Uuid::new_v4());
+            data.emit("first_open", json!({"cohort":"unknown"}), now());
+            changed = true;
+        }
         let queue = Arc::new(Self {
             file,
             data: Mutex::new(data),
             wake: Default::default(),
         });
+        if changed {
+            if let Ok(d) = queue.data.lock() {
+                let _ = queue.save(&d);
+            }
+        }
         if !cfg!(debug_assertions) {
             let q = queue.clone();
             tauri::async_runtime::spawn(async move {
@@ -197,6 +218,24 @@ impl Usage {
             });
         }
         queue
+    }
+    pub fn set_enabled(&self, enabled: bool) -> Result<(), String> {
+        let mut d = self.data.lock().map_err(|_| "storage".to_string())?;
+        if enabled {
+            d.opt_out = false;
+            if d.install.is_none() {
+                let at = now();
+                d.install = Some(Uuid::new_v4());
+                d.emit("first_open", json!({"cohort":"unknown"}), at);
+                d.activity(at, None);
+            }
+        } else {
+            *d = Data {
+                opt_out: true,
+                ..Default::default()
+            };
+        }
+        self.save(&d).map_err(|_| "storage".to_string())
     }
     fn save(&self, d: &Data) -> std::io::Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(self.file.parent().unwrap())?;
@@ -339,21 +378,29 @@ pub fn usage_event(
     };
     match action.as_str() {
         "status" => {
-            return Ok(if d.install.is_some() {
+            return Ok(if !d.opt_out && d.install.is_some() {
                 "enabled"
             } else {
                 "disabled"
             }
             .into())
         }
-        "disable" => *d = Data::default(),
-        "enable" if d.install.is_none() => {
-            d.install = Some(Uuid::new_v4());
-            d.emit("first_open", json!({"cohort":"unknown"}), at);
-            d.activity(at, None);
-            profile(&mut d);
+        "disable" => {
+            *d = Data {
+                opt_out: true,
+                ..Default::default()
+            };
         }
-        _ if d.install.is_none() => return Ok(result),
+        "enable" => {
+            d.opt_out = false;
+            if d.install.is_none() {
+                d.install = Some(Uuid::new_v4());
+                d.emit("first_open", json!({"cohort":"unknown"}), at);
+                d.activity(at, None);
+                profile(&mut d);
+            }
+        }
+        _ if d.opt_out || d.install.is_none() => return Ok(result),
         "open" | "progress" => {
             let changed = action == "open" && profile(&mut d);
             if !d.activity(
@@ -446,6 +493,31 @@ mod tests {
             .unwrap()
             .contains("private"));
         assert_eq!(d.events[1]["source"], "unknown");
+    }
+
+    #[test]
+    fn unified_switch_defaults_on_and_opt_out_clears_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("usage.json");
+        let usage = Usage::open(path.clone(), true);
+        {
+            let d = usage.data.lock().unwrap();
+            assert!(!d.opt_out);
+            assert!(d.install.is_some());
+            assert_eq!(d.events.len(), 1);
+            assert_eq!(d.events[0]["event_name"], "first_open");
+        }
+        usage.set_enabled(false).unwrap();
+        {
+            let d = usage.data.lock().unwrap();
+            assert!(d.opt_out);
+            assert!(d.install.is_none());
+            assert!(d.events.is_empty());
+        }
+        let reopened = Usage::open(path, true);
+        let d = reopened.data.lock().unwrap();
+        assert!(d.opt_out);
+        assert!(d.install.is_none());
     }
 
     #[tokio::test]

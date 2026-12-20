@@ -745,29 +745,77 @@ async fn negotiate(
     profile["Name"] = "BoxPlayer mpv".into();
     let mut body = json!({"DeviceProfile":profile});
     streams.apply(&mut body);
+    let playback_url = format!(
+        "{}{}?{}",
+        url::Url::parse(&account.base_url)
+            .unwrap()
+            .origin()
+            .ascii_serialization(),
+        format!("{item_path}/PlaybackInfo"),
+        query
+    );
     let response = api(
         accounts,
         gateway,
         &account,
         uuid::Uuid::new_v4().to_string(),
         "POST",
-        format!(
-            "{}{}?{}",
-            url::Url::parse(&account.base_url)
-                .unwrap()
-                .origin()
-                .ascii_serialization(),
-            format!("{item_path}/PlaybackInfo"),
-            query
-        ),
+        playback_url.clone(),
         Some(body),
     )
     .await?;
-    let data: Value =
-        serde_json::from_slice(&response.body).map_err(|_| error("服务器播放响应无效"))?;
+    let data: Value = match serde_json::from_slice(&response.body) {
+        Ok(value) => value,
+        Err(_) => {
+            if let Some(reporter) = gateway.network_diagnostics() {
+                let summary = crate::network_diagnostics::summarize_json_failure(&response.body);
+                reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                    service: account.provider_id.clone(),
+                    method: "POST".into(),
+                    url: Some(playback_url.clone()),
+                    operation: Some("GetPlaybackInfo".into()),
+                    status_code: Some(response.status),
+                    content_type: response.headers.get("content-type").cloned(),
+                    body_bytes: Some(response.body.len()),
+                    server_header: crate::network_diagnostics::extract_server_header(&response.headers),
+                    decoding_kind: Some(summary.decoding_kind.into()),
+                    coding_path: Some("$".into()),
+                    expected_type: Some("PlaybackInfoResponse".into()),
+                    actual_type: Some(summary.actual_type),
+                    response_top_keys: summary.response_top_keys,
+                    failed_node_shape: summary.failed_node_shape,
+                    decoding_hint: summary.decoding_hint,
+                    ..Default::default()
+                });
+            }
+            return Err(error("服务器播放响应无效"));
+        }
+    };
     let sources = data["MediaSources"]
         .as_array()
-        .ok_or_else(|| error("服务器未返回媒体源"))?;
+        .ok_or_else(|| {
+            if let Some(reporter) = gateway.network_diagnostics() {
+                let summary = crate::network_diagnostics::summarize_json_failure(&response.body);
+                reporter.record(crate::network_diagnostics::NetworkFailureInput {
+                    service: account.provider_id.clone(),
+                    method: "POST".into(),
+                    url: Some(playback_url.clone()),
+                    operation: Some("GetPlaybackInfo".into()),
+                    status_code: Some(response.status),
+                    content_type: response.headers.get("content-type").cloned(),
+                    body_bytes: Some(response.body.len()),
+                    server_header: crate::network_diagnostics::extract_server_header(&response.headers),
+                    decoding_kind: Some(if data["MediaSources"].is_null() { "key_not_found" } else { "type_mismatch" }.into()),
+                    coding_path: Some("MediaSources".into()),
+                    expected_type: Some("Array".into()),
+                    actual_type: Some(if data["MediaSources"].is_null() { "missing".into() } else { "non_array".into() }),
+                    response_top_keys: summary.response_top_keys,
+                    failed_node_shape: summary.failed_node_shape,
+                    ..Default::default()
+                });
+            }
+            error("服务器未返回媒体源")
+        })?;
     let filtered:Vec<Value>=sources.iter().filter(|source|selected_source.is_none_or(|id|source["Id"].as_str()==Some(id))).cloned().collect();
     let selected = if streams.force_transcode {
         filtered.iter()

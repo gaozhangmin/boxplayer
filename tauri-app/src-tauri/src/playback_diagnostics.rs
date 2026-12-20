@@ -61,7 +61,7 @@ impl Default for Stored {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticSettings {
-    enabled: bool,
+    pub enabled: bool,
     last_id: Option<String>,
 }
 
@@ -125,7 +125,7 @@ impl Diagnostics {
         Ok(())
     }
 
-    fn settings(&self) -> DiagnosticSettings {
+    pub fn settings(&self) -> DiagnosticSettings {
         let state = self.inner.lock().unwrap();
         DiagnosticSettings {
             enabled: state.stored.enabled,
@@ -498,9 +498,14 @@ pub fn playback_diagnostics_settings(
 #[tauri::command]
 pub fn playback_diagnostics_set_enabled(
     state: tauri::State<'_, Arc<Diagnostics>>,
+    usage: tauri::State<'_, Arc<crate::usage::Usage>>,
     enabled: bool,
 ) -> Result<DiagnosticSettings, AppError> {
-    state.inner().enable(enabled)
+    let settings = state.inner().enable(enabled)?;
+    if let Err(err) = usage.inner().set_enabled(enabled) {
+        return Err(AppError::io(std::io::Error::other(err)));
+    }
+    Ok(settings)
 }
 
 #[cfg(test)]
