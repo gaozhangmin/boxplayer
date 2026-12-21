@@ -812,14 +812,19 @@ const visibleHomeShelves=new Set<string>()
 let startupHomeEmitted=false
 function emitStartupHomeReadyIfReady(){
  if(startupHomeEmitted)return
+ if(props.route!=='home'){
+  startupHomeEmitted=true
+  emit('homeReady')
+  return
+ }
  const hasContent=homeServerContent.value||homeLayout.value.length>0||homeResumeItems.value.length>0||directResumeCards.value.length>0||homeRecentItems.value.length>0
  const settled=!catalog.loading&&!homeServerLoading.value
- if(props.route!=='home'||hasContent||settled){
+ if(hasContent||settled){
   startupHomeEmitted=true
   emit('homeReady')
  }
 }
-watch(()=>[props.route,catalog.loading,homeServerLoading.value,homeServerContent.value,homeLayout.value.length,homeResumeItems.value.length,directResumeCards.value.length],()=>{emitStartupHomeReadyIfReady()},{immediate:true})
+watch(()=>props.route==='home'?[props.route,catalog.loading,homeServerLoading.value,homeServerContent.value,homeLayout.value.length,homeResumeItems.value.length,directResumeCards.value.length]:[props.route],()=>{emitStartupHomeReadyIfReady()},{immediate:true})
 function homeRowVisibility(id:string,visible:boolean){if(visible)visibleHomeShelves.add(id);else visibleHomeShelves.delete(id)}
 function openHomeMenu(id:string){if(id==='sources')navigateHome('favorites');else navigateHome(categoryRouteForHomeId(id))}
 const media=computed(()=>({isScanning:catalog.scanning,scanProgress:catalog.scanCount,playlists:catalog.data.playlists}))
