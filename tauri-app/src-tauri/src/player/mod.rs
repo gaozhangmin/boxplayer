@@ -140,7 +140,7 @@ pub struct Snapshot {
     pub server_playback: Option<crate::server_playback::PlaybackContext>,
     pub server_media_source_id: Option<String>,
     #[serde(skip)]
-    server_selection: Option<Arc<crate::server_playback::Selection>>,
+    pub(crate) server_selection: Option<Arc<crate::server_playback::Selection>>,
     pub position: f64,
     pub duration: f64,
     pub buffered_position: f64,

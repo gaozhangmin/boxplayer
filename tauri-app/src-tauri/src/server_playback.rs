@@ -343,6 +343,7 @@ pub(crate) struct Selection {
     direct_only: bool,
     plex_part: Option<PlexPart>,
     source_id: String,
+    pub(crate) media_format: Option<crate::playback_diagnostics::MediaFormat>,
 }
 
 impl Selection {
@@ -450,7 +451,7 @@ pub(crate) async fn quality_media(
             audio_stream_index: audio,
             subtitle_stream_index: subtitle,
             plex_segmented_subtitle: separate_text,
-            media_format: None,
+            media_format: selected.selection.media_format.clone(),
         };
         return Ok((result, Some(context), Some(Vec::new())));
     }
@@ -686,11 +687,12 @@ async fn negotiate(
         for subtitle in &mut subtitles {
             accounts.media_headers(&mut subtitle.media)?
         }
+        let media_format = Some(crate::playback_diagnostics::MediaFormat::from_plex_media(chosen, part));
         return Ok(Negotiated {
             media,
             subtitles,
             selection: Selection { quality: "max".into(), context: None, profile,
-                direct_only: false, plex_part: Some(plex_part(media_index, part)), source_id },
+                direct_only: false, plex_part: Some(plex_part(media_index, part)), source_id, media_format },
         });
     }
     ServerPlaybackSettings {
@@ -925,11 +927,12 @@ async fn negotiate(
     for subtitle in &mut subtitles {
         accounts.media_headers(&mut subtitle.media)?
     }
+    let media_format = context.media_format.clone();
     Ok(Negotiated {
         media,
         subtitles,
         selection: Selection { quality, context: Some(context), profile: initial_profile,
-            direct_only, plex_part: None, source_id: source_id.into() },
+            direct_only, plex_part: None, source_id: source_id.into(), media_format },
     })
 }
 fn stream_index(value: &Value) -> Option<i32> {

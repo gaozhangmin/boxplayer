@@ -33,6 +33,10 @@ pub struct MediaFormat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color_transfer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_primaries: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interlaced: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
@@ -44,6 +48,8 @@ pub struct MediaFormat {
     pub audio_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_channels: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_sample_rate: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_passthrough: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,12 +77,15 @@ impl MediaFormat {
         merge_opt!(bit_depth);
         merge_opt!(hdr);
         merge_opt!(color_transfer);
+        merge_opt!(color_primaries);
+        merge_opt!(interlaced);
         merge_opt!(width);
         merge_opt!(height);
         merge_opt!(fps);
         merge_opt!(bitrate_bucket);
         merge_opt!(audio_codec);
         merge_opt!(audio_channels);
+        merge_opt!(audio_sample_rate);
         merge_opt!(audio_passthrough);
         merge_opt!(subtitle_codec);
         merge_opt!(decoder);
@@ -139,6 +148,8 @@ impl MediaFormat {
             );
             let trc = v["ColorTransfer"].as_str();
             fmt.color_transfer = trc.and_then(normalize_color_transfer);
+            fmt.color_primaries = v["ColorPrimaries"].as_str().and_then(normalize_color_primaries);
+            fmt.interlaced = v["IsInterlaced"].as_bool();
             let dv_profile = v["DvProfile"]
                 .as_u64()
                 .and_then(|p| u8::try_from(p).ok())
@@ -147,7 +158,17 @@ impl MediaFormat {
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .or_else(|| v["VideoRange"].as_str());
-            fmt.hdr = normalize_hdr(range_type, dv_profile, v["CodecTag"].as_str(), trc);
+            let mut hdr = normalize_hdr(range_type, dv_profile, v["CodecTag"].as_str(), trc);
+            if hdr.is_none() || hdr.as_deref() == Some("dv") {
+                if let Some(title) = v["DisplayTitle"].as_str().filter(|s| !s.is_empty()) {
+                    if let Some(refined) = normalize_hdr(Some(title), dv_profile, None, None) {
+                        if refined.starts_with("dv_p") || hdr.is_none() {
+                            hdr = Some(refined);
+                        }
+                    }
+                }
+            }
+            fmt.hdr = hdr;
             fmt.width = v["Width"]
                 .as_u64()
                 .and_then(|w| u32::try_from(w).ok())
@@ -173,9 +194,127 @@ impl MediaFormat {
                 .as_u64()
                 .and_then(|c| u8::try_from(c).ok())
                 .filter(|c| (1..=16).contains(c));
+            fmt.audio_sample_rate = a["SampleRate"]
+                .as_u64()
+                .and_then(|sr| u32::try_from(sr).ok())
+                .and_then(normalize_sample_rate);
         }
         if let Some(s) = subtitle {
             fmt.subtitle_codec = s["Codec"].as_str().and_then(normalize_subtitle_codec);
+        }
+        fmt
+    }
+
+    pub fn from_plex_media(media: &serde_json::Value, part: &serde_json::Value) -> Self {
+        fn plex_u64(v: &serde_json::Value) -> Option<u64> {
+            v.as_u64().or_else(|| v.as_str()?.parse().ok())
+        }
+        fn plex_f64(v: &serde_json::Value) -> Option<f64> {
+            v.as_f64().or_else(|| v.as_str()?.parse().ok())
+        }
+        let mut fmt = Self::default();
+        fmt.file_ext = part["file"].as_str().and_then(file_extension);
+        fmt.container = part["container"]
+            .as_str()
+            .or_else(|| media["container"].as_str())
+            .and_then(|raw| normalize_container(raw, fmt.file_ext.as_deref()));
+        fmt.video_codec = media["videoCodec"].as_str().and_then(normalize_video_codec);
+        fmt.video_profile = media["videoProfile"].as_str().and_then(normalize_profile);
+        fmt.audio_codec = media["audioCodec"].as_str().and_then(normalize_audio_codec);
+        fmt.audio_channels = plex_u64(&media["audioChannels"])
+            .and_then(|c| u8::try_from(c).ok())
+            .filter(|c| (1..=16).contains(c));
+        fmt.width = plex_u64(&media["width"])
+            .and_then(|w| u32::try_from(w).ok())
+            .filter(|w| (1..=16384).contains(w));
+        fmt.height = plex_u64(&media["height"])
+            .and_then(|h| u32::try_from(h).ok())
+            .filter(|h| (1..=16384).contains(h));
+        if let Some(kbps) = plex_u64(&media["bitrate"]).filter(|b| *b > 0) {
+            fmt.bitrate_bucket = bitrate_bucket(kbps.saturating_mul(1000));
+        }
+        let Some(streams) = part["Stream"].as_array() else {
+            return fmt;
+        };
+        let mut audio_selected = false;
+        for s in streams {
+            let kind = plex_u64(&s["streamType"]);
+            let selected = s["selected"].as_bool() == Some(true) || plex_u64(&s["selected"]) == Some(1);
+            match kind {
+                Some(1) => {
+                    if let Some(vc) = s["codec"].as_str().and_then(normalize_video_codec) {
+                        fmt.video_codec = Some(vc);
+                    }
+                    if let Some(vp) = s["profile"].as_str().and_then(normalize_profile) {
+                        fmt.video_profile = Some(vp);
+                    }
+                    let trc = s["colorTrc"].as_str();
+                    if let Some(ct) = trc.and_then(normalize_color_transfer) {
+                        fmt.color_transfer = Some(ct);
+                    }
+                    if let Some(cp) = s["colorPrimaries"].as_str().and_then(normalize_color_primaries) {
+                        fmt.color_primaries = Some(cp);
+                    }
+                    if let Some(scan) = s["scanType"].as_str() {
+                        let lower = scan.trim().to_ascii_lowercase();
+                        if lower.contains("interlaced") {
+                            fmt.interlaced = Some(true);
+                        } else if lower.contains("progressive") {
+                            fmt.interlaced = Some(false);
+                        }
+                    }
+                    let dv = plex_u64(&s["DOVIProfile"])
+                        .and_then(|p| u8::try_from(p).ok())
+                        .filter(|p| *p > 0);
+                    fmt.hdr = normalize_hdr(s["displayTitle"].as_str(), dv, None, trc);
+                    fmt.bit_depth = infer_bit_depth(
+                        plex_u64(&s["bitDepth"]).and_then(|d| u8::try_from(d).ok()),
+                        None,
+                        fmt.video_profile.as_deref(),
+                    );
+                    if let Some(w) = plex_u64(&s["width"])
+                        .and_then(|w| u32::try_from(w).ok())
+                        .filter(|w| (1..=16384).contains(w))
+                    {
+                        fmt.width = Some(w);
+                    }
+                    if let Some(h) = plex_u64(&s["height"])
+                        .and_then(|h| u32::try_from(h).ok())
+                        .filter(|h| (1..=16384).contains(h))
+                    {
+                        fmt.height = Some(h);
+                    }
+                    if let Some(fps) = plex_f64(&s["frameRate"]).and_then(normalize_fps) {
+                        fmt.fps = Some(fps);
+                    }
+                }
+                Some(2) if selected || !audio_selected => {
+                    if selected {
+                        audio_selected = true;
+                    }
+                    if let Some(ac) = s["codec"].as_str().and_then(normalize_audio_codec) {
+                        fmt.audio_codec = Some(ac);
+                    }
+                    if let Some(ch) = plex_u64(&s["channels"])
+                        .and_then(|c| u8::try_from(c).ok())
+                        .filter(|c| (1..=16).contains(c))
+                    {
+                        fmt.audio_channels = Some(ch);
+                    }
+                    if let Some(sr) = plex_u64(&s["samplingRate"])
+                        .and_then(|r| u32::try_from(r).ok())
+                        .and_then(normalize_sample_rate)
+                    {
+                        fmt.audio_sample_rate = Some(sr);
+                    }
+                }
+                Some(3) if selected => {
+                    if let Some(sc) = s["codec"].as_str().and_then(normalize_subtitle_codec) {
+                        fmt.subtitle_codec = Some(sc);
+                    }
+                }
+                _ => {}
+            }
         }
         fmt
     }
@@ -238,9 +377,15 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     color_transfer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    color_primaries: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interlaced: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     audio_codec: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_channels: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_sample_rate: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     audio_passthrough: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -523,14 +668,22 @@ pub fn normalize_container(raw: &str, file_ext: Option<&str>) -> Option<String> 
 pub fn normalize_video_codec(raw: &str) -> Option<String> {
     let lower = raw.trim().to_ascii_lowercase();
     let lower = lower.strip_prefix("video/").unwrap_or(&lower);
-    if lower.is_empty() {
+    if lower.is_empty() || matches!(lower, "boxd" | "unknown" | "none") {
         return None;
+    }
+    if lower == "x-vnd.on2.vp9" {
+        return Some("vp9".into());
+    }
+    if lower == "x-vnd.on2.vp8" {
+        return Some("vp8".into());
     }
     let head = lower.split('.').next().unwrap_or(lower);
     let mapped = match head {
-        "hevc" | "h265" | "hvc1" | "hev1" | "dvhe" | "dvh1" => return Some("hevc".into()),
+        "hevc" | "h265" | "hvc1" | "hev1" | "dvhe" | "dvh1" | "dolby-vision" => return Some("hevc".into()),
         "avc" | "avc1" | "avc3" | "h264" | "x264" | "dvav" => return Some("h264".into()),
         "av01" | "av1" | "dav1" => return Some("av1".into()),
+        "vp09" | "vp9" => return Some("vp9".into()),
+        "vp08" | "vp8" => return Some("vp8".into()),
         "mp4v" | "mp4v-es" => return Some("mpeg4".into()),
         "mpeg2" | "mp2v" => return Some("mpeg2video".into()),
         "wvc1" | "vc-1" => return Some("vc1".into()),
@@ -543,8 +696,14 @@ pub fn normalize_video_codec(raw: &str) -> Option<String> {
 pub fn normalize_audio_codec(raw: &str) -> Option<String> {
     let lower = raw.trim().to_ascii_lowercase();
     let lower = lower.strip_prefix("audio/").unwrap_or(&lower);
-    if lower.is_empty() {
+    if lower.is_empty() || matches!(lower, "boxd" | "unknown" | "none") {
         return None;
+    }
+    if lower == "vnd.dts.hd" || lower.starts_with("vnd.dts.hd") {
+        return Some("dts_hd".into());
+    }
+    if lower == "vnd.dts" {
+        return Some("dts".into());
     }
     let head = lower.split('.').next().unwrap_or(lower);
     let mapped = match head {
@@ -651,6 +810,30 @@ pub fn normalize_color_transfer(raw: &str) -> Option<String> {
     sanitize_token(&lower, 24)
 }
 
+pub fn normalize_color_primaries(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() || matches!(lower.as_str(), "unknown" | "unspecified" | "auto") {
+        return None;
+    }
+    if lower.contains("2020") {
+        return Some("bt2020".into());
+    }
+    if lower.contains("709") {
+        return Some("bt709".into());
+    }
+    if lower.contains("p3") || lower.contains("432") || lower.contains("431") {
+        return Some("display_p3".into());
+    }
+    if lower.contains("601") || lower.contains("170m") || lower.contains("470bg") || lower.contains("smpte_c") {
+        return Some("bt601".into());
+    }
+    sanitize_token(&lower, 24)
+}
+
+pub fn normalize_sample_rate(hz: u32) -> Option<u32> {
+    (8_000..=384_000).contains(&hz).then_some(hz)
+}
+
 pub fn normalize_hdr(
     explicit_range: Option<&str>,
     dv_profile: Option<u8>,
@@ -746,6 +929,8 @@ pub fn capture_mpv_format(mpv: &crate::player::ffi::Mpv, snapshot: &Snapshot) ->
         fmt.pix_fmt = params["pixelformat"].as_str().and_then(normalize_pix_fmt);
         let gamma = params["gamma"].as_str();
         fmt.color_transfer = gamma.and_then(normalize_color_transfer);
+        fmt.color_primaries = params["primaries"].as_str().and_then(normalize_color_primaries);
+        fmt.interlaced = params["interlaced"].as_bool();
         let dolby_vision = params["colormatrix"].as_str() == Some("dolbyvision")
             || params["sig-peak"].as_f64().is_some() && params["primaries"].as_str() == Some("bt.2020");
         fmt.hdr = if params["colormatrix"].as_str() == Some("dolbyvision") {
@@ -767,6 +952,11 @@ pub fn capture_mpv_format(mpv: &crate::player::ffi::Mpv, snapshot: &Snapshot) ->
             .as_u64()
             .and_then(|v| u32::try_from(v).ok())
             .filter(|v| (1..=16384).contains(v));
+    }
+    if fmt.interlaced.is_none() {
+        fmt.interlaced = mpv
+            .json("video-frame-info")
+            .and_then(|info| info["interlaced"].as_bool());
     }
     if let Some(list) = mpv.json("track-list").and_then(|v| v.as_array().cloned()) {
         let mut video = None;
@@ -795,6 +985,10 @@ pub fn capture_mpv_format(mpv: &crate::player::ffi::Mpv, snapshot: &Snapshot) ->
         }
         if let Some(v) = video {
             fmt.video_codec = v["codec"].as_str().and_then(normalize_video_codec);
+            fmt.video_profile = v["codec-profile"]
+                .as_str()
+                .or_else(|| v["profile"].as_str())
+                .and_then(normalize_profile);
             if fmt.width.is_none() {
                 fmt.width = v["demux-w"]
                     .as_u64()
@@ -815,10 +1009,21 @@ pub fn capture_mpv_format(mpv: &crate::player::ffi::Mpv, snapshot: &Snapshot) ->
                 .as_u64()
                 .and_then(|c| u8::try_from(c).ok())
                 .filter(|c| (1..=16).contains(c));
+            fmt.audio_sample_rate = a["demux-samplerate"]
+                .as_u64()
+                .and_then(|sr| u32::try_from(sr).ok())
+                .and_then(normalize_sample_rate);
         }
         if let Some(s) = sub {
             fmt.subtitle_codec = s["codec"].as_str().and_then(normalize_subtitle_codec);
         }
+    }
+    if fmt.audio_sample_rate.is_none() {
+        fmt.audio_sample_rate = mpv
+            .json("audio-params")
+            .and_then(|p| p["samplerate"].as_u64())
+            .and_then(|sr| u32::try_from(sr).ok())
+            .and_then(normalize_sample_rate);
     }
     if fmt.fps.is_none() {
         fmt.fps = mpv.number("container-fps").and_then(normalize_fps);
@@ -1129,6 +1334,12 @@ impl Incident {
             media.file_ext = Some(ext.clone());
         }
         if let Some(hint) = snapshot
+            .and_then(|s| s.server_selection.as_ref())
+            .and_then(|sel| sel.media_format.as_ref())
+        {
+            media.merge_from(hint, true);
+        }
+        if let Some(hint) = snapshot
             .and_then(|s| s.server_playback.as_ref())
             .and_then(|ctx| ctx.media_format.as_ref())
         {
@@ -1194,8 +1405,11 @@ impl Incident {
                 bit_depth: media.bit_depth,
                 hdr: media.hdr,
                 color_transfer: media.color_transfer,
+                color_primaries: media.color_primaries,
+                interlaced: media.interlaced,
                 audio_codec: media.audio_codec,
                 audio_channels: media.audio_channels,
+                audio_sample_rate: media.audio_sample_rate,
                 audio_passthrough: media.audio_passthrough,
                 subtitle_codec: media.subtitle_codec,
                 decoder: media.decoder,
@@ -1400,11 +1614,60 @@ mod tests {
         assert_eq!(normalize_video_codec("wmv3").as_deref(), Some("wmv3"));
         assert_eq!(normalize_video_codec("WVC1").as_deref(), Some("vc1"));
         assert_eq!(normalize_video_codec("dvhe.08.06").as_deref(), Some("hevc"));
+        assert_eq!(normalize_video_codec("video/dolby-vision").as_deref(), Some("hevc"));
+        assert_eq!(normalize_video_codec("video/x-vnd.on2.vp9").as_deref(), Some("vp9"));
+        assert_eq!(normalize_video_codec("boxd"), None);
         assert_eq!(normalize_audio_codec("truehd").as_deref(), Some("truehd"));
         assert_eq!(normalize_audio_codec("mlp").as_deref(), Some("mlp"));
         assert_eq!(normalize_audio_codec("ac-4").as_deref(), Some("ac4"));
+        assert_eq!(normalize_audio_codec("audio/vnd.dts.hd").as_deref(), Some("dts_hd"));
         assert_eq!(normalize_audio_codec("wmav2").as_deref(), Some("wmav2"));
         assert_eq!(normalize_subtitle_codec("hdmv_pgs_subtitle").as_deref(), Some("pgs"));
+        assert_eq!(normalize_color_primaries("bt.2020").as_deref(), Some("bt2020"));
+        assert_eq!(normalize_color_primaries("bt.709").as_deref(), Some("bt709"));
+        assert_eq!(normalize_sample_rate(48_000), Some(48_000));
+        assert_eq!(normalize_sample_rate(0), None);
+
+        // Pre-playback Plex media parsing
+        let plex_media = serde_json::json!({
+            "container": "mkv",
+            "bitrate": 52_000u64,
+            "videoCodec": "hevc",
+            "videoProfile": "main 10",
+            "audioCodec": "dca",
+            "audioChannels": 6,
+            "width": 3840,
+            "height": 2160
+        });
+        let plex_part = serde_json::json!({
+            "file": "/volume1/private/Secret.Remux.2026.mkv",
+            "container": "mkv",
+            "Stream": [
+                {
+                    "streamType": 1, "codec": "hevc", "profile": "main 10", "bitDepth": 10,
+                    "colorTrc": "smpte2084", "colorPrimaries": "bt2020", "DOVIProfile": 7,
+                    "scanType": "progressive", "width": 3840, "height": 2160, "frameRate": 23.976
+                },
+                { "streamType": 2, "codec": "truehd", "channels": 8, "samplingRate": 48000, "selected": true },
+                { "streamType": 3, "codec": "pgs", "selected": true }
+            ]
+        });
+        let pfmt = MediaFormat::from_plex_media(&plex_media, &plex_part);
+        assert_eq!(pfmt.file_ext.as_deref(), Some("mkv"));
+        assert_eq!(pfmt.container.as_deref(), Some("matroska"));
+        assert_eq!(pfmt.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(pfmt.video_profile.as_deref(), Some("main_10"));
+        assert_eq!(pfmt.bit_depth, Some(10));
+        assert_eq!(pfmt.hdr.as_deref(), Some("dv_p7"));
+        assert_eq!(pfmt.color_transfer.as_deref(), Some("pq"));
+        assert_eq!(pfmt.color_primaries.as_deref(), Some("bt2020"));
+        assert_eq!(pfmt.interlaced, Some(false));
+        assert_eq!(pfmt.fps, Some(24));
+        assert_eq!(pfmt.bitrate_bucket.as_deref(), Some("30_60m"));
+        assert_eq!(pfmt.audio_codec.as_deref(), Some("truehd"));
+        assert_eq!(pfmt.audio_channels, Some(8));
+        assert_eq!(pfmt.audio_sample_rate, Some(48_000));
+        assert_eq!(pfmt.subtitle_codec.as_deref(), Some("pgs"));
 
         // Sanitized file extension ignores path/query and web scripts
         assert_eq!(
