@@ -36,8 +36,9 @@ async function refresh() {
   loading.value = true
   try {
     const items = await listVideoNotes()
-    notes.value = items
-    for (const item of items) {
+    const safeItems = Array.isArray(items) ? items : []
+    notes.value = safeItems
+    for (const item of safeItems) {
       if (item.thumbnailFile && !thumbs.value[item.id]) {
         void loadNoteThumbnail(item.thumbnailFile).then((url) => {
           if (url) thumbs.value = { ...thumbs.value, [item.id]: url }

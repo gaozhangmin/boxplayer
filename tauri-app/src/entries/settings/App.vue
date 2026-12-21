@@ -3,7 +3,7 @@ import { retryWithFocus } from '@/lib/retryFocus'
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { ArrowDownUp, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole, Search, X, Check } from 'lucide-vue-next'
+import { ArrowDownUp, Bookmark, FolderOpen, SlidersHorizontal, AppWindow, Globe, Database, HardDrive, Info, Download, Sparkles, ArrowLeft, ChevronsLeft, ChevronsRight, Monitor, Sun, Moon, ChevronRight, ChevronDown, Plus, Bot, Play, Volume2, Subtitles, Keyboard, Languages, Film, Layers, MessageSquare, CircleUserRound, RefreshCw, ExternalLink, Trophy, LockKeyhole, Search, X, Check } from 'lucide-vue-next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { toast } from 'vue-sonner'
@@ -15,6 +15,7 @@ import MacPlaybackPreferences from '@/features/settings/MacPlaybackPreferences.v
 import AppIconPreferences from '@/features/settings/AppIconPreferences.vue'
 import { appIcons } from '@/features/settings/appIcons'
 import LibraryPreferences from '@/features/settings/LibraryPreferences.vue'
+import VideoNotesWorkspace from '@/features/video-notes/VideoNotesWorkspace.vue'
 import PlaybackDiagnosticSettings from '@/features/settings/PlaybackDiagnosticSettings.vue'
 import LanguagePreferences from '@/features/settings/LanguagePreferences.vue'
 import DanmakuPreferences from '@/features/settings/DanmakuPreferences.vue'
@@ -60,18 +61,25 @@ const panelGroups = [
     en: '',
     items: [
       { id: 'sync', zh: '同步', en: 'Sync', icon: RefreshCw, tint: 'teal' },
+    ],
+  },
+  {
+    id: 'general-group',
+    zh: '通用',
+    en: 'General',
+    items: [
       { id: 'general', label: 'general' as const, icon: SlidersHorizontal, tint: 'gray' },
       { id: 'language', zh: '语言', en: 'Language', icon: Languages, tint: 'blue' },
     ],
   },
   {
-    id: 'ai-group',
-    zh: 'AI 与智能',
-    en: 'AI & Intelligence',
+    id: 'data-group',
+    zh: '数据',
+    en: 'Data',
     items: [
-      { id: 'providers', label: 'aiProviders' as const, icon: Bot, tint: 'primary' },
-      { id: 'add-provider', label: 'addAiProvider' as const, icon: Plus, tint: 'green' },
-      { id: 'ai', label: 'aiSettings' as const, icon: SlidersHorizontal, tint: 'purple' },
+      { id: 'video-notes', zh: '记录与视频笔记', en: 'Records & video notes', icon: Bookmark, tint: 'primary' },
+      { id: 'migration', label: 'dataMigration' as const, icon: Database, tint: 'purple' },
+      { id: 'storage', label: 'storage' as const, icon: HardDrive, tint: 'gray' },
     ],
   },
   {
@@ -104,6 +112,16 @@ const panelGroups = [
     ],
   },
   {
+    id: 'ai-group',
+    zh: 'AI 与智能',
+    en: 'AI & Intelligence',
+    items: [
+      { id: 'providers', label: 'aiProviders' as const, icon: Bot, tint: 'primary' },
+      { id: 'add-provider', label: 'addAiProvider' as const, icon: Plus, tint: 'green' },
+      { id: 'ai', label: 'aiSettings' as const, icon: SlidersHorizontal, tint: 'purple' },
+    ],
+  },
+  {
     id: 'desktop-group',
     zh: '桌面与网络',
     en: 'Desktop & Network',
@@ -111,8 +129,6 @@ const panelGroups = [
       { id: 'launch', label: 'launch' as const, icon: AppWindow, tint: 'gray' },
       { id: 'network', label: 'network' as const, icon: Globe, tint: 'blue' },
       { id: 'transfers', label: 'transfers' as const, icon: ArrowDownUp, tint: 'green' },
-      { id: 'migration', label: 'dataMigration' as const, icon: Database, tint: 'purple' },
-      { id: 'storage', label: 'storage' as const, icon: HardDrive, tint: 'gray' },
       { id: 'about', zh: '关于', en: 'About', icon: Info, tint: 'gray' },
     ],
   },
@@ -174,6 +190,7 @@ const panelSearchAliases: Record<string, string> = {
   sync: 'icloud trakt account 账号 同步',
   general: 'appearance theme accent color dark light icon nfo auto sign 外观 主题 主题色 深色 浅色 图标 诊断',
   language: 'locale audio subtitle 界面 音轨 字幕 语言',
+  'video-notes': 'records notes screenshots gallery 记录 视频笔记 截图 画廊',
   providers: 'ai model api key openai 模型 供应商',
   'add-provider': 'ai model add 添加 供应商',
   ai: 'ai media acquisition tmdb 智能 刮削',
@@ -488,6 +505,7 @@ onUnmounted(() => { disposed=true;window.removeEventListener('keydown', onSettin
               </div></section>
             </template>
             <MacPlaybackPreferences v-if="playbackMode" :mode="playbackMode" />
+            <VideoNotesWorkspace v-if="selectedPanel==='video-notes'" />
             <LibraryPreferences v-if="selectedPanel==='media-library'||selectedPanel==='series-versions'" :key="selectedPanel" :mode="selectedPanel==='media-library'?'library':'series'" />
             <section v-if="selectedPanel==='media-library'" class="settings-section"><h2>{{en?'Metadata & scraping':'刮削与元数据'}}</h2><div class="settings-card">
               <label class="setting-row"><span>{{en?'Prefer NFO file metadata':'优先使用 NFO 数据'}}</span><SwitchRoot class="settings-switch" data-testid="media-library-nfo-scraping-switch" :model-value="!!settings.value.nfoScrapingEnabled" @update:model-value="save({nfoScrapingEnabled:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>

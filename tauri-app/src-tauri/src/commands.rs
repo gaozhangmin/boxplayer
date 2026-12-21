@@ -3426,6 +3426,7 @@ pub async fn account_sync_overwrite_cloud(
         &state.gateway,
         &state.accounts,
         &state.library,
+        Some(&state.video_notes),
         &site,
         passphrase.as_deref(),
         favorite_folders.as_deref(),
@@ -3443,11 +3444,13 @@ pub async fn account_sync_overwrite_device(
         &state.gateway,
         &state.accounts,
         &state.library,
+        Some(&state.video_notes),
         &site,
     )
     .await?;
     let _ = app.emit("library:changed", ());
     let _ = app.emit("catalog:changed", ());
+    let _ = app.emit("video-notes:changed", ());
     if let Some(revision) = result.music_revision {
         let _ = app.emit("media-library:changed", revision);
     }

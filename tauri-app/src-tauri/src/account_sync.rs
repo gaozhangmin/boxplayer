@@ -2049,6 +2049,65 @@ pub struct SyncedWatchState {
     pub updated_at: u64,
 }
 
+fn deserialize_optional_string_or_int<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val: Option<Value> = Option::deserialize(deserializer)?;
+    Ok(match val {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Number(n)) => n.as_i64().filter(|v| *v > 0).map(|v| v.to_string()),
+        _ => None,
+    })
+}
+
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedVideoNote {
+    pub id: String,
+    #[serde(default)]
+    pub media_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_key: Option<String>,
+    #[serde(default)]
+    pub media_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season_number: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub episode_number: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_source_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_optional_string_or_int")]
+    pub tmdb_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_file_key: Option<String>,
+    #[serde(default)]
+    pub position_ms: i64,
+    #[serde(default)]
+    pub duration_ms: i64,
+    #[serde(default)]
+    pub note_text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_base64: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_mime: Option<String>,
+    #[serde(default)]
+    pub created_at: i64,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScrapedMediaChunk {
@@ -2063,6 +2122,8 @@ pub struct ScrapedMediaChunk {
     pub collections: Vec<SyncedCollection>,
     #[serde(default)]
     pub watch_states: Vec<SyncedWatchState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_notes: Option<Vec<SyncedVideoNote>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -2071,6 +2132,8 @@ pub struct ScrapedMediaAggregate {
     pub media_bindings: Vec<MediaBinding>,
     pub collections: Vec<SyncedCollection>,
     pub watch_states: Vec<SyncedWatchState>,
+    pub video_notes: Vec<SyncedVideoNote>,
+    pub has_video_notes: bool,
 }
 
 fn is_local_catalog_item(item: &Value) -> bool {
@@ -2332,33 +2395,65 @@ pub fn split_scraped_media_into_chunks(
     watch_states: Vec<SyncedWatchState>,
     max_chunk_bytes: usize,
 ) -> Result<Vec<ScrapedMediaChunk>, AppError> {
-    if works.is_empty() && bindings.is_empty() && collections.is_empty() && watch_states.is_empty() {
+    split_scraped_media_into_chunks_with_notes(
+        works,
+        bindings,
+        collections,
+        watch_states,
+        None,
+        max_chunk_bytes,
+    )
+}
+
+pub fn split_scraped_media_into_chunks_with_notes(
+    works: Vec<CanonicalWork>,
+    bindings: Vec<MediaBinding>,
+    collections: Vec<SyncedCollection>,
+    watch_states: Vec<SyncedWatchState>,
+    video_notes: Option<Vec<SyncedVideoNote>>,
+    max_chunk_bytes: usize,
+) -> Result<Vec<ScrapedMediaChunk>, AppError> {
+    let has_notes_field = video_notes.is_some();
+    let safe_notes = video_notes.unwrap_or_default();
+    if works.is_empty()
+        && bindings.is_empty()
+        && collections.is_empty()
+        && watch_states.is_empty()
+        && safe_notes.is_empty()
+    {
         return Ok(Vec::new());
     }
-    let empty = || ScrapedMediaChunk {
+    let empty = |init_notes: bool| ScrapedMediaChunk {
         schema_version: SYNC_SCHEMA_VERSION,
         // Reserve the maximum header width before assigning final indices.
         chunk_index: MAX_SCRAPED_CHUNKS - 1,
         total_chunks: MAX_SCRAPED_CHUNKS,
-        canonical_works: Vec::new(), media_bindings: Vec::new(),
-        collections: Vec::new(), watch_states: Vec::new(),
+        canonical_works: Vec::new(),
+        media_bindings: Vec::new(),
+        collections: Vec::new(),
+        watch_states: Vec::new(),
+        video_notes: init_notes.then(Vec::new),
     };
-    let encoded_size = |value: &ScrapedMediaChunk| serde_json::to_vec(value)
-        .map(|bytes| bytes.len())
-        .map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化媒体分片", false));
-    let base_size = encoded_size(&empty())?;
+    let encoded_size = |value: &ScrapedMediaChunk| {
+        serde_json::to_vec(value)
+            .map(|bytes| bytes.len())
+            .map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化媒体分片", false))
+    };
+    let base_size = encoded_size(&empty(has_notes_field))?;
     let mut chunks = Vec::new();
-    let mut current = empty();
+    let mut current = empty(has_notes_field);
     let mut current_size = base_size;
     // Serialize each record once instead of the growing chunk after every insert.
     macro_rules! append_records {
         ($records:expr, $field:ident) => {
             for record in $records {
-                let size = serde_json::to_vec(&record).map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化媒体记录", false))?.len();
+                let size = serde_json::to_vec(&record)
+                    .map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化媒体记录", false))?
+                    .len();
                 let comma = usize::from(!current.$field.is_empty());
                 if current_size > base_size && current_size + size + comma > max_chunk_bytes {
                     chunks.push(current);
-                    current = empty();
+                    current = empty(false);
                     current_size = base_size;
                 }
                 current_size += size + usize::from(!current.$field.is_empty());
@@ -2370,6 +2465,21 @@ pub fn split_scraped_media_into_chunks(
     append_records!(bindings, media_bindings);
     append_records!(collections, collections);
     append_records!(watch_states, watch_states);
+    for note in safe_notes {
+        let size = serde_json::to_vec(&note)
+            .map_err(|_| sync_err("SYNC_SERIALIZE", "无法序列化视频笔记记录", false))?
+            .len();
+        let existing_len = current.video_notes.as_ref().map_or(0, Vec::len);
+        let extra = usize::from(existing_len > 0) + usize::from(current.video_notes.is_none()) * 16;
+        if current_size > base_size && current_size + size + extra > max_chunk_bytes {
+            chunks.push(current);
+            current = empty(true);
+            current_size = base_size;
+        }
+        let list = current.video_notes.get_or_insert_with(Vec::new);
+        current_size += size + usize::from(!list.is_empty());
+        list.push(note);
+    }
     chunks.push(current);
     if chunks.len() > MAX_SCRAPED_CHUNKS {
         return Err(sync_err("SYNC_QUOTA", "已刮削媒体分片数量超出云端上限", false));
@@ -2387,6 +2497,16 @@ pub fn export_scraped_media_chunks_with_sources(
     resume: &[DirectVideoResume],
     source_map: &HashMap<String, ExportedSourceInfo>,
     music: &[Value],
+) -> Result<Vec<ScrapedMediaChunk>, AppError> {
+    export_scraped_media_chunks_with_sources_and_notes(catalog, resume, source_map, music, None)
+}
+
+pub fn export_scraped_media_chunks_with_sources_and_notes(
+    catalog: &Catalog,
+    resume: &[DirectVideoResume],
+    source_map: &HashMap<String, ExportedSourceInfo>,
+    music: &[Value],
+    video_notes: Option<Vec<SyncedVideoNote>>,
 ) -> Result<Vec<ScrapedMediaChunk>, AppError> {
     let mut work_index_by_key: HashMap<String, usize> = HashMap::new();
     let mut works: Vec<CanonicalWork> = Vec::new();
@@ -2615,11 +2735,12 @@ pub fn export_scraped_media_chunks_with_sources(
     let bound_keys: std::collections::HashSet<&str> = bindings.iter().map(|binding| binding.work_key.as_str()).collect();
     works.retain(|work| bound_keys.contains(work.work_key.as_str()));
 
-    split_scraped_media_into_chunks(
+    split_scraped_media_into_chunks_with_notes(
         works,
         bindings,
         collections,
         watch_states,
+        video_notes,
         MAX_SCRAPED_CHUNK_PLAIN_BYTES,
     )
 }
@@ -2691,6 +2812,10 @@ pub fn merge_scraped_media_chunks(
         agg.media_bindings.extend(chunk.media_bindings.iter().cloned());
         agg.collections.extend(chunk.collections.iter().cloned());
         agg.watch_states.extend(chunk.watch_states.iter().cloned());
+        if let Some(chunk_notes) = &chunk.video_notes {
+            agg.has_video_notes = true;
+            agg.video_notes.extend(chunk_notes.iter().cloned());
+        }
     }
     Ok(agg)
 }
@@ -3293,6 +3418,7 @@ async fn upload_full_overwrite_with_wrapped_at(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,
     library: &Library,
+    video_notes: Option<&crate::video_notes::Store>,
     site: &str,
     bearer_token: &str,
     user_id: &str,
@@ -3315,8 +3441,20 @@ async fn upload_full_overwrite_with_wrapped_at(
     let resume_data = library.direct_video_history()?;
     let music_document = crate::media_store::load(library)?;
     let music = music_document.data["music"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let scraped_chunks =
-        export_scraped_media_chunks_with_sources(&catalog_data, &resume_data, &source_map, music)?;
+    let exported_notes = match video_notes {
+        Some(store) => Some(store.export_for_account_sync(
+            crate::video_notes::ACCOUNT_SYNC_MAX_TOTAL_THUMB_BYTES,
+            crate::video_notes::ACCOUNT_SYNC_MAX_SINGLE_THUMB_BYTES,
+        )?),
+        None => None,
+    };
+    let scraped_chunks = export_scraped_media_chunks_with_sources_and_notes(
+        &catalog_data,
+        &resume_data,
+        &source_map,
+        music,
+        exported_notes,
+    )?;
     let media_work_count: usize = scraped_chunks.iter().map(|c| c.canonical_works.len()).sum();
 
     let snapshot_id = uuid::Uuid::new_v4().to_string();
@@ -3844,6 +3982,7 @@ pub async fn overwrite_cloud(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,
     library: &Library,
+    video_notes: Option<&crate::video_notes::Store>,
     site: &str,
     optional_passphrase: Option<&str>,
     favorite_folders: Option<&[RestoredFavoriteFolder]>,
@@ -3918,6 +4057,7 @@ pub async fn overwrite_cloud(
         gateway,
         accounts,
         library,
+        video_notes,
         site,
         &token,
         &user_id,
@@ -3943,6 +4083,7 @@ pub async fn overwrite_device(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,
     library: &Library,
+    video_notes: Option<&crate::video_notes::Store>,
     site: &str,
 ) -> Result<AccountSyncRestoreResult, AppError> {
     let (account, token, latest) = session_and_latest(gateway, accounts, site).await?;
@@ -3968,6 +4109,11 @@ pub async fn overwrite_device(
     let (source_count, source_map, restored) = apply_sources_snapshot(accounts, &sources, |map, stale| {
         restore_scraped_media_with_music_policy(library, &aggregate, map, sources.music_complete == Some(true), stale)
     })?;
+    if aggregate.has_video_notes {
+        if let Some(store) = video_notes {
+            let _ = store.import_from_account_sync(&aggregate.video_notes)?;
+        }
+    }
     let favorite_folders = resolve_restored_favorite_folders(&sources.favorite_folders, &source_map);
     Ok(AccountSyncRestoreResult {
         snapshot_id: latest["snapshotId"].as_str().unwrap_or("").to_owned(),
