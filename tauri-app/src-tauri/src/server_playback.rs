@@ -898,6 +898,9 @@ async fn negotiate(
         resolved_audio,
         resolved_subtitle,
     ));
+    if account.provider_id == "emby" {
+        gateway.mark_emby_account(&account.id);
+    }
     let context = PlaybackContext {
         media_source_id: source_id.into(),
         play_session_id: data["PlaySessionId"].as_str().unwrap_or("").into(),

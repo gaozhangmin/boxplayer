@@ -1160,3 +1160,61 @@ async fn gateway_records_terminal_403_reason_for_player_errors() {
     gateway.revoke(&url).await;
     server.abort();
 }
+
+#[tokio::test]
+async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senplayer_and_caches_host() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = calls.clone();
+    let app = Router::new().route(
+        "/videos/123/stream.mp4",
+        get(move |headers: HeaderMap| {
+            let calls_ref = calls_ref.clone();
+            async move {
+                calls_ref.fetch_add(1, Ordering::SeqCst);
+                let ua = headers
+                    .get(axum::http::header::USER_AGENT)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("");
+                if ua == "senplayer" {
+                    (StatusCode::OK, "ok-stream")
+                } else {
+                    (StatusCode::FORBIDDEN, "blocked")
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let base = format!("http://{addr}");
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+
+    // 1. Non-Emby account hitting 403 does NOT retry with senplayer (register_test disables URL refresh)
+    let mut non_emby = media(&base, "/videos/123/stream.mp4");
+    non_emby.account_id = "jellyfin-1".into();
+    non_emby.headers.insert("Authorization".into(), "MediaBrowser Token=\"tok\"".into());
+    let non_emby_url = gateway.register_test(non_emby).await.unwrap();
+    let resp0 = Client::new().get(&non_emby_url).send().await.unwrap();
+    assert_eq!(resp0.status(), StatusCode::FORBIDDEN);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // 2. Emby account (no /emby/ path, no X-Emby-* headers) hits 403 -> retries once with "senplayer" -> 200 OK
+    gateway.mark_emby_account("emby-1");
+    let mut emby_media = media(&base, "/videos/123/stream.mp4");
+    emby_media.account_id = "emby-1".into();
+    emby_media.headers.insert("Authorization".into(), "MediaBrowser Token=\"tok\"".into());
+    let emby_url = gateway.register_test(emby_media).await.unwrap();
+    let resp1 = Client::new().get(&emby_url).send().await.unwrap();
+    assert_eq!(resp1.status(), StatusCode::OK);
+    assert_eq!(resp1.text().await.unwrap(), "ok-stream");
+    assert_eq!(calls.load(Ordering::SeqCst), 3); // 1 (non-emby) + 1 (403) + 1 (senplayer 200)
+
+    // 3. Subsequent stream request to the same Emby host uses "senplayer" immediately (no extra 403)
+    let resp2 = Client::new().get(&emby_url).send().await.unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+
+    gateway.revoke(&non_emby_url).await;
+    gateway.revoke(&emby_url).await;
+    server.abort();
+}

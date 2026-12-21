@@ -251,6 +251,8 @@ pub struct Gateway {
     identity: IdentityHook,
     base: tokio::sync::OnceCell<String>,
     network_diagnostics: Mutex<Option<Arc<crate::network_diagnostics::NetworkDiagnostics>>>,
+    emby_accounts: Mutex<std::collections::HashSet<String>>,
+    emby_senplayer_hosts: Mutex<std::collections::HashSet<String>>,
 }
 fn failure(code: &'static str, message: &'static str) -> AppError {
     AppError::new(code, message, true)
@@ -386,7 +388,61 @@ impl Gateway {
             identity,
             base: tokio::sync::OnceCell::new(),
             network_diagnostics: Mutex::new(None),
+            emby_accounts: Mutex::new(std::collections::HashSet::new()),
+            emby_senplayer_hosts: Mutex::new(std::collections::HashSet::new()),
         }))
+    }
+
+    fn host_key(value: &str) -> Option<String> {
+        let parsed = Url::parse(value).ok()?;
+        let host = parsed.host_str()?.to_ascii_lowercase();
+        match parsed.port() {
+            Some(port) => Some(format!("{host}:{port}")),
+            None => Some(host),
+        }
+    }
+
+    pub(crate) fn mark_emby_account(&self, account_id: &str) {
+        if account_id.is_empty() {
+            return;
+        }
+        if let Ok(mut set) = self.emby_accounts.lock() {
+            if set.len() >= 128 {
+                set.clear();
+            }
+            set.insert(account_id.to_owned());
+        }
+    }
+
+    fn is_emby_account(&self, account_id: &str) -> bool {
+        !account_id.is_empty()
+            && self
+                .emby_accounts
+                .lock()
+                .ok()
+                .is_some_and(|set| set.contains(account_id))
+    }
+
+    fn remember_senplayer_host(&self, url: &str) {
+        let Some(key) = Self::host_key(url) else {
+            return;
+        };
+        if let Ok(mut set) = self.emby_senplayer_hosts.lock() {
+            if set.len() >= 128 {
+                set.clear();
+            }
+            set.insert(key);
+        }
+    }
+
+    fn host_requires_senplayer(&self, url: &str) -> bool {
+        let Some(key) = Self::host_key(url) else {
+            return false;
+        };
+        self.emby_senplayer_hosts
+            .lock()
+            .ok()
+            .is_some_and(|set| set.contains(&key))
     }
 
     pub fn attach_network_diagnostics(&self, reporter: Arc<crate::network_diagnostics::NetworkDiagnostics>) {
@@ -606,6 +662,9 @@ impl Gateway {
                 .any(|subtitle| subtitle.media.account_id == account_id)
         });
         self.cookies.remove(account_id);
+        if let Ok(mut set) = self.emby_accounts.lock() {
+            set.remove(account_id);
+        }
         let requests: Vec<_> = self
             .requests
             .lock()
@@ -730,6 +789,9 @@ impl Gateway {
                     .unwrap_or(crate::network_proxy::client()?)
             };
             let is_emby_api = request.provider_id == "emby";
+            if is_emby_api {
+                self.mark_emby_account(&request.account_id);
+            }
             let response = self
                 .send_controlled(
                     &client,
@@ -781,7 +843,10 @@ impl Gateway {
     pub(crate) async fn send(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool)->Result<reqwest::Response,AppError>{
         let is_emby_stream = headers.keys().any(|k| matches!(k.to_ascii_lowercase().as_str(), "x-emby-token" | "x-emby-authorization"))
             || url.to_ascii_lowercase().contains("/emby/");
-        self.send_controlled(client,method,url,headers,body,None,emby_compat, is_emby_stream.then_some("playback")).await
+        self.send_stream(client, method, url, headers, body, emby_compat, is_emby_stream).await
+    }
+    async fn send_stream(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool,is_emby:bool)->Result<reqwest::Response,AppError>{
+        self.send_controlled(client,method,url,headers,body,None,emby_compat, is_emby.then_some("playback")).await
     }
     async fn send_controlled(
         &self,
@@ -795,9 +860,10 @@ impl Gateway {
         emby_report_phase: Option<&str>,
     ) -> Result<reqwest::Response, AppError> {
         let initial_compat = emby_compat
-            && Url::parse(&url)
+            && (Url::parse(&url)
                 .ok()
-                .is_some_and(|u| uses_emby_compat_user_agent(&u));
+                .is_some_and(|u| uses_emby_compat_user_agent(&u))
+                || (emby_report_phase.is_some() && self.host_requires_senplayer(&url)));
         let configured_ua = if initial_compat {
             "senplayer"
         } else {
@@ -825,6 +891,7 @@ impl Gateway {
                 body.clone(),
                 flow.clone(),
                 emby_compat,
+                emby_report_phase.is_some(),
                 false,
             )
             .await?;
@@ -845,10 +912,15 @@ impl Gateway {
                     body,
                     None,
                     emby_compat,
+                    emby_report_phase.is_some(),
                     true,
                 )
                 .await?;
             let retry_status = retry.status().as_u16();
+            if (200..300).contains(&retry_status) {
+                self.remember_senplayer_host(&url);
+                self.remember_senplayer_host(retry.url().as_str());
+            }
             let retry_header = crate::network_diagnostics::extract_server_header_map(retry.headers())
                 .or(initial_server_header);
             let retry_ct = retry
@@ -923,12 +995,16 @@ impl Gateway {
         mut body: Option<Vec<u8>>,
         flow: Option<crate::transfer::upload::UploadFlow>,
         emby_compat: bool,
+        use_cached_senplayer_host: bool,
         force_senplayer_ua: bool,
     ) -> Result<reqwest::Response, AppError> {
         let mut url = parsed_url(&url)?;
         for hop in 0..=5 {
             let mut builder = client.request(method.clone(), url.clone());
-            let compat = force_senplayer_ua || (emby_compat && uses_emby_compat_user_agent(&url));
+            let compat = force_senplayer_ua
+                || (emby_compat
+                    && (uses_emby_compat_user_agent(&url)
+                        || (use_cached_senplayer_host && self.host_requires_senplayer(url.as_str()))));
             if compat {
                 builder = builder.header(reqwest::header::USER_AGENT, EMBY_COMPAT_USER_AGENT);
             }
@@ -1046,16 +1122,22 @@ impl Gateway {
                 headers.insert(name.into(), value.into());
             }
         }
+        let is_emby_stream = self.is_emby_account(&root_media.account_id)
+            || headers
+                .keys()
+                .any(|k| matches!(k.to_ascii_lowercase().as_str(), "x-emby-token" | "x-emby-authorization"))
+            || original.url.to_ascii_lowercase().contains("/emby/");
         let mut request_url = original.url.clone();
         let client = crate::network_proxy::client()?;
         let mut response = self
-            .send(
+            .send_stream(
                 &client,
                 method.clone(),
                 request_url.clone(),
                 headers.clone(),
                 None,
                 true,
+                is_emby_stream,
             )
             .await?;
         if resource.refresh_allowed
@@ -1098,7 +1180,7 @@ impl Gateway {
                 }
             }
             response = self
-                .send(&client, method.clone(), request_url.clone(), headers.clone(), None, true)
+                .send_stream(&client, method.clone(), request_url.clone(), headers.clone(), None, true, is_emby_stream)
                 .await?;
         }
         let manifest = response.status().is_success()
@@ -1198,8 +1280,8 @@ impl Gateway {
                         if tokio::time::Instant::now() >= deadline || resource.hls.generation() != generation {
                             break;
                         }
-                        let next = match tokio::time::timeout_at(deadline, gateway.send(
-                            &client, Method::GET, request_url.clone(), headers.clone(), None, true,
+                        let next = match tokio::time::timeout_at(deadline, gateway.send_stream(
+                            &client, Method::GET, request_url.clone(), headers.clone(), None, true, is_emby_stream,
                         )).await {
                             Ok(Ok(next)) => next,
                             Ok(Err(_)) => continue,
