@@ -380,7 +380,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
       }
       seen.add(id);directoryVideoIds.add(id);stats.discovered++;dirVideos++;pageVideos.push(row)
      }
-     const allowSharedMovieSidecars=dirVideos<=1&&!page.nextCursor
+     const allowSharedMovieSidecars=dirVideos<=1&&!('nextCursor' in page && page.nextCursor)
      const processVideoRow=async(row:(typeof page.entries)[number])=>{
       if(current!==scanGeneration)return
       const fileId='relativePath'in row?row.relativePath:row.id;const id=JSON.stringify([sourceId,row.id])
