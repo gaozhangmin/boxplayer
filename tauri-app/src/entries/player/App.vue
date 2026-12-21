@@ -3,9 +3,10 @@ import { sameTimeline, timelineArgument } from '@/features/player/timelineTarget
 import ContentLoading from '@/features/files/electron/ContentLoading.vue'
 import {danmakuPreferences,danmakuPreferencesError,initializeDanmakuPreferences,setDanmakuPreference} from '@/features/player/danmakuPreferences'
 import SubtitleTools from '@/features/player/SubtitleTools.vue'
-import { NotebookPen } from 'lucide-vue-next'
+import { Camera, NotebookPen } from 'lucide-vue-next'
 import DanmakuOverlay from '@/features/player/DanmakuOverlay.vue'
 import PlayerNotesDrawer from '@/features/player/PlayerNotesDrawer.vue'
+import { addVideoNote, captureNoteFrame } from '@/features/video-notes/store'
 import {nativeCall} from '@/platform/native'
 import { computed,watch, onMounted, onUnmounted, onErrorCaptured, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -560,6 +561,13 @@ function key(event: KeyboardEvent) {
     }
     return
   }
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.code === 'KeyS') {
+    if (active.value && !miniMode.value) {
+      event.preventDefault()
+      void quickScreenshotToNotes()
+    }
+    return
+  }
   if (event.code === 'Escape') {
     if (electronPlaybackRef.value?.hasActiveLayer()) {
       event.preventDefault()
@@ -618,9 +626,62 @@ function key(event: KeyboardEvent) {
 }
 const playbackPanelOpen = ref(false)
 const notesOpen = ref(false)
+const quickCapturing = ref(false)
 function seekFromNote(seconds: number) {
   void control('seek', seconds)
   wake()
+}
+async function quickScreenshotToNotes() {
+  const s = snapshot.value
+  if (!s || !active.value || quickCapturing.value) return
+  quickCapturing.value = true
+  try {
+    const captured = await captureNoteFrame()
+    if (!captured.imageDataUrl) {
+      showOsd('当前画面暂未就绪，截图失败')
+      return
+    }
+    const sourceId = s.sourceId || 'local'
+    const itemId = s.itemId || s.displayPath || s.title
+    await addVideoNote({
+      mediaKey: `${sourceId}:${s.itemId || s.title}`,
+      sourceId,
+      itemId,
+      mediaTitle: s.title || '未命名视频',
+      timestampSeconds: captured.positionSeconds,
+      durationSeconds: s.duration || 0,
+      note: '视频截图',
+      imageDataUrl: captured.imageDataUrl,
+      playbackTarget: s.serverPlayback
+        ? {
+            kind: 'server',
+            sourceId: s.sourceId,
+            itemId: s.itemId,
+            mediaSourceId: s.serverPlayback.mediaSourceId,
+            title: s.title,
+          }
+        : s.displayPath && s.sourceId === 'local'
+          ? {
+              kind: 'file',
+              sourceId: s.sourceId,
+              itemId: s.itemId,
+              path: s.displayPath,
+              title: s.title,
+            }
+          : {
+              kind: 'catalog',
+              sourceId: s.sourceId,
+              itemId: s.itemId,
+              title: s.title,
+            },
+    })
+    showOsd('已截图并保存到视频记录')
+  } catch (err) {
+    showOsd(asAppError(err).message || '截图失败')
+  } finally {
+    quickCapturing.value = false
+    wake()
+  }
 }
 onErrorCaptured(e => { error.value = asAppError(e).message; return false })
 onMounted(async () => { window.addEventListener('keydown', key, true); wake(); void initializeDanmakuPreferences().catch(cause=>{error.value=asAppError(cause).message}); if (isNative()) { fullscreen.value = await getCurrentWindow().isFullscreen(); unresize = await getCurrentWindow().onResized(async () => { fullscreen.value = await getCurrentWindow().isFullscreen() }) } })
@@ -657,10 +718,16 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
           <button type="button" class="soia-retry-btn" @click.stop="continueFromResumeAsk">{{ t('resumeContinue') }}</button>
         </div>
       </div>
-      <button v-if="active && snapshot?.sessionId && !miniMode && (controlsVisible || notesOpen)" type="button" class="soia-notes-toggle" :class="{ 'is-open': notesOpen }" data-testid="player-notes-toggle" title="视频笔记 (Cmd/Ctrl+Shift+N)" @click.stop="notesOpen = !notesOpen; wake()">
-        <NotebookPen :size="15" />
-        <span>笔记</span>
-      </button>
+      <div v-if="active && snapshot?.sessionId && !miniMode && (controlsVisible || notesOpen)" class="soia-notes-bar" :class="{ 'is-open': notesOpen }">
+        <button type="button" class="soia-notes-toggle" :disabled="quickCapturing" data-testid="player-quick-screenshot" title="截屏并收藏到视频记录 (Cmd/Ctrl+Shift+S)" @click.stop="void quickScreenshotToNotes()">
+          <Camera :size="15" />
+          <span>{{ quickCapturing ? '截图中...' : '截图' }}</span>
+        </button>
+        <button type="button" class="soia-notes-toggle" :class="{ 'is-open': notesOpen }" data-testid="player-notes-toggle" title="视频笔记 (Cmd/Ctrl+Shift+N)" @click.stop="notesOpen = !notesOpen; wake()">
+          <NotebookPen :size="15" />
+          <span>笔记</span>
+        </button>
+      </div>
       <PlayerNotesDrawer :snapshot="snapshot" :open="notesOpen" @close="notesOpen = false" @seek="seekFromNote" />
       <button v-if="skipSegment && !miniMode" class="soia-skip-segment" :class="{ 'is-panel-open': playbackPanelOpen }" :disabled="skipPending" @click.stop="skipCurrentServerSegment">
         {{ t(skipSegmentLabel[skipSegment.kind]) }}
@@ -687,9 +754,11 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 .soia-container.video-background { background: #000; transition: none; }
 .soia-skip-segment{position:absolute;right:32px;bottom:112px;z-index:2040;border-radius:999px;padding:8px 18px;background:rgba(20,22,26,.88);color:#fff;border:1px solid rgba(255,255,255,.25);cursor:pointer;transition:right .2s ease}
 .soia-skip-segment.is-panel-open{right:min(372px, calc(44vw + 32px))}
-.soia-notes-toggle{position:absolute;top:58px;right:22px;z-index:2140;display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(20,22,26,.82);color:#fff;font-size:13px;font-weight:500;cursor:pointer;backdrop-filter:blur(10px);transition:right .2s ease,background .15s ease}
+.soia-notes-bar{position:absolute;top:58px;right:22px;z-index:2140;display:inline-flex;align-items:center;gap:8px;transition:right .2s ease}
+.soia-notes-bar.is-open{right:min(380px, calc(42vw + 20px))}
+.soia-notes-toggle{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(20,22,26,.82);color:#fff;font-size:13px;font-weight:500;cursor:pointer;backdrop-filter:blur(10px);transition:background .15s ease}
 .soia-notes-toggle:hover,.soia-notes-toggle.is-open{background:var(--bp-brand-primary,#8b5cf6);border-color:transparent}
-.soia-notes-toggle.is-open{right:min(380px, calc(42vw + 20px))}
+.soia-notes-toggle:disabled{opacity:.6;cursor:default}
 .soia-resume-banner{position:absolute;left:32px;bottom:112px;z-index:2040;display:flex;align-items:center;gap:10px;border-radius:999px;padding:8px 16px;background:rgba(20,22,26,.86);color:#fff;border:1px solid rgba(255,255,255,.24);font-size:13px;backdrop-filter:blur(8px)}
 .soia-resume-divider{width:1px;height:14px;background:rgba(255,255,255,.32)}
 .soia-resume-action{background:none;border:none;color:#4ade80;font-weight:600;cursor:pointer;padding:0;font-size:13px}

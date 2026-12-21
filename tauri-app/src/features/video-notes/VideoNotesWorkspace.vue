@@ -24,6 +24,11 @@ const statusMessage = ref('')
 const editingNote = ref<VideoNote | null>(null)
 const editingText = ref('')
 const previewingNote = ref<VideoNote | null>(null)
+const viewMode = ref<'gallery' | 'notes'>('gallery')
+
+const screenshotNotes = computed(() =>
+  filteredGroups.value.flatMap((g) => g.notes).filter((n) => Boolean(n.thumbnailFile)),
+)
 
 const catalog = useVideoCatalog()
 
@@ -183,6 +188,10 @@ onUnmounted(() => {
         <input v-model="query" type="search" placeholder="搜索视频标题或笔记内容..." />
       </label>
       <div class="notes-ws-toolbar-right">
+        <div v-if="notes.length > 0" class="notes-ws-mode-switch" role="tablist">
+          <button type="button" :class="{ active: viewMode === 'gallery' }" @click="viewMode = 'gallery'">截图画廊</button>
+          <button type="button" :class="{ active: viewMode === 'notes' }" @click="viewMode = 'notes'">全部笔记</button>
+        </div>
         <span v-if="statusMessage" class="notes-ws-status">{{ statusMessage }}</span>
         <button
           v-if="notes.length > 0"
@@ -198,8 +207,44 @@ onUnmounted(() => {
 
     <div v-if="!loading && filteredGroups.length === 0" class="notes-ws-empty">
       <NotebookPen :size="36" />
-      <h3>{{ query ? '没有匹配的笔记' : '暂无视频笔记' }}</h3>
-      <p>在播放视频时点击右上角“笔记”按钮即可截取画面并记录时间戳笔记。</p>
+      <h3>{{ query ? '没有匹配的记录' : '暂无视频笔记与截图' }}</h3>
+      <p>在播放视频时点击右上角“截图”或“笔记”按钮即可自动保存画面与时间戳，点击截图可查看大图、打开文件位置或跳转播放。</p>
+    </div>
+
+    <div v-else-if="viewMode === 'gallery'" class="notes-ws-gallery-grid">
+      <p v-if="screenshotNotes.length === 0" class="notes-ws-empty-inline">当前筛选下暂无截图，可切换到“全部笔记”查看文字记录。</p>
+      <article v-for="note in screenshotNotes" :key="note.id" class="notes-ws-card">
+        <button type="button" class="notes-ws-thumb-wrap" @click="previewingNote = note">
+          <img
+            v-if="thumbs[note.id]"
+            :src="thumbs[note.id]"
+            :alt="note.note"
+            class="notes-ws-thumb"
+          />
+          <div v-else class="notes-ws-thumb notes-ws-thumb-empty">
+            <ImageIcon :size="22" />
+          </div>
+          <span class="notes-ws-time">{{ formatNoteTime(note.timestampSeconds) }}</span>
+        </button>
+        <div class="notes-ws-card-body">
+          <p class="notes-ws-ep">{{ note.mediaTitle }}<template v-if="note.episodeLabel"> · {{ note.episodeLabel }}</template></p>
+          <p class="notes-ws-text">{{ note.note }}</p>
+          <div class="notes-ws-card-footer">
+            <button type="button" class="notes-ws-icon" title="从此处播放" @click="playAtNote(note)">
+              <Play :size="13" />
+            </button>
+            <button type="button" class="notes-ws-icon" title="在文件夹中显示截图" @click="openThumbLocation(note)">
+              <FolderOpen :size="13" />
+            </button>
+            <button type="button" class="notes-ws-icon" title="编辑" @click="startEdit(note)">
+              <Pencil :size="13" />
+            </button>
+            <button type="button" class="notes-ws-icon danger" title="删除" @click="remove(note)">
+              <Trash2 :size="13" />
+            </button>
+          </div>
+        </div>
+      </article>
     </div>
 
     <div v-else class="notes-ws-groups">
@@ -530,5 +575,38 @@ onUnmounted(() => {
   margin: 10px 0 0;
   font-size: 13px;
   color: var(--bp-text-secondary);
+}
+.notes-ws-mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--bp-border-subtle);
+  background: var(--bp-surface-subtle);
+}
+.notes-ws-mode-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--bp-text-secondary);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.notes-ws-mode-switch button.active {
+  background: var(--bp-brand-primary);
+  color: var(--bp-brand-on-primary, #fff);
+  font-weight: 600;
+}
+.notes-ws-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+.notes-ws-empty-inline {
+  grid-column: 1 / -1;
+  color: var(--bp-text-secondary);
+  font-size: 13px;
+  text-align: center;
+  padding: 36px 0;
 }
 </style>
