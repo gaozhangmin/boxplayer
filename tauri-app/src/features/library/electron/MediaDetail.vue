@@ -633,14 +633,6 @@ const playEpisodeInfo = computed(() => {
   return fileName ? `${title} · ${fileName}` : title
 })
 
-const detailHeading = computed(() => {
-  const episode = currentEpisode.value
-  if (activeMediaItem.value.type === 'tv' && episode) {
-    return `S${episode.seasonNumber} · E${episode.episodeNumber} - ${episode.name}`
-  }
-  return ''
-})
-
 const currentCollectionTarget = computed(() => detailCollectionTarget(activeMediaItem.value, currentEpisode.value))
 const currentPlaylistItemId = computed(() => currentCollectionTarget.value?.id || '')
 const detailMenuOpen=ref(false),downloadChoices=ref(false),watchlistFeedback=ref(false)
@@ -1017,7 +1009,6 @@ function castAvatarFailed(path: string) {
         @error="detailLogoLoadFailed = true"
       />
       <h1 v-else class="hero-title" :title="activeMediaItem.name">{{ activeMediaItem.name }}</h1>
-      <div v-if="detailHeading" class="hero-episode-title" :title="detailHeading">{{ detailHeading }}</div>
 
       <div class="hero-meta">
         <MediaSourceRatings
