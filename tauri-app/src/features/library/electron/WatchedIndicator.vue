@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { Check } from 'lucide-vue-next'
 import { t } from '@/features/files/electron/i18n'
+import { generalPreferences } from './seriesVersionPreferences'
 defineProps<{ watched: boolean; corner?: boolean; disabled?: boolean }>()
 defineEmits<{ toggle: [] }>()
 </script>
 <template>
-  <span v-if="corner && !watched" class="watched-corner" aria-hidden="true" />
+  <span v-if="corner && !watched && generalPreferences.watchIndicators" class="watched-corner" aria-hidden="true" />
   <button v-else-if="!corner" type="button" class="watched-toggle" :class="{ 'is-watched': watched }" :disabled="disabled" :aria-pressed="watched" :aria-label="t(watched ? 'mediaServer.markUnwatched' : 'mediaServer.markWatched')" @click.stop="$emit('toggle')" @keydown.stop><Check :size="14" />{{ t(watched ? 'unified.watched' : 'mediaServer.markWatched') }}</button>
 </template>
 <style scoped>

@@ -258,6 +258,7 @@ onUnmounted(() => { resetCardInteraction(); document.removeEventListener('click'
           <ServerArtwork v-if="card.homeArtwork" :home-source="card.homeArtwork" :alt="card.title" defer-until-visible />
           <img v-else-if="image" :key="image" :src="image" :alt="card.title" loading="lazy" decoding="async" @error="failedImages.add(image)" />
           <WatchedIndicator v-if="generalPreferences.watchIndicators && row.key !== 'resume' && card.posterMenu" corner :watched="card.posterMenu.watched" />
+          <span v-if="generalPreferences.showFavoriteFlag && row.key !== 'resume' && card.posterMenu?.favorite" class="favorite-corner-badge" aria-hidden="true">♥</span>
           <PosterRatingBadge :rating="card.rating" :is-movie="card.posterMenu ? !card.posterMenu.tv : undefined" />
           <span v-if="row.key === 'resume'" class="resume-play" aria-hidden="true"><BpIcon name="play" size="sm" filled /></span>
           <progress v-if="row.key === 'resume' || generalPreferences.watchIndicators && (card.progress || 0) > 0" :aria-label="card.title" :value="card.progress || 0" max="100" />
@@ -384,6 +385,7 @@ button:focus-visible { outline: var(--bp-stroke-focus) solid var(--bp-border-foc
 
 <style scoped>
 .network-logo-original { filter: none !important; }
+.favorite-corner-badge { position: absolute; left: 7px; bottom: 7px; z-index: 3; color: #ff4f96; font-size: 13px; line-height: 1; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); pointer-events: none; }
 </style>
 
 <style scoped>

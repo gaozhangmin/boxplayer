@@ -5,6 +5,7 @@ import ServerArtwork from '../ServerArtwork.vue'
 import MediaPosterPlaceholder from '../../library/electron/MediaPosterPlaceholder.vue'
 import WatchedIndicator from '../../library/electron/WatchedIndicator.vue'
 import PosterRatingBadge from '../../library/electron/PosterRatingBadge.vue'
+import { generalPreferences } from '../../library/electron/seriesVersionPreferences'
 import type {ServerItem} from '../workspace'
 import type {Account} from '../../sources/contracts'
 const props=defineProps<{items:ServerItem[];account:Account;mode:'grid'|'list';root?:boolean;landscape?:boolean;selection?:string[];busy?:boolean}>()
@@ -47,6 +48,7 @@ function getListingMetaItems(item:ServerItem){return [item.rating?'★ '+item.ra
                     <div v-else class="media-card-placeholder media-image-placeholder"><MediaPosterPlaceholder /></div>
                     <div v-if="root && selection" class="root-library-check"><input type="checkbox" :checked="selection?.includes(item.id)" tabindex="-1" :aria-label="item.name" /></div>
                     <WatchedIndicator v-if="isDetailCandidate(item)" corner :watched="item.watched" />
+                    <span v-if="generalPreferences.showFavoriteFlag && isDetailCandidate(item) && item.favorite" class="favorite-corner-badge" aria-hidden="true">♥</span>
                     <PosterRatingBadge :rating="item.rating" :is-movie="item.kind === 'movie'" />
                     <div v-if="getListingOverlay(item)" class="listing-overlay-badge">{{ getListingOverlay(item) }}</div>
                   </div>
@@ -86,4 +88,5 @@ function getListingMetaItems(item:ServerItem){return [item.rating?'★ '+item.ra
 .library-card:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 .library-cover :deep(img){position:absolute;inset:0}
 .library-card{cursor:pointer}
+.favorite-corner-badge { position: absolute; left: 7px; bottom: 7px; z-index: 3; color: #ff4f96; font-size: 13px; line-height: 1; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); pointer-events: none; }
 </style>

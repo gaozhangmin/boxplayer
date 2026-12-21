@@ -15,7 +15,8 @@ const generalToggles = [
   { key: 'showFileNames', zh: '显示文件名', en: 'Show file names' },
   { key: 'posterTitles', zh: '显示海报片名', en: 'Show poster titles' },
   { key: 'recentlyPlayed', zh: '最近播放列表', en: 'Recently played' },
-  { key: 'watchIndicators', zh: '观看状态指示器', en: 'Watch indicators' },
+  { key: 'showFavoriteFlag', zh: '显示收藏标记', en: 'Show favorite mark' },
+  { key: 'watchIndicators', zh: '显示未观看标志', en: 'Show unwatched indicator' },
   { key: 'hideSpoilers', zh: '隐藏剧透', en: 'Hide spoilers' },
   { key: 'showMissingSeasons', zh: '显示缺失季', en: 'Show missing seasons' },
   { key: 'showMissingEpisodes', zh: '显示缺失集', en: 'Show missing episodes' },
@@ -88,6 +89,31 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
             <option value="movie">{{ text('仅电影显示', 'Movies only') }}</option>
             <option value="tv">{{ text('仅电视剧显示', 'TV only') }}</option>
             <option v-if="item.key !== 'dailyPicks'" value="off">{{ text('关闭', 'Off') }}</option>
+          </select>
+        </label>
+        <label class="preference-row">
+          <span>{{ text('媒体排序', 'Media sort order') }}</span>
+          <select
+            data-testid="general-sort"
+            :value="generalPreferences.sort"
+            @change="changeSelect('general', 'sort', $event)"
+          >
+            <option value="title">{{ text('名称', 'Name') }}</option>
+            <option value="added">{{ text('添加时间', 'Added time') }}</option>
+            <option value="rating">{{ text('评分', 'Rating') }}</option>
+          </select>
+        </label>
+        <label class="preference-row">
+          <span>{{ text('文件排序', 'File sort order') }}</span>
+          <select
+            data-testid="general-fileSort"
+            :value="generalPreferences.fileSort"
+            @change="changeSelect('general', 'fileSort', $event)"
+          >
+            <option value="name">{{ text('名称', 'Name') }}</option>
+            <option value="modified">{{ text('修改时间', 'Modified time') }}</option>
+            <option value="created">{{ text('创建时间', 'Created time') }}</option>
+            <option value="size">{{ text('大小', 'Size') }}</option>
           </select>
         </label>
         <label class="preference-row">

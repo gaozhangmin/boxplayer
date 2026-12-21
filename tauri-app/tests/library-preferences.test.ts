@@ -35,12 +35,12 @@ afterEach(() => {
 describe('library settings panel', () => {
   it('mounts without changing preferences and exposes only supported controls', () => {
     const wrapper = mount(LibraryPreferences)
-    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(21)
+    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(24)
     expect(localStorage.length).toBe(0)
     expect(wrapper.text()).not.toMatch(/自动下载字幕|文件管理|自动选择下一集|匿名错误报告|排列顺序|打开系列/)
   })
 
-  it.each(['showFileNames', 'posterTitles', 'recentlyPlayed', 'watchIndicators', 'hideSpoilers', 'showMissingSeasons', 'showMissingEpisodes', 'rememberLayout', 'rememberFilter', 'rememberSort'] as const)('persists %s to the existing reactive preferences and broadcasts the existing event', async key => {
+  it.each(['showFileNames', 'posterTitles', 'recentlyPlayed', 'showFavoriteFlag', 'watchIndicators', 'hideSpoilers', 'showMissingSeasons', 'showMissingEpisodes', 'rememberLayout', 'rememberFilter', 'rememberSort'] as const)('persists %s to the existing reactive preferences and broadcasts the existing event', async key => {
     const wrapper = mount(LibraryPreferences, { props: { section: 'library' } })
     const value = !generalPreferences[key]
     const listener = vi.fn()
