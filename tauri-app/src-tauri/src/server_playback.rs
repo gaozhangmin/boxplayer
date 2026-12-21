@@ -193,6 +193,8 @@ pub struct PlaybackContext {
     pub(crate) subtitle_stream_index: Option<i32>,
     #[serde(skip)]
     pub(crate) plex_segmented_subtitle: bool,
+    #[serde(skip)]
+    pub(crate) media_format: Option<crate::playback_diagnostics::MediaFormat>,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -448,6 +450,7 @@ pub(crate) async fn quality_media(
             audio_stream_index: audio,
             subtitle_stream_index: subtitle,
             plex_segmented_subtitle: separate_text,
+            media_format: None,
         };
         return Ok((result, Some(context), Some(Vec::new())));
     }
@@ -883,15 +886,27 @@ async fn negotiate(
         absolute(&account, raw)?
     };
     let track_catalog = media_stream_catalog(&source["MediaStreams"]);
+    let resolved_audio = streams
+        .audio
+        .or_else(|| stream_index(&source["DefaultAudioStreamIndex"]))
+        .or_else(|| track_catalog.iter().find(|track| track.kind == "Audio").map(|track| track.index));
+    let resolved_subtitle = streams
+        .subtitle
+        .or_else(|| stream_index(&source["DefaultSubtitleStreamIndex"]));
+    let media_format = Some(crate::playback_diagnostics::MediaFormat::from_jellyfin_source(
+        source,
+        resolved_audio,
+        resolved_subtitle,
+    ));
     let context = PlaybackContext {
         media_source_id: source_id.into(),
         play_session_id: data["PlaySessionId"].as_str().unwrap_or("").into(),
         play_method: method,
-        audio_stream_index: streams.audio.or_else(|| stream_index(&source["DefaultAudioStreamIndex"]))
-            .or_else(|| track_catalog.iter().find(|track| track.kind == "Audio").map(|track| track.index)),
-        subtitle_stream_index: streams.subtitle.or_else(|| stream_index(&source["DefaultSubtitleStreamIndex"])),
+        audio_stream_index: resolved_audio,
+        subtitle_stream_index: resolved_subtitle,
         tracks: if method == "Transcode" { track_catalog } else { Vec::new() },
         plex_segmented_subtitle: false,
+        media_format,
     };
     let media = ResolvedMedia {
         schema_version: 1,

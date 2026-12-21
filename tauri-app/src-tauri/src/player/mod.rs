@@ -172,6 +172,8 @@ pub struct Snapshot {
     pub subtitle_translation: Option<subtitle_translate::SubtitleTranslationState>,
     #[serde(skip)]
     note_seek_applied: bool,
+    #[serde(skip)]
+    pub(crate) diagnostic_format: Option<crate::playback_diagnostics::MediaFormat>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -214,6 +216,7 @@ impl Default for Snapshot {
             resumed_from: None,
             subtitle_translation: None,
             note_seek_applied: false,
+            diagnostic_format: None,
         }
     }
 }
@@ -1029,6 +1032,15 @@ fn resume_position(
     Ok(preferences::start_position(settings, saved, item.server_resume))
 }
 
+fn refresh_diagnostic_format(mpv: &ffi::Mpv, state: &mut Snapshot) {
+    let observed = crate::playback_diagnostics::capture_mpv_format(mpv, state);
+    if let Some(existing) = &mut state.diagnostic_format {
+        existing.merge_from(&observed, true);
+    } else {
+        state.diagnostic_format = Some(observed);
+    }
+}
+
 fn tracks(mpv: &ffi::Mpv) -> Vec<Track> {
     mpv.json("track-list")
         .and_then(|v| v.as_array().cloned())
@@ -1325,6 +1337,7 @@ fn run_worker(
             state.server_playback = None;
             state.server_media_source_id = None;
             state.server_selection = None;
+            state.diagnostic_format = None;
             state.state = "loading".into();
             state.error = None;
             loaded = false;
@@ -1741,6 +1754,7 @@ fn run_worker(
                 .first()
                 .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
                 .unwrap_or((None, None));
+            refresh_diagnostic_format(&mpv, &mut state);
             Incident::record_failure_with_gateway(
                 &mut diagnostic, app, &state, &queue[index].media.url,
                 "open_input", None, gw_status, gw_code,
@@ -1806,6 +1820,7 @@ fn run_worker(
                         state.buffering = false;
                         tracks_changed = true;
                         chapters_changed = true;
+                        refresh_diagnostic_format(&mpv, &mut state);
                         if let Some(position) = recovery_position.take() {
                             intro_pending=false; // Recovery restores the session, not per-file start defaults.
                             seek_exact(&mut mpv, &mut pending_seek, position)?;
@@ -1923,6 +1938,7 @@ fn run_worker(
                                         .first()
                                         .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
                                         .unwrap_or((None, None));
+                                    refresh_diagnostic_format(&mpv, &mut state);
                                     Incident::record_failure_with_gateway(
                                         &mut diagnostic, app, &state, &queue[index].media.url,
                                         "open_input", Some(end.error), gw_status, gw_code,
@@ -1940,6 +1956,7 @@ fn run_worker(
                                     .first()
                                     .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
                                     .unwrap_or((None, None));
+                                refresh_diagnostic_format(&mpv, &mut state);
                                 Incident::record_failure_with_gateway(
                                     &mut diagnostic, app, &state, &queue[index].media.url,
                                     stage, Some(end.error), gw_status, gw_code,

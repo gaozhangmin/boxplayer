@@ -14,7 +14,175 @@ const ENDPOINT: &str = "https://o4511756642484224.ingest.de.sentry.io/api/451262
 const LIMIT: usize = 120;
 const MAX_AGE_MS: u64 = 29 * 86_400_000;
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct MediaFormat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_ext: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pix_fmt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bit_depth: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hdr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_transfer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bitrate_bucket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_channels: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_passthrough: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hw_decode: Option<bool>,
+}
+
+impl MediaFormat {
+    pub fn merge_from(&mut self, other: &Self, overwrite: bool) {
+        macro_rules! merge_opt {
+            ($field:ident) => {
+                if other.$field.is_some() && (overwrite || self.$field.is_none()) {
+                    self.$field = other.$field.clone();
+                }
+            };
+        }
+        merge_opt!(file_ext);
+        merge_opt!(container);
+        merge_opt!(video_codec);
+        merge_opt!(video_profile);
+        merge_opt!(pix_fmt);
+        merge_opt!(bit_depth);
+        merge_opt!(hdr);
+        merge_opt!(color_transfer);
+        merge_opt!(width);
+        merge_opt!(height);
+        merge_opt!(fps);
+        merge_opt!(bitrate_bucket);
+        merge_opt!(audio_codec);
+        merge_opt!(audio_channels);
+        merge_opt!(audio_passthrough);
+        merge_opt!(subtitle_codec);
+        merge_opt!(decoder);
+        merge_opt!(hw_decode);
+    }
+
+    pub fn from_jellyfin_source(
+        source: &serde_json::Value,
+        preferred_audio: Option<i32>,
+        preferred_subtitle: Option<i32>,
+    ) -> Self {
+        let mut fmt = Self::default();
+        fmt.file_ext = source["Path"].as_str().and_then(file_extension);
+        fmt.container = source["Container"]
+            .as_str()
+            .and_then(|raw| normalize_container(raw, fmt.file_ext.as_deref()));
+        if let Some(bitrate) = source["Bitrate"].as_u64() {
+            fmt.bitrate_bucket = bitrate_bucket(bitrate);
+        }
+        let Some(streams) = source["MediaStreams"].as_array() else {
+            return fmt;
+        };
+        let mut video = None;
+        let mut audio = None;
+        let mut subtitle = None;
+        for stream in streams {
+            let idx = stream["Index"].as_i64().and_then(|n| i32::try_from(n).ok());
+            match stream["Type"].as_str().unwrap_or("") {
+                "Video" if video.is_none() => video = Some(stream),
+                "Audio" => {
+                    if preferred_audio.is_some() && idx == preferred_audio {
+                        audio = Some(stream);
+                    } else if audio.is_none()
+                        || (preferred_audio.is_none() && stream["IsDefault"].as_bool() == Some(true))
+                    {
+                        audio = Some(stream);
+                    }
+                }
+                "Subtitle" => {
+                    if preferred_subtitle.is_some() && idx == preferred_subtitle {
+                        subtitle = Some(stream);
+                    } else if subtitle.is_none()
+                        && preferred_subtitle.is_none()
+                        && stream["IsDefault"].as_bool() == Some(true)
+                    {
+                        subtitle = Some(stream);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = video {
+            fmt.video_codec = v["Codec"].as_str().and_then(normalize_video_codec);
+            fmt.video_profile = v["Profile"].as_str().and_then(normalize_profile);
+            fmt.pix_fmt = v["PixelFormat"].as_str().and_then(normalize_pix_fmt);
+            fmt.bit_depth = infer_bit_depth(
+                v["BitDepth"].as_u64().and_then(|d| u8::try_from(d).ok()),
+                fmt.pix_fmt.as_deref(),
+                fmt.video_profile.as_deref(),
+            );
+            let trc = v["ColorTransfer"].as_str();
+            fmt.color_transfer = trc.and_then(normalize_color_transfer);
+            let dv_profile = v["DvProfile"]
+                .as_u64()
+                .and_then(|p| u8::try_from(p).ok())
+                .filter(|p| *p > 0);
+            let range_type = v["VideoRangeType"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| v["VideoRange"].as_str());
+            fmt.hdr = normalize_hdr(range_type, dv_profile, v["CodecTag"].as_str(), trc);
+            fmt.width = v["Width"]
+                .as_u64()
+                .and_then(|w| u32::try_from(w).ok())
+                .filter(|w| (1..=16384).contains(w));
+            fmt.height = v["Height"]
+                .as_u64()
+                .and_then(|h| u32::try_from(h).ok())
+                .filter(|h| (1..=16384).contains(h));
+            let rate = v["AverageFrameRate"]
+                .as_f64()
+                .filter(|r| *r > 0.5)
+                .or_else(|| v["RealFrameRate"].as_f64());
+            fmt.fps = rate.and_then(normalize_fps);
+            if fmt.bitrate_bucket.is_none() {
+                if let Some(vbr) = v["BitRate"].as_u64() {
+                    fmt.bitrate_bucket = bitrate_bucket(vbr);
+                }
+            }
+        }
+        if let Some(a) = audio {
+            fmt.audio_codec = a["Codec"].as_str().and_then(normalize_audio_codec);
+            fmt.audio_channels = a["Channels"]
+                .as_u64()
+                .and_then(|c| u8::try_from(c).ok())
+                .filter(|c| (1..=16).contains(c));
+        }
+        if let Some(s) = subtitle {
+            fmt.subtitle_codec = s["Codec"].as_str().and_then(normalize_subtitle_codec);
+        }
+        fmt
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
 struct Event {
     diagnostic_id: String,
     step: u8,
@@ -40,14 +208,48 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     url_length_bucket: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    file_ext: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    container: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     height: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fps: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bitrate_bucket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     position_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     buffering: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     first_frame: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     video_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pix_fmt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bit_depth: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hdr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color_transfer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     audio_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_channels: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_passthrough: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subtitle_codec: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decoder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hw_decode: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     engine_version: Option<String>,
 }
 
@@ -270,14 +472,387 @@ impl Diagnostics {
     }
 }
 
+fn sanitize_token(raw: &str, max_len: usize) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '.' | '+' | '-'))
+        .take(max_len)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+pub fn file_extension(name_or_url: &str) -> Option<String> {
+    let clean = name_or_url.trim().split(['?', '#']).next()?;
+    let tail = clean.rsplit(['/', '\\']).next()?;
+    let (_, ext) = tail.rsplit_once('.')?;
+    let ext = ext.to_ascii_lowercase();
+    if ext.is_empty()
+        || ext.len() > 10
+        || !ext.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        || matches!(
+            ext.as_str(),
+            "html" | "htm" | "php" | "asp" | "aspx" | "jsp" | "json" | "xml" | "js" | "css" | "txt" | "cgi"
+        )
+    {
+        return None;
+    }
+    Some(ext)
+}
+
+pub fn normalize_container(raw: &str, file_ext: Option<&str>) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower.contains("matroska") || lower == "mkv" {
+        return Some("matroska".into());
+    }
+    if lower.contains("mov,mp4") || lower.contains("mp4,m4a") {
+        return Some(if file_ext == Some("mov") { "mov" } else { "mp4" }.into());
+    }
+    if lower.contains("hls") || lower.contains("applehttp") || lower == "m3u8" {
+        return Some("hls".into());
+    }
+    if lower == "ts" || lower == "m2ts" || lower.contains("mpegts") {
+        return Some("mpegts".into());
+    }
+    let first = lower.split(',').next().unwrap_or(&lower);
+    sanitize_token(first, 24)
+}
+
+pub fn normalize_video_codec(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let lower = lower.strip_prefix("video/").unwrap_or(&lower);
+    if lower.is_empty() {
+        return None;
+    }
+    let head = lower.split('.').next().unwrap_or(lower);
+    let mapped = match head {
+        "hevc" | "h265" | "hvc1" | "hev1" | "dvhe" | "dvh1" => return Some("hevc".into()),
+        "avc" | "avc1" | "avc3" | "h264" | "x264" | "dvav" => return Some("h264".into()),
+        "av01" | "av1" | "dav1" => return Some("av1".into()),
+        "mp4v" | "mp4v-es" => return Some("mpeg4".into()),
+        "mpeg2" | "mp2v" => return Some("mpeg2video".into()),
+        "wvc1" | "vc-1" => return Some("vc1".into()),
+        "x-ms-wmv" => return Some("wmv3".into()),
+        _ => head,
+    };
+    sanitize_token(mapped, 24)
+}
+
+pub fn normalize_audio_codec(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let lower = lower.strip_prefix("audio/").unwrap_or(&lower);
+    if lower.is_empty() {
+        return None;
+    }
+    let head = lower.split('.').next().unwrap_or(lower);
+    let mapped = match head {
+        "mp4a" | "mp4a-latm" | "aac" => return Some("aac".into()),
+        "eac3" | "eac-3" | "ec-3" | "eac3-joc" => return Some("eac3".into()),
+        "ac3" | "ac-3" => return Some("ac3".into()),
+        "ac4" | "ac-4" => return Some("ac4".into()),
+        "true-hd" | "truehd" => return Some("truehd".into()),
+        "dts-hd" | "dtshd" => return Some("dts_hd".into()),
+        "dca" | "dts" => return Some("dts".into()),
+        "mpeg" | "mp3" => return Some("mp3".into()),
+        "raw" | "lpcm" => return Some("pcm".into()),
+        "x-ms-wma" => return Some("wma".into()),
+        _ if head.starts_with("pcm") => return Some("pcm".into()),
+        _ => head,
+    };
+    sanitize_token(mapped, 24)
+}
+
+pub fn normalize_subtitle_codec(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    let lower = lower
+        .strip_prefix("application/")
+        .or_else(|| lower.strip_prefix("text/"))
+        .unwrap_or(&lower);
+    if lower.is_empty() {
+        return None;
+    }
+    let mapped = match lower {
+        "pgs" | "hdmv_pgs_subtitle" | "pgssub" => return Some("pgs".into()),
+        "x-subrip" | "subrip" | "srt" => return Some("subrip".into()),
+        "x-ssa" | "ssa" => return Some("ssa".into()),
+        "ass" => return Some("ass".into()),
+        "dvbsubs" | "dvb_subtitle" | "dvbsub" => return Some("dvb_subtitle".into()),
+        "vobsub" | "dvd_subtitle" | "dvdsub" => return Some("dvd_subtitle".into()),
+        "vtt" | "webvtt" => return Some("webvtt".into()),
+        "x-quicktime-tx3g" | "tx3g" | "mov_text" => return Some("mov_text".into()),
+        _ => lower,
+    };
+    sanitize_token(mapped, 24)
+}
+
+pub fn normalize_profile(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase().replace([' ', '/'], "_");
+    sanitize_token(&lower, 32)
+}
+
+pub fn normalize_pix_fmt(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+        .take(24)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+pub fn infer_bit_depth(explicit: Option<u8>, pix_fmt: Option<&str>, profile: Option<&str>) -> Option<u8> {
+    if let Some(depth) = explicit.filter(|d| (6..=16).contains(d)) {
+        return Some(depth);
+    }
+    if let Some(pix) = pix_fmt {
+        let p = pix.to_ascii_lowercase();
+        if p.starts_with("p010") || p.contains("p10") || p.contains("10le") || p.contains("10be") {
+            return Some(10);
+        }
+        if p.starts_with("p012") || p.contains("p12") || p.contains("12le") || p.contains("12be") {
+            return Some(12);
+        }
+        if p.starts_with("p016") || p.contains("p16") || p.contains("16le") || p.contains("16be") {
+            return Some(16);
+        }
+        if matches!(p.as_str(), "yuv420p" | "yuvj420p" | "yuv422p" | "yuv444p" | "nv12" | "nv21") {
+            return Some(8);
+        }
+    }
+    if let Some(prof) = profile {
+        let p = prof.to_ascii_lowercase();
+        if p.contains("10") && (p.contains("main") || p.contains("high") || p.contains("rext")) {
+            return Some(10);
+        }
+        if p.contains("12") && (p.contains("main") || p.contains("high") || p.contains("rext")) {
+            return Some(12);
+        }
+    }
+    None
+}
+
+pub fn normalize_color_transfer(raw: &str) -> Option<String> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower.contains("2084") || lower == "pq" || lower == "st2084" {
+        return Some("pq".into());
+    }
+    if lower.contains("b67") || lower == "hlg" {
+        return Some("hlg".into());
+    }
+    if lower.contains("709") || lower.contains("1886") || lower == "sdr" || lower == "srgb" {
+        return Some("sdr".into());
+    }
+    sanitize_token(&lower, 24)
+}
+
+pub fn normalize_hdr(
+    explicit_range: Option<&str>,
+    dv_profile: Option<u8>,
+    codecs: Option<&str>,
+    color_transfer: Option<&str>,
+) -> Option<String> {
+    if let Some(p) = dv_profile.filter(|p| (1..=30).contains(p)) {
+        return Some(format!("dv_p{p}"));
+    }
+    if let Some(c) = codecs {
+        let lower = c.trim().to_ascii_lowercase();
+        if lower.starts_with("dvhe.")
+            || lower.starts_with("dvh1.")
+            || lower.starts_with("dvav.")
+            || lower.starts_with("dav1.")
+        {
+            if let Some(p) = lower
+                .split('.')
+                .nth(1)
+                .and_then(|s| s.parse::<u8>().ok())
+                .filter(|p| (1..=30).contains(p))
+            {
+                return Some(format!("dv_p{p}"));
+            }
+            return Some("dv".into());
+        }
+    }
+    if let Some(range) = explicit_range {
+        let lower = range.trim().to_ascii_lowercase();
+        if !lower.is_empty() {
+            if lower.contains("dovi") || lower.contains("dolby") {
+                for p in [20u8, 10, 9, 8, 7, 5, 4] {
+                    if lower.contains(&format!("p{p}"))
+                        || lower.contains(&format!("profile{p}"))
+                        || lower.contains(&format!("profile {p}"))
+                    {
+                        return Some(format!("dv_p{p}"));
+                    }
+                }
+                return Some("dv".into());
+            }
+            if lower.contains("hdr10+") || lower.contains("hdr10plus") {
+                return Some("hdr10plus".into());
+            }
+            if lower.contains("hdr10") {
+                return Some("hdr10".into());
+            }
+            if lower.contains("hlg") {
+                return Some("hlg".into());
+            }
+            if lower.contains("hdr") {
+                return Some("hdr".into());
+            }
+            if lower.contains("sdr") {
+                return Some("sdr".into());
+            }
+        }
+    }
+    match color_transfer.and_then(normalize_color_transfer).as_deref() {
+        Some("hlg") => Some("hlg".into()),
+        Some("pq") => Some("hdr10".into()),
+        Some("sdr") => Some("sdr".into()),
+        _ => None,
+    }
+}
+
+pub fn normalize_fps(value: f64) -> Option<u16> {
+    (value.is_finite() && value > 0.5 && value <= 240.5).then(|| value.round().clamp(1.0, 240.0) as u16)
+}
+
+pub fn bitrate_bucket(bps: u64) -> Option<String> {
+    if bps == 0 {
+        return None;
+    }
+    Some(
+        match bps {
+            0..5_000_000 => "lt_5m",
+            5_000_000..15_000_000 => "5_15m",
+            15_000_000..30_000_000 => "15_30m",
+            30_000_000..60_000_000 => "30_60m",
+            _ => "gt_60m",
+        }
+        .into(),
+    )
+}
+
+pub fn capture_mpv_format(mpv: &crate::player::ffi::Mpv, snapshot: &Snapshot) -> MediaFormat {
+    let mut fmt = MediaFormat::default();
+    if let Some(raw_container) = mpv.string("file-format") {
+        fmt.container = normalize_container(&raw_container, file_extension(&snapshot.display_path).as_deref());
+    }
+    if let Some(params) = mpv.json("video-params") {
+        fmt.pix_fmt = params["pixelformat"].as_str().and_then(normalize_pix_fmt);
+        let gamma = params["gamma"].as_str();
+        fmt.color_transfer = gamma.and_then(normalize_color_transfer);
+        let dolby_vision = params["colormatrix"].as_str() == Some("dolbyvision")
+            || params["sig-peak"].as_f64().is_some() && params["primaries"].as_str() == Some("bt.2020");
+        fmt.hdr = if params["colormatrix"].as_str() == Some("dolbyvision") {
+            Some("dv".into())
+        } else {
+            normalize_hdr(
+                if dolby_vision && gamma.is_none() { Some("hdr") } else { None },
+                None,
+                None,
+                gamma,
+            )
+        };
+        fmt.bit_depth = infer_bit_depth(None, fmt.pix_fmt.as_deref(), None);
+        fmt.width = params["w"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| (1..=16384).contains(v));
+        fmt.height = params["h"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .filter(|v| (1..=16384).contains(v));
+    }
+    if let Some(list) = mpv.json("track-list").and_then(|v| v.as_array().cloned()) {
+        let mut video = None;
+        let mut audio = None;
+        let mut sub = None;
+        for track in &list {
+            let selected = track["selected"].as_bool() == Some(true);
+            match track["type"].as_str().unwrap_or("") {
+                "video" if track["albumart"].as_bool() != Some(true) => {
+                    if selected || video.is_none() {
+                        video = Some(track);
+                    }
+                }
+                "audio" => {
+                    if selected || audio.is_none() {
+                        audio = Some(track);
+                    }
+                }
+                "sub" => {
+                    if selected || sub.is_none() {
+                        sub = Some(track);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = video {
+            fmt.video_codec = v["codec"].as_str().and_then(normalize_video_codec);
+            if fmt.width.is_none() {
+                fmt.width = v["demux-w"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| (1..=16384).contains(n));
+            }
+            if fmt.height.is_none() {
+                fmt.height = v["demux-h"]
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|n| (1..=16384).contains(n));
+            }
+            fmt.fps = v["demux-fps"].as_f64().and_then(normalize_fps);
+        }
+        if let Some(a) = audio {
+            fmt.audio_codec = a["codec"].as_str().and_then(normalize_audio_codec);
+            fmt.audio_channels = a["demux-channel-count"]
+                .as_u64()
+                .and_then(|c| u8::try_from(c).ok())
+                .filter(|c| (1..=16).contains(c));
+        }
+        if let Some(s) = sub {
+            fmt.subtitle_codec = s["codec"].as_str().and_then(normalize_subtitle_codec);
+        }
+    }
+    if fmt.fps.is_none() {
+        fmt.fps = mpv.number("container-fps").and_then(normalize_fps);
+    }
+    if let Some(vbr) = mpv.number("video-bitrate").filter(|v| v.is_finite() && *v > 0.0) {
+        fmt.bitrate_bucket = bitrate_bucket(vbr as u64);
+    }
+    if let Some(hwdec) = mpv.string("hwdec-current").filter(|s| !s.is_empty()) {
+        let lower = hwdec.to_ascii_lowercase();
+        if lower == "no" {
+            fmt.hw_decode = Some(false);
+            fmt.decoder = Some("software".into());
+        } else {
+            fmt.hw_decode = Some(true);
+            fmt.decoder = sanitize_token(&lower, 48);
+        }
+    }
+    if let Some(out_fmt) = snapshot.audio_output_format.as_deref() {
+        let lower = out_fmt.to_ascii_lowercase();
+        fmt.audio_passthrough = Some(!lower.contains("pcm"));
+    }
+    fmt
+}
+
 fn codec(snapshot: Option<&Snapshot>, kind: &str) -> Option<String> {
-    let track = snapshot?
-        .tracks
+    let tracks = &snapshot?.tracks;
+    let track = tracks
         .iter()
-        .find(|t| t.selected && t.kind == kind)?;
-    match track.codec.as_str() {
-        "h264" | "hevc" | "av1" | "vp9" | "mpeg4" | "mpeg2video" | "aac" | "ac3" | "eac3"
-        | "dts" | "opus" | "flac" | "mp3" => Some(track.codec.clone()),
+        .find(|t| t.selected && t.kind == kind && !t.albumart)
+        .or_else(|| tracks.iter().find(|t| t.kind == kind && !t.albumart))?;
+    match kind {
+        "video" => normalize_video_codec(&track.codec),
+        "audio" => normalize_audio_codec(&track.codec),
+        "sub" => normalize_subtitle_codec(&track.codec),
         _ => None,
     }
 }
@@ -332,6 +907,21 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         "result":end.event,"cause":cause});
     if let Some(provider) = &root.provider {
         tags["provider"] = json!(provider);
+    }
+    if let Some(video_codec) = &root.video_codec {
+        tags["video_codec"] = json!(video_codec);
+    }
+    if let Some(audio_codec) = &root.audio_codec {
+        tags["audio_codec"] = json!(audio_codec);
+    }
+    if let Some(container) = &root.container {
+        tags["container"] = json!(container);
+    }
+    if let Some(file_ext) = &root.file_ext {
+        tags["file_ext"] = json!(file_ext);
+    }
+    if let Some(hdr) = &root.hdr {
+        tags["hdr"] = json!(hdr);
     }
     let payload = json!({
         "event_id":id,"platform":"other","logger":"playback",
@@ -400,6 +990,7 @@ pub struct Incident {
     provider: Option<String>,
     url_scheme: Option<String>,
     url_length_bucket: Option<String>,
+    file_ext: Option<String>,
     terminal: bool,
     last_position: Option<(f64, Instant)>,
     progress: f64,
@@ -506,6 +1097,8 @@ impl Incident {
             provider,
             url_scheme: url_scheme(media_url),
             url_length_bucket: url_length_bucket(media_url),
+            file_ext: file_extension(&snapshot.display_path)
+                .or_else(|| file_extension(media_url)),
             terminal: false,
             last_position: None,
             progress: 0.0,
@@ -531,6 +1124,44 @@ impl Incident {
             return;
         }
         self.step += 1;
+        let mut media = MediaFormat::default();
+        if let Some(ext) = &self.file_ext {
+            media.file_ext = Some(ext.clone());
+        }
+        if let Some(hint) = snapshot
+            .and_then(|s| s.server_playback.as_ref())
+            .and_then(|ctx| ctx.media_format.as_ref())
+        {
+            media.merge_from(hint, true);
+        }
+        if let Some(runtime) = snapshot.and_then(|s| s.diagnostic_format.as_ref()) {
+            media.merge_from(runtime, true);
+        }
+        if media.video_codec.is_none() {
+            media.video_codec = codec(snapshot, "video");
+        }
+        if media.audio_codec.is_none() {
+            media.audio_codec = codec(snapshot, "audio");
+        }
+        if media.subtitle_codec.is_none() {
+            media.subtitle_codec = codec(snapshot, "sub");
+        }
+        if media.container.is_none() {
+            media.container = media
+                .file_ext
+                .as_deref()
+                .and_then(|ext| normalize_container(ext, Some(ext)));
+        }
+        if media.width.is_none() {
+            media.width = snapshot
+                .map(|value| value.video_width)
+                .filter(|value| (1..=16384).contains(value));
+        }
+        if media.height.is_none() {
+            media.height = snapshot
+                .map(|value| value.video_height)
+                .filter(|value| (1..=16384).contains(value));
+        }
         self.diagnostics.append(
             self.generation,
             Event {
@@ -550,13 +1181,27 @@ impl Incident {
                 gateway_error,
                 url_scheme: self.url_scheme.clone(),
                 url_length_bucket: self.url_length_bucket.clone(),
+                file_ext: media.file_ext,
+                container: media.container,
                 position_seconds: snapshot
                     .filter(|s| s.position.is_finite() && s.position >= 0.0)
                     .map(|s| s.position as u64),
                 buffering: snapshot.map(|s| s.buffering),
                 first_frame: snapshot.map(|s| s.video_ready),
-                video_codec: codec(snapshot, "video"),
-                audio_codec: codec(snapshot, "audio"),
+                video_codec: media.video_codec,
+                video_profile: media.video_profile,
+                pix_fmt: media.pix_fmt,
+                bit_depth: media.bit_depth,
+                hdr: media.hdr,
+                color_transfer: media.color_transfer,
+                audio_codec: media.audio_codec,
+                audio_channels: media.audio_channels,
+                audio_passthrough: media.audio_passthrough,
+                subtitle_codec: media.subtitle_codec,
+                decoder: media.decoder,
+                hw_decode: media.hw_decode,
+                fps: media.fps,
+                bitrate_bucket: media.bitrate_bucket,
                 engine_version: snapshot.and_then(|s| {
                     let version = s
                         .engine_version
@@ -568,12 +1213,8 @@ impl Incident {
                         && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
                     .then(|| version.to_owned())
                 }),
-                width: snapshot
-                    .map(|value| value.video_width)
-                    .filter(|value| (1..=16384).contains(value)),
-                height: snapshot
-                    .map(|value| value.video_height)
-                    .filter(|value| (1..=16384).contains(value)),
+                width: media.width,
+                height: media.height,
             },
         );
     }
@@ -750,5 +1391,84 @@ mod tests {
         assert!(payload.contains("512_1024"));
         assert_eq!(url_scheme("smb://secret-host/share/file.mkv").as_deref(), Some("smb"));
         assert_eq!(url_length_bucket("https://example.com/a").as_deref(), Some("lt_256"));
+    }
+
+    #[test]
+    fn preserves_unsupported_codecs_and_emits_unified_format_tags() {
+        // Unsupported / rare codecs must NOT be dropped
+        assert_eq!(normalize_video_codec("rv40").as_deref(), Some("rv40"));
+        assert_eq!(normalize_video_codec("wmv3").as_deref(), Some("wmv3"));
+        assert_eq!(normalize_video_codec("WVC1").as_deref(), Some("vc1"));
+        assert_eq!(normalize_video_codec("dvhe.08.06").as_deref(), Some("hevc"));
+        assert_eq!(normalize_audio_codec("truehd").as_deref(), Some("truehd"));
+        assert_eq!(normalize_audio_codec("mlp").as_deref(), Some("mlp"));
+        assert_eq!(normalize_audio_codec("ac-4").as_deref(), Some("ac4"));
+        assert_eq!(normalize_audio_codec("wmav2").as_deref(), Some("wmav2"));
+        assert_eq!(normalize_subtitle_codec("hdmv_pgs_subtitle").as_deref(), Some("pgs"));
+
+        // Sanitized file extension ignores path/query and web scripts
+        assert_eq!(
+            file_extension("https://secret.example/movies/Private.rmvb?token=abc").as_deref(),
+            Some("rmvb")
+        );
+        assert_eq!(file_extension("challenge.html"), None);
+
+        // Pre-playback Jellyfin MediaSource parsing
+        let source = serde_json::json!({
+            "Path": "/mnt/private/Secret.Movie.mkv",
+            "Container": "mkv",
+            "Bitrate": 48_000_000u64,
+            "MediaStreams": [
+                {
+                    "Type": "Video", "Index": 0, "Codec": "hevc", "Profile": "Main 10",
+                    "PixelFormat": "yuv420p10le", "BitDepth": 10, "VideoRangeType": "DOVIWithHDR10",
+                    "DvProfile": 8, "ColorTransfer": "smpte2084", "Width": 3840, "Height": 2160,
+                    "AverageFrameRate": 23.976
+                },
+                { "Type": "Audio", "Index": 1, "Codec": "truehd", "Channels": 8, "IsDefault": true },
+                { "Type": "Subtitle", "Index": 2, "Codec": "pgssub", "IsDefault": true }
+            ]
+        });
+        let fmt = MediaFormat::from_jellyfin_source(&source, Some(1), Some(2));
+        assert_eq!(fmt.file_ext.as_deref(), Some("mkv"));
+        assert_eq!(fmt.container.as_deref(), Some("matroska"));
+        assert_eq!(fmt.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(fmt.video_profile.as_deref(), Some("main_10"));
+        assert_eq!(fmt.pix_fmt.as_deref(), Some("yuv420p10le"));
+        assert_eq!(fmt.bit_depth, Some(10));
+        assert_eq!(fmt.hdr.as_deref(), Some("dv_p8"));
+        assert_eq!(fmt.color_transfer.as_deref(), Some("pq"));
+        assert_eq!(fmt.fps, Some(24));
+        assert_eq!(fmt.bitrate_bucket.as_deref(), Some("30_60m"));
+        assert_eq!(fmt.audio_codec.as_deref(), Some("truehd"));
+        assert_eq!(fmt.audio_channels, Some(8));
+        assert_eq!(fmt.subtitle_codec.as_deref(), Some("pgs"));
+
+        // Verify envelope includes unified fields and tags without leaking file names
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut row: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id": id, "step": 1, "occurred_at_ms": now_ms(),
+            "event": "failure", "app_version": "6.0.8", "device": device(),
+            "source": "media_server", "provider": "emby", "engine": "mpv",
+            "stage": "open_input", "what": -17,
+            "file_ext": fmt.file_ext, "container": fmt.container,
+            "video_codec": fmt.video_codec, "video_profile": fmt.video_profile,
+            "pix_fmt": fmt.pix_fmt, "bit_depth": fmt.bit_depth, "hdr": fmt.hdr,
+            "color_transfer": fmt.color_transfer, "fps": fmt.fps,
+            "bitrate_bucket": fmt.bitrate_bucket, "audio_codec": fmt.audio_codec,
+            "audio_channels": fmt.audio_channels, "subtitle_codec": fmt.subtitle_codec
+        }))
+        .unwrap();
+        let mut end = row.clone();
+        end.step = 2;
+        end.event = "failed".into();
+        let payload = envelope(&[row, end], true).unwrap();
+        assert!(payload.contains("\"video_profile\":\"main_10\""));
+        assert!(payload.contains("\"pix_fmt\":\"yuv420p10le\""));
+        assert!(payload.contains("\"hdr\":\"dv_p8\""));
+        assert!(payload.contains("\"audio_codec\":\"truehd\""));
+        assert!(payload.contains("\"subtitle_codec\":\"pgs\""));
+        assert!(payload.contains("\"file_ext\":\"mkv\""));
+        assert!(!payload.contains("Secret"));
     }
 }
