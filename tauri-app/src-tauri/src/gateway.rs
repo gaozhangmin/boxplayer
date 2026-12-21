@@ -153,8 +153,9 @@ impl ProxyFailure {
             Self::HttpStatus(401) => {
                 "媒体源未授权访问（HTTP 401），请重新登录或刷新账号授权".into()
             }
-            Self::HttpStatus(403) => {
-                "媒体源拒绝访问（HTTP 403），可能是登录态失效、链接过期或触发风控".into()
+            Self::HttpStatus(403 | 418 | 451) => {
+                let status = match self { Self::HttpStatus(code) => *code, _ => 403 };
+                format!("媒体源拒绝访问（HTTP {status}），可能是登录态失效、链接过期或触发风控")
             }
             Self::HttpStatus(404 | 410) => {
                 let status = match self { Self::HttpStatus(code) => *code, _ => 404 };

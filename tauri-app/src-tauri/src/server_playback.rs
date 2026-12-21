@@ -55,6 +55,12 @@ async fn api(
     accounts.authorize(&mut request)?;
     let response = gateway.request(request).await?;
     if !(200..300).contains(&response.status) {
+        if account.provider_id == "emby" && matches!(response.status, 403 | 418 | 451) {
+            return Err(error(&format!(
+                "Emby 服务器拒绝访问（可能触发风控、UA 受限或账号无播放权限，HTTP {}）",
+                response.status
+            )));
+        }
         return Err(error(if matches!(response.status, 401 | 403) {
             "服务器拒绝访问，请检查账号与播放权限"
         } else {
@@ -788,7 +794,11 @@ async fn negotiate(
                     ..Default::default()
                 });
             }
-            return Err(error("服务器播放响应无效"));
+            return Err(error(if account.provider_id == "emby" {
+                "Emby 返回了无效的播放数据（可能触发风控拦截或返回了验证页面）"
+            } else {
+                "服务器播放响应无效"
+            }));
         }
     };
     let sources = data["MediaSources"]
@@ -814,8 +824,19 @@ async fn negotiate(
                     ..Default::default()
                 });
             }
-            error("服务器未返回媒体源")
+            error(if account.provider_id == "emby" {
+                "Emby 未返回可用视频流数据（可能触发服务器风控限制或资源不可播放）"
+            } else {
+                "服务器未返回媒体源"
+            })
         })?;
+    if sources.is_empty() {
+        return Err(error(if account.provider_id == "emby" {
+            "Emby 未返回可用视频流数据（可能触发服务器风控限制或资源不可播放）"
+        } else {
+            "服务器未返回媒体源"
+        }));
+    }
     let filtered:Vec<Value>=sources.iter().filter(|source|selected_source.is_none_or(|id|source["Id"].as_str()==Some(id))).cloned().collect();
     let selected = if streams.force_transcode {
         filtered.iter()
@@ -844,16 +865,22 @@ async fn negotiate(
         ]);
         stream.into()
     } else {
-        absolute(
-            &account,
-            source[if method == "DirectStream" {
-                "DirectStreamUrl"
-            } else {
-                "TranscodingUrl"
-            }]
+        let key = if method == "DirectStream" {
+            "DirectStreamUrl"
+        } else {
+            "TranscodingUrl"
+        };
+        let raw = source[key]
             .as_str()
-            .unwrap(),
-        )?
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                error(if account.provider_id == "emby" {
+                    "Emby 未返回可用视频流数据（可能触发服务器风控限制或资源不可播放）"
+                } else {
+                    "服务器未返回可用播放地址"
+                })
+            })?;
+        absolute(&account, raw)?
     };
     let track_catalog = media_stream_catalog(&source["MediaStreams"]);
     let context = PlaybackContext {
@@ -1191,6 +1218,95 @@ mod protocol_tests {
                     result.max_streaming_bitrate > 0 && result.max_streaming_bitrate <= 360000000
                 );
             }
+        }
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn emby_risk_control_and_empty_stream_return_explicit_messages() {
+        use axum::{http::StatusCode, routing::post, Json, Router};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new()
+            .route(
+                "/Items/forbidden/PlaybackInfo",
+                post(|| async { (StatusCode::FORBIDDEN, "blocked") }),
+            )
+            .route(
+                "/Items/teapot/PlaybackInfo",
+                post(|| async { (StatusCode::IM_A_TEAPOT, "waf") }),
+            )
+            .route(
+                "/Items/html/PlaybackInfo",
+                post(|| async { (StatusCode::OK, "<html>Just a moment...</html>") }),
+            )
+            .route(
+                "/Items/empty/PlaybackInfo",
+                post(|| async { Json(json!({"PlaySessionId":"s1","MediaSources":[]})) }),
+            )
+            .route(
+                "/Items/missing/PlaybackInfo",
+                post(|| async { Json(json!({"PlaySessionId":"s1"})) }),
+            )
+            .route(
+                "/Items/nourl/PlaybackInfo",
+                post(|| async {
+                    Json(json!({"PlaySessionId":"s1","MediaSources":[{"Id":"src","SupportsDirectPlay":false,"SupportsDirectStream":true}]}))
+                }),
+            );
+        let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let directory = tempfile::tempdir().unwrap();
+        let accounts = Accounts::with_vault(directory.path(), Box::<MemoryVault>::default()).unwrap();
+        let gateway = Gateway::new(Arc::new(|_| {
+            Box::pin(async { Err(error("unused test refresh")) })
+        }))
+        .unwrap();
+        let prepared = PreparedMedia::default();
+        let account = accounts
+            .save_login(
+                Account {
+                    id: String::new(),
+                    provider_id: "emby".into(),
+                    name: "emby".into(),
+                    base_url: base.clone(),
+                    user_id: "user".into(),
+                    device_id: "device".into(),
+                    auth_origins: vec![base],
+                },
+                crate::accounts::Credentials {
+                    headers: Headers::from([("X-Emby-Token".into(), "synthetic-token".into())]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        for (item, expected_fragment) in [
+            ("forbidden", "Emby 服务器拒绝访问"),
+            ("teapot", "HTTP 418"),
+            ("html", "Emby 返回了无效的播放数据"),
+            ("empty", "Emby 未返回可用视频流数据"),
+            ("missing", "Emby 未返回可用视频流数据"),
+            ("nourl", "服务器没有符合当前设备配置的播放源"),
+        ] {
+            let err = resolve_selected(
+                &accounts,
+                &gateway,
+                &prepared,
+                &account.id,
+                item,
+                json!({"DirectPlayProfiles":[],"TranscodingProfiles":[]}),
+                None,
+                false,
+                false,
+                None,
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected error for item {item}"));
+            assert!(
+                err.message.contains(expected_fragment),
+                "item {item}: got '{}', expected to contain '{expected_fragment}'",
+                err.message
+            );
         }
         task.abort();
     }
