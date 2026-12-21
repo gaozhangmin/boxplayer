@@ -200,9 +200,9 @@ it('opens Add provider directly from sidebar into its own full content route',as
 const orderedPanels = [
   'sync', 'general', 'language',
   'providers', 'add-provider', 'ai',
+  'media-library', 'series-versions',
   'player', 'shortcuts',
   'video', 'audio', 'subtitle', 'danmaku',
-  'media-library', 'series-versions',
   'launch', 'network', 'transfers', 'migration', 'storage', 'about',
 ] as const
 const macPanels = ['player','video','audio','subtitle','shortcuts','language','danmaku','media-library','series-versions','sync'] as const
@@ -212,7 +212,7 @@ async function navigate(wrapper: Awaited<ReturnType<typeof render>>, panel: stri
 it('puts sync first, keeps AI after common settings, and mounts all panels',async()=>{
  const wrapper=await render()
  expect(wrapper.findAll('.settings-nav .settings-tab').map(button=>button.attributes('data-testid')?.replace('settings-nav-',''))).toEqual([...orderedPanels])
- expect(wrapper.findAll('.settings-nav-group-title').map(el=>el.text())).toEqual(['AI 与智能','播放器','音视频','其他','桌面与网络'])
+ expect(wrapper.findAll('.settings-nav-group-title').map(el=>el.text())).toEqual(['AI 与智能','媒体库','播放器','音视频','桌面与网络'])
  for(const panel of macPanels){await navigate(wrapper,panel);expect(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-current')).toBe('page');expect(wrapper.get('.settings-pane-title h1').text()).toBe(wrapper.get(`[data-testid="settings-nav-${panel}"]`).attributes('aria-label'))}
  await navigate(wrapper,'media-library');expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(true);expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(false)
  await navigate(wrapper,'series-versions');expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(true);expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(false)

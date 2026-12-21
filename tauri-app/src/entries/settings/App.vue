@@ -75,6 +75,15 @@ const panelGroups = [
     ],
   },
   {
+    id: 'library-group',
+    zh: '媒体库',
+    en: 'Media Library',
+    items: [
+      { id: 'media-library', zh: '媒体库', en: 'Media library', icon: Film, tint: 'red' },
+      { id: 'series-versions', zh: '系列与版本', en: 'Series & versions', icon: Layers, tint: 'teal' },
+    ],
+  },
+  {
     id: 'player-group',
     zh: '播放器',
     en: 'Player',
@@ -92,15 +101,6 @@ const panelGroups = [
       { id: 'audio', zh: '音频设置', en: 'Audio', icon: Volume2, tint: 'blue' },
       { id: 'subtitle', zh: '字幕设置', en: 'Subtitles', icon: Subtitles, tint: 'green' },
       { id: 'danmaku', zh: '弹幕设置', en: 'Danmaku', icon: MessageSquare, tint: 'primary' },
-    ],
-  },
-  {
-    id: 'others-group',
-    zh: '其他',
-    en: 'Others',
-    items: [
-      { id: 'media-library', zh: '媒体库', en: 'Media library', icon: Film, tint: 'red' },
-      { id: 'series-versions', zh: '系列与版本', en: 'Series & versions', icon: Layers, tint: 'teal' },
     ],
   },
   {

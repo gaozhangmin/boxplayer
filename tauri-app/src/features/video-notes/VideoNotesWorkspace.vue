@@ -188,7 +188,7 @@ onUnmounted(() => {
         <input v-model="query" type="search" placeholder="搜索视频标题或笔记内容..." />
       </label>
       <div class="notes-ws-toolbar-right">
-        <div v-if="notes.length > 0" class="notes-ws-mode-switch" role="tablist">
+        <div class="notes-ws-mode-switch" role="tablist">
           <button type="button" :class="{ active: viewMode === 'gallery' }" @click="viewMode = 'gallery'">截图画廊</button>
           <button type="button" :class="{ active: viewMode === 'notes' }" @click="viewMode = 'notes'">全部笔记</button>
         </div>
