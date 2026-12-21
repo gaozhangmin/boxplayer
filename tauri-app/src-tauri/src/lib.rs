@@ -796,6 +796,7 @@ pub fn run() {
             video_notes::video_notes_update,
             video_notes::video_notes_delete,
             video_notes::video_notes_thumbnail,
+            video_notes::video_notes_reveal_thumbnail,
             video_notes::video_notes_export_markdown,
             video_notes::video_notes_arm_seek,
             player::panel::player_panel_set,

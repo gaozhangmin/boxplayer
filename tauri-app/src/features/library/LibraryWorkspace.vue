@@ -90,7 +90,7 @@ import {endpoint,request} from '@/features/sources/transport'
 const props=defineProps<{route:string;query?:string;toolbarTarget?:string;origin?:'home'|'library'}>()
 const toolbarReady=ref(false)
 onMounted(()=>{toolbarReady.value=true})
-const emit=defineEmits<{navigate:[route:string,origin?:'home'|'library'];media:[payload:any];source:[id:string];cloud:[id:string];folder:[value:{sourceId:string;path:string;local:boolean;favoriteId:string}];server:[id:string,route:BrowseRoute];title:[title:string];detailActive:[active:boolean]}>()
+const emit=defineEmits<{navigate:[route:string,origin?:'home'|'library'];media:[payload:any];source:[id:string];cloud:[id:string];folder:[value:{sourceId:string;path:string;local:boolean;favoriteId:string}];server:[id:string,route:BrowseRoute];title:[title:string];detailActive:[active:boolean];homeReady:[]}>()
 const catalog=useVideoCatalog(),musicLibrary=useMusicLibraryStore(),sources=useFileSourcesStore(),placement=usePlacement(),home=useHome(),bookmarks=useBookmarks(),agentStore=useAgentStore()
 function handoffMediaDetailToAgent(){
  const item=current.value
@@ -809,6 +809,17 @@ const homeIsEmpty=computed(()=>!homeServerContent.value&&!homeLayout.value.lengt
 const homeRemoteDrives=computed(()=>sources.snapshot.drives.filter(drive=>drive.kind==='remote').map(drive=>({id:drive.id,name:drive.name})))
 const homeHasContentOrPinnedSources=computed(()=>homeServerContent.value||homeResumeItems.value.length>0||directResumeCards.value.length>0||homeRecentItems.value.length>0||homeLayout.value.some(entry=>entry.item.id!=='sources')||sources.favoriteCards.some(card=>!card.hiddenOnHome&&!home.hidden.includes('source:'+card.sourceId)&&!home.hidden.includes('source:folder:'+card.id)))
 const visibleHomeShelves=new Set<string>()
+let startupHomeEmitted=false
+function emitStartupHomeReadyIfReady(){
+ if(startupHomeEmitted)return
+ const hasContent=homeServerContent.value||homeLayout.value.length>0||homeResumeItems.value.length>0||directResumeCards.value.length>0||homeRecentItems.value.length>0
+ const settled=!catalog.loading&&!homeServerLoading.value
+ if(props.route!=='home'||hasContent||settled){
+  startupHomeEmitted=true
+  emit('homeReady')
+ }
+}
+watch(()=>[props.route,catalog.loading,homeServerLoading.value,homeServerContent.value,homeLayout.value.length,homeResumeItems.value.length,directResumeCards.value.length],()=>{emitStartupHomeReadyIfReady()},{immediate:true})
 function homeRowVisibility(id:string,visible:boolean){if(visible)visibleHomeShelves.add(id);else visibleHomeShelves.delete(id)}
 function openHomeMenu(id:string){if(id==='sources')navigateHome('favorites');else navigateHome(categoryRouteForHomeId(id))}
 const media=computed(()=>({isScanning:catalog.scanning,scanProgress:catalog.scanCount,playlists:catalog.data.playlists}))

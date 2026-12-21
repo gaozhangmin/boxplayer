@@ -126,6 +126,19 @@ function onMembershipFocus(){void refreshMembership().catch(()=>{});if(recoveryR
 watch(()=>membership.selectedId,()=>{if(isNative())void membership.refresh()})
 const searchText=ref(''), serverSearch=ref(''), searchRevision=ref(0)
 const selected = ref<Selection>({ key: 'home' })
+const startupHomeReady = ref(!isNative())
+let startupSplashTimer: ReturnType<typeof setTimeout> | undefined
+function markStartupHomeReady() {
+  if (startupHomeReady.value) return
+  startupHomeReady.value = true
+  if (startupSplashTimer) {
+    clearTimeout(startupSplashTimer)
+    startupSplashTimer = undefined
+  }
+}
+watch(() => selected.value.key, (key) => {
+  if (key !== 'home') markStartupHomeReady()
+})
 const contentBody = ref<HTMLElement>()
 function resetContentScroll() { if (contentBody.value) contentBody.value.scrollTop = 0 }
 watch(() => [selected.value.key, selected.value.source?.id, selected.value.route, selected.value.serverRoute], resetContentScroll, { flush: 'post' })
@@ -514,8 +527,8 @@ function onMainKeydown(event: KeyboardEvent) {
     }
   }
 }
-onMounted(()=>{window.addEventListener('boxplayer:search-open-result',openSearchResult);window.addEventListener('keydown',onMainKeydown);void agentStore.init()})
-onUnmounted(() => { stopAddedLocalScan?.(); addedLocalScans.clear() })
+onMounted(()=>{if(!startupHomeReady.value){startupSplashTimer=setTimeout(markStartupHomeReady,1600)}window.addEventListener('boxplayer:search-open-result',openSearchResult);window.addEventListener('keydown',onMainKeydown);void agentStore.init()})
+onUnmounted(() => { if (startupSplashTimer) { clearTimeout(startupSplashTimer); startupSplashTimer = undefined } stopAddedLocalScan?.(); addedLocalScans.clear() })
 onUnmounted(()=>{window.removeEventListener('boxplayer:search-open-result',openSearchResult);window.removeEventListener('keydown',onMainKeydown);agentStore.dispose()})
 onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundIndex?.();stopLandingScan?.();window.removeEventListener('boxplayer:open-transfers',openTransfers);mediaUnlisten?.();transferSystemUnlisten?.();transferShutdownUnlisten?.();transferShutdownCancelledUnlisten?.();transferRevealUnlisten?.();stopTransfers?.();scanScheduler.stop();if(scanTimer)clearInterval(scanTimer);if(searchTimer)clearTimeout(searchTimer); window.removeEventListener('focus',onMembershipFocus);catalogUnlisten?.();reportUnlisten?.(); unlisten?.(); libraryUnlisten?.(); refreshUnlisten?.(); subtitleUnlisten?.() })
 </script>
@@ -568,7 +581,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 
           </template>
           <KeepAlive :max="2">
-          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @media="showMedia" @source="selectSourceId" @cloud="openCloud" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event"/>
+          <LibraryWorkspace v-if="!mediaRoute&&selected.key!=='files'&&selected.key!=='search'&&selected.key!=='assistant'&&!selected.route?.startsWith('acquisition:')" :key="(selected.route||selected.key)==='home'?'home':'browse'" :origin="selected.key==='home'?'home':'library'" :route="selected.route||selected.key" :query="searchText" toolbar-target="#library-toolbar-actions" @navigate="selectCatalog" @media="showMedia" @source="selectSourceId" @cloud="openCloud" @server="openServer" @folder="selectFolder" @title="libraryPageTitle=$event" @detail-active="libraryDetail=$event" @home-ready="markStartupHomeReady"/>
           </KeepAlive>
         </div>
         <div
@@ -606,6 +619,14 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
     </ElectronModal>
     <BoxPlayerPro v-if="showPro" @close="closePro" @account="openProAccount" />
     <BoxPlayerAccount v-if="showBoxPlayerAccount" @close="showBoxPlayerAccount=false"/>
+    <Transition name="startup-splash-fade">
+      <div v-if="!startupHomeReady" class="startup-splash-overlay" data-testid="startup-splash-overlay" aria-busy="true">
+        <div class="startup-splash-inner">
+          <div class="startup-splash-mark"><Play :size="30" /></div>
+          <span class="startup-splash-label">BoxPlayer</span>
+        </div>
+      </div>
+    </Transition>
   </AppFrame>
 </template>
 
@@ -628,6 +649,12 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 .global-scan-track{flex:1 1 auto;min-width:80px;height:4px;border-radius:999px;background:var(--secondary);overflow:hidden;position:relative}
 .global-scan-fill{position:absolute;top:0;bottom:0;width:32%;border-radius:999px;background:var(--primary);animation:global-scan-slide 1.3s ease-in-out infinite}
 .global-scan-stop{flex-shrink:0;padding:3px 10px;border-radius:var(--bp-radius-xs);border:1px solid var(--border);background:transparent;color:var(--foreground);font-size:12px;cursor:pointer}
+.startup-splash-overlay{position:fixed;inset:0;z-index:4000;display:grid;place-items:center;background:var(--background,#0f1117)}
+.startup-splash-inner{display:flex;flex-direction:column;align-items:center;gap:12px}
+.startup-splash-mark{width:64px;height:64px;border-radius:16px;display:grid;place-items:center;background:var(--bp-brand-primary,#f97316);color:#fff;box-shadow:0 10px 28px rgba(0,0,0,0.28)}
+.startup-splash-label{font-size:14px;font-weight:600;letter-spacing:0.02em;color:var(--muted-foreground,rgba(255,255,255,0.72))}
+.startup-splash-fade-leave-active{transition:opacity 0.2s ease}
+.startup-splash-fade-leave-to{opacity:0}
 .global-scan-stop:hover{border-color:var(--destructive,#ef4444);color:var(--destructive,#ef4444)}
 @keyframes global-scan-pulse{0%,100%{opacity:1}50%{opacity:0.35}}
 @keyframes global-scan-slide{0%{left:-32%}100%{left:100%}}

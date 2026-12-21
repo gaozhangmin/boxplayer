@@ -121,3 +121,8 @@ export async function loadNoteThumbnail(file: string): Promise<string> {
   thumbCache.set(file, task)
   return task
 }
+
+export async function revealNoteThumbnail(file: string): Promise<void> {
+  if (!isNative() || !file) return
+  await nativeCall<void>('video_notes_reveal_thumbnail', { file })
+}

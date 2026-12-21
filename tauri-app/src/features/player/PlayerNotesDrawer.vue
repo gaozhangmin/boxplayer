@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { Camera, NotebookPen, Pencil, Play, Trash2, X } from 'lucide-vue-next'
+import { Camera, FolderOpen, Image as ImageIcon, NotebookPen, Pencil, Play, Trash2, X } from 'lucide-vue-next'
 import type { PlayerSnapshot } from '@/platform/contracts'
 import { isNative } from '@/platform/native'
 import {
@@ -11,6 +11,7 @@ import {
   formatNoteTime,
   listVideoNotes,
   loadNoteThumbnail,
+  revealNoteThumbnail,
   updateVideoNote,
   type VideoNote,
 } from '@/features/video-notes/store'
@@ -32,9 +33,11 @@ const capturedImage = ref<string | null>(null)
 const busy = ref(false)
 const capturing = ref(false)
 const statusError = ref('')
+const statusNotice = ref('')
 const editingId = ref<string | null>(null)
 const editingText = ref('')
 const thumbs = ref<Record<string, string>>({})
+const previewingNote = ref<VideoNote | null>(null)
 
 const mediaKey = computed(() => {
   const s = props.snapshot
@@ -87,19 +90,21 @@ async function captureCurrentMoment() {
 async function saveNote() {
   const s = props.snapshot
   const text = draftText.value.trim()
-  if (!s || !text || busy.value) return
+  if (!s || busy.value) return
+  if (!text && !capturedImage.value) return
   busy.value = true
   statusError.value = ''
+  statusNotice.value = ''
   try {
     const ts = capturedTimestamp.value ?? Math.max(0, s.position || 0)
-    await addVideoNote({
+    const created = await addVideoNote({
       mediaKey: mediaKey.value,
       sourceId: s.sourceId || 'local',
       itemId: s.itemId || s.displayPath || s.title,
       mediaTitle: s.title || '未命名视频',
       timestampSeconds: ts,
       durationSeconds: s.duration || 0,
-      note: text,
+      note: text || '关键画面截图',
       imageDataUrl: capturedImage.value,
       playbackTarget: s.serverPlayback
         ? {
@@ -127,11 +132,23 @@ async function saveNote() {
     draftText.value = ''
     capturedTimestamp.value = null
     capturedImage.value = null
+    statusNotice.value = created.thumbnailFile
+      ? '已保存笔记与截图（可在主界面「视频笔记」查看或打开截图目录）'
+      : '已保存笔记'
     await refreshNotes()
   } catch (err) {
     statusError.value = err instanceof Error ? err.message : '保存笔记失败'
   } finally {
     busy.value = false
+  }
+}
+
+async function revealThumb(note: VideoNote) {
+  if (!note.thumbnailFile) return
+  try {
+    await revealNoteThumbnail(note.thumbnailFile)
+  } catch (err) {
+    statusError.value = err instanceof Error ? err.message : '无法打开截图位置'
   }
 }
 
@@ -220,12 +237,13 @@ onUnmounted(() => {
         @keydown.ctrl.enter.prevent="saveNote"
       />
       <p v-if="statusError" class="notes-error">{{ statusError }}</p>
+      <p v-else-if="statusNotice" class="notes-notice">{{ statusNotice }}</p>
       <div class="notes-submit-row">
         <span class="notes-shortcut-hint">Cmd/Ctrl + Enter 保存</span>
         <button
           type="button"
           class="notes-save-btn"
-          :disabled="busy || !draftText.trim()"
+          :disabled="busy || (!draftText.trim() && !capturedImage)"
           @click="saveNote"
         >
           {{ busy ? '保存中...' : '保存笔记' }}
@@ -245,7 +263,8 @@ onUnmounted(() => {
           :src="thumbs[item.id]"
           :alt="item.note"
           class="notes-card-thumb"
-          @click="emit('seek', item.timestampSeconds)"
+          title="点击查看大图"
+          @click="previewingNote = item"
         />
         <template v-if="editingId === item.id">
           <textarea v-model="editingText" rows="2" class="notes-textarea compact" />
@@ -257,6 +276,12 @@ onUnmounted(() => {
         <template v-else>
           <p class="notes-card-text">{{ item.note }}</p>
           <div class="notes-card-actions">
+            <button v-if="item.thumbnailFile" type="button" class="notes-icon-btn" title="查看截图" @click="previewingNote = item">
+              <ImageIcon :size="13" />
+            </button>
+            <button v-if="item.thumbnailFile" type="button" class="notes-icon-btn" title="在文件夹中显示截图" @click="revealThumb(item)">
+              <FolderOpen :size="13" />
+            </button>
             <button type="button" class="notes-icon-btn" title="编辑" @click="beginEdit(item)">
               <Pencil :size="13" />
             </button>
@@ -267,6 +292,24 @@ onUnmounted(() => {
         </template>
       </article>
     </section>
+
+    <div v-if="previewingNote" class="notes-preview-backdrop" @click.self="previewingNote = null">
+      <div class="notes-preview-modal">
+        <div class="notes-preview-head">
+          <span>{{ formatNoteTime(previewingNote.timestampSeconds) }} · {{ previewingNote.note }}</span>
+          <button type="button" class="notes-close-btn" @click="previewingNote = null"><X :size="15" /></button>
+        </div>
+        <img v-if="thumbs[previewingNote.id]" :src="thumbs[previewingNote.id]" :alt="previewingNote.note" class="notes-preview-full" />
+        <div class="notes-preview-actions">
+          <button v-if="previewingNote.thumbnailFile" type="button" class="notes-action-link primary" @click="revealThumb(previewingNote)">
+            在文件夹中显示
+          </button>
+          <button type="button" class="notes-action-link" @click="emit('seek', previewingNote.timestampSeconds); previewingNote = null">
+            跳转播放
+          </button>
+        </div>
+      </div>
+    </div>
   </aside>
 </template>
 
@@ -485,5 +528,48 @@ onUnmounted(() => {
 .notes-action-link.primary {
   color: var(--bp-brand-primary, #8b5cf6);
   font-weight: 600;
+}
+.notes-notice {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.78);
+}
+.notes-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2300;
+  background: rgba(0, 0, 0, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.notes-preview-modal {
+  width: min(760px, 90vw);
+  background: #161820;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.notes-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+.notes-preview-full {
+  width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #000;
+}
+.notes-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
 }
 </style>

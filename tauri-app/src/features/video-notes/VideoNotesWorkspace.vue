@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { listen } from '@tauri-apps/api/event'
-import { Download, NotebookPen, Pencil, Play, Search, Trash2 } from 'lucide-vue-next'
+import { Download, FolderOpen, Image as ImageIcon, NotebookPen, Pencil, Play, Search, Trash2 } from 'lucide-vue-next'
 import {
   armVideoNoteSeek,
   deleteVideoNote,
@@ -9,6 +9,7 @@ import {
   formatNoteTime,
   listVideoNotes,
   loadNoteThumbnail,
+  revealNoteThumbnail,
   updateVideoNote,
   type VideoNote,
 } from './store'
@@ -22,6 +23,7 @@ const thumbs = ref<Record<string, string>>({})
 const statusMessage = ref('')
 const editingNote = ref<VideoNote | null>(null)
 const editingText = ref('')
+const previewingNote = ref<VideoNote | null>(null)
 
 const catalog = useVideoCatalog()
 
@@ -138,6 +140,25 @@ async function remove(note: VideoNote) {
   await refresh()
 }
 
+async function openThumbLocation(note: VideoNote) {
+  if (!note.thumbnailFile) return
+  try {
+    await revealNoteThumbnail(note.thumbnailFile)
+  } catch (err) {
+    statusMessage.value = err instanceof Error ? err.message : '无法打开截图位置'
+    window.setTimeout(() => { statusMessage.value = '' }, 2400)
+  }
+}
+
+function downloadThumb(note: VideoNote) {
+  const dataUrl = thumbs.value[note.id]
+  if (!dataUrl) return
+  const a = document.createElement('a')
+  a.href = dataUrl
+  a.download = `${note.mediaTitle || 'screenshot'}-${formatNoteTime(note.timestampSeconds).replace(/:/g, '-')}.png`
+  a.click()
+}
+
 let unlisten: (() => void) | undefined
 onMounted(async () => {
   await refresh()
@@ -216,6 +237,12 @@ onUnmounted(() => {
               <p v-if="note.episodeLabel" class="notes-ws-ep">{{ note.episodeLabel }}</p>
               <p class="notes-ws-text">{{ note.note }}</p>
               <div class="notes-ws-card-footer">
+                <button v-if="note.thumbnailFile" type="button" class="notes-ws-icon" title="查看截图" @click="previewingNote = note">
+                  <ImageIcon :size="13" />
+                </button>
+                <button v-if="note.thumbnailFile" type="button" class="notes-ws-icon" title="在文件夹中显示截图" @click="openThumbLocation(note)">
+                  <FolderOpen :size="13" />
+                </button>
                 <button type="button" class="notes-ws-icon" title="编辑" @click="startEdit(note)">
                   <Pencil :size="13" />
                 </button>
@@ -227,6 +254,25 @@ onUnmounted(() => {
           </article>
         </div>
       </section>
+    </div>
+
+    <div v-if="previewingNote" class="notes-ws-modal-backdrop" @click.self="previewingNote = null">
+      <div class="notes-ws-modal notes-ws-preview-modal">
+        <h4>{{ previewingNote.mediaTitle }} · {{ formatNoteTime(previewingNote.timestampSeconds) }}</h4>
+        <img
+          v-if="thumbs[previewingNote.id]"
+          :src="thumbs[previewingNote.id]"
+          :alt="previewingNote.note"
+          class="notes-ws-preview-img"
+        />
+        <p class="notes-ws-preview-text">{{ previewingNote.note }}</p>
+        <div class="notes-ws-modal-actions">
+          <button v-if="previewingNote.thumbnailFile" type="button" class="notes-ws-btn-secondary" @click="openThumbLocation(previewingNote)">在文件夹中显示</button>
+          <button v-if="thumbs[previewingNote.id]" type="button" class="notes-ws-btn-secondary" @click="downloadThumb(previewingNote)">另存为图片</button>
+          <button type="button" class="notes-ws-btn-secondary" @click="previewingNote = null">关闭</button>
+          <button type="button" class="notes-ws-btn-primary" @click="playAtNote(previewingNote); previewingNote = null">从此处播放</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="editingNote" class="notes-ws-modal-backdrop" @click.self="editingNote = null">
@@ -469,5 +515,20 @@ onUnmounted(() => {
   background: var(--bp-brand-primary);
   color: var(--bp-brand-on-primary, #fff);
   font-weight: 600;
+}
+.notes-ws-preview-modal {
+  width: min(760px, 92vw);
+}
+.notes-ws-preview-img {
+  width: 100%;
+  max-height: 64vh;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #000;
+}
+.notes-ws-preview-text {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--bp-text-secondary);
 }
 </style>

@@ -1,6 +1,6 @@
 use crate::{
     commands::Backend,
-    player::ffi::RawScreenshot,
+    player::{ffi::RawScreenshot, CapturedNoteImage},
     settings::AppError,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{Emitter, State};
+use tauri_plugin_opener::OpenerExt;
 
 const NOTE_SEEK_TTL: Duration = Duration::from_secs(90);
 const MAX_NOTE_IMAGE_BYTES: usize = 6 * 1024 * 1024;
@@ -188,10 +189,7 @@ impl Store {
     }
 
     pub fn add(&self, input: VideoNoteCreate) -> Result<VideoNote, AppError> {
-        let text = input.note.trim().to_string();
-        if text.is_empty() {
-            return Err(AppError::new("VIDEO_NOTE_EMPTY", "请输入笔记内容", false));
-        }
+        let mut text = input.note.trim().to_string();
         let id = uuid::Uuid::new_v4().to_string();
         let thumbnail_file = if let Some(data_url) = input.image_data_url.as_deref() {
             let trimmed = data_url.trim();
@@ -207,6 +205,13 @@ impl Store {
         } else {
             None
         };
+        if text.is_empty() {
+            if thumbnail_file.is_some() {
+                text = "关键画面截图".to_string();
+            } else {
+                return Err(AppError::new("VIDEO_NOTE_EMPTY", "请输入笔记内容", false));
+            }
+        }
         let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
         let note = VideoNote {
             id,
@@ -278,11 +283,19 @@ impl Store {
         Ok(())
     }
 
-    pub fn thumbnail_data_url(&self, file: &str) -> Result<String, AppError> {
+    pub fn thumbnail_path(&self, file: &str) -> Result<PathBuf, AppError> {
         if !is_safe_thumb_name(file) {
             return Err(AppError::new("VIDEO_NOTE_THUMB", "无效的截图文件名", false));
         }
         let path = self.thumbs_dir.join(file);
+        if !path.is_file() {
+            return Err(AppError::new("VIDEO_NOTE_THUMB_MISSING", "未找到对应的截图文件", false));
+        }
+        Ok(path)
+    }
+
+    pub fn thumbnail_data_url(&self, file: &str) -> Result<String, AppError> {
+        let path = self.thumbnail_path(file)?;
         let bytes = fs::read(&path).map_err(AppError::io)?;
         Ok(format!("{DATA_URL_PNG_PREFIX}{}", BASE64.encode(bytes)))
     }
@@ -453,7 +466,10 @@ pub async fn video_notes_capture_frame(state: State<'_, Backend>) -> Result<Capt
     }
     let frame = state.player.capture_note_frame().await?;
     let image_data_url = match frame {
-        Some(raw) => Some(encode_raw_frame_data_url(&raw)?),
+        Some(CapturedNoteImage::Raw(raw)) => Some(encode_raw_frame_data_url(&raw)?),
+        Some(CapturedNoteImage::Png(bytes)) => {
+            Some(format!("{DATA_URL_PNG_PREFIX}{}", BASE64.encode(bytes)))
+        }
         None => None,
     };
     Ok(CapturedNoteFrame {
@@ -506,6 +522,18 @@ pub fn video_notes_thumbnail(
     file: String,
 ) -> Result<String, AppError> {
     state.video_notes.thumbnail_data_url(&file)
+}
+
+#[tauri::command]
+pub fn video_notes_reveal_thumbnail(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    file: String,
+) -> Result<(), AppError> {
+    let path = state.video_notes.thumbnail_path(&file)?;
+    app.opener()
+        .reveal_item_in_dir(&path)
+        .map_err(|_| AppError::new("VIDEO_NOTE_REVEAL", "无法在文件管理器中定位截图", false))
 }
 
 #[tauri::command]
@@ -603,5 +631,41 @@ mod tests {
             .unwrap();
         assert_eq!(store.consume_seek("src", "it", "Title"), Some(93.5));
         assert_eq!(store.consume_seek("src", "it", "Title"), None);
+    }
+
+    #[test]
+    fn screenshot_only_note_defaults_text_and_rejects_empty_without_image() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(temp.path());
+        let saved = store
+            .add(VideoNoteCreate {
+                media_key: "tmdb:movie:99".into(),
+                source_id: "src-1".into(),
+                item_id: "file-99".into(),
+                media_title: "测试影片".into(),
+                episode_label: None,
+                timestamp_seconds: 42.0,
+                duration_seconds: 600.0,
+                note: "   ".into(),
+                image_data_url: Some(sample_png_data_url()),
+                playback_target: None,
+            })
+            .expect("screenshot-only note should save");
+        assert_eq!(saved.note, "关键画面截图");
+        assert!(store.thumbnail_path(saved.thumbnail_file.as_deref().unwrap()).is_ok());
+
+        let err = store.add(VideoNoteCreate {
+            media_key: "tmdb:movie:99".into(),
+            source_id: "src-1".into(),
+            item_id: "file-99".into(),
+            media_title: "测试影片".into(),
+            episode_label: None,
+            timestamp_seconds: 42.0,
+            duration_seconds: 600.0,
+            note: "   ".into(),
+            image_data_url: None,
+            playback_target: None,
+        });
+        assert!(err.is_err());
     }
 }

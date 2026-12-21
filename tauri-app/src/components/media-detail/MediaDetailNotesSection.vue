@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Download, NotebookPen, Pencil, Play, Trash2 } from 'lucide-vue-next'
+import { Download, FolderOpen, Image as ImageIcon, NotebookPen, Pencil, Play, Trash2 } from 'lucide-vue-next'
 import {
   deleteVideoNote,
   exportVideoNotesMarkdown,
   formatNoteTime,
   loadNoteThumbnail,
+  revealNoteThumbnail,
   updateVideoNote,
   type VideoNote,
 } from '@/features/video-notes/store'
@@ -23,6 +24,7 @@ const emit = defineEmits<{
 
 const editingNote = ref<VideoNote | null>(null)
 const editingText = ref('')
+const previewingNote = ref<VideoNote | null>(null)
 const thumbs = ref<Record<string, string>>({})
 const statusMessage = ref('')
 
@@ -60,6 +62,16 @@ async function saveEdit() {
 async function remove(note: VideoNote) {
   await deleteVideoNote(note.id)
   emit('changed')
+}
+
+async function openThumbLocation(note: VideoNote) {
+  if (!note.thumbnailFile) return
+  try {
+    await revealNoteThumbnail(note.thumbnailFile)
+  } catch {
+    statusMessage.value = '无法打开截图位置'
+    window.setTimeout(() => { statusMessage.value = '' }, 2400)
+  }
 }
 
 async function copyMarkdown() {
@@ -124,6 +136,12 @@ async function copyMarkdown() {
           <p v-if="note.episodeLabel" class="detail-note-ep">{{ note.episodeLabel }}</p>
           <p class="detail-note-text" :title="note.note">{{ note.note }}</p>
           <div class="detail-note-footer">
+            <button v-if="note.thumbnailFile" type="button" class="detail-note-icon-btn" title="查看截图" @click="previewingNote = note">
+              <ImageIcon :size="13" />
+            </button>
+            <button v-if="note.thumbnailFile" type="button" class="detail-note-icon-btn" title="在文件夹中显示截图" @click="openThumbLocation(note)">
+              <FolderOpen :size="13" />
+            </button>
             <button type="button" class="detail-note-icon-btn" title="编辑笔记" @click="startEdit(note)">
               <Pencil :size="13" />
             </button>
@@ -133,6 +151,24 @@ async function copyMarkdown() {
           </div>
         </div>
       </article>
+    </div>
+
+    <div v-if="previewingNote" class="detail-note-editor-backdrop" @click.self="previewingNote = null">
+      <div class="detail-note-editor-modal" style="width: min(760px, 92vw)">
+        <h4>{{ mediaTitle }} · {{ formatNoteTime(previewingNote.timestampSeconds) }}</h4>
+        <img
+          v-if="thumbs[previewingNote.id]"
+          :src="thumbs[previewingNote.id]"
+          :alt="previewingNote.note"
+          style="width: 100%; max-height: 62vh; object-fit: contain; border-radius: 10px; background: #000;"
+        />
+        <p style="margin: 10px 0 0; font-size: 13px; opacity: 0.8;">{{ previewingNote.note }}</p>
+        <div class="detail-note-editor-actions">
+          <button v-if="previewingNote.thumbnailFile" type="button" class="detail-note-btn-secondary" @click="openThumbLocation(previewingNote)">在文件夹中显示</button>
+          <button type="button" class="detail-note-btn-secondary" @click="previewingNote = null">关闭</button>
+          <button type="button" class="detail-note-btn-primary" @click="emit('playAt', previewingNote); previewingNote = null">从此处播放</button>
+        </div>
+      </div>
     </div>
 
     <div v-if="editingNote" class="detail-note-editor-backdrop" @click.self="editingNote = null">

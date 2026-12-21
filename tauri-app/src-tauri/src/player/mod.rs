@@ -327,6 +327,11 @@ fn chapter_target(count: i64, current: i64, forward: bool) -> Result<i64, AppErr
     Ok(next)
 }
 
+pub(crate) enum CapturedNoteImage {
+    Raw(ffi::RawScreenshot),
+    Png(Vec<u8>),
+}
+
 enum Message {
     Control(Control, tokio::sync::oneshot::Sender<Result<(), AppError>>),
     Panel { target: PlaybackTarget, request: panel::Request, reply: mpsc::Sender<Result<(), AppError>> },
@@ -337,7 +342,7 @@ enum Message {
         reply: tokio::sync::oneshot::Sender<Option<panel::PlaybackStats>>,
     },
     CaptureNoteFrame {
-        reply: tokio::sync::oneshot::Sender<Option<ffi::RawScreenshot>>,
+        reply: tokio::sync::oneshot::Sender<Option<CapturedNoteImage>>,
     },
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     Resize(u32, u32),
@@ -609,7 +614,7 @@ impl Player {
             .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器未响应", true))?
             .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))
     }
-    pub(crate) async fn capture_note_frame(&self) -> Result<Option<ffi::RawScreenshot>, AppError> {
+    pub(crate) async fn capture_note_frame(&self) -> Result<Option<CapturedNoteImage>, AppError> {
         let (reply, received) = tokio::sync::oneshot::channel();
         {
             let guard = self.worker.lock().unwrap();
@@ -619,7 +624,7 @@ impl Player {
                 .send(Message::CaptureNoteFrame { reply })
                 .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))?;
         }
-        tokio::time::timeout(Duration::from_secs(2), received)
+        tokio::time::timeout(Duration::from_secs(3), received)
             .await
             .map_err(|_| AppError::new("PLAYER_TIMEOUT", "播放器截图超时", true))?
             .map_err(|_| AppError::new("PLAYER_CLOSED", "播放器已关闭", true))
@@ -1425,9 +1430,26 @@ fn run_worker(
                     let _ = reply.send(result);
                 }
                 Message::CaptureNoteFrame { reply } => {
-                    let frame = loaded
-                        .then(|| mpv.screenshot_raw_max_side(960))
-                        .flatten();
+                    let frame = if loaded {
+                        if let Some(raw) = mpv.screenshot_raw_max_side(960) {
+                            Some(CapturedNoteImage::Raw(raw))
+                        } else {
+                            let tmp = std::env::temp_dir()
+                                .join(format!("boxplayer-note-{}.png", uuid::Uuid::new_v4()));
+                            let captured = tmp
+                                .to_str()
+                                .and_then(|target| {
+                                    mpv.command(&["screenshot-to-file", target, "video"])
+                                        .ok()
+                                        .and_then(|_| std::fs::read(&tmp).ok())
+                                })
+                                .filter(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+                            let _ = std::fs::remove_file(&tmp);
+                            captured.map(CapturedNoteImage::Png)
+                        }
+                    } else {
+                        None
+                    };
                     let _ = reply.send(frame);
                 }
                 Message::UpdateSubtitleTranslation { session_id, translation } => {
