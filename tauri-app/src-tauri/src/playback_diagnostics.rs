@@ -23,6 +23,8 @@ struct Event {
     app_version: String,
     device: String,
     source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
     engine: String,
     stage: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -280,6 +282,20 @@ fn codec(snapshot: Option<&Snapshot>, kind: &str) -> Option<String> {
     }
 }
 
+fn failure_priority(row: &Event) -> u8 {
+    if row.http_status.is_some() {
+        40
+    } else if row.gateway_error.is_some() {
+        30
+    } else if matches!(row.what, Some(-17 | -15 | -14 | -13)) {
+        20
+    } else if row.what.unwrap_or(0) != 0 {
+        10
+    } else {
+        0
+    }
+}
+
 fn envelope(rows: &[Event], verification: bool) -> Option<String> {
     use serde_json::json;
     let end = rows.last()?;
@@ -287,16 +303,13 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
     if end.event != "failed" && !(end.event == "recovered" && id.as_bytes()[0] < 13) {
         return None;
     }
-    let first = rows.iter().find(|row| row.event == "failure")?;
-    let root = rows
-        .iter()
-        .find(|row| {
-            row.event == "failure"
-                && (row.http_status.is_some()
-                    || row.gateway_error.is_some()
-                    || row.what.unwrap_or(0) != 0)
-        })
-        .unwrap_or(first);
+    let mut root: Option<&Event> = None;
+    for row in rows.iter().filter(|row| row.event == "failure") {
+        if root.is_none_or(|best| failure_priority(row) > failure_priority(best)) {
+            root = Some(row);
+        }
+    }
+    let root = root?;
     let cause = if let Some(status) = root.http_status {
         format!("http_{status}")
     } else if let Some(err) = &root.gateway_error {
@@ -315,6 +328,11 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         "category":"playback","message":row.event,"timestamp":row.occurred_at_ms as f64/1000.0,"data":row
     })).collect();
     let id = id.simple().to_string();
+    let mut tags = json!({"engine":root.engine,"device":root.device,"stage":root.stage,"source":root.source,
+        "result":end.event,"cause":cause});
+    if let Some(provider) = &root.provider {
+        tags["provider"] = json!(provider);
+    }
     let payload = json!({
         "event_id":id,"platform":"other","logger":"playback",
         "environment":if verification {"verification"} else {"production"},
@@ -323,8 +341,7 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         "release":format!("boxplayer-{}@{}",end.device,end.app_version),
         "message":format!("Playback {} at {}: {}",end.event,root.stage,cause),
         "fingerprint":["playback",end.device,end.event,root.engine,root.stage,cause],
-        "tags":{"engine":root.engine,"device":root.device,"stage":root.stage,"source":root.source,
-            "result":end.event,"cause":cause},
+        "tags":tags,
         "contexts":{"playback":root},"breadcrumbs":{"values":crumbs}
     });
     Some(format!(
@@ -380,6 +397,7 @@ pub struct Incident {
     id: String,
     step: u8,
     source: &'static str,
+    provider: Option<String>,
     url_scheme: Option<String>,
     url_length_bucket: Option<String>,
     terminal: bool,
@@ -443,11 +461,26 @@ impl Incident {
             }
             state.generation
         };
-        let source = if snapshot.server_playback.is_some() {
+        let provider = if !snapshot.source_id.is_empty() {
+            app.try_state::<crate::commands::Backend>()
+                .and_then(|backend| backend.accounts.list().ok())
+                .and_then(|accounts| {
+                    accounts
+                        .into_iter()
+                        .find(|a| a.id == snapshot.source_id)
+                        .map(|a| a.provider_id)
+                })
+        } else {
+            None
+        };
+        let source = if snapshot.server_playback.is_some()
+            || matches!(provider.as_deref(), Some("emby" | "jellyfin" | "plex"))
+        {
             "media_server"
-        } else if media_url.starts_with("file://") {
-            "local"
-        } else if media_url.starts_with("smb://")
+        } else if matches!(
+            provider.as_deref(),
+            Some("smb" | "nfs" | "ftp" | "webdav" | "alist" | "openlist")
+        ) || media_url.starts_with("smb://")
             || media_url.starts_with("nfs://")
             || media_url.starts_with("ftp://")
             || media_url.starts_with("webdav://")
@@ -455,6 +488,10 @@ impl Incident {
             || media_url.starts_with("davs://")
         {
             "nas"
+        } else if provider.is_some() {
+            "cloud"
+        } else if media_url.starts_with("file://") {
+            "local"
         } else if media_url.starts_with("https://") || media_url.starts_with("http://") {
             "web"
         } else {
@@ -466,6 +503,7 @@ impl Incident {
             id: uuid::Uuid::new_v4().to_string(),
             step: 0,
             source,
+            provider,
             url_scheme: url_scheme(media_url),
             url_length_bucket: url_length_bucket(media_url),
             terminal: false,
@@ -503,6 +541,7 @@ impl Incident {
                 app_version: self.diagnostics.version.clone(),
                 device: device().into(),
                 source: self.source.into(),
+                provider: self.provider.clone(),
                 engine: "mpv".into(),
                 stage: stage.into(),
                 error_domain: code.map(|_| "mpv".to_owned()),
@@ -668,14 +707,32 @@ mod tests {
 
     #[test]
     fn prefers_gateway_http_status_and_buckets_url_safely() {
-        let mut row: Event = serde_json::from_value(serde_json::json!({
-            "diagnostic_id": uuid::Uuid::new_v4().to_string(),
+        let id = uuid::Uuid::new_v4().to_string();
+        let step1: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id": id,
             "step": 1,
             "occurred_at_ms": now_ms(),
             "event": "failure",
             "app_version": "6.0.7",
             "device": device(),
-            "source": "media_server",
+            "source": "cloud",
+            "provider": "115",
+            "engine": "mpv",
+            "stage": "open_input",
+            "what": -13,
+            "url_scheme": "https",
+            "url_length_bucket": "512_1024"
+        }))
+        .unwrap();
+        let step2: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id": id,
+            "step": 2,
+            "occurred_at_ms": now_ms(),
+            "event": "failure",
+            "app_version": "6.0.7",
+            "device": device(),
+            "source": "cloud",
+            "provider": "115",
             "engine": "mpv",
             "stage": "open_input",
             "what": -13,
@@ -684,12 +741,12 @@ mod tests {
             "url_length_bucket": "512_1024"
         }))
         .unwrap();
-        let mut rows = vec![row.clone()];
-        row.step = 2;
-        row.event = "failed".into();
-        rows.push(row);
-        let payload = envelope(&rows, true).unwrap();
-        assert!(payload.contains("http_403"));
+        let mut terminal = step2.clone();
+        terminal.step = 3;
+        terminal.event = "failed".into();
+        let payload = envelope(&[step1, step2, terminal], true).unwrap();
+        assert!(payload.contains("\"cause\":\"http_403\""));
+        assert!(payload.contains("\"provider\":\"115\""));
         assert!(payload.contains("512_1024"));
         assert_eq!(url_scheme("smb://secret-host/share/file.mkv").as_deref(), Some("smb"));
         assert_eq!(url_length_bucket("https://example.com/a").as_deref(), Some("lt_256"));

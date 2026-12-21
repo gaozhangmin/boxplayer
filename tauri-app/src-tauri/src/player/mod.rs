@@ -1736,7 +1736,15 @@ fn run_worker(
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
             let change = pending_quality.take().unwrap();
-            Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, "open_input", None);
+            let (gw_status, gw_code) = proxies
+                .urls
+                .first()
+                .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
+                .unwrap_or((None, None));
+            Incident::record_failure_with_gateway(
+                &mut diagnostic, app, &state, &queue[index].media.url,
+                "open_input", None, gw_status, gw_code,
+            );
             if let Some(report) = &mut diagnostic { report.retry(); }
             let _ = change.reply.send(Err(quality_unavailable()));
             reload_hls_session(&mut mpv, &proxies.urls[0])?;
@@ -1910,7 +1918,15 @@ fn run_worker(
                             if pending_quality.is_some() {
                                 if end.error < 0 {
                                     let change = pending_quality.take().unwrap();
-                                    Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, "open_input", Some(end.error));
+                                    let (gw_status, gw_code) = proxies
+                                        .urls
+                                        .first()
+                                        .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
+                                        .unwrap_or((None, None));
+                                    Incident::record_failure_with_gateway(
+                                        &mut diagnostic, app, &state, &queue[index].media.url,
+                                        "open_input", Some(end.error), gw_status, gw_code,
+                                    );
                                     if let Some(report) = &mut diagnostic { report.retry(); }
                                     let _ = change.reply.send(Err(quality_unavailable()));
                                     reload_hls_session(&mut mpv, &proxies.urls[0])?;
