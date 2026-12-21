@@ -30,6 +30,14 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     what: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gateway_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url_scheme: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url_length_bucket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     height: Option<u32>,
@@ -282,15 +290,26 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
     let first = rows.iter().find(|row| row.event == "failure")?;
     let root = rows
         .iter()
-        .find(|row| row.event == "failure" && row.what.unwrap_or(0) != 0)
+        .find(|row| {
+            row.event == "failure"
+                && (row.http_status.is_some()
+                    || row.gateway_error.is_some()
+                    || row.what.unwrap_or(0) != 0)
+        })
         .unwrap_or(first);
-    let cause = match root.what {
-        Some(-17) => "unknown_format".into(),
-        Some(-13) => "load_failed".into(),
-        Some(-14) => "audio_output_init_failed".into(),
-        Some(-15) => "video_output_init_failed".into(),
-        Some(code) => format!("mpv_{code}"),
-        None => "unknown".into(),
+    let cause = if let Some(status) = root.http_status {
+        format!("http_{status}")
+    } else if let Some(err) = &root.gateway_error {
+        err.clone()
+    } else {
+        match root.what {
+            Some(-17) => "unknown_format".into(),
+            Some(-13) => "load_failed".into(),
+            Some(-14) => "audio_output_init_failed".into(),
+            Some(-15) => "video_output_init_failed".into(),
+            Some(code) => format!("mpv_{code}"),
+            None => "unknown".into(),
+        }
     };
     let crumbs: Vec<_> = rows.iter().map(|row| json!({
         "category":"playback","message":row.event,"timestamp":row.occurred_at_ms as f64/1000.0,"data":row
@@ -331,12 +350,38 @@ fn device() -> &'static str {
     }
 }
 
+pub fn url_scheme(url: &str) -> Option<String> {
+    let scheme = url.split(':').next()?.to_ascii_lowercase();
+    match scheme.as_str() {
+        "http" | "https" | "file" | "smb" | "nfs" | "ftp" | "webdav" | "dav" | "davs" | "rtsp" | "rtmp" => {
+            Some(scheme)
+        }
+        _ => None,
+    }
+}
+
+pub fn url_length_bucket(url: &str) -> Option<String> {
+    let len = url.len();
+    if len == 0 {
+        return None;
+    }
+    Some(match len {
+        0..=255 => "lt_256",
+        256..=511 => "256_512",
+        512..=1023 => "512_1024",
+        1024..=2047 => "1024_2048",
+        _ => "gt_2048",
+    }.into())
+}
+
 pub struct Incident {
     diagnostics: Arc<Diagnostics>,
     generation: u64,
     id: String,
     step: u8,
     source: &'static str,
+    url_scheme: Option<String>,
+    url_length_bucket: Option<String>,
     terminal: bool,
     last_position: Option<(f64, Instant)>,
     progress: f64,
@@ -351,10 +396,23 @@ impl Incident {
         stage: &str,
         code: Option<i32>,
     ) {
+        Self::record_failure_with_gateway(incident, app, snapshot, media_url, stage, code, None, None);
+    }
+
+    pub fn record_failure_with_gateway(
+        incident: &mut Option<Self>,
+        app: &AppHandle,
+        snapshot: &Snapshot,
+        media_url: &str,
+        stage: &str,
+        code: Option<i32>,
+        http_status: Option<u16>,
+        gateway_error: Option<String>,
+    ) {
         if let Some(report) = incident {
-            report.record("failure", stage, code, Some(snapshot));
+            report.record_detailed("failure", stage, code, Some(snapshot), http_status, gateway_error);
         } else {
-            *incident = Self::start(app, snapshot, media_url, stage, code);
+            *incident = Self::start_detailed(app, snapshot, media_url, stage, code, http_status, gateway_error);
         }
     }
 
@@ -364,6 +422,18 @@ impl Incident {
         media_url: &str,
         stage: &str,
         code: Option<i32>,
+    ) -> Option<Self> {
+        Self::start_detailed(app, snapshot, media_url, stage, code, None, None)
+    }
+
+    fn start_detailed(
+        app: &AppHandle,
+        snapshot: &Snapshot,
+        media_url: &str,
+        stage: &str,
+        code: Option<i32>,
+        http_status: Option<u16>,
+        gateway_error: Option<String>,
     ) -> Option<Self> {
         let diagnostics = app.try_state::<Arc<Diagnostics>>()?.inner().clone();
         let generation = {
@@ -377,6 +447,14 @@ impl Incident {
             "media_server"
         } else if media_url.starts_with("file://") {
             "local"
+        } else if media_url.starts_with("smb://")
+            || media_url.starts_with("nfs://")
+            || media_url.starts_with("ftp://")
+            || media_url.starts_with("webdav://")
+            || media_url.starts_with("dav://")
+            || media_url.starts_with("davs://")
+        {
+            "nas"
         } else if media_url.starts_with("https://") || media_url.starts_with("http://") {
             "web"
         } else {
@@ -388,15 +466,29 @@ impl Incident {
             id: uuid::Uuid::new_v4().to_string(),
             step: 0,
             source,
+            url_scheme: url_scheme(media_url),
+            url_length_bucket: url_length_bucket(media_url),
             terminal: false,
             last_position: None,
             progress: 0.0,
         };
-        incident.record("failure", stage, code, Some(snapshot));
+        incident.record_detailed("failure", stage, code, Some(snapshot), http_status, gateway_error);
         Some(incident)
     }
 
     fn record(&mut self, event: &str, stage: &str, code: Option<i32>, snapshot: Option<&Snapshot>) {
+        self.record_detailed(event, stage, code, snapshot, None, None);
+    }
+
+    fn record_detailed(
+        &mut self,
+        event: &str,
+        stage: &str,
+        code: Option<i32>,
+        snapshot: Option<&Snapshot>,
+        http_status: Option<u16>,
+        gateway_error: Option<String>,
+    ) {
         if self.step >= 8 || (!self.terminal && self.step >= 7) {
             return;
         }
@@ -415,6 +507,10 @@ impl Incident {
                 stage: stage.into(),
                 error_domain: code.map(|_| "mpv".to_owned()),
                 what: code,
+                http_status,
+                gateway_error,
+                url_scheme: self.url_scheme.clone(),
+                url_length_bucket: self.url_length_bucket.clone(),
                 position_seconds: snapshot
                     .filter(|s| s.position.is_finite() && s.position >= 0.0)
                     .map(|s| s.position as u64),
@@ -568,5 +664,34 @@ mod tests {
                 .unwrap()
                 .enabled
         );
+    }
+
+    #[test]
+    fn prefers_gateway_http_status_and_buckets_url_safely() {
+        let mut row: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id": uuid::Uuid::new_v4().to_string(),
+            "step": 1,
+            "occurred_at_ms": now_ms(),
+            "event": "failure",
+            "app_version": "6.0.7",
+            "device": device(),
+            "source": "media_server",
+            "engine": "mpv",
+            "stage": "open_input",
+            "what": -13,
+            "http_status": 403,
+            "url_scheme": "https",
+            "url_length_bucket": "512_1024"
+        }))
+        .unwrap();
+        let mut rows = vec![row.clone()];
+        row.step = 2;
+        row.event = "failed".into();
+        rows.push(row);
+        let payload = envelope(&rows, true).unwrap();
+        assert!(payload.contains("http_403"));
+        assert!(payload.contains("512_1024"));
+        assert_eq!(url_scheme("smb://secret-host/share/file.mkv").as_deref(), Some("smb"));
+        assert_eq!(url_length_bucket("https://example.com/a").as_deref(), Some("lt_256"));
     }
 }

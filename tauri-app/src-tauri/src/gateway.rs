@@ -542,6 +542,14 @@ impl Gateway {
         let failure = resource.last_failure.lock().unwrap().clone()?;
         Some(failure.describe())
     }
+    pub(crate) async fn last_failure_diagnostic(&self, url: &str) -> Option<(Option<u16>, Option<String>)> {
+        let resource = self.resource_for_url(url).await?;
+        let failure = resource.last_failure.lock().unwrap().clone()?;
+        Some(match failure {
+            ProxyFailure::HttpStatus(status) => (Some(status), None),
+            ProxyFailure::Error { code, .. } => (None, Some(code.to_owned())),
+        })
+    }
     pub async fn revoke(&self, url: &str) {
         if let Some(token) = url.rsplit('/').next() {
             if let Some(resource) = self.resources.write().await.remove(token) {

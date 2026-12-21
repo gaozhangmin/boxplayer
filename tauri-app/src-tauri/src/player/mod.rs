@@ -1919,7 +1919,15 @@ fn run_worker(
                             }
                             if end.error < 0 {
                                 let stage = if loaded { "during_playback" } else { "open_input" };
-                                Incident::record_failure(&mut diagnostic, app, &state, &queue[index].media.url, stage, Some(end.error));
+                                let (gw_status, gw_code) = proxies
+                                    .urls
+                                    .first()
+                                    .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
+                                    .unwrap_or((None, None));
+                                Incident::record_failure_with_gateway(
+                                    &mut diagnostic, app, &state, &queue[index].media.url,
+                                    stage, Some(end.error), gw_status, gw_code,
+                                );
                                 if !loaded
                                     && ffi::is_iso_fallback_error(end.error)
                                     && mpv.retry_non_bluray_iso(end.playlist_entry_id)?
