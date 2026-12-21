@@ -380,6 +380,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
       }
       seen.add(id);directoryVideoIds.add(id);stats.discovered++;dirVideos++;pageVideos.push(row)
      }
+     const allowSharedMovieSidecars=dirVideos<=1&&!page.nextCursor
      const processVideoRow=async(row:(typeof page.entries)[number])=>{
       if(current!==scanGeneration)return
       const fileId='relativePath'in row?row.relativePath:row.id;const id=JSON.stringify([sourceId,row.id])
@@ -390,7 +391,7 @@ export const useVideoCatalog=defineStore('video-catalog',()=>{
        const info=await serverMetadata(account,row.id);Object.assign(item,info);item.metadataSource='server'
       }else{
        const {normalized,hint}=acquisitionDescriptor(row.name,parent,rootPath,metadata,displayParent);item.seasonNumber=normalized.seasonNumber;item.episodeNumber=normalized.episodeNumber
-       const sidecars:MatchedVideoSidecars<SidecarRef>|undefined=(nfoEnabled&&dirIndex&&(dirSidecarRefs.length||parentShowIndex))?matchDirectorySidecars(dirIndex,row.name,parentShowIndex):undefined
+       const sidecars:MatchedVideoSidecars<SidecarRef>|undefined=(nfoEnabled&&dirIndex&&(dirSidecarRefs.length||parentShowIndex))?matchDirectorySidecars(dirIndex,row.name,parentShowIndex,allowSharedMovieSidecars):undefined
        let nfo:ParsedNfoMetadata|null=null
        if(sidecars&&(sidecars.videoNfo||sidecars.movieNfo||sidecars.tvshowNfo)){
         const epOrMovieNfo=await readParsedNfo(sidecars.videoNfo)

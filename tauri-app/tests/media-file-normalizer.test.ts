@@ -70,4 +70,8 @@ it('handles Batches 2 through 4 scraping root causes cleanly', () => {
 
   expect(mediaFileNormalizer.normalize('Hoshikuzu Telepath 01.mkv')).toMatchObject({ searchTitle: 'hoshikuzu telepath', seasonNumber: 1, episodeNumber: 1 })
   expect(mediaFileNormalizer.normalize('Arknights：Perish in Frost 01.mkv')).toMatchObject({ searchTitle: 'arknights：perish in frost', seasonNumber: 1, episodeNumber: 1 })
+  expect(mediaFileNormalizer.normalize('Rurouni.Kenshin.The.Beginning.2021.BluRay.1080p.10bit.TrueHD.7.1.x265-beAst.mkv')).toMatchObject({ searchTitle: 'rurouni kenshin the beginning', releaseYear: 2021 })
+  expect(mediaFileNormalizer.normalize('Rurouni.Kenshin.The.Final.2021.BluRay.1080p.10bit.TrueHD(Atmos).7.1.x265-beAst.mkv')).toMatchObject({ searchTitle: 'rurouni kenshin the final', releaseYear: 2021 })
+  expect(mediaFileNormalizer.normalize('My.Show.S00E01.Special.1080p.mkv', '/TV/My Show/Season 0/My.Show.S00E01.Special.1080p.mkv')).toMatchObject({ seasonNumber: 0, episodeNumber: 1 })
+  expect(mediaFileNormalizer.normalize('My.Show.0x04.Special.mkv')).toMatchObject({ seasonNumber: 0, episodeNumber: 4 })
 })

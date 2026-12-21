@@ -67,4 +67,32 @@ describe('Tauri TMM / Kodi NFO parser', () => {
     expect(merged?.tmdbId).toBeUndefined()
     expect(merged?.year).toBeUndefined()
   })
+
+  it('preserves season 0 specials, accepts themoviedb uniqueid, and isolates shared movie.nfo in multi-movie folders', () => {
+    const show = parseNfoXml(`<tvshow><title>Show</title><uniqueid type="themoviedb">12345</uniqueid></tvshow>`)
+    const special = parseNfoXml(`<episodedetails><title>OVA 1</title><season>0</season><episode>2</episode></episodedetails>`)
+    expect(show?.tmdbId).toBe(12345)
+    expect(mergeShowAndEpisodeNfo(show, special)).toMatchObject({ kind: 'tvshow', season: 0, episode: 2 })
+
+    const multi = buildDirectorySidecarIndex([
+      { name: 'movie.nfo' },
+      { name: 'poster.jpg' },
+      { name: 'MovieA.2021.mkv' },
+      { name: 'MovieA.2021.nfo' },
+      { name: 'MovieB.2021.mkv' }
+    ])
+    const m1 = matchDirectorySidecars(multi, 'MovieA.2021.mkv', undefined, false)
+    expect(m1.videoNfo?.name).toBe('MovieA.2021.nfo')
+    expect(m1.movieNfo).toBeUndefined()
+    expect(m1.posterFile).toBeUndefined()
+
+    const m2 = matchDirectorySidecars(multi, 'MovieB.2021.mkv', undefined, false)
+    expect(m2.videoNfo).toBeUndefined()
+    expect(m2.movieNfo).toBeUndefined()
+    expect(m2.posterFile).toBeUndefined()
+
+    const single = matchDirectorySidecars(multi, 'MovieB.2021.mkv', undefined, true)
+    expect(single.movieNfo?.name).toBe('movie.nfo')
+    expect(single.posterFile?.name).toBe('poster.jpg')
+  })
 })

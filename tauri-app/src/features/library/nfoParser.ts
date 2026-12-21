@@ -182,7 +182,7 @@ export function parseNfoXml(rawXml: string): ParsedNfoMetadata | null {
   const topXml = stripNestedBlocks(rootBody, ['actor', 'director', 'credits', 'producer', 'fileinfo', 'streamdetails'])
 
   const uniqueIds = extractElements(topXml, 'uniqueid')
-  let tmdbId = positiveInt(uniqueIds.find(item => (item.attrs.type || '').toLowerCase() === 'tmdb')?.text)
+  let tmdbId = positiveInt(uniqueIds.find(item => ['tmdb', 'themoviedb'].includes((item.attrs.type || '').toLowerCase()))?.text)
     ?? positiveInt(firstTagText(topXml, ['tmdbid']))
   const rawId = firstTagText(topXml, ['id'])
   if (tmdbId === undefined && rawId && /^\d+$/.test(rawId)) {
@@ -324,27 +324,28 @@ export function buildDirectorySidecarIndex<T extends { name: string }>(entries: 
 export function matchDirectorySidecars<T extends { name: string }>(
   index: DirectorySidecarIndex<T>,
   videoName: string,
-  parentShowIndex?: Pick<DirectorySidecarIndex<T>, 'tvshowNfo' | 'posterFile' | 'fanartFile'>
+  parentShowIndex?: Pick<DirectorySidecarIndex<T>, 'tvshowNfo' | 'posterFile' | 'fanartFile'>,
+  allowSharedMovieSidecars = true
 ): MatchedVideoSidecars<T> {
   const lowerStem = stripFileExtension(videoName.toLowerCase())
   const videoNfo = index.filesByLowerName.get(`${lowerStem}.nfo`)
+  const tvshowNfo = index.tvshowNfo || parentShowIndex?.tvshowNfo
+  const allowFolderArtwork = allowSharedMovieSidecars || Boolean(tvshowNfo)
   const posterFile =
     index.artworksByLowerStem.get(`${lowerStem}-poster`)
     || index.artworksByLowerStem.get(lowerStem)
-    || index.posterFile
-    || parentShowIndex?.posterFile
+    || (allowFolderArtwork ? (index.posterFile || parentShowIndex?.posterFile) : undefined)
   const fanartFile =
     index.artworksByLowerStem.get(`${lowerStem}-fanart`)
     || index.artworksByLowerStem.get(`${lowerStem}-backdrop`)
-    || index.fanartFile
-    || parentShowIndex?.fanartFile
+    || (allowFolderArtwork ? (index.fanartFile || parentShowIndex?.fanartFile) : undefined)
   const thumbFile =
     index.artworksByLowerStem.get(`${lowerStem}-thumb`)
     || index.artworksByLowerStem.get(lowerStem)
   return {
     videoNfo,
-    movieNfo: index.movieNfo,
-    tvshowNfo: index.tvshowNfo || parentShowIndex?.tvshowNfo,
+    movieNfo: allowSharedMovieSidecars ? index.movieNfo : undefined,
+    tvshowNfo,
     posterFile,
     fanartFile,
     thumbFile
