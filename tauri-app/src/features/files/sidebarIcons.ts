@@ -8,7 +8,7 @@ export function sidebarCategoryIcon(route:string) {
   const [root,category]=route.split('/')
   if(root==='home')return House
   if(root==='library')return LibraryBig
-  if(root==='favorites')return FolderHeart
+  if(root==='favorites')return Star
   if(root==='daily')return Sparkles
   if(root==='recent'||category==='recent')return History
   if(root==='unwatched'||category==='unwatched')return EyeOff
@@ -31,7 +31,7 @@ export function sidebarCategoryIcon(route:string) {
 }
 
 export function sidebarHomeIcon(id:string) {
-  if(id==='sources'||id==='local:favorites')return FolderHeart
+  if(id==='sources'||id==='local:favorites')return Star
   if(id.includes(':next'))return SkipForward
   if(id.includes(':resume')||id.includes(':continue'))return CirclePlay
   if(id.includes(':recent')||id.endsWith(':latest'))return History
