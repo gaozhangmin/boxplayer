@@ -993,10 +993,22 @@ mod protocol_tests {
             routing::{get, post},
             Json, Router,
         };
+        fn assert_media_server_auth(headers: &axum::http::HeaderMap, token: &str) {
+            if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
+                assert_eq!(
+                    crate::accounts::extract_mediabrowser_param(auth, "Token").as_deref(),
+                    Some(token)
+                );
+                assert!(headers.get("x-emby-token").is_none());
+                assert!(headers.get("x-emby-authorization").is_none());
+            } else {
+                assert_eq!(headers["x-emby-token"], token);
+            }
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let router=Router::new().route("/prefix/Items/video/PlaybackInfo",post(|headers:axum::http::HeaderMap,axum::extract::Query(query):axum::extract::Query<HashMap<String,String>>,Json(body):Json<Value>|async move{
-   assert_eq!(headers["x-emby-token"],"synthetic-token");assert_eq!(query["MediaSourceId"],"source");let cap=query["MaxStreamingBitrate"].parse::<u64>().unwrap();assert!([20000000,420000].contains(&cap));assert_eq!(body["DeviceProfile"]["MaxStreamingBitrate"],cap);assert_eq!(body["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],"h264");
+   assert_media_server_auth(&headers,"synthetic-token");assert_eq!(query["MediaSourceId"],"source");let cap=query["MaxStreamingBitrate"].parse::<u64>().unwrap();assert!([20000000,420000].contains(&cap));assert_eq!(body["DeviceProfile"]["MaxStreamingBitrate"],cap);assert_eq!(body["DeviceProfile"]["DirectPlayProfiles"][0]["VideoCodec"],"h264");
    if body.get("EnableDirectPlay").is_some() {
      assert_eq!(body["EnableDirectPlay"], false);
      assert_eq!(body["EnableTranscoding"], true);
@@ -1015,10 +1027,10 @@ mod protocol_tests {
        assert!(!query.contains_key("subtitleStreamID"));
        axum::http::StatusCode::OK
    }))
-   .route("/prefix/subtitles/test.srt",get(|headers:axum::http::HeaderMap|async move{assert!(headers.get("x-emby-token").or_else(||headers.get("x-plex-token")).is_some());"1\n00:00:00,000 --> 00:00:01,000\nSubtitle fixture\n"}))
-   .route("/prefix/Items/video/Download",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-emby-token"],"synthetic-token");vec![1u8;4096]}))
+   .route("/prefix/subtitles/test.srt",get(|headers:axum::http::HeaderMap|async move{assert!(headers.get("authorization").or_else(||headers.get("x-emby-token")).or_else(||headers.get("x-plex-token")).is_some());"1\n00:00:00,000 --> 00:00:01,000\nSubtitle fixture\n"}))
+   .route("/prefix/Items/video/Download",get(|headers:axum::http::HeaderMap|async move{assert_media_server_auth(&headers,"synthetic-token");vec![1u8;4096]}))
    .route("/prefix/library/parts/file",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-plex-token"],"synthetic-token");vec![1u8;4096]}))
-   .route("/prefix/Playback/BitrateTest",get(|headers:axum::http::HeaderMap|async move{assert_eq!(headers["x-emby-token"],"synthetic-token");vec![0u8;5000000]}));
+   .route("/prefix/Playback/BitrateTest",get(|headers:axum::http::HeaderMap|async move{assert_media_server_auth(&headers,"synthetic-token");vec![0u8;5000000]}));
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let directory = tempfile::tempdir().unwrap();
         let accounts =

@@ -1733,11 +1733,7 @@ async fn server_login_inner(
         ));
     }
     let device_id = uuid::Uuid::new_v4().to_string();
-    let authorization = format!(
-        "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"{}\"",
-        device_id,
-        env!("CARGO_PKG_VERSION")
-    );
+    let authorization = crate::accounts::mediabrowser_authorization(&device_id, None);
     let auth_name = if provider_id == "emby" {
         "X-Emby-Authorization"
     } else {
@@ -1835,8 +1831,8 @@ async fn server_login_inner(
             AppError::new("LOGIN_FAILED", "服务器未返回用户标识", false)
         })?
         .to_owned();
-    let account=crate::accounts::Account{id:existing_account_id.clone().unwrap_or_default(),provider_id,name,base_url,user_id,device_id:device_id.clone(),auth_origins:vec![base.origin().ascii_serialization()]};
-    let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers:std::collections::BTreeMap::from([("X-Emby-Token".into(),token.into()),("X-Emby-Authorization".into(),format!("MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"{}\"",device_id,env!("CARGO_PKG_VERSION")))]),..Default::default()};
+    let account=crate::accounts::Account{id:existing_account_id.clone().unwrap_or_default(),provider_id:provider_id.clone(),name,base_url,user_id,device_id:device_id.clone(),auth_origins:vec![base.origin().ascii_serialization()]};
+    let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers:crate::accounts::media_server_auth_headers(&provider_id,&device_id,token),..Default::default()};
     if existing_account_id.is_some(){state.accounts.save(account,credentials)}else{state.accounts.save_login(account,credentials)}
 
 }

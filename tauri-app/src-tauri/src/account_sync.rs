@@ -853,6 +853,12 @@ fn extract_bearer_or_raw(headers: &Headers) -> Option<String> {
     if auth.starts_with("Basic ") || auth.starts_with("basic ") {
         return None;
     }
+    if auth
+        .get(..13)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("mediabrowser "))
+    {
+        return None;
+    }
     Some(auth.to_owned())
 }
 
@@ -1080,6 +1086,10 @@ pub fn export_sources_snapshot_with_map(
             let token = header_ci(&credentials.headers, "X-Emby-Token")
                 .or_else(|| header_ci(&credentials.headers, "X-Plex-Token"))
                 .map(str::to_owned)
+                .or_else(|| {
+                    header_ci(&credentials.headers, "Authorization")
+                        .and_then(|value| crate::accounts::extract_mediabrowser_param(value, "Token"))
+                })
                 .or_else(|| extract_bearer_or_raw(&credentials.headers))
                 .or_else(|| header_ci(&credentials.query, "X-Plex-Token").map(str::to_owned));
             let username = non_empty_string(credentials.provider_data["username"].as_str());
@@ -1582,14 +1592,11 @@ fn import_canonical_media_server(
         if server_type == "plex" {
             headers.insert("X-Plex-Token".into(), token);
         } else {
-            headers.insert("X-Emby-Token".into(), token);
-            headers.insert(
-                "X-Emby-Authorization".into(),
-                format!(
-                    "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{device_id}\", Version=\"{}\"",
-                    env!("CARGO_PKG_VERSION")
-                ),
-            );
+            headers.extend(crate::accounts::media_server_auth_headers(
+                &server_type,
+                &device_id,
+                &token,
+            ));
         }
     }
     let mut pdata = serde_json::Map::new();
@@ -4489,21 +4496,54 @@ mod tests {
                 },
             )
             .unwrap();
+        source_accounts
+            .save_login(
+                Account {
+                    id: String::new(),
+                    provider_id: "jellyfin".into(),
+                    name: "Home Jellyfin".into(),
+                    base_url: "https://jf.local:8096".into(),
+                    user_id: "jf_u1".into(),
+                    device_id: "jf-old-dev".into(),
+                    auth_origins: vec!["https://jf.local:8096".into()],
+                },
+                Credentials {
+                    headers: crate::accounts::media_server_auth_headers(
+                        "jellyfin",
+                        "jf-old-dev",
+                        "jf_tok",
+                    ),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
 
         let exported = export_sources_snapshot(&source_accounts).unwrap();
         assert_eq!(exported.cloud_drives.len(), 1);
-        assert_eq!(exported.media_servers.len(), 1);
+        assert_eq!(exported.media_servers.len(), 2);
         assert!(exported.exported_at.is_some());
-        if let SourceEntryEnvelope::Canonical(entry) = &exported.media_servers[0] {
-            assert_eq!(entry.server_type, "emby");
-            assert_eq!(entry.token.as_deref(), Some("emby_tok"));
-            assert_eq!(
-                entry.ext.as_ref().and_then(|v| v["tauri"]["account"]["deviceId"].as_str()),
-                Some("")
-            );
-        } else {
-            panic!("expected canonical media server export");
-        }
+        let exported_emby = exported
+            .media_servers
+            .iter()
+            .find_map(|e| match e {
+                SourceEntryEnvelope::Canonical(entry) if entry.server_type == "emby" => Some(entry),
+                _ => None,
+            })
+            .expect("expected canonical emby export");
+        assert_eq!(exported_emby.token.as_deref(), Some("emby_tok"));
+        assert_eq!(
+            exported_emby.ext.as_ref().and_then(|v| v["tauri"]["account"]["deviceId"].as_str()),
+            Some("")
+        );
+        let exported_jf = exported
+            .media_servers
+            .iter()
+            .find_map(|e| match e {
+                SourceEntryEnvelope::Canonical(entry) if entry.server_type == "jellyfin" => Some(entry),
+                _ => None,
+            })
+            .expect("expected canonical jellyfin export");
+        assert_eq!(exported_jf.token.as_deref(), Some("jf_tok"));
 
         let dir2 = tempfile::tempdir().unwrap();
         let target_accounts = Accounts::with_vault(dir2.path(), Box::<MemoryVault>::default()).unwrap();
@@ -4525,12 +4565,21 @@ mod tests {
             )
             .unwrap();
         let restored_count = import_sources_snapshot(&target_accounts, &exported).unwrap();
-        assert_eq!(restored_count, 2);
+        assert_eq!(restored_count, 3);
         let list = target_accounts.list().unwrap();
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 4);
         let restored_emby = list.iter().find(|a| a.provider_id == "emby").unwrap();
         assert!(!restored_emby.device_id.is_empty());
         assert_ne!(restored_emby.device_id, "old-device-id");
+        let restored_jf = list.iter().find(|a| a.provider_id == "jellyfin").unwrap();
+        let restored_jf_creds = target_accounts.credentials(&restored_jf.id).unwrap();
+        let jf_auth = restored_jf_creds.headers.get("Authorization").unwrap();
+        assert_eq!(
+            crate::accounts::extract_mediabrowser_param(jf_auth, "Token").as_deref(),
+            Some("jf_tok")
+        );
+        assert!(!restored_jf_creds.headers.contains_key("X-Emby-Token"));
+        assert!(!restored_jf_creds.headers.contains_key("X-Emby-Authorization"));
         assert!(list.iter().any(|a| a.provider_id == "boxplayer" && a.name == "target@example.com"));
         save_local_dek(&target_accounts, "account-a", &dek, 1).unwrap();
         assert!(load_local_dek(&target_accounts, "account-b").unwrap().is_none());

@@ -85,6 +85,97 @@ pub const PROVIDERS: &[&str] = &[
     "plex",
     "boxplayer",
 ];
+
+fn escape_mediabrowser_value(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
+        .flat_map(|c| match c {
+            '"' => vec!['\\', '"'],
+            '\\' => vec!['\\', '\\'],
+            _ => vec![c],
+        })
+        .collect()
+}
+
+pub(crate) fn extract_mediabrowser_param(header: &str, key: &str) -> Option<String> {
+    let trimmed = header.trim();
+    let rest = trimmed
+        .get(..13)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("mediabrowser "))
+        .and_then(|_| trimmed.get(13..))?;
+    let mut cursor = rest;
+    while !cursor.is_empty() {
+        cursor = cursor.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        let Some((raw_name, after_eq)) = cursor.split_once('=') else {
+            break;
+        };
+        let name = raw_name.trim();
+        let after_eq = after_eq.trim_start();
+        let (value, next) = if let Some(quoted) = after_eq.strip_prefix('"') {
+            let mut out = String::new();
+            let mut escaped = false;
+            let mut consumed = quoted.len();
+            for (idx, ch) in quoted.char_indices() {
+                if escaped {
+                    out.push(ch);
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    consumed = idx + 1;
+                    break;
+                } else {
+                    out.push(ch);
+                }
+            }
+            (out, &quoted[consumed..])
+        } else {
+            let end = after_eq.find(',').unwrap_or(after_eq.len());
+            (after_eq[..end].trim().to_owned(), &after_eq[end..])
+        };
+        if name.eq_ignore_ascii_case(key) && !value.is_empty() {
+            return Some(value);
+        }
+        cursor = next;
+    }
+    None
+}
+
+pub(crate) fn mediabrowser_authorization(device_id: &str, token: Option<&str>) -> String {
+    let device_id = if device_id.trim().is_empty() {
+        "desktop"
+    } else {
+        device_id.trim()
+    };
+    let mut value = format!(
+        "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"{}\", Version=\"{}\"",
+        escape_mediabrowser_value(device_id),
+        env!("CARGO_PKG_VERSION")
+    );
+    if let Some(token) = token.map(str::trim).filter(|s| !s.is_empty()) {
+        value.push_str(&format!(", Token=\"{}\"", escape_mediabrowser_value(token)));
+    }
+    value
+}
+
+pub(crate) fn media_server_auth_headers(provider_id: &str, device_id: &str, token: &str) -> Headers {
+    if provider_id == "jellyfin" {
+        Headers::from([(
+            "Authorization".into(),
+            mediabrowser_authorization(device_id, Some(token)),
+        )])
+    } else {
+        Headers::from([
+            ("X-Emby-Token".into(), token.into()),
+            (
+                "X-Emby-Authorization".into(),
+                mediabrowser_authorization(device_id, None),
+            ),
+        ])
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Account {
@@ -645,6 +736,56 @@ impl Accounts {
                 .extend_pairs(credentials.query);
             request.url = url.into();
         }
+        if account.provider_id == "jellyfin" {
+            let existing_auth = credentials
+                .headers
+                .iter()
+                .find(|(k, v)| k.eq_ignore_ascii_case("authorization") && !v.trim().is_empty())
+                .map(|(_, v)| v.clone());
+            let has_usable_auth = existing_auth.as_deref().is_some_and(|value| {
+                !value
+                    .trim_start()
+                    .get(..13)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("mediabrowser "))
+                    || extract_mediabrowser_param(value, "Token").is_some()
+            });
+            if !has_usable_auth {
+                let legacy_token = credentials
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("x-emby-token"))
+                    .map(|(_, v)| v.trim().to_owned())
+                    .filter(|v| !v.is_empty());
+                if let Some(token) = legacy_token {
+                    let device_id = if !account.device_id.trim().is_empty() {
+                        account.device_id.clone()
+                    } else {
+                        credentials
+                            .headers
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case("x-emby-authorization"))
+                            .and_then(|(_, v)| extract_mediabrowser_param(v, "DeviceId"))
+                            .unwrap_or_else(|| account.id.clone())
+                    };
+                    credentials
+                        .headers
+                        .retain(|k, _| !k.eq_ignore_ascii_case("authorization"));
+                    credentials.headers.insert(
+                        "Authorization".into(),
+                        mediabrowser_authorization(&device_id, Some(&token)),
+                    );
+                }
+            }
+            // Jellyfin 12 disables legacy Emby auth headers by default.
+            credentials.headers.retain(|k, _| {
+                !k.eq_ignore_ascii_case("x-emby-token")
+                    && !k.eq_ignore_ascii_case("x-emby-authorization")
+            });
+            request.headers.retain(|k, _| {
+                !k.eq_ignore_ascii_case("x-emby-token")
+                    && !k.eq_ignore_ascii_case("x-emby-authorization")
+            });
+        }
         for (name, value) in credentials.headers {
             let private = matches!(
                 name.to_ascii_lowercase().as_str(),
@@ -1173,5 +1314,109 @@ mod cloud123_clear_boundary_tests {
         request.url = "https://user-njs.yun.139.com/user/disk/quota/detail".into();
         request.method = "GET".into();
         assert!(!cloud139_quota_origin("139", &origins, &request));
+    }
+
+    #[test]
+    fn jellyfin_auth_headers_use_mediabrowser_authorization_and_upgrade_legacy_credentials() {
+        let jf_headers = media_server_auth_headers("jellyfin", "dev-123", "tok\"abc");
+        assert_eq!(jf_headers.len(), 1);
+        let auth = jf_headers.get("Authorization").unwrap();
+        assert!(auth.starts_with("MediaBrowser "));
+        assert_eq!(extract_mediabrowser_param(auth, "DeviceId").as_deref(), Some("dev-123"));
+        assert_eq!(extract_mediabrowser_param(auth, "Token").as_deref(), Some("tok\"abc"));
+        assert!(!jf_headers.contains_key("X-Emby-Token"));
+        assert!(!jf_headers.contains_key("X-Emby-Authorization"));
+
+        let emby_headers = media_server_auth_headers("emby", "dev-123", "emby-tok");
+        assert_eq!(emby_headers.get("X-Emby-Token").map(String::as_str), Some("emby-tok"));
+        assert!(emby_headers.get("X-Emby-Authorization").unwrap().starts_with("MediaBrowser "));
+        assert!(!emby_headers.contains_key("Authorization"));
+
+        assert_eq!(extract_mediabrowser_param("中文前缀", "Token"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Accounts::with_vault(dir.path(), Box::<tests::MemoryVault>::default()).unwrap();
+        let account = store
+            .save_login(
+                Account {
+                    id: String::new(),
+                    provider_id: "jellyfin".into(),
+                    name: "NAS Jellyfin".into(),
+                    base_url: "http://127.0.0.1:8096".into(),
+                    user_id: "u1".into(),
+                    device_id: "legacy-dev-id".into(),
+                    auth_origins: vec!["http://127.0.0.1:8096".into()],
+                },
+                Credentials {
+                    headers: Headers::from([
+                        ("X-Emby-Token".into(), "legacy-token".into()),
+                        (
+                            "X-Emby-Authorization".into(),
+                            "MediaBrowser Client=\"Old\", Device=\"PC\", DeviceId=\"old-id\", Version=\"1.0\"".into(),
+                        ),
+                    ]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut req = HttpRequest {
+            request_id: "r1".into(),
+            provider_id: "jellyfin".into(),
+            account_id: account.id.clone(),
+            method: "GET".into(),
+            url: "http://127.0.0.1:8096/Users/u1/Views".into(),
+            headers: Headers::from([
+                ("X-Emby-Token".into(), "stale".into()),
+                ("X-Emby-Authorization".into(), "stale".into()),
+            ]),
+            body: None,
+            timeout_ms: None,
+            proxy: None,
+        };
+        store.authorize(&mut req).unwrap();
+        let upgraded = req.headers.get("Authorization").unwrap();
+        assert_eq!(extract_mediabrowser_param(upgraded, "DeviceId").as_deref(), Some("legacy-dev-id"));
+        assert_eq!(extract_mediabrowser_param(upgraded, "Token").as_deref(), Some("legacy-token"));
+        assert!(!req.headers.keys().any(|k| k.eq_ignore_ascii_case("x-emby-token")));
+        assert!(!req.headers.keys().any(|k| k.eq_ignore_ascii_case("x-emby-authorization")));
+
+        let partial = store
+            .save_login(
+                Account {
+                    id: String::new(),
+                    provider_id: "jellyfin".into(),
+                    name: "NAS Jellyfin Partial".into(),
+                    base_url: "http://127.0.0.1:8097".into(),
+                    user_id: "u2".into(),
+                    device_id: String::new(),
+                    auth_origins: vec!["http://127.0.0.1:8097".into()],
+                },
+                Credentials {
+                    headers: Headers::from([
+                        (
+                            "Authorization".into(),
+                            "MediaBrowser Client=\"BoxPlayer\", Device=\"Desktop\", DeviceId=\"hdr-dev\", Version=\"6.0.6\"".into(),
+                        ),
+                        ("X-Emby-Token".into(), "partial-token".into()),
+                    ]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut partial_req = HttpRequest {
+            request_id: "r2".into(),
+            provider_id: "jellyfin".into(),
+            account_id: partial.id,
+            method: "GET".into(),
+            url: "http://127.0.0.1:8097/Users/u2/Views".into(),
+            headers: Headers::new(),
+            body: None,
+            timeout_ms: None,
+            proxy: None,
+        };
+        store.authorize(&mut partial_req).unwrap();
+        let partial_auth = partial_req.headers.get("Authorization").unwrap();
+        assert_eq!(extract_mediabrowser_param(partial_auth, "Token").as_deref(), Some("partial-token"));
+        assert!(!partial_req.headers.keys().any(|k| k.eq_ignore_ascii_case("x-emby-token")));
     }
 }
