@@ -258,18 +258,6 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
           </div>
         </div>
         <template v-else>
-        <section v-if="builtInModules.length" class="library-builtin-grid" :class="{ 'library-builtin-list': collectionMode === 'list' }" :aria-label="t('unified.files')">
-          <button v-for="item in builtInModules" :key="item.id" type="button" class="library-builtin-card" :data-tone="item.tone" @click="item.action()">
-            <div class="library-builtin-head">
-              <div class="library-builtin-copy">
-                <strong>{{item.title}}</strong>
-                <small v-if="item.subtitle">{{item.subtitle}}</small>
-              </div>
-              <span class="library-builtin-art"><component :is="item.icon" class="library-builtin-icon" :size="26"/></span>
-            </div>
-            <span class="library-builtin-tag">{{item.tag}}</span>
-          </button>
-        </section>
         <nav class="source-filters" :aria-label="t('unified.files')">
           <button v-for="filter in sourceFilters" :key="filter.id" :aria-pressed="sourceFilter===filter.id" :class="{active:sourceFilter===filter.id}" @click="sourceFilter=filter.id">
             <component :is="filter.icon" :size="16" /><span>{{overviewLabel(filter.id)}}</span>
@@ -278,10 +266,30 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
         </nav>
         <div v-if="fileSourceReordering" class="source-reorder-hint" role="status"><span>{{ t('unified.dragSourceHint') }}</span><button @click="finishSourceReordering">{{ t('unified.reorderDone') }}</button></div>
         <SourceEmptyState v-if="!overviewCards.length && !builtInModules.length" @add="showAddFileSource=true" />
-        <div v-else-if="!sourceGroups.length" class="source-filter-empty"><Cloud :size="36"/><h2>{{t('filesOverview.emptyFilter')}}</h2><p>{{t('filesOverview.emptyFilterHint')}}</p><button @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div>
-        <section v-for="group in sourceGroups" :key="group.id" class="source-overview-section" :data-source-group="group.id">
-          <header class="source-section-heading"><h2>{{overviewLabel(group.id)}} <span>{{group.cards.length}}</span></h2><p v-if="group.id==='favorites'">{{t('filesOverview.favoriteHint')}}</p></header>
+        <div v-else-if="!sourceGroups.length && !(sourceFilter==='all'&&builtInModules.length)" class="source-filter-empty"><Cloud :size="36"/><h2>{{t('filesOverview.emptyFilter')}}</h2><p>{{t('filesOverview.emptyFilterHint')}}</p><button @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div>
+        <section v-else-if="!sourceGroups.length && sourceFilter==='all' && builtInModules.length" class="source-overview-section">
+          <div class="file-source-browser" :class="{'file-source-list':collectionMode==='list'}">
+            <div v-for="item in builtInModules" :key="'builtin:'+item.id" class="file-source-shell">
+              <button type="button" class="file-source-card" :data-tone="item.tone" @click="item.action()">
+                <div class="file-source-art"><component :is="item.icon" class="library-builtin-icon" :size="26"/></div>
+                <div class="file-source-copy"><strong>{{item.title}}</strong><small v-if="item.subtitle">{{item.subtitle}}</small></div>
+                <span class="file-source-tag">{{item.tag}}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section v-for="(group, groupIndex) in sourceGroups" :key="group.id" class="source-overview-section" :data-source-group="group.id">
+          <header v-if="group.id==='favorites'" class="source-section-heading"><h2>{{overviewLabel(group.id)}} <span>{{group.cards.length}}</span></h2><p>{{t('filesOverview.favoriteHint')}}</p></header>
           <div class="file-source-browser" :class="{'file-source-list':collectionMode==='list','is-reordering':fileSourceReordering}">
+            <template v-if="groupIndex===0 && sourceFilter==='all'">
+              <div v-for="item in builtInModules" :key="'builtin:'+item.id" class="file-source-shell">
+                <button type="button" class="file-source-card" :data-tone="item.tone" @click="item.action()">
+                  <div class="file-source-art"><component :is="item.icon" class="library-builtin-icon" :size="26"/></div>
+                  <div class="file-source-copy"><strong>{{item.title}}</strong><small v-if="item.subtitle">{{item.subtitle}}</small></div>
+                  <span class="file-source-tag">{{item.tag}}</span>
+                </button>
+              </div>
+            </template>
             <div v-for="card in group.cards" :key="card.key" class="file-source-shell">
               <button :data-source-key="card.key" class="file-source-card" :data-tone="card.favorite?'gold':card.category==='server'?'green':card.category==='cloud'?'blue':card.category==='network'?'cyan':'amber'" :style="sourceDragStyle(card.key)" :class="{ 'source-selected':fileSourceSelection&&selectedFileSources.includes(card.key),'source-dragging':sourceDragKey===card.key,'source-drop-target':sourceDropKey===card.key&&sourceDragKey!==card.key }" :aria-pressed="fileSourceSelection?selectedFileSources.includes(card.key):undefined" @pointerdown="fileSourceReordering&&startSourcePointer($event,card.key)" @keydown="fileSourceReordering&&sourceReorderKeydown($event,card.key)" @click="openFileSource(card)" @contextmenu.prevent="openFileCardMenu($event,card.key)">
                 <div class="file-source-art">
@@ -385,6 +393,15 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .files-overview .file-source-card[data-tone="gold"]{background:color-mix(in srgb,#facc15 11%,var(--bp-surface-elevated))}
 .files-overview .file-source-card[data-tone="green"]{background:color-mix(in srgb,#34d399 12%,var(--bp-surface-elevated))}
 .files-overview .file-source-card[data-tone="cyan"]{background:color-mix(in srgb,#38bdf8 12%,var(--bp-surface-elevated))}
+.files-overview .file-source-card[data-tone="indigo"]{background:color-mix(in srgb,#818cf8 13%,var(--bp-surface-elevated))}
+.files-overview .file-source-card[data-tone="purple"]{background:color-mix(in srgb,#a78bfa 13%,var(--bp-surface-elevated))}
+.files-overview .file-source-card[data-tone="amber"] .library-builtin-icon{color:#eab308}
+.files-overview .file-source-card[data-tone="blue"] .library-builtin-icon{color:#60a5fa}
+.files-overview .file-source-card[data-tone="gold"] .library-builtin-icon{color:#facc15}
+.files-overview .file-source-card[data-tone="green"] .library-builtin-icon{color:#34d399}
+.files-overview .file-source-card[data-tone="cyan"] .library-builtin-icon{color:#38bdf8}
+.files-overview .file-source-card[data-tone="indigo"] .library-builtin-icon{color:#818cf8}
+.files-overview .file-source-card[data-tone="purple"] .library-builtin-icon{color:#a78bfa}
 .files-overview .file-source-card:hover{border-color:var(--bp-border-strong);filter:brightness(1.04)}
 .files-overview .file-source-card:focus-visible,.file-source-more:focus-visible,.source-filters button:focus-visible{outline:var(--bp-stroke-focus) solid var(--bp-border-focus);outline-offset:2px}
 .files-overview .file-source-art{position:absolute;top:14px;right:14px;flex-shrink:0;width:36px;height:36px;aspect-ratio:1;border:0;border-radius:8px;background:transparent;color:var(--bp-brand-primary);display:grid;place-items:center;overflow:hidden}
@@ -404,6 +421,8 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .files-overview .file-source-list .file-source-card[data-tone="gold"] .file-source-art{background:color-mix(in srgb,#facc15 11%,var(--bp-surface-elevated))}
 .files-overview .file-source-list .file-source-card[data-tone="green"] .file-source-art{background:color-mix(in srgb,#34d399 12%,var(--bp-surface-elevated))}
 .files-overview .file-source-list .file-source-card[data-tone="cyan"] .file-source-art{background:color-mix(in srgb,#38bdf8 12%,var(--bp-surface-elevated))}
+.files-overview .file-source-list .file-source-card[data-tone="indigo"] .file-source-art{background:color-mix(in srgb,#818cf8 13%,var(--bp-surface-elevated))}
+.files-overview .file-source-list .file-source-card[data-tone="purple"] .file-source-art{background:color-mix(in srgb,#a78bfa 13%,var(--bp-surface-elevated))}
 .files-overview .file-source-list .file-source-copy{padding-right:0}
 .files-overview .file-source-list .source-browse-link{display:flex}
 .files-overview .file-source-list .file-source-tag{display:none}
