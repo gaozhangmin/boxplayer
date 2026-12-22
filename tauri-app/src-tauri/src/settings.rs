@@ -97,6 +97,8 @@ pub struct PlaybackPreferences {
     #[serde(default = "default_true")]
     pub community_segments: bool,
     pub plex_text_subtitles: bool,
+    #[serde(default)]
+    pub disk_cache: bool,
     pub hardware_decode: bool,
     pub dolby_passthrough: bool,
     pub subtitle_font: String,
@@ -133,6 +135,7 @@ impl Default for PlaybackPreferences {
         outro_skip_mode: default_skip_mode(),
         community_segments: true,
         plex_text_subtitles: false,
+        disk_cache: false,
         hardware_decode: true,
         dolby_passthrough: false,
         subtitle_font: String::new(),
@@ -195,6 +198,7 @@ pub struct PlaybackPreferencesPatch {
     pub outro_skip_mode: Option<String>,
     pub community_segments: Option<bool>,
     pub plex_text_subtitles: Option<bool>,
+    pub disk_cache: Option<bool>,
     pub hardware_decode: Option<bool>,
     pub dolby_passthrough: Option<bool>,
     pub subtitle_font: Option<String>,
@@ -229,6 +233,7 @@ impl PlaybackPreferencesPatch {
         if let Some(value)=self.community_segments { target.community_segments=value; }
         if let Some(value)=self.plex_text_subtitles { target.plex_text_subtitles=value; }
         if let Some(value)=self.dolby_passthrough { target.dolby_passthrough=value; }
+        if let Some(value)=self.disk_cache { target.disk_cache=value; }
         if let Some(value)=self.hardware_decode { target.hardware_decode=value; }
         if let Some(value)=self.subtitle_font { target.subtitle_font=value; }
         if let Some(value)=self.subtitle_size { target.subtitle_size=value; }
@@ -846,17 +851,17 @@ mod playback_preferences_tests {
         assert_eq!(store.current.playback_preferences,PlaybackPreferences::default());assert_eq!(store.current.theme,Theme::Dark);assert!(!store.current.close_to_tray);
         old["playbackPreferences"]=serde_json::json!({"subtitleColor":"#11AAbb"});
         std::fs::write(dir.path().join("settings.json"),serde_json::to_vec(&old).unwrap()).unwrap();
-        let store=SettingsStore::open(dir.path()).unwrap();assert_eq!(store.current.playback_preferences.subtitle_color,"#11AAbb");assert_eq!(store.current.playback_preferences.seek_forward_seconds,5);
+        let store=SettingsStore::open(dir.path()).unwrap();assert!(!store.current.playback_preferences.disk_cache);assert_eq!(store.current.playback_preferences.subtitle_color,"#11AAbb");assert_eq!(store.current.playback_preferences.seek_forward_seconds,5);
     }
     #[test]
     fn playback_nested_patch_persists_and_preserves_unrelated_values_and_revision_contract(){
         let dir=tempfile::tempdir().unwrap();let mut store=SettingsStore::open(dir.path()).unwrap();
-        let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":{"seekForwardSeconds":30,"seekBackwardSeconds":10,"hardwareDecode":false,"dolbyPassthrough":true,"subtitleFont":"Example","audioDelay":-0.75}})).unwrap();
+        let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":{"seekForwardSeconds":30,"seekBackwardSeconds":10,"diskCache":true,"hardwareDecode":false,"dolbyPassthrough":true,"subtitleFont":"Example","audioDelay":-0.75}})).unwrap();
         let next=store.prepare(0,patch).unwrap();store.commit(next).unwrap();
         let patch:SettingsPatch=serde_json::from_value(serde_json::json!({"playbackPreferences":{"subtitleDelay":1.5,"skipIntroSeconds":20,"skipOutroSeconds":15,"resumeOffsetSeconds":5}})).unwrap();
         let next=store.prepare(1,patch).unwrap();store.commit(next).unwrap();
         let read=SettingsStore::open(dir.path()).unwrap();let p=&read.current.playback_preferences;
-        assert_eq!(p.seek_forward_seconds,30);assert_eq!(p.seek_backward_seconds,10);assert!(!p.hardware_decode);assert!(p.dolby_passthrough);assert_eq!(p.subtitle_font,"Example");assert_eq!(p.audio_delay,-0.75);assert_eq!(p.subtitle_delay,1.5);
+        assert_eq!(p.seek_forward_seconds,30);assert_eq!(p.seek_backward_seconds,10);assert!(p.disk_cache);assert!(!p.hardware_decode);assert!(p.dolby_passthrough);assert_eq!(p.subtitle_font,"Example");assert_eq!(p.audio_delay,-0.75);assert_eq!(p.subtitle_delay,1.5);
         assert_eq!(p.skip_intro_seconds,20);assert_eq!(p.skip_outro_seconds,15);assert_eq!(p.resume_offset_seconds,5);assert_eq!(p.subtitle_size,55);assert_eq!(p.subtitle_position,100);
         assert_eq!(read.current.revision,2);assert_eq!(read.current.server_playback,ServerPlaybackSettings::default());assert!(read.current.close_to_tray);
         assert_eq!(read.prepare(0,SettingsPatch::default()).unwrap_err().code,"REVISION_CONFLICT");

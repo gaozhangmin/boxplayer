@@ -96,6 +96,16 @@ const position = computed(() => previewSeek.value ?? props.snapshot.position)
 const playing = computed(() => props.snapshot.state === 'playing')
 const loaded = computed(() => playing.value || props.snapshot.state === 'paused' || props.snapshot.state === 'ended')
 const progress = computed(() => props.snapshot.duration > 0 ? Math.max(0, Math.min(100, position.value / props.snapshot.duration * 100)) : 0)
+const diskStripe = computed(() => {
+  const { duration, cachedRanges } = props.snapshot
+  if (!(duration > 0) || !cachedRanges?.length) return 'none'
+  const stops = cachedRanges.flatMap(([start, end]) => {
+    const left = Math.max(0, start / duration * 100)
+    const right = Math.min(100, end / duration * 100)
+    return right > left ? [`transparent ${left}%, #40d9d4 ${left}% ${right}%, transparent ${right}%`] : []
+  })
+  return stops.length ? `linear-gradient(to right, ${stops.join(', ')})` : 'none'
+})
 const buffered = computed(() => props.snapshot.duration > 0 ? Math.max(progress.value, Math.min(100, (props.snapshot.bufferedPosition ?? position.value) / props.snapshot.duration * 100)) : progress.value)
 const chapters = computed(() => props.snapshot.chapters ?? [])
 const selectedChapter = computed(() => chapters.value.reduce((selected, chapter, index) => chapter.start <= props.snapshot.position ? index : selected, -1))
@@ -571,7 +581,7 @@ defineExpose({ closeLayer, hasActiveLayer: () => Boolean(menu.value || panel.val
           </div>
           <span>{{ formatTime(position) }}</span>
           <input :aria-label="t('seek')" type="range" min="0" :max="Math.max(snapshot.duration, 1)" step=".1" :disabled="snapshot.duration <= 0"
-            :value="position" :style="{ '--played': progress + '%', '--buffered': buffered + '%' }"
+            :value="position" :style="{ '--played': progress + '%', '--buffered': buffered + '%', '--disk-stripe': diskStripe }"
             @pointerdown="beginPointerScrub" @pointermove="onProgressHover" @pointerleave="clearProgressHover" @keydown="beginKeyboardScrub" @input="scrub" @change="commitScrub" />
           <span>−{{ formatTime(Math.max(0, snapshot.duration - position)) }}</span>
         </div>

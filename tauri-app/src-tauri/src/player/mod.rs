@@ -144,6 +144,7 @@ pub struct Snapshot {
     pub position: f64,
     pub duration: f64,
     pub buffered_position: f64,
+    pub cached_ranges: Vec<[f64; 2]>,
     pub buffering: bool,
     pub audio_output_format: Option<String>,
     pub volume: f64,
@@ -192,6 +193,7 @@ impl Default for Snapshot {
             position: 0.0,
             duration: 0.0,
             buffered_position: 0.0,
+            cached_ranges: Vec::new(),
             buffering: false,
             audio_output_format: None,
             volume: 70.0,
@@ -1020,9 +1022,34 @@ fn load(
     if cancel.is_cancelled() {
         return Err(AppError::new("PLAYER_STOPPED", "Playback was stopped", false));
     }
+    snapshot.cached_ranges.clear();
+    mpv.set("cache-on-disk", if preferences.disk_cache && url.starts_with("http") { "yes" } else { "no" })?;
     mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
 }
+fn disk_ranges(state: Option<serde_json::Value>, duration: f64) -> Vec<[f64; 2]> {
+    let Some(state) = state else { return Vec::new() };
+    if !duration.is_finite() || duration <= 0.0 || state["file-cache-bytes"].as_u64().unwrap_or(0) == 0 {
+        return Vec::new();
+    }
+    let mut ranges: Vec<_> = state["seekable-ranges"].as_array().into_iter().flatten().filter_map(|span| {
+        let start = span["start"].as_f64()?.max(0.0);
+        let end = span["end"].as_f64()?.min(duration);
+        (end > start).then_some([start, end])
+    }).collect();
+    // mpv may list the active seek range first. CSS gradient stops must be monotonic.
+    ranges.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut merged: Vec<[f64; 2]> = Vec::new();
+    for span in ranges {
+        if let Some(last) = merged.last_mut().filter(|last| last[1] >= span[0]) {
+            last[1] = last[1].max(span[1]);
+        } else {
+            merged.push(span);
+        }
+    }
+    merged
+}
+
 fn resume_position(
     settings: &crate::settings::PlaybackPreferences,
     library: &Library,
@@ -1323,6 +1350,7 @@ fn run_worker(
             state.position = 0.0;
             state.duration = 0.0;
             state.buffered_position = 0.0;
+            state.cached_ranges.clear();
             state.buffering = false;
             state.video_ready = false;
             state.video_width = 0;
@@ -2102,6 +2130,11 @@ fn run_worker(
                     }
                 }
             }
+            state.cached_ranges = if playback_defaults.disk_cache {
+                disk_ranges(mpv.json("demuxer-cache-state"), state.duration)
+            } else {
+                Vec::new()
+            };
             state.buffered_position = mpv
                 .number("demuxer-cache-time")
                 .filter(|v| v.is_finite())

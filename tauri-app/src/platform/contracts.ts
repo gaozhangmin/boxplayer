@@ -23,6 +23,7 @@ export interface PlaybackPreferences {
   outroSkipMode?: PlaybackSkipMode
   communitySegments: boolean
   plexTextSubtitles: boolean
+  diskCache: boolean
   hardwareDecode: boolean
   dolbyPassthrough: boolean
   subtitleFont: string
@@ -47,7 +48,7 @@ export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
   seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, resumeMode:'auto',
   skipIntroSeconds:0, skipOutroSeconds:0, introSkipMode:'button', recapSkipMode:'button', outroSkipMode:'button',
   communitySegments:true, plexTextSubtitles:false,
-  hardwareDecode:true, dolbyPassthrough:false, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
+  diskCache:false, hardwareDecode:true, dolbyPassthrough:false, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
   autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'',
   aiSubtitleEnabled:false, aiSubtitleTargetLang:'', aiSubtitleMode:'bilingual', aiSubtitleTranslatedOnTop:true,
   playerEngine:'mpv', customPlayerPath:''
@@ -150,7 +151,7 @@ export interface SubtitleAiStatus {
 export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
-  position: number; duration: number; bufferedPosition?: number; buffering?: boolean; volume: number; audioOutputFormat?: string | null; speed: number; tracks: PlayerTrack[]
+  position: number; duration: number; bufferedPosition?: number; cachedRanges?: [number, number][]; buffering?: boolean; volume: number; audioOutputFormat?: string | null; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]
   queueRevision?: string
   queueRecoverable?: boolean

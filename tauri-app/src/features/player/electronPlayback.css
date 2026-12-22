@@ -129,7 +129,7 @@
   height: 4px;
   border: 0;
   border-radius: 999px;
-  background: linear-gradient(to right, var(--bp-brand-primary, #f3903f) 0 var(--played), rgb(255 255 255 / 38%) var(--played) var(--buffered), rgb(255 255 255 / 20%) var(--buffered) 100%);
+  background: var(--disk-stripe, none) bottom / 100% 2px no-repeat, linear-gradient(to right, var(--bp-brand-primary, #f3903f) 0 var(--played), rgb(255 255 255 / 38%) var(--played) var(--buffered), rgb(255 255 255 / 20%) var(--buffered) 100%);
   transition: height .14s ease;
 }
 .electron-playback-progress input:hover::-webkit-slider-runnable-track,

@@ -454,6 +454,13 @@ watch(() => props.mode, mode => {
         <h2>{{ text('视频解码', 'Video decoding') }}</h2>
         <div class="settings-card">
           <label class="setting-row">
+            <span>{{ text('硬盘缓存', 'Disk cache') }}</span>
+            <SwitchRoot class="settings-switch" :model-value="preferences.diskCache" data-testid="playback-diskCache" @update:model-value="save('diskCache', $event)">
+              <SwitchThumb class="settings-switch-thumb" />
+            </SwitchRoot>
+          </label>
+          <p class="settings-card-note">{{ text('下次打开网络视频时生效。临时缓存随播放结束释放，长视频可能占用较多磁盘空间。', 'Applies to the next network video. Temporary files are released when playback ends. Long videos may use significant disk space.') }}</p>
+          <label class="setting-row">
             <span>{{ text('硬件解码', 'Hardware decoding') }}</span>
             <SwitchRoot class="settings-switch" :model-value="preferences.hardwareDecode" data-testid="playback-hardwareDecode" @update:model-value="save('hardwareDecode', $event)">
               <SwitchThumb class="settings-switch-thumb" />

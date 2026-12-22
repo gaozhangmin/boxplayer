@@ -1471,3 +1471,40 @@ fn libmpv_dolby_passthrough_and_pcm_control() {
         mpv.command(&["stop"]).unwrap();
     }
 }
+
+#[test]
+fn disk_ranges_preserve_gaps_and_require_disk_activity() {
+    let mut state = serde_json::json!({"seekable-ranges":[{"start":7,"end":12},{"start":-1,"end":2},{"start":1,"end":3},{"start":6,"end":5}]});
+    assert!(disk_ranges(Some(state.clone()), 10.0).is_empty());
+    state["file-cache-bytes"] = 123.into();
+    assert_eq!(disk_ranges(Some(state), 10.0), vec![[0.,3.],[7.,10.]]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires bundled libmpv and ffmpeg"]
+async fn disk_ranges_from_real_mpv() {
+    let fixture = fixture().await;
+    let gateway = gateway(&fixture);
+    let url = gateway.register(media(&fixture.base, "/media")).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.set("demuxer-cache-dir", dir.path().to_str().unwrap()).unwrap();
+    mpv.set("demuxer-cache-unlink-files", "whendone").unwrap();
+    mpv.set("cache-on-disk", "yes").unwrap();
+    mpv.load_media(&url, false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        mpv.wait(0.05);
+        let state = mpv.json("demuxer-cache-state");
+        let ranges = disk_ranges(state.clone(), mpv.number("duration").unwrap_or_default());
+        let bytes: u64 = std::fs::read_dir(dir.path()).unwrap().flatten()
+            .filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum();
+        if bytes > 0 && ranges.iter().any(|span| span[1] - span[0] > 2.0) {
+            println!("libmpv disk bytes={bytes}, ranges={ranges:?}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "bytes={bytes}, state={state:?}");
+    }
+    drop(mpv);
+    gateway.revoke(&url).await;
+}
