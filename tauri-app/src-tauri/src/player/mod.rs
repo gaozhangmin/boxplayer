@@ -1024,6 +1024,16 @@ fn load(
     }
     snapshot.cached_ranges.clear();
     mpv.set("cache-on-disk", if preferences.disk_cache && url.starts_with("http") { "yes" } else { "no" })?;
+    let proxy_value = if preferences.use_system_proxy {
+        url::Url::parse(&url).ok()
+            .filter(|u| matches!(u.scheme(), "http" | "https"))
+            .and_then(|u| crate::network_proxy::system_proxy_url(&u))
+            .map(|u| u.to_string())
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    mpv.set("http-proxy", &proxy_value)?;
     mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
 }

@@ -47,6 +47,9 @@ fn route(policy:&ProxySettings,url:&url::Url,system:impl FnOnce()->Matcher)->Opt
 pub fn updater_proxy_url(target: &url::Url) -> Option<url::Url> {
  route(&policy(), target, Matcher::from_system)
 }
+pub fn system_proxy_url(target: &url::Url) -> Option<url::Url> {
+ route(&ProxySettings::default(), target, Matcher::from_system)
+}
 pub fn builder()->reqwest::ClientBuilder{
  builder_for(policy())
 }

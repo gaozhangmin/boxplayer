@@ -466,6 +466,13 @@ watch(() => props.mode, mode => {
               <SwitchThumb class="settings-switch-thumb" />
             </SwitchRoot>
           </label>
+          <label class="setting-row">
+            <span>{{ text('使用系统代理', 'Use system proxy') }}</span>
+            <SwitchRoot class="settings-switch" :model-value="preferences.useSystemProxy" data-testid="playback-useSystemProxy" @update:model-value="save('useSystemProxy', $event)">
+              <SwitchThumb class="settings-switch-thumb" />
+            </SwitchRoot>
+          </label>
+          <p class="settings-card-note">{{ text('可解决代理工具未开启 Tun 模式（增强模式）时，无法代理播放内核的问题', 'Routes playback engines through your system proxy when TUN (enhanced) mode is off. Local and LAN addresses always connect directly.') }}</p>
         </div>
         <p class="settings-card-note">{{ text('优先使用硬件解码以降低功耗并提升 4K/HDR 流畅度；如遇少数编码花屏可关闭后改用软件解码。更改将应用于之后打开的视频。', 'Hardware decoding lowers power usage and improves 4K/HDR playback. Turn off for software decoding if a stream renders incorrectly. Applies to newly opened videos.') }}</p>
       </section>

@@ -99,6 +99,8 @@ pub struct PlaybackPreferences {
     pub plex_text_subtitles: bool,
     #[serde(default)]
     pub disk_cache: bool,
+    #[serde(default)]
+    pub use_system_proxy: bool,
     pub hardware_decode: bool,
     pub dolby_passthrough: bool,
     pub subtitle_font: String,
@@ -136,6 +138,7 @@ impl Default for PlaybackPreferences {
         community_segments: true,
         plex_text_subtitles: false,
         disk_cache: false,
+        use_system_proxy: false,
         hardware_decode: true,
         dolby_passthrough: false,
         subtitle_font: String::new(),
@@ -199,6 +202,7 @@ pub struct PlaybackPreferencesPatch {
     pub community_segments: Option<bool>,
     pub plex_text_subtitles: Option<bool>,
     pub disk_cache: Option<bool>,
+    pub use_system_proxy: Option<bool>,
     pub hardware_decode: Option<bool>,
     pub dolby_passthrough: Option<bool>,
     pub subtitle_font: Option<String>,
@@ -234,6 +238,7 @@ impl PlaybackPreferencesPatch {
         if let Some(value)=self.plex_text_subtitles { target.plex_text_subtitles=value; }
         if let Some(value)=self.dolby_passthrough { target.dolby_passthrough=value; }
         if let Some(value)=self.disk_cache { target.disk_cache=value; }
+        if let Some(value)=self.use_system_proxy { target.use_system_proxy=value; }
         if let Some(value)=self.hardware_decode { target.hardware_decode=value; }
         if let Some(value)=self.subtitle_font { target.subtitle_font=value; }
         if let Some(value)=self.subtitle_size { target.subtitle_size=value; }

@@ -24,6 +24,7 @@ export interface PlaybackPreferences {
   communitySegments: boolean
   plexTextSubtitles: boolean
   diskCache: boolean
+  useSystemProxy?: boolean
   hardwareDecode: boolean
   dolbyPassthrough: boolean
   subtitleFont: string
@@ -48,7 +49,7 @@ export const defaultPlaybackPreferences = (): PlaybackPreferences => ({
   seekForwardSeconds:5, seekBackwardSeconds:5, resumeOffsetSeconds:0, resumeMode:'auto',
   skipIntroSeconds:0, skipOutroSeconds:0, introSkipMode:'button', recapSkipMode:'button', outroSkipMode:'button',
   communitySegments:true, plexTextSubtitles:false,
-  diskCache:false, hardwareDecode:true, dolbyPassthrough:false, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
+  diskCache:false, useSystemProxy:false, hardwareDecode:true, dolbyPassthrough:false, subtitleFont:'', subtitleSize:55, subtitleColor:'#FFFFFF', subtitlePosition:100, audioDelay:0, subtitleDelay:0,
   autoHideSeconds:2.5, playbackTitleMode:'Show', compactModeEnabled:true, audioLanguage:'', subtitleLanguage:'',
   aiSubtitleEnabled:false, aiSubtitleTargetLang:'', aiSubtitleMode:'bilingual', aiSubtitleTranslatedOnTop:true,
   playerEngine:'mpv', customPlayerPath:''
