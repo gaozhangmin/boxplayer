@@ -2002,8 +2002,16 @@ fn run_worker(
                     ffi::EVENT_END_FILE if !load_failed => {
                         if !(*event).data.is_null() {
                             let end = &*((*event).data as *const ffi::EndFile);
-                            if pending_quality.is_some() {
+                            if let Some(change) = pending_quality.as_mut() {
                                 if end.error < 0 {
+                                    let url = &change.replacement.proxy;
+                                    if tauri::async_runtime::block_on(gateway.bypass_vod_cache(url)) {
+                                        if let Some(report) = &mut diagnostic { report.retry(); }
+                                        change.deadline = Instant::now() + Duration::from_secs(35);
+                                        state.cached_ranges.clear();
+                                        reload_hls_session(&mut mpv, url)?;
+                                        continue;
+                                    }
                                     let change = pending_quality.take().unwrap();
                                     let (gw_status, gw_code) = proxies
                                         .urls
@@ -2044,11 +2052,13 @@ fn run_worker(
                                 let recovery = proxies
                                     .urls
                                     .first()
-                                    .filter(|_| hls_recoveries < 2)
                                     .filter(|url| {
-                                        tauri::async_runtime::block_on(
-                                            gateway.take_hls_recovery(url),
-                                        )
+                                        // A renewed session takes precedence. A demux error
+                                        // without renewal gets one uncached retry per resource.
+                                        tauri::async_runtime::block_on(async {
+                                            (hls_recoveries < 2 && gateway.take_hls_recovery(url).await)
+                                                || gateway.bypass_vod_cache(url).await
+                                        })
                                     })
                                     .cloned();
                                 if let Some(url) = recovery {
@@ -2057,13 +2067,12 @@ fn run_worker(
                                     // Reuse the native resource holding the renewed session;
                                     // registering the queue's original URL would revive the expired session.
                                     let position = state.position.max(0.0);
-                                    recovery_position = Some(position);
-                                    recovery_tracks = Some(
-                                        last_tracks
-                                            .clone()
-                                            .unwrap_or_else(|| RecoveryTracks::capture(&mpv, &sidecars)),
-                                    );
+                                    recovery_position.get_or_insert(position);
+                                    recovery_tracks.get_or_insert_with(|| {
+                                        last_tracks.clone().unwrap_or_else(|| RecoveryTracks::capture(&mpv, &sidecars))
+                                    });
                                     sidecars.cancel_pending(&mut mpv);
+                                    state.buffered_position = position;
                                     state.cached_ranges.clear();
                                     loaded = false;
                                     pending_seek = None;

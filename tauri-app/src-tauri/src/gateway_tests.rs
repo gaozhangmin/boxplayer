@@ -787,7 +787,22 @@ pub(crate) async fn hls_fixture_with_segment(segment: Vec<u8>) -> Fixture {
             (StatusCode::OK, "foreign-ok")
         }),
     );
+    let recovered = Arc::new(segment.clone());
+    let attempts = Arc::new(AtomicUsize::new(0));
     let router=Router::new()
+     .route("/hls/retry.m3u8", get(|| async {
+         ([("content-type", "application/vnd.apple.mpegurl")],
+          "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2,\nretry.ts\n#EXT-X-ENDLIST\n")
+     }))
+     .route("/hls/retry.ts", get(move |headers: HeaderMap| {
+         let recovered = recovered.clone();
+         let first = attempts.fetch_add(1, Ordering::SeqCst) == 0;
+         async move {
+             if !authorized(&headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+             let bytes = if first { vec![0; 4096] } else { (*recovered).clone() };
+             ([("content-type", "video/mp2t")], bytes).into_response()
+         }
+     }))
      .route("/hls/master.m3u8",get(|headers:HeaderMap|async move{if !authorized(&headers){return StatusCode::UNAUTHORIZED.into_response()}([("content-type","application/vnd.apple.mpegurl")],"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nvariant.m3u8?api_key=synthetic-hls\n").into_response()}))
      .route("/hls/variant.m3u8",get(move|headers:HeaderMap|{let foreign=foreign.clone();async move{if !authorized(&headers){return StatusCode::UNAUTHORIZED.into_response()}([("content-type","application/vnd.apple.mpegurl")],format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?api_key=synthetic-hls\"\n#EXT-X-MAP:URI=\"segment.mp4\"\n#EXTINF:2,\nsegment.mp4?api_key=synthetic-hls\n#EXTINF:2,\n{foreign}/foreign.bin\n#EXT-X-ENDLIST\n")).into_response()}}))
      .route("/hls/key.bin",get(|headers:HeaderMap|async move{if !authorized(&headers){return StatusCode::UNAUTHORIZED.into_response()}vec![7u8;16].into_response()}))
@@ -1296,4 +1311,65 @@ async fn hls_vod_prefetch_seek_and_generation_reset() {
     assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
     assert_eq!(c.get(parts[0]).send().await.unwrap().status(), 404);
     g.revoke(&url).await;
+}
+
+#[tokio::test]
+async fn hls_vod_demux_failure_discards_bad_part_and_retries_authenticated_once() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let count = Arc::new(AtomicUsize::new(0));
+    let requests = count.clone();
+    let router = Router::new()
+        .route(
+            "/vod.m3u8",
+            get(|| async {
+                (
+                    [("content-type", "application/vnd.apple.mpegurl")],
+                    "#EXTM3U\n#EXTINF:2,\npart.ts\n#EXT-X-ENDLIST\n",
+                )
+            }),
+        )
+        .route(
+            "/part.ts",
+            get(move |headers: HeaderMap| {
+                let n = requests.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    assert_eq!(headers["authorization"], "Bearer test-account");
+                    (
+                        [("content-type", "text/plain")],
+                        if n == 0 { "bad" } else { "fresh" },
+                    )
+                }
+            }),
+        );
+    let f = Fixture {
+        base,
+        refreshes: Arc::new(AtomicUsize::new(0)),
+        task: tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }),
+    };
+    let g = gateway(&f);
+    let url = g.register(media(&f.base, "/vod.m3u8")).await.unwrap();
+    g.enable_vod_cache(&url).await;
+    assert!(!g.bypass_vod_cache(&url).await);
+    let c = Client::new();
+    let text = c.get(&url).send().await.unwrap().text().await.unwrap();
+    let link = text.lines().find(|s| s.starts_with("http")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            c.get(link).send().await.unwrap().text().await.unwrap(),
+            "bad"
+        );
+    }
+    assert_eq!(g.vod_ranges(&url).await, Some(vec![[0., 2.]]));
+    assert!(g.bypass_vod_cache(&url).await);
+    assert!(!g.bypass_vod_cache(&url).await);
+    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
+    assert_eq!(
+        c.get(link).send().await.unwrap().text().await.unwrap(),
+        "fresh"
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
+    g.revoke(&url).await;
+    f.task.abort();
 }

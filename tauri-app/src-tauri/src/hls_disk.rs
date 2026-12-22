@@ -101,7 +101,7 @@ impl VodCache {
             return;
         }
         let mut state = self.state.lock().unwrap();
-        if generation != key.generation() {
+        if !self.enabled.load(Ordering::Acquire) || generation != key.generation() {
             return;
         }
         if state.generation != generation {
@@ -248,6 +248,34 @@ impl Gateway {
             resource.vod.enabled.store(true, Ordering::Relaxed);
         }
     }
+    /// Retry through the same authenticated gateway, without the segment store.
+    /// Keep the manifest marker so polling cannot revive stale mpv ranges.
+    pub(crate) async fn bypass_vod_cache(&self, url: &str) -> bool {
+        let Some(resource) = self.resource_for_url(url).await else {
+            return false;
+        };
+        let old = {
+            let mut state = resource.vod.state.lock().unwrap();
+            if resource.cancel.is_cancelled()
+                || state.entries.is_empty()
+                || !resource.vod.enabled.swap(false, Ordering::AcqRel)
+            {
+                return false;
+            }
+            resource.vod.cursor.fetch_add(1, Ordering::Relaxed);
+            std::mem::replace(
+                &mut *state,
+                StateData {
+                    generation: resource.hls.generation(),
+                    manifest: true,
+                    ..Default::default()
+                },
+            )
+        };
+        tokio::task::spawn_blocking(move || drop(old));
+        true
+    }
+
     pub(crate) async fn vod_ranges(&self, url: &str) -> Option<Vec<[f64; 2]>> {
         let resource = self.resource_for_url(url).await?;
         resource.vod.ranges(resource.hls.generation())
@@ -262,7 +290,10 @@ impl Gateway {
         background: bool,
     ) -> Option<(Vec<u8>, String)> {
         let _guard = part.lock.lock().await;
-        if generation != resource.hls.generation() || resource.cancel.is_cancelled() {
+        if !resource.vod.enabled.load(Ordering::Acquire)
+            || generation != resource.hls.generation()
+            || resource.cancel.is_cancelled()
+        {
             return None;
         }
         let r = resource.clone();
@@ -298,7 +329,16 @@ impl Gateway {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("application/octet-stream")
             .to_owned();
-        if mime.contains("mpegurl") || mime.starts_with("text/") {
+        let kind = mime
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if kind.contains("mpegurl")
+            || kind == "application/json"
+            || (kind.starts_with("text/") && kind != "text/plain")
+        {
             return None;
         }
         let len = response
@@ -314,13 +354,19 @@ impl Gateway {
         if bytes.is_empty()
             || len.is_some_and(|n| n != bytes.len())
             || bytes.starts_with(b"#EXTM3U")
+            || bytes
+                .trim_ascii_start()
+                .first()
+                .is_some_and(|b| matches!(b, b'<' | b'{'))
+                && kind == "text/plain"
         {
             return None;
         }
         let r = resource.clone();
         tokio::task::spawn_blocking(move || {
             let mut state = r.vod.state.lock().unwrap();
-            if state.generation != generation
+            if !r.vod.enabled.load(Ordering::Acquire)
+                || state.generation != generation
                 || r.hls.generation() != generation
                 || r.cancel.is_cancelled()
             {
@@ -357,13 +403,15 @@ impl Gateway {
         let (data, mime) = self
             .vod_part(resource, &part, token, generation, false)
             .await?;
-        if resource.hls.generation() != generation {
+        if !resource.vod.enabled.load(Ordering::Acquire) || resource.hls.generation() != generation
+        {
             return None;
         }
         if let (Some(index), Some(cursor)) = (part.index, cursor) {
             let ahead = {
                 let mut state = resource.vod.state.lock().unwrap();
-                if state.separate_tracks
+                if !resource.vod.enabled.load(Ordering::Acquire)
+                    || state.separate_tracks
                     || state.generation != generation
                     || cursor != resource.vod.cursor.load(Ordering::Relaxed)
                 {
