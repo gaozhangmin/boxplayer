@@ -31,23 +31,32 @@ const failedPoster = ref<string>()
 const poster = computed(() => props.poster && props.poster !== failedPoster.value ? props.poster : '')
 watch(() => props.poster, () => { failedPoster.value = undefined })
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i
+const VIDEO_EXT_RE = /\.(mp4|mkv|mov|avi|wmv|flv|webm|m4v|ts|m2ts|rmvb|mpg|mpeg|iso)$/i
+const isPreviewableMedia = computed(() => {
+  if (props.directory) return false
+  if (props.video || props.category === 'video' || props.category === 'image') return true
+  const name = props.filename || props.name || ''
+  return IMAGE_EXT_RE.test(name) || VIDEO_EXT_RE.test(name)
+})
+
 const resolved = ref('')
 const { root, showArtwork: mountArtwork, loadPreview, focusIn, focusOut } = useFilePreviewVisibility(() => props.deferArtwork)
 let version = 0
 async function load() {
   const current = ++version
   resolved.value = ''
-  if (!loadPreview.value || poster.value || props.directory || !props.sourceId || !props.fileId) return
+  if (!loadPreview.value || poster.value || !isPreviewableMedia.value || !props.sourceId || !props.fileId) return
   const active = () => current === version && loadPreview.value
   let image = nativeImage(props.thumbnail) ? props.thumbnail : await sourceArtwork(props.sourceId, props.fileId, props.thumbnail || '', active)
   if (!image && props.video && active()) image = await remoteThumbnail(props.sourceId, props.fileId, active)
   if (active()) resolved.value = image || ''
 }
 watch([loadPreview, () => props.sourceId, () => props.fileId, () => props.directory,
-  () => props.thumbnail, () => props.video, poster], () => void load())
+  () => props.thumbnail, () => props.video, () => props.category, () => props.filename, () => props.name, poster], () => void load())
 onUnmounted(() => { version++ })
 const nativeImage=(value:string|undefined)=>!!value&&(/^(data:image\/|mscache:\/\/localhost\/file-thumbnail\?)/.test(value)||/^https?:\/\/mscache\.localhost\/file-thumbnail\?/.test(value))
-const image=computed(()=>poster.value||resolved.value||(nativeImage(props.thumbnail)?props.thumbnail!:''))
+const image=computed(()=>poster.value||resolved.value||(isPreviewableMedia.value&&nativeImage(props.thumbnail)?props.thumbnail!:''))
 const imageFailed = ref(false)
 watch(() => image.value, () => { imageFailed.value = false })
 const showThumbnail = computed(() => !!image.value && !imageFailed.value)
