@@ -47,6 +47,7 @@ const messages = {
     'libraryModules.emptyPhotos': '暂无相册视频，请点击「添加来源」导入本地视频文件夹',
     'libraryModules.emptyIPTV': '暂无 IPTV 源',
     'libraryModules.back': '返回资源库',
+    'libraryModules.recordsTitle': '记录',
 
     'source.removeFromApp': '从 App 移除',
     'source.removeFromAppConfirmation': '仅从 BoxPlayer 移除此文件夹的来源、收藏和媒体记录，不会删除磁盘上的文件。',
@@ -607,6 +608,7 @@ const messages = {
     'libraryModules.emptyPhotos': 'No photo videos yet. Click Add Source to import a local folder.',
     'libraryModules.emptyIPTV': 'No IPTV sources yet',
     'libraryModules.back': 'Back to Library',
+    'libraryModules.recordsTitle': 'Records',
 
     'source.removeFromApp': 'Remove from App',
     'source.removeFromAppConfirmation': 'Remove this folder’s source, favorites and media records from BoxPlayer only. Files on disk will not be deleted.',

@@ -1,6 +1,8 @@
 import { reactive } from 'vue'
 
 export interface ResourceModulePrefs {
+  recordsTab: boolean
+  searchTab: boolean
   localFiles: boolean
   mediaLibrary: boolean
   privateSpace: boolean
@@ -14,8 +16,36 @@ export interface ResourceModulePrefs {
 
 const STORAGE_KEY = 'boxplayer.resourceModules.v1'
 export const RESOURCE_MODULE_PREFS_EVENT = 'boxplayer:resource-modules-changed'
+export const LIBRARY_OPEN_MODULE_EVENT = 'boxplayer:library-open-module'
+const PENDING_MODULE_KEY = 'boxplayer.resourceModules.pending'
+
+export type LibraryModuleTarget = 'local' | 'media' | 'private' | 'photos' | 'network' | 'iptv'
+
+export function requestLibraryModule(target: LibraryModuleTarget) {
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(PENDING_MODULE_KEY, target)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(LIBRARY_OPEN_MODULE_EVENT, { detail: target }))
+    }
+  } catch {
+    // ignore restricted webview storage
+  }
+}
+
+export function consumePendingLibraryModule(): LibraryModuleTarget | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null
+    const value = sessionStorage.getItem(PENDING_MODULE_KEY) as LibraryModuleTarget | null
+    if (value) sessionStorage.removeItem(PENDING_MODULE_KEY)
+    return value
+  } catch {
+    return null
+  }
+}
 
 const defaults: ResourceModulePrefs = {
+  recordsTab: false,
+  searchTab: true,
   localFiles: true,
   mediaLibrary: true,
   privateSpace: true,
@@ -33,6 +63,8 @@ function readStored(): ResourceModulePrefs {
     if (!raw) return { ...defaults }
     const parsed = JSON.parse(raw) as Partial<ResourceModulePrefs>
     const next: ResourceModulePrefs = {
+      recordsTab: typeof parsed.recordsTab === 'boolean' ? parsed.recordsTab : defaults.recordsTab,
+      searchTab: typeof parsed.searchTab === 'boolean' ? parsed.searchTab : defaults.searchTab,
       localFiles: typeof parsed.localFiles === 'boolean' ? parsed.localFiles : defaults.localFiles,
       mediaLibrary: typeof parsed.mediaLibrary === 'boolean' ? parsed.mediaLibrary : defaults.mediaLibrary,
       privateSpace: typeof parsed.privateSpace === 'boolean' ? parsed.privateSpace : defaults.privateSpace,

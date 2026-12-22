@@ -13,7 +13,7 @@ import {asAppError} from '@/platform/native'
 import {message} from '../adapters/sourceServices'
 import {t} from './i18n'
 import {filesOverviewCards,filterSourceOverview,mergeVisibleSourceOrder,type SourceFilter} from '../sourceOverview'
-import {resourceModulePrefs,onResourceModulePrefsChanged} from '../resourceModulePreferences'
+import {resourceModulePrefs,onResourceModulePrefsChanged,LIBRARY_OPEN_MODULE_EVENT,consumePendingLibraryModule,type LibraryModuleTarget} from '../resourceModulePreferences'
 import FilesNameSortButton from './FilesNameSortButton.vue'
 import {reorderFileSourceIds,applyFileSourceOrder} from './fileSourceOrder'
 import {useFilesPorts} from '../adapters/filesPorts'
@@ -32,9 +32,26 @@ const overviewCards = computed(()=>filesOverviewCards(fileSourceCards.value))
 function overviewLabel(id:SourceFilter|'connections'|'favorites'){return t(`filesOverview.${id}`)}
 const sourceFilter = ref<SourceFilter>('all')
 const activeModulePage = ref<'media' | 'private' | 'photos' | 'iptv' | null>(null)
+function applyLibraryModuleTarget(target: LibraryModuleTarget) {
+  if (target === 'local') { activeModulePage.value = null; sourceFilter.value = 'local'; return }
+  if (target === 'network') { activeModulePage.value = null; sourceFilter.value = 'network'; return }
+  activeModulePage.value = target
+}
+function onOpenLibraryModuleEvent(event: Event) {
+  const target = (event as CustomEvent<LibraryModuleTarget>).detail
+  if (target) applyLibraryModuleTarget(target)
+}
 let stopModulePrefs: (() => void) | undefined
-onMounted(() => { stopModulePrefs = onResourceModulePrefsChanged(() => {}) })
-onUnmounted(() => { stopModulePrefs?.() })
+onMounted(() => {
+  stopModulePrefs = onResourceModulePrefsChanged(() => {})
+  window.addEventListener(LIBRARY_OPEN_MODULE_EVENT, onOpenLibraryModuleEvent)
+  const pending = consumePendingLibraryModule()
+  if (pending) applyLibraryModuleTarget(pending)
+})
+onUnmounted(() => {
+  stopModulePrefs?.()
+  window.removeEventListener(LIBRARY_OPEN_MODULE_EVENT, onOpenLibraryModuleEvent)
+})
 const builtInModules = computed(() => [
   resourceModulePrefs.localFiles && { id: 'local' as const, title: t('libraryModules.localFiles'), subtitle: '', tag: t('libraryModules.tagLocal'), tone: 'amber', icon: Folder, action: () => { activeModulePage.value = null; sourceFilter.value = 'local' } },
   resourceModulePrefs.mediaLibrary && { id: 'media' as const, title: t('libraryModules.mediaLibrary'), subtitle: t('libraryModules.mediaLibrarySubtitle'), tag: t('libraryModules.mediaLibrary'), tone: 'blue', icon: Folder, action: () => { activeModulePage.value = 'media' } },

@@ -53,6 +53,7 @@ import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import MainSidebarNav from '@/features/files/MainSidebarNav.vue'
+import { resourceModulePrefs, onResourceModulePrefsChanged } from '@/features/files/resourceModulePreferences'
 import {cloudDriveEntries,preferredCloudEntry,cloudRoute,lastCloudAccountKey} from '@/features/files/cloudNavigation'
 import FileBrowser from '@/features/files/FileBrowser.vue'
 import { buildFileSidebarEntries, type FileSidebarEntry } from '@/features/files/sidebar'
@@ -528,6 +529,9 @@ function onMainKeydown(event: KeyboardEvent) {
   }
 }
 onMounted(()=>{if(!startupHomeReady.value){startupSplashTimer=setTimeout(markStartupHomeReady,1600)}window.addEventListener('boxplayer:search-open-result',openSearchResult);window.addEventListener('keydown',onMainKeydown);void agentStore.init()})
+let stopSidebarModulePrefs: (() => void) | undefined
+onMounted(() => { stopSidebarModulePrefs = onResourceModulePrefsChanged(() => {}) })
+onUnmounted(() => { stopSidebarModulePrefs?.() })
 onUnmounted(() => { if (startupSplashTimer) { clearTimeout(startupSplashTimer); startupSplashTimer = undefined } stopAddedLocalScan?.(); addedLocalScans.clear() })
 onUnmounted(()=>{window.removeEventListener('boxplayer:search-open-result',openSearchResult);window.removeEventListener('keydown',onMainKeydown);agentStore.dispose()})
 onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundIndex?.();stopLandingScan?.();window.removeEventListener('boxplayer:open-transfers',openTransfers);mediaUnlisten?.();transferSystemUnlisten?.();transferShutdownUnlisten?.();transferShutdownCancelledUnlisten?.();transferRevealUnlisten?.();stopTransfers?.();scanScheduler.stop();if(scanTimer)clearInterval(scanTimer);if(searchTimer)clearTimeout(searchTimer); window.removeEventListener('focus',onMembershipFocus);catalogUnlisten?.();reportUnlisten?.(); unlisten?.(); libraryUnlisten?.(); refreshUnlisten?.(); subtitleUnlisten?.() })
@@ -539,10 +543,12 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
     </WindowBar>
     <div class="main-layout" :class="{ collapsed, 'with-window-title-bar': hasWindowsControls }">
       <aside class="sidebar">
-        <form v-if="!collapsed" class="search-box" role="search" @submit.prevent="search">
-          <Search :size="16" /><input ref="sidebarSearchInput" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" />
-        </form>
-        <button v-else class="sidebar-search-trigger" type="button" :aria-label="t('search')" :title="t('searchShort')" @click="run(openSidebarSearch)"><Search :size="19" /></button>
+        <template v-if="resourceModulePrefs.searchTab">
+          <form v-if="!collapsed" class="search-box" role="search" @submit.prevent="search">
+            <Search :size="16" /><input ref="sidebarSearchInput" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" />
+          </form>
+          <button v-else class="sidebar-search-trigger" type="button" :aria-label="t('search')" :title="t('searchShort')" @click="run(openSidebarSearch)"><Search :size="19" /></button>
+        </template>
         <MainSidebarNav :cloud-entries="cloudEntries" @open-cloud="openCloud" :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key === 'assistant' ? 'search' : selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectSidebarCatalog" @server="openServer" @select-source="selectSource" />
         <footer class="sidebar-footer">
           <div class="sidebar-actions">

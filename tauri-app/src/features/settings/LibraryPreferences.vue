@@ -43,6 +43,10 @@ const versions = [
   { key: 'defaultVersion', zh: '合并后默认选择版本', en: 'Default merged version' },
   { key: 'playbackVersion', zh: '播放版本', en: 'Playback version' },
 ] as const
+const optionalModuleToggles = [
+  { key: 'recordsTab', zh: '记录', en: 'Records' },
+  { key: 'searchTab', zh: '搜索', en: 'Search' },
+] as const
 const resourceModuleToggles = [
   { key: 'localFiles', zh: '本地文件', en: 'Local Files' },
   { key: 'mediaLibrary', zh: '媒体库', en: 'Media Library' },
@@ -183,6 +187,21 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
             <option value="smallest">{{ text('优先较小文件', 'Prefer smaller files') }}</option>
           </select>
         </label>
+      </div>
+    </fieldset>
+    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="optional-module-preferences">
+      <legend>{{ text('可选模块', 'Optional Modules') }}</legend>
+      <div class="preferences-card">
+        <div v-for="item in optionalModuleToggles" :key="item.key" class="preference-row">
+          <span>{{ text(item.zh, item.en) }}</span>
+          <BpSwitch
+            :model-value="resourceModulePrefs[item.key]"
+            :data-testid="'optional-module-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleResourceModule(item.key, value)"
+          />
+        </div>
       </div>
     </fieldset>
     <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="resource-module-preferences">
