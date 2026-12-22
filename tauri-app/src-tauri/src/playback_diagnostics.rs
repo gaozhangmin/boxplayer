@@ -337,6 +337,8 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     error_domain: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    worker_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     what: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     http_status: Option<u16>,
@@ -1094,6 +1096,8 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         format!("http_{status}")
     } else if let Some(err) = &root.gateway_error {
         err.clone()
+    } else if root.error_domain.as_deref() == Some("player_worker") {
+        root.worker_error.clone().unwrap_or_else(|| "worker_failed".into())
     } else {
         match root.what {
             Some(-17) => "unknown_format".into(),
@@ -1192,6 +1196,7 @@ pub struct Incident {
     id: String,
     step: u8,
     source: &'static str,
+    worker_error: Option<&'static str>,
     provider: Option<String>,
     url_scheme: Option<String>,
     url_length_bucket: Option<String>,
@@ -1201,7 +1206,27 @@ pub struct Incident {
     progress: f64,
 }
 
+// Never send AppError.message, which may contain file names or signed URLs.
+fn worker_cause(code: &str) -> &'static str {
+    match code {
+        "MPV_RUNTIME" => "mpv_runtime",
+        "RENDER_PLATFORM" => "render_platform",
+        "MPV_INPUT" => "mpv_input",
+        "MPV_ERROR" => "mpv_error",
+        "STORAGE_IO" => "storage_io",
+        "PLAYER_IDENTITY" => "player_identity",
+        _ => "worker_failed",
+    }
+}
+
 impl Incident {
+    pub fn worker_failure(app: &AppHandle, snapshot: &Snapshot, media_url: &str, code: &str) {
+        let stage = if snapshot.video_ready { "during_playback" } else { "open_input" };
+        if let Some(report) = Self::start_detailed(app, snapshot, media_url, stage, None, None, None, Some(worker_cause(code))) {
+            report.finish("failed", stage);
+        }
+    }
+
     pub fn record_failure(
         incident: &mut Option<Self>,
         app: &AppHandle,
@@ -1226,7 +1251,7 @@ impl Incident {
         if let Some(report) = incident {
             report.record_detailed("failure", stage, code, Some(snapshot), http_status, gateway_error);
         } else {
-            *incident = Self::start_detailed(app, snapshot, media_url, stage, code, http_status, gateway_error);
+            *incident = Self::start_detailed(app, snapshot, media_url, stage, code, http_status, gateway_error, None);
         }
     }
 
@@ -1237,7 +1262,7 @@ impl Incident {
         stage: &str,
         code: Option<i32>,
     ) -> Option<Self> {
-        Self::start_detailed(app, snapshot, media_url, stage, code, None, None)
+        Self::start_detailed(app, snapshot, media_url, stage, code, None, None, None)
     }
 
     fn start_detailed(
@@ -1248,6 +1273,7 @@ impl Incident {
         code: Option<i32>,
         http_status: Option<u16>,
         gateway_error: Option<String>,
+        worker_error: Option<&'static str>,
     ) -> Option<Self> {
         let diagnostics = app.try_state::<Arc<Diagnostics>>()?.inner().clone();
         let generation = {
@@ -1299,6 +1325,7 @@ impl Incident {
             id: uuid::Uuid::new_v4().to_string(),
             step: 0,
             source,
+            worker_error,
             provider,
             url_scheme: url_scheme(media_url),
             url_length_bucket: url_length_bucket(media_url),
@@ -1386,7 +1413,9 @@ impl Incident {
                 provider: self.provider.clone(),
                 engine: "mpv".into(),
                 stage: stage.into(),
-                error_domain: code.map(|_| "mpv".to_owned()),
+                worker_error: self.worker_error.map(str::to_owned),
+                error_domain: self.worker_error.map(|_| "player_worker".to_owned())
+                    .or_else(|| code.map(|_| "mpv".to_owned())),
                 what: code,
                 http_status,
                 gateway_error,
@@ -1501,6 +1530,25 @@ pub fn playback_diagnostics_set_enabled(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_errors_are_bounded_and_grouped_without_fake_mpv_codes() {
+        for (code, expected) in [("RENDER_PLATFORM", "render_platform"), ("MPV_RUNTIME", "mpv_runtime"),
+                                 ("private", "worker_failed")] {
+            let mut row = Event {
+                diagnostic_id: uuid::Uuid::new_v4().to_string(),
+                event: "failure".into(), stage: "open_input".into(),
+                error_domain: Some("player_worker".into()),
+                worker_error: Some(worker_cause(code).into()), ..Default::default()
+            };
+            let mut rows = vec![row.clone()];
+            row.event = "failed".into();
+            rows.push(row);
+            let data = envelope(&rows, true).unwrap();
+            assert!(data.contains(&format!("at open_input: {expected}")));
+            assert!(!data.contains("private") && !data.contains("unknown_0"));
+        }
+    }
 
     #[test]
     fn preserves_initial_failure_and_filters_unknown_fields() {

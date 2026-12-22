@@ -855,6 +855,7 @@ impl Player {
         let thread = std::thread::Builder::new()
             .name("boxplayer-mpv".into())
             .spawn(move || {
+                let mut queue = queue;
                 let result = run_worker(
                     &owner,
                     &app,
@@ -862,7 +863,7 @@ impl Player {
                     &runtime,
                     &library,
                     &gateway,
-                    queue,
+                    &mut queue,
                     index,
                     loop_playback,
                     initial.clone(),
@@ -878,9 +879,8 @@ impl Player {
                         current.video_ready = false;
                         current.error = None;
                     } else {
-                        if let Some(report) = Incident::start(&app, &current, "unknown", "open_input", None) {
-                            report.finish("failed", "open_input");
-                        }
+                        let url = queue.get(current.queue_index).map(|item| item.media.url.as_str()).unwrap_or_default();
+                        Incident::worker_failure(&app, &current, url, error.code);
                         current.state = "error".into();
                         current.error = Some(error.message);
                     }
@@ -1281,7 +1281,7 @@ fn run_worker(
     runtime: &std::path::Path,
     library: &Library,
     gateway: &Arc<Gateway>,
-    mut queue: Vec<PlayItem>,
+    mut queue: &mut Vec<PlayItem>,
     mut index: usize,
     mut queue_loop: bool,
     mut state: Snapshot,
