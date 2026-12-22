@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import BpSwitch from '@/components/bp/BpSwitch.vue'
 import { useSettingsStore } from '@/stores/settings'
 import { generalPreferences, seriesPreferences, setDisplayPreference } from '@/features/library/displayPreferences'
+import { resourceModulePrefs, setResourceModulePref, type ResourceModulePrefs } from '@/features/files/resourceModulePreferences'
 
 // Settings hosts can mount either page without changing the main library UI.
 const props = withDefaults(defineProps<{ mode?: 'all' | 'library' | 'series'; section?: 'all' | 'library' | 'series'; disabled?: boolean }>(), { disabled: false })
@@ -42,6 +43,28 @@ const versions = [
   { key: 'defaultVersion', zh: '合并后默认选择版本', en: 'Default merged version' },
   { key: 'playbackVersion', zh: '播放版本', en: 'Playback version' },
 ] as const
+const resourceModuleToggles = [
+  { key: 'localFiles', zh: '本地文件', en: 'Local Files' },
+  { key: 'mediaLibrary', zh: '媒体库', en: 'Media Library' },
+  { key: 'privateSpace', zh: '本地私密', en: 'Private Space' },
+  { key: 'photoVideos', zh: '相册视频', en: 'Photo Videos' },
+  { key: 'networkLinks', zh: '网络链接', en: 'Network Links' },
+  { key: 'iptv', zh: 'IPTV', en: 'IPTV' },
+] as const
+const recordsModuleToggles = [
+  { key: 'recordsGeneral', zh: '通用（截图与视频笔记）', en: 'General (Screenshots & Notes)' },
+  { key: 'recordsWatched', zh: '媒体观看', en: 'Watch History' },
+  { key: 'recordsFavorites', zh: '媒体收藏', en: 'Favorites' },
+] as const
+
+function toggleResourceModule(key: keyof ResourceModulePrefs, value: boolean) {
+  const ok = setResourceModulePref(key, value)
+  if (!ok) {
+    error.value = text('至少保留一个记录子模块。', 'Keep at least one Records module enabled.')
+    return
+  }
+  error.value = ''
+}
 
 function toggleSwitch(group: 'general' | 'series', key: string, value: boolean) {
   try {
@@ -160,6 +183,36 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
             <option value="smallest">{{ text('优先较小文件', 'Prefer smaller files') }}</option>
           </select>
         </label>
+      </div>
+    </fieldset>
+    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="resource-module-preferences">
+      <legend>{{ text('资源库 - 可选模块', 'Library - Optional Modules') }}</legend>
+      <div class="preferences-card">
+        <div v-for="item in resourceModuleToggles" :key="item.key" class="preference-row">
+          <span>{{ text(item.zh, item.en) }}</span>
+          <BpSwitch
+            :model-value="resourceModulePrefs[item.key]"
+            :data-testid="'resource-module-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleResourceModule(item.key, value)"
+          />
+        </div>
+      </div>
+    </fieldset>
+    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="records-module-preferences">
+      <legend>{{ text('记录 - 可选模块', 'Records - Optional Modules') }}</legend>
+      <div class="preferences-card">
+        <div v-for="item in recordsModuleToggles" :key="item.key" class="preference-row">
+          <span>{{ text(item.zh, item.en) }}</span>
+          <BpSwitch
+            :model-value="resourceModulePrefs[item.key]"
+            :data-testid="'records-module-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleResourceModule(item.key, value)"
+          />
+        </div>
       </div>
     </fieldset>
   </div>

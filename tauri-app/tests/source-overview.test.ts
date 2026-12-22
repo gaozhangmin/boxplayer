@@ -27,7 +27,7 @@ it('reorders a filtered group without moving hidden connections or favorites', (
   expect(all).toEqual(['cloud-a', 'server', 'favorite', 'cloud-b'])
 })
 
-it('omits cloud accounts from Files but retains cloud favorites and other source types',()=>{
+it('keeps cloud accounts visible in Library alongside favorites and other source types',()=>{
  const cloud={id:'account',category:'cloud' as const,favorite:false}
  const favorite={...cloud,id:'folder',favorite:true}
  const server={id:'server',category:'server' as const,favorite:false}
@@ -35,8 +35,8 @@ it('omits cloud accounts from Files but retains cloud favorites and other source
  const local={id:'local',category:'local' as const,favorite:false}
  const all=[cloud,favorite,server,network,local]
  const visible=filesOverviewCards(all)
- expect(visible).toEqual([favorite,server,network,local])
- expect(filterSourceOverview(visible,'all')).toEqual({connections:[server,network,local],favorites:[favorite]})
- expect(filesOverviewCards([cloud])).toEqual([])
+ expect(visible).toEqual([cloud,favorite,server,network,local])
+ expect(filterSourceOverview(visible,'all')).toEqual({connections:[cloud,server,network,local],favorites:[favorite]})
+ expect(filesOverviewCards([cloud])).toEqual([cloud])
  expect(all).toHaveLength(5)
 })
