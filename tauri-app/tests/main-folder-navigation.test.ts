@@ -5,10 +5,12 @@ import Main from '@/entries/main/App.vue'
 import FileBrowser from '@/features/files/FileBrowser.vue'
 import BoxPlayerAccount from '@/features/sources/BoxPlayerAccount.vue'
 import {useFileSourcesStore} from '@/stores/fileSources'
+import {resourceModulePrefs} from '@/features/files/resourceModulePreferences'
+const defaultModulePrefs={...resourceModulePrefs}
 vi.mock('@/platform/native',async original=>({...await original<typeof import('@/platform/native')>(),isNative:()=>false,localList:vi.fn(async(sourceId,path)=>({sourceId,relativePath:path,parentPath:null,entries:[]}))}))
 vi.mock('vue-sonner',()=>({Toaster:{template:'<div/>'},toast:{info:vi.fn(),error:vi.fn()}}))
-beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)})})
-afterEach(()=>{document.body.innerHTML='';vi.clearAllMocks()})
+beforeEach(()=>{Object.assign(resourceModulePrefs,{localFiles:false,mediaLibrary:false,privateSpace:false,photoVideos:false,networkLinks:false,iptv:false,videoNotes:false});const values=new Map<string,string>();vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>values.set(key,value),removeItem:(key:string)=>values.delete(key)})})
+afterEach(()=>{Object.assign(resourceModulePrefs,defaultModulePrefs);document.body.innerHTML='';vi.clearAllMocks()})
 it('opens BoxPlayer sign-in from the account control without exposing or changing drive accounts',async()=>{
  const pinia=createPinia(),sources=useFileSourcesStore(pinia)
  const drive={id:'drive-account',name:'Private cloud drive',providerId:'dropbox' as const,baseUrl:'https://fixture.invalid',authOrigins:[]}

@@ -26,17 +26,21 @@ it('keeps file actions mounted in the header across root navigation',async()=>{
  wrapper.unmount()
 })
 
-it('opens an HTTP media playlist from the sidebar URL dialog', async () => {
+it('opens the standalone Network Links page from the sidebar URL button and submits an HTTP media playlist', async () => {
  const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [createPinia()] } })
  try {
   await wrapper.get('button[aria-label="播放网址"]').trigger('click')
-  const dialog = wrapper.get('[role="dialog"][aria-label="播放网址"]')
-  expect(dialog.get('button[type="submit"]').attributes('disabled')).toBeDefined()
-  await dialog.get('input[type="url"]').setValue('https://example.invalid/films.m3u8?key=value')
-  await dialog.get('form').trigger('submit')
   await flushPromises()
-  expect(nativeCall).toHaveBeenCalledWith('player_open_video_url', { address: 'https://example.invalid/films.m3u8?key=value' })
   expect(wrapper.find('[role="dialog"][aria-label="播放网址"]').exists()).toBe(false)
+  const form = wrapper.get('form.module-url-composer')
+  expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await form.get('input[type="url"]').setValue('https://example.invalid/films.m3u8?key=value')
+  await flushPromises()
+  expect(form.get('button[type="submit"]').text()).toContain('导入播放列表')
+  await form.get('input[type="url"]').setValue('https://example.invalid/video.mp4')
+  await form.trigger('submit')
+  await flushPromises()
+  expect(nativeCall).toHaveBeenCalledWith('player_open_video_url', { address: 'https://example.invalid/video.mp4' })
  } finally {
   wrapper.unmount()
  }

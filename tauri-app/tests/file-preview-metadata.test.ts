@@ -28,10 +28,10 @@ it('does not infer HDR or DV from an SDR filename',async()=>{
  const card=mount(LocalCard,{props:{name:'4K HDR DV.mp4',path:JSON.stringify(['local','misleading.mp4']),mode:'list',portraitList:true},global:{stubs:{WatchedIndicator:true,MediaPosterPlaceholder:true}}});await flushPromises()
  expect(card.find('.video-range-badge').exists()).toBe(false);expect(card.find('.local-file-info small').text()).toContain('1080p');card.unmount()
 })
-it('loads a document thumbnail through native account artwork, never directly from its CDN URL',async()=>{
+it('loads a media image thumbnail through native account artwork, never directly from its CDN URL',async()=>{
  vi.mocked(nativeCall).mockResolvedValue(image)
- const card=mount(RemoteCard,{props:{name:'Document.pdf',directory:false,sourceId:'google',fileId:'document',thumbnail:'https://lh3.googleusercontent.com/document',mode:'list'}});await flushPromises()
- expect(nativeCall).toHaveBeenCalledWith('source_artwork',{sourceId:'google',fileId:'document',thumbnail:'https://lh3.googleusercontent.com/document'})
+ const card=mount(RemoteCard,{props:{name:'Photo.jpg',directory:false,sourceId:'google',fileId:'photo',thumbnail:'https://lh3.googleusercontent.com/photo',mode:'list'}});await flushPromises()
+ expect(nativeCall).toHaveBeenCalledWith('source_artwork',{sourceId:'google',fileId:'photo',thumbnail:'https://lh3.googleusercontent.com/photo'})
  expect(card.get('img').attributes('src')).toBe(image);card.unmount()
 })
 it('falls back to account-scoped remote video extraction when artwork is absent',async()=>{
@@ -80,7 +80,7 @@ it('shares visibility checks across local and remote cards and ignores removed t
  })
  vi.mocked(nativeCall).mockResolvedValue(null)
  const local = mount(LocalCard, { props: { name: 'nearby.mp4', path: JSON.stringify(['local', 'nearby.mp4']) } })
- const remoteProps = { name: 'document.pdf', directory: false, sourceId: 'remote', thumbnail: 'https://example.com/document' }
+ const remoteProps = { name: 'photo.jpg', directory: false, sourceId: 'remote', thumbnail: 'https://example.com/photo' }
  const removed = mount(RemoteCard, { props: { ...remoteProps, fileId: 'removed' } })
  const remote = mount(RemoteCard, { props: { ...remoteProps, fileId: 'active' } })
  const removedTarget = removed.element

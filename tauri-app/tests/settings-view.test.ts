@@ -200,7 +200,7 @@ it('opens Add provider directly from sidebar into its own full content route',as
 const orderedPanels = [
   'sync',
   'general', 'language',
-  'video-notes', 'migration', 'storage',
+  'migration', 'storage',
   'media-library', 'series-versions',
   'player', 'shortcuts',
   'video', 'audio', 'subtitle', 'danmaku',

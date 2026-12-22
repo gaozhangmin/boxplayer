@@ -53,6 +53,10 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 it.each(['grid', 'list'])('renders catalog posters and keeps folder navigation from Files in %s mode', async mode => {
+  const { resourceModulePrefs } = await import('@/features/files/resourceModulePreferences')
+  const prevMediaLibrary = resourceModulePrefs.mediaLibrary
+  resourceModulePrefs.mediaLibrary = false
+  try {
   localStorage.setItem('MediaLibrary_BrowseMode', mode)
   const pinia = createPinia()
   const sources = useFileSourcesStore(pinia)
@@ -96,6 +100,9 @@ it.each(['grid', 'list'])('renders catalog posters and keeps folder navigation f
   expect(nativeCall).toHaveBeenCalledWith('player_open_catalog_queue', {
     entries: [expect.objectContaining({ sourceId: account.id, fileId: episode })], index: 0, loopPlayback: false,
   })
+  } finally {
+    resourceModulePrefs.mediaLibrary = prevMediaLibrary
+  }
 })
 
 it('uses the provider thumbnail if the catalog poster fails', async () => {

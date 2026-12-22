@@ -109,7 +109,7 @@ it('supports Cmd+F search focus, Cmd+, settings shortcut, and Alt+Left/Escape ba
     await flushPromises()
     expect(openWindow).toHaveBeenCalledWith('settings')
 
-    await wrapper.get('button[aria-label="文件与来源"]').trigger('click')
+    await wrapper.get('button[aria-label="资源库"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('.files-with-agent-shell').exists()).toBe(true)
 
