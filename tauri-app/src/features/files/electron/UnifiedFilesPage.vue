@@ -205,15 +205,18 @@ onUnmounted(() => {
   stopModulePrefs?.()
   window.removeEventListener(LIBRARY_OPEN_MODULE_EVENT, onOpenLibraryModuleEvent)
 })
-const builtInModules = computed(() => [
-  resourceModulePrefs.localFiles && { id: 'local' as const, title: t('libraryModules.localFiles'), subtitle: '', tag: t('libraryModules.tagLocal'), tone: 'amber', icon: Folder, action: () => { activeModulePage.value = null; sourceFilter.value = 'local' } },
-  resourceModulePrefs.mediaLibrary && { id: 'media' as const, title: t('libraryModules.mediaLibrary'), subtitle: t('libraryModules.mediaLibrarySubtitle'), tag: t('libraryModules.mediaLibrary'), tone: 'blue', icon: Folder, action: () => { activeModulePage.value = 'media' } },
-  resourceModulePrefs.privateSpace && { id: 'private' as const, title: t('libraryModules.privateSpace'), subtitle: '', tag: t('libraryModules.tagPrivate'), tone: 'gold', icon: LockKeyhole, action: () => { activeModulePage.value = 'private' } },
-  resourceModulePrefs.photoVideos && { id: 'photos' as const, title: t('libraryModules.photoVideos'), subtitle: '', tag: t('libraryModules.tagAlbum'), tone: 'green', icon: Film, action: () => { activeModulePage.value = 'photos' } },
-  resourceModulePrefs.networkLinks && { id: 'network' as const, title: t('libraryModules.networkLinks'), subtitle: '', tag: t('libraryModules.networkLinks'), tone: 'cyan', icon: Link2, action: () => { activeModulePage.value = 'network' } },
-  resourceModulePrefs.iptv && { id: 'iptv' as const, title: t('libraryModules.iptv'), subtitle: '', tag: t('libraryModules.iptv'), tone: 'indigo', icon: Tv, action: () => { activeModulePage.value = 'iptv' } },
-  resourceModulePrefs.videoNotes && { id: 'video-notes' as const, title: t('libraryModules.videoNotes'), subtitle: '', tag: t('libraryModules.tagNotes'), tone: 'purple', icon: NotebookPen, action: () => { activeModulePage.value = 'video-notes' } },
-].filter((item): item is NonNullable<typeof item> => Boolean(item)))
+const builtInModules = computed(() => {
+  const items = [
+    resourceModulePrefs.localFiles ? { id: 'local' as const, title: t('libraryModules.localFiles'), subtitle: '', tag: t('libraryModules.tagLocal'), tone: 'amber', icon: Folder, action: () => { activeModulePage.value = null; sourceFilter.value = 'local' } } : null,
+    resourceModulePrefs.mediaLibrary ? { id: 'media' as const, title: t('libraryModules.mediaLibrary'), subtitle: t('libraryModules.mediaLibrarySubtitle'), tag: t('libraryModules.mediaLibrary'), tone: 'blue', icon: Folder, action: () => { activeModulePage.value = 'media' } } : null,
+    resourceModulePrefs.privateSpace ? { id: 'private' as const, title: t('libraryModules.privateSpace'), subtitle: '', tag: t('libraryModules.tagPrivate'), tone: 'gold', icon: LockKeyhole, action: () => { activeModulePage.value = 'private' } } : null,
+    resourceModulePrefs.photoVideos ? { id: 'photos' as const, title: t('libraryModules.photoVideos'), subtitle: '', tag: t('libraryModules.tagAlbum'), tone: 'green', icon: Film, action: () => { activeModulePage.value = 'photos' } } : null,
+    resourceModulePrefs.networkLinks ? { id: 'network' as const, title: t('libraryModules.networkLinks'), subtitle: '', tag: t('libraryModules.networkLinks'), tone: 'cyan', icon: Link2, action: () => { activeModulePage.value = 'network' } } : null,
+    resourceModulePrefs.iptv ? { id: 'iptv' as const, title: t('libraryModules.iptv'), subtitle: '', tag: t('libraryModules.iptv'), tone: 'indigo', icon: Tv, action: () => { activeModulePage.value = 'iptv' } } : null,
+    resourceModulePrefs.videoNotes ? { id: 'video-notes' as const, title: t('libraryModules.videoNotes'), subtitle: '', tag: t('libraryModules.tagNotes'), tone: 'purple', icon: NotebookPen, action: () => { activeModulePage.value = 'video-notes' } } : null,
+  ]
+  return items.filter((item): item is NonNullable<typeof item> => item !== null)
+})
 const favoriteModuleCards = computed(() => overviewCards.value.filter(card => card.favorite))
 const sourceFilters: {id:SourceFilter; icon:typeof Cloud}[] = [
  {id:'all',icon:Grid2X2},{id:'cloud',icon:Cloud},{id:'network',icon:Network},{id:'server',icon:Server},{id:'local',icon:HardDrive}
