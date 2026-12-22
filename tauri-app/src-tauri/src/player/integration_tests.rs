@@ -900,49 +900,11 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
     );
     let fixture = crate::gateway::tests::hls_fixture_with_segment(bytes).await;
     let gateway = gateway(&fixture);
-    // Exercise an actual failed demux before the normal authenticated seek case.
-    let mut bad = media(&fixture.base, "/hls/retry.m3u8");
-    bad.headers.insert("X-Emby-Token".into(), "synthetic-hls".into());
-    let retry_url = gateway.register(bad).await.unwrap();
-    gateway.enable_vod_cache(&retry_url).await;
-    let mut retry_player = ffi::Mpv::new(&runtime, None).unwrap();
-    // Pin the HLS demuxer. Otherwise mpv can silently parse the failed input
-    // as a generic M3U playlist and open the individual TS URL on its own.
-    retry_player.set("demuxer", "lavf").unwrap();
-    retry_player.set("demuxer-lavf-format", "hls").unwrap();
-    retry_player.replace_file(&retry_url).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    let mut retried = false;
-    loop {
-        assert!(Instant::now() < deadline, "failed to recover from invalid TS bytes");
-        let event = retry_player.wait_playback_event(0.02);
-        if let Some(event) = unsafe { event.as_ref() } {
-            if event.id == ffi::EVENT_END_FILE {
-                let end = unsafe { (event.data as *const ffi::EndFile).as_ref() }.unwrap();
-                // libmpv may expand a playlist before the child reports a demux error.
-                if end.playlist_insert_num_entries > 0 { continue; }
-                assert!(end.error < 0 && !retried, "reason={} error={} retried={}", end.reason, end.error, retried);
-                assert!(gateway.bypass_vod_cache(&retry_url).await);
-                reload_hls_session(&mut retry_player, &retry_url).unwrap();
-                retried = true;
-            } else if event.id == ffi::EVENT_FILE_LOADED {
-                assert!(retried, "unexpected load: {:?}", retry_player.string("file-format"));
-                break;
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(gateway.vod_ranges(&retry_url).await, Some(vec![]));
-    assert!(!gateway.bypass_vod_cache(&retry_url).await);
-    drop(retry_player);
-    gateway.revoke(&retry_url).await;
-
     let mut source = media(&fixture.base, "/hls/direct-master.m3u8");
     source
         .headers
         .insert("X-Emby-Token".into(), "synthetic-hls".into());
     let url = gateway.register(source).await.unwrap();
-    gateway.enable_vod_cache(&url).await;
     let runtime = test_mpv_runtime();
     let mut mpv = ffi::Mpv::new(&runtime, None).unwrap();
     mpv.command(&["loadfile", &url]).unwrap();
@@ -956,7 +918,6 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(gateway.vod_ranges(&url).await, Some(vec![[0.0, 2.0]]));
     assert!(loaded, "libmpv did not load authenticated HLS");
     assert!(mpv.number("duration").unwrap_or(0.0) > 0.0);
     mpv.set("pause", "no").unwrap();
@@ -965,9 +926,6 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
     let resume = mpv.number("time-pos").unwrap();
     mpv.set("sid", "no").unwrap();
     let selection = RecoveryTracks::capture(&mpv, &Sidecars::default());
-    assert!(gateway.bypass_vod_cache(&url).await);
-    assert_eq!(gateway.vod_ranges(&url).await, Some(vec![]));
-    assert!(!gateway.bypass_vod_cache(&url).await);
     reload_hls_session(&mut mpv, &url).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut reloaded = false;
@@ -980,7 +938,6 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(reloaded, "libmpv did not reload HLS session");
-    assert_eq!(gateway.vod_ranges(&url).await, Some(vec![]));
     selection.restore(&mut mpv).unwrap();
     assert_eq!(mpv.string("sid").as_deref(), Some("no"));
     mpv.command(&["seek", &resume.to_string(), "absolute+exact"])

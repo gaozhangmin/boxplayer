@@ -787,22 +787,8 @@ pub(crate) async fn hls_fixture_with_segment(segment: Vec<u8>) -> Fixture {
             (StatusCode::OK, "foreign-ok")
         }),
     );
-    let recovered = Arc::new(segment.clone());
-    let attempts = Arc::new(AtomicUsize::new(0));
     let router=Router::new()
-     .route("/hls/retry.m3u8", get(|| async {
-         ([("content-type", "application/vnd.apple.mpegurl")],
-          "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2,\nretry.ts\n#EXT-X-ENDLIST\n")
-     }))
-     .route("/hls/retry.ts", get(move |headers: HeaderMap| {
-         let recovered = recovered.clone();
-         let first = attempts.fetch_add(1, Ordering::SeqCst) == 0;
-         async move {
-             if !authorized(&headers) { return StatusCode::UNAUTHORIZED.into_response(); }
-             let bytes = if first { vec![0; 4096] } else { (*recovered).clone() };
-             ([("content-type", "video/mp2t")], bytes).into_response()
-         }
-     }))
+     .route("/opaque",get(||async {([("content-type","application/vnd.apple.mpegurl")],"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.mp4\n#EXT-X-ENDLIST\n")}))
      .route("/hls/master.m3u8",get(|headers:HeaderMap|async move{if !authorized(&headers){return StatusCode::UNAUTHORIZED.into_response()}([("content-type","application/vnd.apple.mpegurl")],"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nvariant.m3u8?api_key=synthetic-hls\n").into_response()}))
      .route("/hls/variant.m3u8",get(move|headers:HeaderMap|{let foreign=foreign.clone();async move{if !authorized(&headers){return StatusCode::UNAUTHORIZED.into_response()}([("content-type","application/vnd.apple.mpegurl")],format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?api_key=synthetic-hls\"\n#EXT-X-MAP:URI=\"segment.mp4\"\n#EXTINF:2,\nsegment.mp4?api_key=synthetic-hls\n#EXTINF:2,\n{foreign}/foreign.bin\n#EXT-X-ENDLIST\n")).into_response()}}))
      .route("/hls/key.bin",get(|headers:HeaderMap|async move{if !authorized(&headers){return StatusCode::UNAUTHORIZED.into_response()}vec![7u8;16].into_response()}))
@@ -835,6 +821,12 @@ async fn hls_nested_manifests_keys_maps_and_segments_keep_auth_and_range_but_not
         .insert("X-Emby-Token".into(), "synthetic-hls".into());
     let url = gateway.register(source).await.unwrap();
     let client = Client::new();
+    assert!(gateway.is_hls(&url).await);
+    let opaque = gateway.register(media(&fixture.base, "/opaque")).await.unwrap();
+    assert!(!gateway.is_hls(&opaque).await);
+    assert!(client.get(&opaque).send().await.unwrap().status().is_success());
+    assert!(gateway.is_hls(&opaque).await);
+    gateway.revoke(&opaque).await;
     let master = client.get(&url).send().await.unwrap().text().await.unwrap();
     assert!(master.starts_with("#EXTM3U"));
     assert!(!master.contains("synthetic-hls"));
@@ -1232,144 +1224,4 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
     gateway.revoke(&non_emby_url).await;
     gateway.revoke(&emby_url).await;
     server.abort();
-}
-
-#[tokio::test]
-async fn hls_vod_prefetch_seek_and_generation_reset() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let count = Arc::new(AtomicUsize::new(0));
-    let requests = count.clone();
-    let router = Router::new()
-        .route("/vod", get(||async {
-            ([("content-type","application/vnd.apple.mpegurl")],
-             "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.25,\na.m4s\n#EXTINF:3.5,\nb.m4s\n#EXT-X-ENDLIST\n")
-        }))
-        .route("/{segment}",get(move |headers:HeaderMap| {
-            requests.fetch_add(1, Ordering::SeqCst);
-            async move {
-                assert_eq!(headers["authorization"], "Bearer test-account");
-                ([("content-type","video/mp4")],vec![42u8;64])
-            }
-        }));
-    let f = Fixture {
-        base,
-        refreshes: Arc::new(AtomicUsize::new(0)),
-        task: tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }),
-    };
-    let g = gateway(&f);
-    let url = g.register(media(&f.base, "/vod")).await.unwrap();
-    g.enable_vod_cache(&url).await;
-    let c = Client::new();
-    let text = c.get(&url).send().await.unwrap().text().await.unwrap();
-    let init = text
-        .split("URI=\"")
-        .nth(1)
-        .unwrap()
-        .split('"')
-        .next()
-        .unwrap();
-    let parts: Vec<_> = text.lines().filter(|s| s.starts_with("http")).collect();
-    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
-    for link in [init, parts[0]] {
-        assert_eq!(
-            c.get(link)
-                .send()
-                .await
-                .unwrap()
-                .bytes()
-                .await
-                .unwrap()
-                .len(),
-            64
-        );
-    }
-    for _ in 0..100 {
-        if g.vod_ranges(&url).await == Some(vec![[0., 4.75]]) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(g.vod_ranges(&url).await, Some(vec![[0., 4.75]]));
-    f.task.abort();
-    for link in [parts[1], parts[0]] {
-        let r = c
-            .get(link)
-            .header("range", "bytes=2-6")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(r.status(), 206);
-        assert_eq!(r.bytes().await.unwrap().len(), 5);
-    }
-    assert_eq!(count.load(Ordering::SeqCst), 3);
-    g.resource_for_url(&url)
-        .await
-        .unwrap()
-        .hls
-        .invalidate_session();
-    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
-    assert_eq!(c.get(parts[0]).send().await.unwrap().status(), 404);
-    g.revoke(&url).await;
-}
-
-#[tokio::test]
-async fn hls_vod_demux_failure_discards_bad_part_and_retries_authenticated_once() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let count = Arc::new(AtomicUsize::new(0));
-    let requests = count.clone();
-    let router = Router::new()
-        .route(
-            "/vod.m3u8",
-            get(|| async {
-                (
-                    [("content-type", "application/vnd.apple.mpegurl")],
-                    "#EXTM3U\n#EXTINF:2,\npart.ts\n#EXT-X-ENDLIST\n",
-                )
-            }),
-        )
-        .route(
-            "/part.ts",
-            get(move |headers: HeaderMap| {
-                let n = requests.fetch_add(1, Ordering::SeqCst);
-                async move {
-                    assert_eq!(headers["authorization"], "Bearer test-account");
-                    (
-                        [("content-type", "text/plain")],
-                        if n == 0 { "bad" } else { "fresh" },
-                    )
-                }
-            }),
-        );
-    let f = Fixture {
-        base,
-        refreshes: Arc::new(AtomicUsize::new(0)),
-        task: tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }),
-    };
-    let g = gateway(&f);
-    let url = g.register(media(&f.base, "/vod.m3u8")).await.unwrap();
-    g.enable_vod_cache(&url).await;
-    assert!(!g.bypass_vod_cache(&url).await);
-    let c = Client::new();
-    let text = c.get(&url).send().await.unwrap().text().await.unwrap();
-    let link = text.lines().find(|s| s.starts_with("http")).unwrap();
-    for _ in 0..2 {
-        assert_eq!(
-            c.get(link).send().await.unwrap().text().await.unwrap(),
-            "bad"
-        );
-    }
-    assert_eq!(g.vod_ranges(&url).await, Some(vec![[0., 2.]]));
-    assert!(g.bypass_vod_cache(&url).await);
-    assert!(!g.bypass_vod_cache(&url).await);
-    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
-    assert_eq!(
-        c.get(link).send().await.unwrap().text().await.unwrap(),
-        "fresh"
-    );
-    assert_eq!(count.load(Ordering::SeqCst), 2);
-    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
-    g.revoke(&url).await;
-    f.task.abort();
 }

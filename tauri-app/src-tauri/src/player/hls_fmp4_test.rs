@@ -122,7 +122,6 @@ async fn authenticated_fmp4_initialization_segments_reload_and_resume() {
         .headers
         .insert("X-Emby-Token".into(), "synthetic-fmp4".into());
     let local = gateway.register(media).await.unwrap();
-    gateway.enable_vod_cache(&local).await;
     let runtime = test_mpv_runtime();
     let mut mpv = ffi::Mpv::new(&runtime, None).unwrap();
     mpv.command(&["loadfile", &local]).unwrap();
@@ -131,7 +130,6 @@ async fn authenticated_fmp4_initialization_segments_reload_and_resume() {
     tokio::time::sleep(Duration::from_millis(350)).await;
     let resume = mpv.number("time-pos").unwrap();
     assert!(resume > 0.0);
-    assert!(gateway.vod_ranges(&local).await.unwrap().iter().any(|s| s[0] == 0.0 && s[1] >= resume));
     mpv.set("sid", "no").unwrap();
     let tracks = RecoveryTracks::capture(&mpv, &Sidecars::default());
     reload_hls_session(&mut mpv, &local).unwrap();

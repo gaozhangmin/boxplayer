@@ -970,7 +970,6 @@ fn load(
         let url = tauri::async_runtime::block_on(source_or_stop(
             cancel, gateway.register_for_playback(media, cancel),
         ))?;
-        if preferences.disk_cache { tauri::async_runtime::block_on(gateway.enable_vod_cache(&url)); }
         proxies.urls.push(url.clone());
         url
     };
@@ -1024,7 +1023,7 @@ fn load(
         return Err(AppError::new("PLAYER_STOPPED", "Playback was stopped", false));
     }
     snapshot.cached_ranges.clear();
-    mpv.set("cache-on-disk", if preferences.disk_cache && url.starts_with("http") { "yes" } else { "no" })?;
+    mpv.set("cache-on-disk", if preferences.disk_cache && url.starts_with("http") && !tauri::async_runtime::block_on(gateway.is_hls(&url)) { "yes" } else { "no" })?;
     let proxy_value = if preferences.use_system_proxy {
         url::Url::parse(&url).ok()
             .filter(|u| matches!(u.scheme(), "http" | "https"))
@@ -1131,6 +1130,12 @@ async fn retry_initial_load(
     mpv.set("start", &position.to_string())?;
     mpv.load_media(proxy, remote_disc)?;
     Ok(true)
+}
+
+fn reload_stream(mpv: &mut ffi::Mpv, gateway: &Gateway, disk_cache: bool, url: &str) -> Result<(), AppError> {
+    let enabled = disk_cache && url.starts_with("http") && !tauri::async_runtime::block_on(gateway.is_hls(url));
+    mpv.set("cache-on-disk", if enabled { "yes" } else { "no" })?;
+    reload_hls_session(mpv, url)
 }
 
 fn reload_hls_session(mpv: &mut ffi::Mpv, url: &str) -> Result<(), AppError> {
@@ -1678,8 +1683,7 @@ fn run_worker(
                         let position = mpv.number("time-pos").unwrap_or(state.position).max(0.0);
                         let tracks = RecoveryTracks::capture(&mpv, &sidecars);
                         sidecars.cancel_pending(&mut mpv);
-                        if playback_defaults.disk_cache { tauri::async_runtime::block_on(gateway.enable_vod_cache(&replacement.proxy)); }
-                        match reload_hls_session(&mut mpv, &replacement.proxy) {
+                        match reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &replacement.proxy) {
                             Ok(()) => {
                                 pending_quality = Some(PendingQuality {
                                     replacement, reply,
@@ -1833,7 +1837,7 @@ fn run_worker(
             );
             if let Some(report) = &mut diagnostic { report.retry(); }
             let _ = change.reply.send(Err(quality_unavailable()));
-            reload_hls_session(&mut mpv, &proxies.urls[0])?;
+            reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &proxies.urls[0])?;
         }
         let event = mpv.wait_playback_event(if cfg!(target_os = "linux") { 0.008 } else { 0.04 });
         if load_cancel.is_cancelled() {
@@ -1869,7 +1873,7 @@ fn run_worker(
                             if position > 0.0 && seek_exact(&mut mpv, &mut pending_seek, position).is_err() {
                                 let change = pending_quality.take().unwrap();
                                 let _ = change.reply.send(Err(quality_unavailable()));
-                                reload_hls_session(&mut mpv, &proxies.urls[0])?;
+                                reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &proxies.urls[0])?;
                                 continue;
                             }
                             recovery_position = None;
@@ -1886,6 +1890,13 @@ fn run_worker(
                                 remote_subtitles.retain(|subtitle| !subtitle.media.file_id.starts_with(&server_prefix));
                                 remote_subtitles.extend(subtitles);
                             }
+                        }
+                        // An opaque source may only reveal its playlist MIME during load.
+                        if mpv.string("file-format").is_some_and(|format| format.contains("hls"))
+                            || proxies.urls.first().is_some_and(|url| tauri::async_runtime::block_on(gateway.is_hls(url)))
+                        {
+                            mpv.set("cache-on-disk", "no")?;
+                            state.cached_ranges.clear();
                         }
                         audio_monitor = dolby::Monitor::default();
                         loaded = true;
@@ -2002,16 +2013,8 @@ fn run_worker(
                     ffi::EVENT_END_FILE if !load_failed => {
                         if !(*event).data.is_null() {
                             let end = &*((*event).data as *const ffi::EndFile);
-                            if let Some(change) = pending_quality.as_mut() {
+                            if pending_quality.is_some() {
                                 if end.error < 0 {
-                                    let url = &change.replacement.proxy;
-                                    if tauri::async_runtime::block_on(gateway.bypass_vod_cache(url)) {
-                                        if let Some(report) = &mut diagnostic { report.retry(); }
-                                        change.deadline = Instant::now() + Duration::from_secs(35);
-                                        state.cached_ranges.clear();
-                                        reload_hls_session(&mut mpv, url)?;
-                                        continue;
-                                    }
                                     let change = pending_quality.take().unwrap();
                                     let (gw_status, gw_code) = proxies
                                         .urls
@@ -2025,7 +2028,7 @@ fn run_worker(
                                     );
                                     if let Some(report) = &mut diagnostic { report.retry(); }
                                     let _ = change.reply.send(Err(quality_unavailable()));
-                                    reload_hls_session(&mut mpv, &proxies.urls[0])?;
+                                    reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &proxies.urls[0])?;
                                 }
                                 continue;
                             }
@@ -2052,13 +2055,11 @@ fn run_worker(
                                 let recovery = proxies
                                     .urls
                                     .first()
+                                    .filter(|_| hls_recoveries < 2)
                                     .filter(|url| {
-                                        // A renewed session takes precedence. A demux error
-                                        // without renewal gets one uncached retry per resource.
-                                        tauri::async_runtime::block_on(async {
-                                            (hls_recoveries < 2 && gateway.take_hls_recovery(url).await)
-                                                || gateway.bypass_vod_cache(url).await
-                                        })
+                                        tauri::async_runtime::block_on(
+                                            gateway.take_hls_recovery(url),
+                                        )
                                     })
                                     .cloned();
                                 if let Some(url) = recovery {
@@ -2067,16 +2068,17 @@ fn run_worker(
                                     // Reuse the native resource holding the renewed session;
                                     // registering the queue's original URL would revive the expired session.
                                     let position = state.position.max(0.0);
-                                    recovery_position.get_or_insert(position);
-                                    recovery_tracks.get_or_insert_with(|| {
-                                        last_tracks.clone().unwrap_or_else(|| RecoveryTracks::capture(&mpv, &sidecars))
-                                    });
+                                    recovery_position = Some(position);
+                                    recovery_tracks = Some(
+                                        last_tracks
+                                            .clone()
+                                            .unwrap_or_else(|| RecoveryTracks::capture(&mpv, &sidecars)),
+                                    );
                                     sidecars.cancel_pending(&mut mpv);
-                                    state.buffered_position = position;
                                     state.cached_ranges.clear();
                                     loaded = false;
                                     pending_seek = None;
-                                    reload_hls_session(&mut mpv, &url)?;
+                                    reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &url)?;
                                     state.timeline_revision += 1;
                                     state.video_ready = false;
                                     state.state = "loading".into();
@@ -2165,9 +2167,7 @@ fn run_worker(
                 }
             }
             state.cached_ranges = if playback_defaults.disk_cache && state.state != "ended" {
-                proxies.urls.first()
-                    .and_then(|url| tauri::async_runtime::block_on(gateway.vod_ranges(url)))
-                    .unwrap_or_else(|| active_disk_ranges(&mpv, state.duration))
+                active_disk_ranges(&mpv, state.duration)
             } else {
                 Vec::new()
             };

@@ -172,11 +172,13 @@ impl ProxyFailure {
     }
 }
 
-#[path = "hls_disk.rs"]
-mod hls_disk;
+fn hls_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains(".m3u8") || lower.contains("type=hls") || lower.contains("format=hls")
+}
 
 struct Resource {
-    vod: hls_disk::VodCache,
+    is_hls: AtomicBool,
     recovery_pending: AtomicBool,
     startup_retryable: AtomicBool,
     startup_retried: AtomicBool,
@@ -568,13 +570,13 @@ impl Gateway {
         resources.insert(
             token.clone(),
             Arc::new(Resource {
+                is_hls: AtomicBool::new(hls_url(&media.url)),
                 recovery_pending: AtomicBool::new(false),
                 startup_retryable: AtomicBool::new(false),
                 startup_retried: AtomicBool::new(false),
                 refresh_allowed,
                 variant_refresh,
                 hls: crate::hls::HlsKey::new()?,
-                vod: Default::default(),
                 media: AsyncMutex::new(media),
                 refresh_lock: AsyncMutex::new(()),
                 last_failure: Mutex::new(None),
@@ -594,6 +596,10 @@ impl Gateway {
             return None;
         }
         self.resources.read().await.get(token).cloned()
+    }
+    pub(crate) async fn is_hls(&self, url: &str) -> bool {
+        hls_url(url) || self.resource_for_url(url).await
+            .is_some_and(|resource| resource.is_hls.load(Ordering::Relaxed))
     }
     pub(crate) async fn owns_url(&self, value: &str) -> bool {
         self.resource_for_url(value).await.is_some()
@@ -1190,13 +1196,14 @@ impl Gateway {
         }
         let manifest = response.status().is_success()
             && method != Method::HEAD
-            && (response.url().path().ends_with(".m3u8")
+            && (response.url().path().to_ascii_lowercase().ends_with(".m3u8")
                 || response
                     .headers()
                     .get("content-type")
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.to_ascii_lowercase().contains("mpegurl")));
         if manifest {
+            resource.is_hls.store(true, Ordering::Relaxed);
             let upstream = response.url().clone();
             let mut bytes = Vec::new();
             let mut stream = response.bytes_stream();
@@ -1217,7 +1224,6 @@ impl Gateway {
             let rewritten = resource
                 .hls
                 .rewrite_at(&bytes, &upstream, &base, generation)?;
-            resource.vod.register(&rewritten, &base, &resource.hls, generation);
             return Response::builder()
                 .status(200)
                 .header("content-type", "application/vnd.apple.mpegurl")
@@ -1421,14 +1427,7 @@ async fn proxy_hls(
     let result = tokio::select! {
         biased;
         _ = cancelled.cancelled() => Err(failure("CANCELLED", "Media cancelled")),
-        result = tokio::time::timeout(Duration::from_secs(45), async {
-            if method == Method::GET {
-                if let Some(response) = gateway.cached_child(&resource, &sealed, &token, generation, &headers).await {
-                    return Ok(response);
-                }
-            }
-            gateway.stream(resource.clone(), method, headers, &token, Some((target, generation))).await
-        }) =>
+        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, Some((target, generation)))) =>
             result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|value| value),
     };
     record_proxy_outcome(&resource, &result);
