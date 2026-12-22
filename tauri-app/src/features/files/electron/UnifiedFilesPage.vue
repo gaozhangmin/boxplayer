@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted,watch,nextTick} from 'vue'
-import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,Trash2,List,SquareCheck,ListPlus,GalleryVerticalEnd,Grid2X2,ChevronDown,Ellipsis,Plus,LockKeyhole,ChevronRight,Cloud,HardDrive,Server} from 'lucide-vue-next'
+import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,Trash2,List,SquareCheck,ListPlus,GalleryVerticalEnd,Grid2X2,ChevronDown,Ellipsis,Plus,LockKeyhole,ChevronRight,Cloud,HardDrive,Server,Link2,Tv,Film,ArrowLeft,NotebookPen} from 'lucide-vue-next'
 import {Dropdown as ADropdown,Doption as ADoption} from '@arco-design/web-vue'
 import LibraryObjectActions from './LibraryObjectActions.vue'
 import MediaServerIcon from './MediaServerIcon.vue'
@@ -13,6 +13,8 @@ import {asAppError} from '@/platform/native'
 import {message} from '../adapters/sourceServices'
 import {t} from './i18n'
 import {filesOverviewCards,filterSourceOverview,mergeVisibleSourceOrder,type SourceFilter} from '../sourceOverview'
+import {resourceModulePrefs,onResourceModulePrefsChanged,LIBRARY_OPEN_MODULE_EVENT,consumePendingLibraryModule,type LibraryModuleTarget} from '../resourceModulePreferences'
+import VideoNotesWorkspace from '@/features/video-notes/VideoNotesWorkspace.vue'
 import FilesNameSortButton from './FilesNameSortButton.vue'
 import {reorderFileSourceIds,applyFileSourceOrder} from './fileSourceOrder'
 import {useFilesPorts} from '../adapters/filesPorts'
@@ -30,12 +32,45 @@ const fileSourceCards = computed(() => [
 const overviewCards = computed(()=>filesOverviewCards(fileSourceCards.value))
 function overviewLabel(id:SourceFilter|'connections'|'favorites'){return t(`filesOverview.${id}`)}
 const sourceFilter = ref<SourceFilter>('all')
+const activeModulePage = ref<'media' | 'private' | 'photos' | 'iptv' | 'video-notes' | null>(null)
+function applyLibraryModuleTarget(target: LibraryModuleTarget) {
+  if (target === 'local') { activeModulePage.value = null; sourceFilter.value = 'local'; return }
+  if (target === 'network') { activeModulePage.value = null; sourceFilter.value = 'network'; return }
+  activeModulePage.value = target
+}
+function onOpenLibraryModuleEvent(event: Event) {
+  const target = (event as CustomEvent<LibraryModuleTarget>).detail
+  if (target) applyLibraryModuleTarget(target)
+}
+let stopModulePrefs: (() => void) | undefined
+onMounted(() => {
+  stopModulePrefs = onResourceModulePrefsChanged(() => {})
+  window.addEventListener(LIBRARY_OPEN_MODULE_EVENT, onOpenLibraryModuleEvent)
+  const pending = consumePendingLibraryModule()
+  if (pending) applyLibraryModuleTarget(pending)
+})
+onUnmounted(() => {
+  stopModulePrefs?.()
+  window.removeEventListener(LIBRARY_OPEN_MODULE_EVENT, onOpenLibraryModuleEvent)
+})
+const builtInModules = computed(() => [
+  resourceModulePrefs.localFiles && { id: 'local' as const, title: t('libraryModules.localFiles'), subtitle: '', tag: t('libraryModules.tagLocal'), tone: 'amber', icon: Folder, action: () => { activeModulePage.value = null; sourceFilter.value = 'local' } },
+  resourceModulePrefs.mediaLibrary && { id: 'media' as const, title: t('libraryModules.mediaLibrary'), subtitle: t('libraryModules.mediaLibrarySubtitle'), tag: t('libraryModules.mediaLibrary'), tone: 'blue', icon: Folder, action: () => { activeModulePage.value = 'media' } },
+  resourceModulePrefs.privateSpace && { id: 'private' as const, title: t('libraryModules.privateSpace'), subtitle: '', tag: t('libraryModules.tagPrivate'), tone: 'gold', icon: LockKeyhole, action: () => { activeModulePage.value = 'private' } },
+  resourceModulePrefs.photoVideos && { id: 'photos' as const, title: t('libraryModules.photoVideos'), subtitle: '', tag: t('libraryModules.tagAlbum'), tone: 'green', icon: Film, action: () => { activeModulePage.value = 'photos' } },
+  resourceModulePrefs.networkLinks && { id: 'network' as const, title: t('libraryModules.networkLinks'), subtitle: '', tag: t('libraryModules.networkLinks'), tone: 'cyan', icon: Link2, action: () => { activeModulePage.value = null; sourceFilter.value = 'network' } },
+  resourceModulePrefs.iptv && { id: 'iptv' as const, title: t('libraryModules.iptv'), subtitle: '', tag: t('libraryModules.iptv'), tone: 'indigo', icon: Tv, action: () => { activeModulePage.value = 'iptv' } },
+  resourceModulePrefs.videoNotes && { id: 'video-notes' as const, title: t('libraryModules.videoNotes'), subtitle: '', tag: t('libraryModules.tagNotes'), tone: 'purple', icon: NotebookPen, action: () => { activeModulePage.value = 'video-notes' } },
+].filter((item): item is NonNullable<typeof item> => Boolean(item)))
+const favoriteModuleCards = computed(() => overviewCards.value.filter(card => card.favorite))
 const sourceFilters: {id:SourceFilter; icon:typeof Cloud}[] = [
- {id:'all',icon:Grid2X2},{id:'network',icon:Network},{id:'server',icon:Server},{id:'local',icon:HardDrive}
+ {id:'all',icon:Grid2X2},{id:'cloud',icon:Cloud},{id:'network',icon:Network},{id:'server',icon:Server},{id:'local',icon:HardDrive}
 ]
 const sourceGroups = computed(() => {
  const groups=filterSourceOverview(overviewCards.value,sourceFilter.value)
- return [{id:'connections' as const,cards:groups.connections},{id:'favorites' as const,cards:groups.favorites}].filter(group=>group.cards.length)
+ // Scraped/favorite folders live inside the Media Library built-in card when enabled.
+ const favorites = resourceModulePrefs.mediaLibrary ? [] : groups.favorites
+ return [{id:'connections' as const,cards:groups.connections},{id:'favorites' as const,cards:favorites}].filter(group=>group.cards.length)
 })
 watch(sourceFilter,()=>{selectedFileSources.value=[];fileSourceSelection.value=false;finishSourceReordering()})
 function sourceServer(key: string) { return registry.servers.find(server => key === 'source:server:' + server.id) }
@@ -192,6 +227,48 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
               <a-doption class="unified-action-option server-root-option" disabled><template #icon><LockKeyhole :size="14" /></template>{{ t('unified.enablePasswordLock') }}</a-doption>
             </template>
 </template></a-dropdown><button class="add-source file-source-add" @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div></Teleport>      <div v-if="!menusOnly&&section === 'files'" class="files-overview">
+        <div v-if="activeModulePage" class="library-module-subpage">
+          <div class="library-module-subpage-header">
+            <button type="button" class="library-module-back" @click="activeModulePage=null"><ArrowLeft :size="16"/><span>{{t('libraryModules.back')}}</span></button>
+            <h2>{{activeModulePage==='media'?t('libraryModules.mediaLibrary'):activeModulePage==='private'?t('libraryModules.privateSpace'):activeModulePage==='photos'?t('libraryModules.photoVideos'):activeModulePage==='video-notes'?t('libraryModules.videoNotes'):t('libraryModules.iptv')}}</h2>
+          </div>
+          <VideoNotesWorkspace v-if="activeModulePage==='video-notes'" />
+          <template v-else-if="activeModulePage==='media'">
+            <div v-if="!favoriteModuleCards.length" class="source-filter-empty"><Folder :size="36"/><h2>{{t('libraryModules.emptyMedia')}}</h2></div>
+            <div v-else class="file-source-browser" :class="{'file-source-list':collectionMode==='list'}">
+              <div v-for="card in favoriteModuleCards" :key="card.key" class="file-source-shell">
+                <button :data-source-key="card.key" class="file-source-card" @click="openFileSource(card)" @contextmenu.prevent="openFileCardMenu($event,card.key)">
+                  <div class="file-source-art">
+                    <img v-if="favoriteCover(card.key)" :src="favoriteCover(card.key)" alt="" draggable="false"/>
+                    <component v-else :is="card.icon" :size="28"/>
+                  </div>
+                  <div class="file-source-copy"><strong :title="card.title">{{card.title}}</strong><small>{{card.sourceName}}</small></div>
+                </button>
+                <button class="file-source-more" :aria-label="t('filesOverview.more',{name:card.title})" @click="openFileCardMenu($event,card.key)"><Ellipsis :size="18"/></button>
+              </div>
+            </div>
+          </template>
+          <div v-else class="source-filter-empty">
+            <LockKeyhole v-if="activeModulePage==='private'" :size="36"/>
+            <Film v-else-if="activeModulePage==='photos'" :size="36"/>
+            <Tv v-else :size="36"/>
+            <h2>{{activeModulePage==='private'?t('libraryModules.emptyPrivate'):activeModulePage==='photos'?t('libraryModules.emptyPhotos'):t('libraryModules.emptyIPTV')}}</h2>
+            <button v-if="activeModulePage!=='private'" @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button>
+          </div>
+        </div>
+        <template v-else>
+        <section v-if="builtInModules.length" class="library-builtin-grid" :aria-label="t('unified.files')">
+          <button v-for="item in builtInModules" :key="item.id" type="button" class="library-builtin-card" :data-tone="item.tone" @click="item.action()">
+            <div class="library-builtin-head">
+              <div class="library-builtin-copy">
+                <strong>{{item.title}}</strong>
+                <small v-if="item.subtitle">{{item.subtitle}}</small>
+              </div>
+              <component :is="item.icon" class="library-builtin-icon" :size="26"/>
+            </div>
+            <span class="library-builtin-tag">{{item.tag}}</span>
+          </button>
+        </section>
         <nav class="source-filters" :aria-label="t('unified.files')">
           <button v-for="filter in sourceFilters" :key="filter.id" :aria-pressed="sourceFilter===filter.id" :class="{active:sourceFilter===filter.id}" @click="sourceFilter=filter.id">
             <component :is="filter.icon" :size="16" /><span>{{overviewLabel(filter.id)}}</span>
@@ -199,7 +276,7 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
           </button>
         </nav>
         <div v-if="fileSourceReordering" class="source-reorder-hint" role="status"><span>{{ t('unified.dragSourceHint') }}</span><button @click="finishSourceReordering">{{ t('unified.reorderDone') }}</button></div>
-        <SourceEmptyState v-if="!overviewCards.length" @add="showAddFileSource=true" />
+        <SourceEmptyState v-if="!overviewCards.length && !builtInModules.length" @add="showAddFileSource=true" />
         <div v-else-if="!sourceGroups.length" class="source-filter-empty"><Cloud :size="36"/><h2>{{t('filesOverview.emptyFilter')}}</h2><p>{{t('filesOverview.emptyFilterHint')}}</p><button @click="showAddFileSource=true"><Plus :size="16"/>{{t('unified.addSource')}}</button></div>
         <section v-for="group in sourceGroups" :key="group.id" class="source-overview-section" :data-source-group="group.id">
           <header class="source-section-heading"><h2>{{overviewLabel(group.id)}} <span>{{group.cards.length}}</span></h2><p v-if="group.id==='favorites'">{{t('filesOverview.favoriteHint')}}</p></header>
@@ -222,6 +299,7 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
             </div>
           </div>
         </section>
+        </template>
       </div>
       <div v-if="section === 'files' && fileSourceSelection" class="file-source-selection-bar">
         <span>{{ t('posterMenu.selectedCount', { count: selectedFileSources.length }) }}</span>
@@ -318,4 +396,30 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .source-filter-empty p{font-size:var(--bp-type-supporting-size);margin:0 0 20px}
 .source-filter-empty button{display:flex;align-items:center;gap:7px;background:var(--bp-brand-primary);color:var(--bp-brand-on-primary);border:0;border-radius:var(--bp-radius-pill);height:var(--bp-btn-md);padding:0 16px;font-weight:var(--bp-weight-semibold);cursor:pointer}
 @media(max-width:800px){.files-overview{padding-inline:18px}.source-filters button{padding:8px}.source-section-heading{gap:6px}}
+.library-builtin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:12px;padding:8px 0 18px}
+.library-builtin-card{display:flex;flex-direction:column;justify-content:space-between;min-height:102px;padding:14px 16px;border-radius:16px;border:1px solid var(--bp-border-subtle);background:var(--bp-surface-elevated);color:var(--bp-text-primary);text-align:left;cursor:pointer;transition:transform .14s ease,border-color .14s ease,filter .14s ease}
+.library-builtin-card:hover{border-color:var(--bp-border-strong);filter:brightness(1.05)}
+.library-builtin-card[data-tone="amber"]{background:color-mix(in srgb,#eab308 13%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="blue"]{background:color-mix(in srgb,#60a5fa 13%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="gold"]{background:color-mix(in srgb,#facc15 11%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="green"]{background:color-mix(in srgb,#34d399 12%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="cyan"]{background:color-mix(in srgb,#38bdf8 12%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="indigo"]{background:color-mix(in srgb,#818cf8 13%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="purple"]{background:color-mix(in srgb,#a78bfa 13%,var(--bp-surface-elevated))}
+.library-builtin-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.library-builtin-copy{min-width:0}
+.library-builtin-copy strong{display:block;font-size:15px;font-weight:600;color:var(--bp-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-builtin-copy small{display:block;margin-top:3px;font-size:12px;color:var(--bp-text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-builtin-icon{flex-shrink:0;color:var(--bp-brand-primary)}
+.library-builtin-card[data-tone="amber"] .library-builtin-icon{color:#eab308}
+.library-builtin-card[data-tone="blue"] .library-builtin-icon{color:#60a5fa}
+.library-builtin-card[data-tone="gold"] .library-builtin-icon{color:#facc15}
+.library-builtin-card[data-tone="green"] .library-builtin-icon{color:#34d399}
+.library-builtin-card[data-tone="cyan"] .library-builtin-icon{color:#38bdf8}
+.library-builtin-card[data-tone="indigo"] .library-builtin-icon{color:#818cf8}
+.library-builtin-card[data-tone="purple"] .library-builtin-icon{color:#a78bfa}
+.library-builtin-tag{font-size:11px;color:var(--bp-text-tertiary);margin-top:12px}
+.library-module-subpage-header{display:flex;align-items:center;gap:14px;padding:8px 0 18px}
+.library-module-subpage-header h2{margin:0;font-size:18px;font-weight:600}
+.library-module-back{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:var(--bp-radius-pill);border:1px solid var(--bp-border-subtle);background:var(--bp-surface-elevated);color:var(--bp-text-primary);font-size:13px;cursor:pointer}
 </style>
