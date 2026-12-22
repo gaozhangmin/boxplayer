@@ -44,7 +44,6 @@ const versions = [
   { key: 'playbackVersion', zh: '播放版本', en: 'Playback version' },
 ] as const
 const optionalModuleToggles = [
-  { key: 'recordsTab', zh: '记录', en: 'Records' },
   { key: 'searchTab', zh: '搜索', en: 'Search' },
 ] as const
 const resourceModuleToggles = [
@@ -54,11 +53,7 @@ const resourceModuleToggles = [
   { key: 'photoVideos', zh: '相册视频', en: 'Photo Videos' },
   { key: 'networkLinks', zh: '网络链接', en: 'Network Links' },
   { key: 'iptv', zh: 'IPTV', en: 'IPTV' },
-] as const
-const recordsModuleToggles = [
-  { key: 'recordsGeneral', zh: '通用（截图与视频笔记）', en: 'General (Screenshots & Notes)' },
-  { key: 'recordsWatched', zh: '媒体观看', en: 'Watch History' },
-  { key: 'recordsFavorites', zh: '媒体收藏', en: 'Favorites' },
+  { key: 'videoNotes', zh: '视频笔记', en: 'Video Notes' },
 ] as const
 
 function toggleResourceModule(key: keyof ResourceModulePrefs, value: boolean) {
@@ -212,21 +207,6 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
           <BpSwitch
             :model-value="resourceModulePrefs[item.key]"
             :data-testid="'resource-module-' + item.key"
-            :aria-label="text(item.zh, item.en)"
-            :disabled="disabled"
-            @update:model-value="value => toggleResourceModule(item.key, value)"
-          />
-        </div>
-      </div>
-    </fieldset>
-    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="records-module-preferences">
-      <legend>{{ text('记录 - 可选模块', 'Records - Optional Modules') }}</legend>
-      <div class="preferences-card">
-        <div v-for="item in recordsModuleToggles" :key="item.key" class="preference-row">
-          <span>{{ text(item.zh, item.en) }}</span>
-          <BpSwitch
-            :model-value="resourceModulePrefs[item.key]"
-            :data-testid="'records-module-' + item.key"
             :aria-label="text(item.zh, item.en)"
             :disabled="disabled"
             @update:model-value="value => toggleResourceModule(item.key, value)"

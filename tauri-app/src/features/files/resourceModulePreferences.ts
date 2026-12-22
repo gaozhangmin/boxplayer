@@ -1,7 +1,6 @@
 import { reactive } from 'vue'
 
 export interface ResourceModulePrefs {
-  recordsTab: boolean
   searchTab: boolean
   localFiles: boolean
   mediaLibrary: boolean
@@ -9,9 +8,7 @@ export interface ResourceModulePrefs {
   photoVideos: boolean
   networkLinks: boolean
   iptv: boolean
-  recordsGeneral: boolean
-  recordsWatched: boolean
-  recordsFavorites: boolean
+  videoNotes: boolean
 }
 
 const STORAGE_KEY = 'boxplayer.resourceModules.v1'
@@ -19,7 +16,7 @@ export const RESOURCE_MODULE_PREFS_EVENT = 'boxplayer:resource-modules-changed'
 export const LIBRARY_OPEN_MODULE_EVENT = 'boxplayer:library-open-module'
 const PENDING_MODULE_KEY = 'boxplayer.resourceModules.pending'
 
-export type LibraryModuleTarget = 'local' | 'media' | 'private' | 'photos' | 'network' | 'iptv'
+export type LibraryModuleTarget = 'local' | 'media' | 'private' | 'photos' | 'network' | 'iptv' | 'video-notes'
 
 export function requestLibraryModule(target: LibraryModuleTarget) {
   try {
@@ -44,7 +41,6 @@ export function consumePendingLibraryModule(): LibraryModuleTarget | null {
 }
 
 const defaults: ResourceModulePrefs = {
-  recordsTab: false,
   searchTab: true,
   localFiles: true,
   mediaLibrary: true,
@@ -52,9 +48,7 @@ const defaults: ResourceModulePrefs = {
   photoVideos: true,
   networkLinks: true,
   iptv: true,
-  recordsGeneral: true,
-  recordsWatched: true,
-  recordsFavorites: true,
+  videoNotes: true,
 }
 
 function readStored(): ResourceModulePrefs {
@@ -62,8 +56,7 @@ function readStored(): ResourceModulePrefs {
     const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(STORAGE_KEY)
     if (!raw) return { ...defaults }
     const parsed = JSON.parse(raw) as Partial<ResourceModulePrefs>
-    const next: ResourceModulePrefs = {
-      recordsTab: typeof parsed.recordsTab === 'boolean' ? parsed.recordsTab : defaults.recordsTab,
+    return {
       searchTab: typeof parsed.searchTab === 'boolean' ? parsed.searchTab : defaults.searchTab,
       localFiles: typeof parsed.localFiles === 'boolean' ? parsed.localFiles : defaults.localFiles,
       mediaLibrary: typeof parsed.mediaLibrary === 'boolean' ? parsed.mediaLibrary : defaults.mediaLibrary,
@@ -71,14 +64,8 @@ function readStored(): ResourceModulePrefs {
       photoVideos: typeof parsed.photoVideos === 'boolean' ? parsed.photoVideos : defaults.photoVideos,
       networkLinks: typeof parsed.networkLinks === 'boolean' ? parsed.networkLinks : defaults.networkLinks,
       iptv: typeof parsed.iptv === 'boolean' ? parsed.iptv : defaults.iptv,
-      recordsGeneral: typeof parsed.recordsGeneral === 'boolean' ? parsed.recordsGeneral : defaults.recordsGeneral,
-      recordsWatched: typeof parsed.recordsWatched === 'boolean' ? parsed.recordsWatched : defaults.recordsWatched,
-      recordsFavorites: typeof parsed.recordsFavorites === 'boolean' ? parsed.recordsFavorites : defaults.recordsFavorites,
+      videoNotes: typeof parsed.videoNotes === 'boolean' ? parsed.videoNotes : defaults.videoNotes,
     }
-    if (!next.recordsGeneral && !next.recordsWatched && !next.recordsFavorites) {
-      next.recordsGeneral = true
-    }
-    return next
   } catch {
     return { ...defaults }
   }
@@ -91,14 +78,6 @@ export function refreshResourceModulePrefs() {
 }
 
 export function setResourceModulePref(key: keyof ResourceModulePrefs, value: boolean): boolean {
-  if (!value && (key === 'recordsGeneral' || key === 'recordsWatched' || key === 'recordsFavorites')) {
-    const activeCount = [
-      resourceModulePrefs.recordsGeneral,
-      resourceModulePrefs.recordsWatched,
-      resourceModulePrefs.recordsFavorites,
-    ].filter(Boolean).length
-    if (activeCount <= 1 && resourceModulePrefs[key]) return false
-  }
   resourceModulePrefs[key] = value
   try {
     if (typeof localStorage !== 'undefined') {

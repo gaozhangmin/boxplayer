@@ -39,6 +39,7 @@ const builtInResourceChildren = computed(() => [
   resourceModulePrefs.photoVideos && { id: 'photos' as LibraryModuleTarget, title: electronT('libraryModules.photoVideos'), icon: Film },
   resourceModulePrefs.networkLinks && { id: 'network' as LibraryModuleTarget, title: electronT('libraryModules.networkLinks'), icon: Link2 },
   resourceModulePrefs.iptv && { id: 'iptv' as LibraryModuleTarget, title: electronT('libraryModules.iptv'), icon: Tv },
+  resourceModulePrefs.videoNotes && { id: 'video-notes' as LibraryModuleTarget, title: electronT('libraryModules.videoNotes'), icon: NotebookPen },
 ].filter((item): item is { id: LibraryModuleTarget; title: string; icon: typeof Folder } => Boolean(item)))
 
 // Outer connections live directly under "Resource Library": cloud drives + network shares + media servers.
@@ -95,9 +96,6 @@ function isHomeMenuSelected(id:string){return props.selectedKey==='home'&&props.
       <p v-if="resourceConnectionEntries.length" class="file-sidebar-section-label">{{ electronT('filesOverview.connections') }}</p>
       <button v-for="entry in resourceConnectionEntries" :key="entry.key" :class="{ selected: entry.selected }" :aria-current="entry.selected ? 'page' : undefined" @click="entry.action()"><img v-if="entry.icon && !failedIcons.has(entry.key)" class="file-sidebar-provider-icon" :src="entry.icon" :alt="entry.title" @error="markIconFailed(entry.key)" /><component v-else :is="entry.fallbackIcon" :size="18" /><span>{{ entry.title }}</span></button>
     </div>
-  </section>
-  <section v-if="resourceModulePrefs.recordsTab" data-sidebar-root="records">
-    <div class="group-header"><button class="group-heading" :class="{ selected: selectedRoute === 'video-notes' }" :aria-current="selectedRoute === 'video-notes' ? 'page' : undefined" data-testid="sidebar-video-notes" @click="emit('catalog', 'video-notes', 'library')"><NotebookPen :size="18" /><span>{{ electronT('libraryModules.recordsTitle') }}</span></button></div>
   </section>
 </nav></template>
 <style scoped>

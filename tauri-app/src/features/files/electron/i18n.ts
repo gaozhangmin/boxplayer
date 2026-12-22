@@ -47,6 +47,8 @@ const messages = {
     'libraryModules.emptyPhotos': '暂无相册视频，请点击「添加来源」导入本地视频文件夹',
     'libraryModules.emptyIPTV': '暂无 IPTV 源',
     'libraryModules.back': '返回资源库',
+    'libraryModules.videoNotes': '视频笔记',
+    'libraryModules.tagNotes': '笔记',
     'libraryModules.recordsTitle': '记录',
 
     'source.removeFromApp': '从 App 移除',
@@ -608,6 +610,8 @@ const messages = {
     'libraryModules.emptyPhotos': 'No photo videos yet. Click Add Source to import a local folder.',
     'libraryModules.emptyIPTV': 'No IPTV sources yet',
     'libraryModules.back': 'Back to Library',
+    'libraryModules.videoNotes': 'Video Notes',
+    'libraryModules.tagNotes': 'Notes',
     'libraryModules.recordsTitle': 'Records',
 
     'source.removeFromApp': 'Remove from App',

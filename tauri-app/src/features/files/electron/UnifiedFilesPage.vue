@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted,watch,nextTick} from 'vue'
-import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,Trash2,List,SquareCheck,ListPlus,GalleryVerticalEnd,Grid2X2,ChevronDown,Ellipsis,Plus,LockKeyhole,ChevronRight,Cloud,HardDrive,Server,Link2,Tv,Film,ArrowLeft} from 'lucide-vue-next'
+import {Folder,Network,Play,RefreshCw,Shuffle,Star,Pencil,Eye,EyeOff,Move,Image,Trash2,List,SquareCheck,ListPlus,GalleryVerticalEnd,Grid2X2,ChevronDown,Ellipsis,Plus,LockKeyhole,ChevronRight,Cloud,HardDrive,Server,Link2,Tv,Film,ArrowLeft,NotebookPen} from 'lucide-vue-next'
 import {Dropdown as ADropdown,Doption as ADoption} from '@arco-design/web-vue'
 import LibraryObjectActions from './LibraryObjectActions.vue'
 import MediaServerIcon from './MediaServerIcon.vue'
@@ -14,6 +14,7 @@ import {message} from '../adapters/sourceServices'
 import {t} from './i18n'
 import {filesOverviewCards,filterSourceOverview,mergeVisibleSourceOrder,type SourceFilter} from '../sourceOverview'
 import {resourceModulePrefs,onResourceModulePrefsChanged,LIBRARY_OPEN_MODULE_EVENT,consumePendingLibraryModule,type LibraryModuleTarget} from '../resourceModulePreferences'
+import VideoNotesWorkspace from '@/features/video-notes/VideoNotesWorkspace.vue'
 import FilesNameSortButton from './FilesNameSortButton.vue'
 import {reorderFileSourceIds,applyFileSourceOrder} from './fileSourceOrder'
 import {useFilesPorts} from '../adapters/filesPorts'
@@ -31,7 +32,7 @@ const fileSourceCards = computed(() => [
 const overviewCards = computed(()=>filesOverviewCards(fileSourceCards.value))
 function overviewLabel(id:SourceFilter|'connections'|'favorites'){return t(`filesOverview.${id}`)}
 const sourceFilter = ref<SourceFilter>('all')
-const activeModulePage = ref<'media' | 'private' | 'photos' | 'iptv' | null>(null)
+const activeModulePage = ref<'media' | 'private' | 'photos' | 'iptv' | 'video-notes' | null>(null)
 function applyLibraryModuleTarget(target: LibraryModuleTarget) {
   if (target === 'local') { activeModulePage.value = null; sourceFilter.value = 'local'; return }
   if (target === 'network') { activeModulePage.value = null; sourceFilter.value = 'network'; return }
@@ -59,6 +60,7 @@ const builtInModules = computed(() => [
   resourceModulePrefs.photoVideos && { id: 'photos' as const, title: t('libraryModules.photoVideos'), subtitle: '', tag: t('libraryModules.tagAlbum'), tone: 'green', icon: Film, action: () => { activeModulePage.value = 'photos' } },
   resourceModulePrefs.networkLinks && { id: 'network' as const, title: t('libraryModules.networkLinks'), subtitle: '', tag: t('libraryModules.networkLinks'), tone: 'cyan', icon: Link2, action: () => { activeModulePage.value = null; sourceFilter.value = 'network' } },
   resourceModulePrefs.iptv && { id: 'iptv' as const, title: t('libraryModules.iptv'), subtitle: '', tag: t('libraryModules.iptv'), tone: 'indigo', icon: Tv, action: () => { activeModulePage.value = 'iptv' } },
+  resourceModulePrefs.videoNotes && { id: 'video-notes' as const, title: t('libraryModules.videoNotes'), subtitle: '', tag: t('libraryModules.tagNotes'), tone: 'purple', icon: NotebookPen, action: () => { activeModulePage.value = 'video-notes' } },
 ].filter((item): item is NonNullable<typeof item> => Boolean(item)))
 const favoriteModuleCards = computed(() => overviewCards.value.filter(card => card.favorite))
 const sourceFilters: {id:SourceFilter; icon:typeof Cloud}[] = [
@@ -228,9 +230,10 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
         <div v-if="activeModulePage" class="library-module-subpage">
           <div class="library-module-subpage-header">
             <button type="button" class="library-module-back" @click="activeModulePage=null"><ArrowLeft :size="16"/><span>{{t('libraryModules.back')}}</span></button>
-            <h2>{{activeModulePage==='media'?t('libraryModules.mediaLibrary'):activeModulePage==='private'?t('libraryModules.privateSpace'):activeModulePage==='photos'?t('libraryModules.photoVideos'):t('libraryModules.iptv')}}</h2>
+            <h2>{{activeModulePage==='media'?t('libraryModules.mediaLibrary'):activeModulePage==='private'?t('libraryModules.privateSpace'):activeModulePage==='photos'?t('libraryModules.photoVideos'):activeModulePage==='video-notes'?t('libraryModules.videoNotes'):t('libraryModules.iptv')}}</h2>
           </div>
-          <template v-if="activeModulePage==='media'">
+          <VideoNotesWorkspace v-if="activeModulePage==='video-notes'" />
+          <template v-else-if="activeModulePage==='media'">
             <div v-if="!favoriteModuleCards.length" class="source-filter-empty"><Folder :size="36"/><h2>{{t('libraryModules.emptyMedia')}}</h2></div>
             <div v-else class="file-source-browser" :class="{'file-source-list':collectionMode==='list'}">
               <div v-for="card in favoriteModuleCards" :key="card.key" class="file-source-shell">
@@ -402,6 +405,7 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .library-builtin-card[data-tone="green"]{background:color-mix(in srgb,#34d399 12%,var(--bp-surface-elevated))}
 .library-builtin-card[data-tone="cyan"]{background:color-mix(in srgb,#38bdf8 12%,var(--bp-surface-elevated))}
 .library-builtin-card[data-tone="indigo"]{background:color-mix(in srgb,#818cf8 13%,var(--bp-surface-elevated))}
+.library-builtin-card[data-tone="purple"]{background:color-mix(in srgb,#a78bfa 13%,var(--bp-surface-elevated))}
 .library-builtin-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .library-builtin-copy{min-width:0}
 .library-builtin-copy strong{display:block;font-size:15px;font-weight:600;color:var(--bp-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -413,6 +417,7 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .library-builtin-card[data-tone="green"] .library-builtin-icon{color:#34d399}
 .library-builtin-card[data-tone="cyan"] .library-builtin-icon{color:#38bdf8}
 .library-builtin-card[data-tone="indigo"] .library-builtin-icon{color:#818cf8}
+.library-builtin-card[data-tone="purple"] .library-builtin-icon{color:#a78bfa}
 .library-builtin-tag{font-size:11px;color:var(--bp-text-tertiary);margin-top:12px}
 .library-module-subpage-header{display:flex;align-items:center;gap:14px;padding:8px 0 18px}
 .library-module-subpage-header h2{margin:0;font-size:18px;font-weight:600}

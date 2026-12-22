@@ -15,7 +15,6 @@ import MacPlaybackPreferences from '@/features/settings/MacPlaybackPreferences.v
 import AppIconPreferences from '@/features/settings/AppIconPreferences.vue'
 import { appIcons } from '@/features/settings/appIcons'
 import LibraryPreferences from '@/features/settings/LibraryPreferences.vue'
-import VideoNotesWorkspace from '@/features/video-notes/VideoNotesWorkspace.vue'
 import PlaybackDiagnosticSettings from '@/features/settings/PlaybackDiagnosticSettings.vue'
 import LanguagePreferences from '@/features/settings/LanguagePreferences.vue'
 import DanmakuPreferences from '@/features/settings/DanmakuPreferences.vue'
@@ -77,7 +76,6 @@ const panelGroups = [
     zh: '数据',
     en: 'Data',
     items: [
-      { id: 'video-notes', zh: '记录与视频笔记', en: 'Records & video notes', icon: Bookmark, tint: 'primary' },
       { id: 'migration', label: 'dataMigration' as const, icon: Database, tint: 'purple' },
       { id: 'storage', label: 'storage' as const, icon: HardDrive, tint: 'gray' },
     ],
@@ -505,7 +503,6 @@ onUnmounted(() => { disposed=true;window.removeEventListener('keydown', onSettin
               </div></section>
             </template>
             <MacPlaybackPreferences v-if="playbackMode" :mode="playbackMode" />
-            <VideoNotesWorkspace v-if="selectedPanel==='video-notes'" />
             <LibraryPreferences v-if="selectedPanel==='media-library'||selectedPanel==='series-versions'" :key="selectedPanel" :mode="selectedPanel==='media-library'?'library':'series'" />
             <section v-if="selectedPanel==='media-library'" class="settings-section"><h2>{{en?'Metadata & scraping':'刮削与元数据'}}</h2><div class="settings-card">
               <label class="setting-row"><span>{{en?'Prefer NFO file metadata':'优先使用 NFO 数据'}}</span><SwitchRoot class="settings-switch" data-testid="media-library-nfo-scraping-switch" :model-value="!!settings.value.nfoScrapingEnabled" @update:model-value="save({nfoScrapingEnabled:$event})"><SwitchThumb class="settings-switch-thumb"/></SwitchRoot></label>
