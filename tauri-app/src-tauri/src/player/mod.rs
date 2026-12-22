@@ -970,6 +970,7 @@ fn load(
         let url = tauri::async_runtime::block_on(source_or_stop(
             cancel, gateway.register_for_playback(media, cancel),
         ))?;
+        if preferences.disk_cache { tauri::async_runtime::block_on(gateway.enable_vod_cache(&url)); }
         proxies.urls.push(url.clone());
         url
     };
@@ -1677,6 +1678,7 @@ fn run_worker(
                         let position = mpv.number("time-pos").unwrap_or(state.position).max(0.0);
                         let tracks = RecoveryTracks::capture(&mpv, &sidecars);
                         sidecars.cancel_pending(&mut mpv);
+                        if playback_defaults.disk_cache { tauri::async_runtime::block_on(gateway.enable_vod_cache(&replacement.proxy)); }
                         match reload_hls_session(&mut mpv, &replacement.proxy) {
                             Ok(()) => {
                                 pending_quality = Some(PendingQuality {
@@ -2154,7 +2156,9 @@ fn run_worker(
                 }
             }
             state.cached_ranges = if playback_defaults.disk_cache && state.state != "ended" {
-                active_disk_ranges(&mpv, state.duration)
+                proxies.urls.first()
+                    .and_then(|url| tauri::async_runtime::block_on(gateway.vod_ranges(url)))
+                    .unwrap_or_else(|| active_disk_ranges(&mpv, state.duration))
             } else {
                 Vec::new()
             };

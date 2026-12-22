@@ -172,7 +172,11 @@ impl ProxyFailure {
     }
 }
 
+#[path = "hls_disk.rs"]
+mod hls_disk;
+
 struct Resource {
+    vod: hls_disk::VodCache,
     recovery_pending: AtomicBool,
     startup_retryable: AtomicBool,
     startup_retried: AtomicBool,
@@ -570,6 +574,7 @@ impl Gateway {
                 refresh_allowed,
                 variant_refresh,
                 hls: crate::hls::HlsKey::new()?,
+                vod: Default::default(),
                 media: AsyncMutex::new(media),
                 refresh_lock: AsyncMutex::new(()),
                 last_failure: Mutex::new(None),
@@ -1212,6 +1217,7 @@ impl Gateway {
             let rewritten = resource
                 .hls
                 .rewrite_at(&bytes, &upstream, &base, generation)?;
+            resource.vod.register(&rewritten, &base, &resource.hls, generation);
             return Response::builder()
                 .status(200)
                 .header("content-type", "application/vnd.apple.mpegurl")
@@ -1415,7 +1421,14 @@ async fn proxy_hls(
     let result = tokio::select! {
         biased;
         _ = cancelled.cancelled() => Err(failure("CANCELLED", "Media cancelled")),
-        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, Some((target, generation)))) =>
+        result = tokio::time::timeout(Duration::from_secs(45), async {
+            if method == Method::GET {
+                if let Some(response) = gateway.cached_child(&resource, &sealed, &token, generation, &headers).await {
+                    return Ok(response);
+                }
+            }
+            gateway.stream(resource.clone(), method, headers, &token, Some((target, generation))).await
+        }) =>
             result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|value| value),
     };
     record_proxy_outcome(&resource, &result);

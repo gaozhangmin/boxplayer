@@ -1218,3 +1218,82 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
     gateway.revoke(&emby_url).await;
     server.abort();
 }
+
+#[tokio::test]
+async fn hls_vod_prefetch_seek_and_generation_reset() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let count = Arc::new(AtomicUsize::new(0));
+    let requests = count.clone();
+    let router = Router::new()
+        .route("/vod", get(||async {
+            ([("content-type","application/vnd.apple.mpegurl")],
+             "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.25,\na.m4s\n#EXTINF:3.5,\nb.m4s\n#EXT-X-ENDLIST\n")
+        }))
+        .route("/{segment}",get(move |headers:HeaderMap| {
+            requests.fetch_add(1, Ordering::SeqCst);
+            async move {
+                assert_eq!(headers["authorization"], "Bearer test-account");
+                ([("content-type","video/mp4")],vec![42u8;64])
+            }
+        }));
+    let f = Fixture {
+        base,
+        refreshes: Arc::new(AtomicUsize::new(0)),
+        task: tokio::spawn(async move { axum::serve(listener, router).await.unwrap() }),
+    };
+    let g = gateway(&f);
+    let url = g.register(media(&f.base, "/vod")).await.unwrap();
+    g.enable_vod_cache(&url).await;
+    let c = Client::new();
+    let text = c.get(&url).send().await.unwrap().text().await.unwrap();
+    let init = text
+        .split("URI=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let parts: Vec<_> = text.lines().filter(|s| s.starts_with("http")).collect();
+    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
+    for link in [init, parts[0]] {
+        assert_eq!(
+            c.get(link)
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap()
+                .len(),
+            64
+        );
+    }
+    for _ in 0..100 {
+        if g.vod_ranges(&url).await == Some(vec![[0., 4.75]]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(g.vod_ranges(&url).await, Some(vec![[0., 4.75]]));
+    f.task.abort();
+    for link in [parts[1], parts[0]] {
+        let r = c
+            .get(link)
+            .header("range", "bytes=2-6")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 206);
+        assert_eq!(r.bytes().await.unwrap().len(), 5);
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 3);
+    g.resource_for_url(&url)
+        .await
+        .unwrap()
+        .hls
+        .invalidate_session();
+    assert_eq!(g.vod_ranges(&url).await, Some(vec![]));
+    assert_eq!(c.get(parts[0]).send().await.unwrap().status(), 404);
+    g.revoke(&url).await;
+}

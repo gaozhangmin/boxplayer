@@ -905,6 +905,7 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
         .headers
         .insert("X-Emby-Token".into(), "synthetic-hls".into());
     let url = gateway.register(source).await.unwrap();
+    gateway.enable_vod_cache(&url).await;
     let runtime = test_mpv_runtime();
     let mut mpv = ffi::Mpv::new(&runtime, None).unwrap();
     mpv.command(&["loadfile", &url]).unwrap();
@@ -918,6 +919,7 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert_eq!(gateway.vod_ranges(&url).await, Some(vec![[0.0, 2.0]]));
     assert!(loaded, "libmpv did not load authenticated HLS");
     assert!(mpv.number("duration").unwrap_or(0.0) > 0.0);
     mpv.set("pause", "no").unwrap();
