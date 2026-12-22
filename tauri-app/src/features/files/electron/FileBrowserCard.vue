@@ -75,8 +75,8 @@ const emit = defineEmits<{ open: [event: MouseEvent]; context: [event: MouseEven
     <span class="folder-browser-art" :class="{ selected: selection && selected }">
       <template v-if="mountArtwork">
         <img v-if="showThumbnail" :src="image" loading="lazy" decoding="async" alt="" @error="onImageError" />
-        <Folder v-else-if="directory" :size="mode === 'list' ? 28 : 56" aria-hidden="true" />
-        <FileTypeIcon v-else :filename="filename || name" :icon="icon" :category="category" :file-size="fileSize" :size="mode === 'list' ? 28 : 56" />
+        <Folder v-else-if="directory" :size="mode === 'list' ? 26 : 40" aria-hidden="true" />
+        <FileTypeIcon v-else :filename="filename || name" :icon="icon" :category="category" :file-size="fileSize" :size="mode === 'list' ? 26 : 40" />
       </template>
       <input v-if="selection" type="checkbox" :checked="selected" tabindex="-1" :aria-label="name" />
     </span>
