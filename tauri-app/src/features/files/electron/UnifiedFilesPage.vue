@@ -257,7 +257,7 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
           </div>
         </div>
         <template v-else>
-        <section v-if="builtInModules.length" class="library-builtin-grid" :aria-label="t('unified.files')">
+        <section v-if="builtInModules.length" class="library-builtin-grid" :class="{ 'library-builtin-list': collectionMode === 'list' }" :aria-label="t('unified.files')">
           <button v-for="item in builtInModules" :key="item.id" type="button" class="library-builtin-card" :data-tone="item.tone" @click="item.action()">
             <div class="library-builtin-head">
               <div class="library-builtin-copy">
@@ -397,6 +397,10 @@ defineExpose({coverForKey:favoriteCover,openMenu:openFileCardMenu,openAdd:()=>{s
 .source-filter-empty button{display:flex;align-items:center;gap:7px;background:var(--bp-brand-primary);color:var(--bp-brand-on-primary);border:0;border-radius:var(--bp-radius-pill);height:var(--bp-btn-md);padding:0 16px;font-weight:var(--bp-weight-semibold);cursor:pointer}
 @media(max-width:800px){.files-overview{padding-inline:18px}.source-filters button{padding:8px}.source-section-heading{gap:6px}}
 .library-builtin-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:12px;padding:8px 0 18px}
+.library-builtin-list{grid-template-columns:1fr;gap:8px}
+.library-builtin-list .library-builtin-card{flex-direction:row;align-items:center;min-height:64px;padding:12px 16px;gap:14px}
+.library-builtin-list .library-builtin-head{flex:1;flex-direction:row-reverse;justify-content:flex-end;align-items:center;gap:14px}
+.library-builtin-list .library-builtin-tag{margin-top:0;flex-shrink:0}
 .library-builtin-card{display:flex;flex-direction:column;justify-content:space-between;min-height:102px;padding:14px 16px;border-radius:16px;border:1px solid var(--bp-border-subtle);background:var(--bp-surface-elevated);color:var(--bp-text-primary);text-align:left;cursor:pointer;transition:transform .14s ease,border-color .14s ease,filter .14s ease}
 .library-builtin-card:hover{border-color:var(--bp-border-strong);filter:brightness(1.05)}
 .library-builtin-card[data-tone="amber"]{background:color-mix(in srgb,#eab308 13%,var(--bp-surface-elevated))}
