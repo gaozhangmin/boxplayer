@@ -1037,6 +1037,15 @@ fn load(
     mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
 }
+// mpv exposes seekable time spans and a session-wide disk byte count. Do not
+// publish memory-only ranges when disk caching is inactive or the file changed.
+fn active_disk_ranges(mpv: &ffi::Mpv, duration: f64) -> Vec<[f64; 2]> {
+    if mpv.flag("cache-on-disk") != Some(true) {
+        return Vec::new();
+    }
+    disk_ranges(mpv.json("demuxer-cache-state"), duration)
+}
+
 fn disk_ranges(state: Option<serde_json::Value>, duration: f64) -> Vec<[f64; 2]> {
     let Some(state) = state else { return Vec::new() };
     if !duration.is_finite() || duration <= 0.0 || state["file-cache-bytes"].as_u64().unwrap_or(0) == 0 {
@@ -1681,6 +1690,7 @@ fn run_worker(
                                 state.state = "loading".into();
                                 state.error = None;
                                 state.buffered_position = position;
+                                state.cached_ranges.clear();
                                 loaded = false;
                                 pending_seek = None;
                                 state.timeline_revision += 1;
@@ -2052,6 +2062,7 @@ fn run_worker(
                                             .unwrap_or_else(|| RecoveryTracks::capture(&mpv, &sidecars)),
                                     );
                                     sidecars.cancel_pending(&mut mpv);
+                                    state.cached_ranges.clear();
                                     loaded = false;
                                     pending_seek = None;
                                     reload_hls_session(&mut mpv, &url)?;
@@ -2089,6 +2100,7 @@ fn run_worker(
                                             }
                                         }
                                     }
+                                    state.cached_ranges.clear();
                                     loaded = false;
                                     pending_seek = None;
                                     state.video_ready = false;
@@ -2111,6 +2123,7 @@ fn run_worker(
                                 if loaded && state.video_ready {
                                     if let Some(report) = diagnostic.take() { report.finish("recovered", "during_playback"); }
                                 }
+                                state.cached_ranges.clear();
                                 state.state = "ended".into();
                             }
                         }
@@ -2140,8 +2153,8 @@ fn run_worker(
                     }
                 }
             }
-            state.cached_ranges = if playback_defaults.disk_cache {
-                disk_ranges(mpv.json("demuxer-cache-state"), state.duration)
+            state.cached_ranges = if playback_defaults.disk_cache && state.state != "ended" {
+                active_disk_ranges(&mpv, state.duration)
             } else {
                 Vec::new()
             };
@@ -2251,6 +2264,7 @@ fn run_worker(
     drop(proxies);
     // Destroy mpv before its host window; native render callbacks can synchronously touch AppKit.
     drop(mpv);
+    state.cached_ranges.clear();
     state.state = "idle".into();
     owner.publish(app, state);
     Ok(())

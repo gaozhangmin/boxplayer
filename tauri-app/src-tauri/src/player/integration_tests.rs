@@ -1496,7 +1496,7 @@ async fn disk_ranges_from_real_mpv() {
     loop {
         mpv.wait(0.05);
         let state = mpv.json("demuxer-cache-state");
-        let ranges = disk_ranges(state.clone(), mpv.number("duration").unwrap_or_default());
+        let ranges = active_disk_ranges(&mpv, mpv.number("duration").unwrap_or_default());
         let bytes: u64 = std::fs::read_dir(dir.path()).unwrap().flatten()
             .filter_map(|entry| entry.metadata().ok()).map(|meta| meta.len()).sum();
         if bytes > 0 && ranges.iter().any(|span| span[1] - span[0] > 2.0) {
@@ -1505,6 +1505,25 @@ async fn disk_ranges_from_real_mpv() {
         }
         assert!(Instant::now() < deadline, "bytes={bytes}, state={state:?}");
     }
-    drop(mpv);
+    // Exercise the advertised range after revoking the upstream route.
+    mpv.set("pause", "yes").unwrap();
     gateway.revoke(&url).await;
+    let spans = active_disk_ranges(&mpv, mpv.number("duration").unwrap());
+    let span = spans.iter().find(|s| s[1] - s[0] > 2.0).unwrap();
+    let target = (span[0] + span[1]) / 2.0;
+    mpv.command(&["seek", &target.to_string(), "absolute+exact"]).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        mpv.wait(0.05);
+        if mpv.flag("seeking") == Some(false)
+            && mpv.number("time-pos").is_some_and(|v| (v - target).abs() < 0.2) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "cached seek to {target} failed");
+    }
+    mpv.set("cache-on-disk", "no").unwrap();
+    assert!(active_disk_ranges(&mpv, mpv.number("duration").unwrap()).is_empty());
+    drop(mpv);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0,
+               "mpv session files must not carry over to a new player");
 }
