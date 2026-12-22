@@ -35,13 +35,14 @@ afterEach(() => {
 describe('library settings panel', () => {
   it('mounts without changing preferences and exposes only supported controls', () => {
     const wrapper = mount(LibraryPreferences)
-    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(24)
+    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(31)
+    expect(wrapper.find('[data-testid="optional-module-preferences"]').exists()).toBe(false)
     expect(localStorage.length).toBe(0)
     expect(wrapper.text()).not.toMatch(/自动下载字幕|文件管理|自动选择下一集|匿名错误报告|排列顺序|打开系列/)
   })
 
   it.each(['showFileNames', 'posterTitles', 'recentlyPlayed', 'showFavoriteFlag', 'watchIndicators', 'hideSpoilers', 'showMissingSeasons', 'showMissingEpisodes', 'rememberLayout', 'rememberFilter', 'rememberSort'] as const)('persists %s to the existing reactive preferences and broadcasts the existing event', async key => {
-    const wrapper = mount(LibraryPreferences, { props: { section: 'library' } })
+    const wrapper = mount(LibraryPreferences, { props: { section: 'all' } })
     const value = !generalPreferences[key]
     const listener = vi.fn()
     window.addEventListener('boxplayer:general-preferences', listener)
@@ -145,7 +146,17 @@ describe('library settings panel', () => {
     expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(true)
     await wrapper.setProps({ mode: 'all' })
-    expect(wrapper.findAll('fieldset')).toHaveLength(2)
+    expect(wrapper.findAll('fieldset')).toHaveLength(3)
+  })
+
+  it('exposes resource modules and layout controls in general mode without the removed optional module section', () => {
+    const wrapper = mount(LibraryPreferences, { props: { mode: 'general' } })
+    expect(wrapper.find('[data-testid="optional-module-preferences"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="resource-module-preferences"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="layout-preferences"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="library-preferences"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="series-preferences"]').exists()).toBe(false)
+    expect(wrapper.findAll('[role="switch"], select')).toHaveLength(11)
   })
 
   it('reports failed persistence and restores the control without changing the preference', async () => {

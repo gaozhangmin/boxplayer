@@ -133,7 +133,7 @@ h1 { font-size: var(--bp-type-display-size); font-weight: var(--bp-weight-bold);
 .settings-pane-title h1 { margin:0; font-size:var(--bp-type-section-title-size); font-weight:var(--bp-weight-semibold); letter-spacing:0; }
 .settings-scroll { flex:1; min-height:0; overflow:auto; scrollbar-gutter:stable; }
 .settings-body { width:min(100%,740px); margin:0 auto; padding:28px var(--bp-space-page-x) 56px; }
-fieldset { padding:0; margin:0; border:0; min-width:0; }fieldset:disabled { opacity:var(--bp-disabled-opacity); }
+fieldset { padding:0; margin:0; border:0; min-width:0; }fieldset:disabled { opacity:var(--bp-disabled-opacity); }fieldset:disabled fieldset:disabled { opacity:1; }
 .settings-section { width:100%; margin:0 0 32px; padding:0; }
 .settings-section h2 { margin:0 0 14px; font-size:var(--bp-type-supporting-size); font-weight:var(--bp-weight-semibold); color:var(--bp-text-secondary); }
 .settings-section h2.settings-subheading { margin-top:32px; }

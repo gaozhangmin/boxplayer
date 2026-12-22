@@ -12,11 +12,12 @@ import { isMountedPlaylist, openMountedPlaylistQueue, resolveMountedPlaylist, ty
 import { removeVideoPlaylist, restoreVideoPlaylist, type RemovedVideoPlaylist, inspectSavedVideoPlaylists, type PlaylistRead, saveVideoPlaylist, type SavedVideoPlaylist, type VideoPlaylistSource } from '@/features/sources/savedVideoPlaylists'
 
 const props = defineProps<{
-  source: VideoPlaylistSource; rows?: (SourceEntry | LocalEntry)[]; folder?: string; embedded?: boolean
+  source: VideoPlaylistSource; rows?: (SourceEntry | LocalEntry)[]; folder?: string; embedded?: boolean; hideWebImport?: boolean; refreshKey?: number
 }>()
 const emit = defineEmits<{ played: [] }>()
+const inlineOnly = computed(() => Boolean(props.embedded && props.hideWebImport))
 const { t, language } = useI18n()
-const visible = ref(false)
+const visible = ref(inlineOnly.value)
 const busy = ref(false)
 const error = ref('')
 const saved = ref<SavedVideoPlaylist[]>([])
@@ -70,14 +71,33 @@ function collapseEmbedded() {
   address.value = draft
 }
 async function embeddedKey(event: KeyboardEvent) {
-  if (!props.embedded || !visible.value || event.key !== 'Escape'
+  if (!props.embedded || inlineOnly.value || !visible.value || event.key !== 'Escape'
       || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
   event.stopPropagation(); event.preventDefault()
   collapseEmbedded()
   await nextTick()
   triggerButton.value?.focus({ preventScroll: true })
 }
-watch([() => JSON.stringify(props.source), () => props.folder], close)
+watch(inlineOnly, value => {
+  if (value) {
+    visible.value = true
+    error.value = ''
+    readCurrent()
+  }
+}, { immediate: true })
+watch(() => props.refreshKey, () => {
+  if (inlineOnly.value) readCurrent()
+})
+watch([() => JSON.stringify(props.source), () => props.folder], () => {
+  if (inlineOnly.value) {
+    error.value = ''
+    notice.value = ''
+    undo.value = undefined
+    readCurrent()
+    return
+  }
+  close()
+})
 onBeforeUnmount(close)
 
 function show() {
@@ -141,7 +161,7 @@ function play(list: SavedVideoPlaylist) {
       await openMountedPlaylistQueue(source.id, list.entries)
     }
     if (current()) {
-      close()
+      if (!inlineOnly.value) close()
       emit('played')
     }
   })
@@ -174,7 +194,7 @@ async function restore(event:MouseEvent){
 </script>
 
 <template>
-  <button ref="triggerButton" type="button" class="playlist-trigger" @keydown="embeddedKey" :title="t('savedM3uPlaylists')"
+  <button v-if="!inlineOnly" ref="triggerButton" type="button" class="playlist-trigger" @keydown="embeddedKey" :title="t('savedM3uPlaylists')"
     :class="{ 'playlist-trigger-embedded': embedded }" :aria-label="t('savedM3uPlaylists')"
     :aria-expanded="embedded ? visible : undefined" @click="embedded && visible ? collapseEmbedded() : show()">
     <ListVideo :size="17" />
@@ -189,7 +209,7 @@ async function restore(event:MouseEvent){
       <SavedPlaylistRecovery v-if="snapshotError.kind === 'damaged'" :ticket="snapshotError.ticket" @retry-focus="focusRetry" />
     </div>
     <div v-else ref="listRoot" class="playlist-lists" tabindex="-1" @keydown="embeddedKey">
-      <form v-if="'web' in source" class="saved-playlist-row" @submit.prevent="importWeb">
+      <form v-if="'web' in source && !hideWebImport" class="saved-playlist-row" @submit.prevent="importWeb">
         <a-input v-model="address" inputmode="url" :placeholder="t('m3uAddress')" :aria-label="t('m3uAddress')"
           :disabled="busy" :max-length="4096" />
         <a-button html-type="submit" :disabled="busy || !address.trim()">{{ t('m3uImport') }}</a-button>
@@ -223,8 +243,9 @@ async function restore(event:MouseEvent){
   display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
   border: 1px solid var(--color-border-2); background: var(--color-fill-1); color: inherit;
 }
-.playlist-trigger-embedded { width: auto; display: inline-flex; gap: 8px; border-radius: 8px; padding: 0 10px; margin-top: 12px; }
-.playlist-embedded { margin-top: 12px; }
+.playlist-trigger-embedded { width: auto; height: 36px; display: inline-flex; align-items: center; gap: 8px; border-radius: 10px; padding: 0 12px; margin-top: 14px; font-size: 13px; font-weight: 500; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.playlist-trigger-embedded:hover { border-color: var(--primary); }
+.playlist-embedded { margin-top: 12px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--secondary) 32%, transparent); }
 .playlist-lists { display: grid; gap: 16px; max-height: 50vh; overflow-y: auto; }
 .playlist-lists section { display: grid; gap: 8px; min-width: 0; }
 .saved-playlist-row { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }

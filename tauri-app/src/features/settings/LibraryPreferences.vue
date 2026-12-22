@@ -6,8 +6,12 @@ import { generalPreferences, seriesPreferences, setDisplayPreference } from '@/f
 import { resourceModulePrefs, setResourceModulePref, type ResourceModulePrefs } from '@/features/files/resourceModulePreferences'
 
 // Settings hosts can mount either page without changing the main library UI.
-const props = withDefaults(defineProps<{ mode?: 'all' | 'library' | 'series'; section?: 'all' | 'library' | 'series'; disabled?: boolean }>(), { disabled: false })
+const props = withDefaults(defineProps<{ mode?: 'all' | 'library' | 'series' | 'general'; section?: 'all' | 'library' | 'series' | 'general'; disabled?: boolean }>(), { disabled: false })
 const activeSection = computed(() => props.mode ?? props.section ?? 'all')
+const showLibraryCore = computed(() => activeSection.value === 'all' || activeSection.value === 'library')
+const showLayoutPrefs = computed(() => activeSection.value === 'all' || activeSection.value === 'general')
+const showSeriesPrefs = computed(() => activeSection.value === 'all' || activeSection.value === 'series')
+const showResourceModules = computed(() => activeSection.value === 'all' || activeSection.value === 'general')
 const settings = useSettingsStore()
 const en = computed(() => settings.value.language === 'en')
 const text = (zh: string, english: string) => en.value ? english : zh
@@ -42,9 +46,6 @@ const scopeSelects = [
 const versions = [
   { key: 'defaultVersion', zh: '合并后默认选择版本', en: 'Default merged version' },
   { key: 'playbackVersion', zh: '播放版本', en: 'Playback version' },
-] as const
-const optionalModuleToggles = [
-  { key: 'searchTab', zh: '搜索', en: 'Search' },
 ] as const
 const resourceModuleToggles = [
   { key: 'localFiles', zh: '本地文件', en: 'Local Files' },
@@ -91,7 +92,7 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
 <template>
   <div class="library-preferences">
     <p v-if="error" role="alert">{{ error }}</p>
-    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="library-preferences">
+    <fieldset v-if="showLibraryCore" :disabled="disabled" data-testid="library-preferences">
       <legend>{{ text('媒体库', 'Media library') }}</legend>
       <div class="preferences-card">
         <div v-for="item in generalToggles" :key="item.key" class="preference-row">
@@ -138,30 +139,32 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
             <option value="size">{{ text('大小', 'Size') }}</option>
           </select>
         </label>
-        <label class="preference-row">
-          <span>{{ text('默认布局', 'Default layout') }}</span>
-          <select
-            data-testid="general-defaultLayout"
-            :value="generalPreferences.defaultLayout === 'list' ? 'list' : 'grid'"
-            @change="changeSelect('general', 'defaultLayout', $event)"
-          >
-            <option value="grid">{{ text('网格', 'Grid') }}</option>
-            <option value="list">{{ text('列表', 'List') }}</option>
-          </select>
-        </label>
-        <div v-for="item in rememberToggles" :key="item.key" class="preference-row">
-          <span>{{ text(item.zh, item.en) }}</span>
-          <BpSwitch
-            :model-value="Boolean(generalPreferences[item.key])"
-            :data-testid="'general-' + item.key"
-            :aria-label="text(item.zh, item.en)"
-            :disabled="disabled"
-            @update:model-value="value => toggleSwitch('general', item.key, value)"
-          />
-        </div>
+        <template v-if="activeSection === 'all'">
+          <label class="preference-row">
+            <span>{{ text('默认布局', 'Default layout') }}</span>
+            <select
+              data-testid="general-defaultLayout"
+              :value="generalPreferences.defaultLayout === 'list' ? 'list' : 'grid'"
+              @change="changeSelect('general', 'defaultLayout', $event)"
+            >
+              <option value="grid">{{ text('网格', 'Grid') }}</option>
+              <option value="list">{{ text('列表', 'List') }}</option>
+            </select>
+          </label>
+          <div v-for="item in rememberToggles" :key="item.key" class="preference-row">
+            <span>{{ text(item.zh, item.en) }}</span>
+            <BpSwitch
+              :model-value="Boolean(generalPreferences[item.key])"
+              :data-testid="'general-' + item.key"
+              :aria-label="text(item.zh, item.en)"
+              :disabled="disabled"
+              @update:model-value="value => toggleSwitch('general', item.key, value)"
+            />
+          </div>
+        </template>
       </div>
     </fieldset>
-    <fieldset v-if="activeSection !== 'library'" :disabled="disabled" data-testid="series-preferences">
+    <fieldset v-if="showSeriesPrefs" :disabled="disabled" data-testid="series-preferences">
       <legend>{{ text('系列与版本', 'Series & versions') }}</legend>
       <div class="preferences-card">
         <div v-for="item in seriesToggles" :key="item.key" class="preference-row">
@@ -184,22 +187,7 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
         </label>
       </div>
     </fieldset>
-    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="optional-module-preferences">
-      <legend>{{ text('可选模块', 'Optional Modules') }}</legend>
-      <div class="preferences-card">
-        <div v-for="item in optionalModuleToggles" :key="item.key" class="preference-row">
-          <span>{{ text(item.zh, item.en) }}</span>
-          <BpSwitch
-            :model-value="resourceModulePrefs[item.key]"
-            :data-testid="'optional-module-' + item.key"
-            :aria-label="text(item.zh, item.en)"
-            :disabled="disabled"
-            @update:model-value="value => toggleResourceModule(item.key, value)"
-          />
-        </div>
-      </div>
-    </fieldset>
-    <fieldset v-if="activeSection !== 'series'" :disabled="disabled" data-testid="resource-module-preferences">
+    <fieldset v-if="showResourceModules" :disabled="disabled" data-testid="resource-module-preferences">
       <legend>{{ text('资源库 - 可选模块', 'Library - Optional Modules') }}</legend>
       <div class="preferences-card">
         <div v-for="item in resourceModuleToggles" :key="item.key" class="preference-row">
@@ -210,6 +198,32 @@ function changeSelect(group: 'general' | 'series', key: string, event: Event) {
             :aria-label="text(item.zh, item.en)"
             :disabled="disabled"
             @update:model-value="value => toggleResourceModule(item.key, value)"
+          />
+        </div>
+      </div>
+    </fieldset>
+    <fieldset v-if="showLayoutPrefs && activeSection === 'general'" :disabled="disabled" data-testid="layout-preferences">
+      <legend>{{ text('媒体库布局', 'Library layout') }}</legend>
+      <div class="preferences-card">
+        <label class="preference-row">
+          <span>{{ text('默认布局', 'Default layout') }}</span>
+          <select
+            data-testid="general-defaultLayout"
+            :value="generalPreferences.defaultLayout === 'list' ? 'list' : 'grid'"
+            @change="changeSelect('general', 'defaultLayout', $event)"
+          >
+            <option value="grid">{{ text('网格', 'Grid') }}</option>
+            <option value="list">{{ text('列表', 'List') }}</option>
+          </select>
+        </label>
+        <div v-for="item in rememberToggles" :key="item.key" class="preference-row">
+          <span>{{ text(item.zh, item.en) }}</span>
+          <BpSwitch
+            :model-value="Boolean(generalPreferences[item.key])"
+            :data-testid="'general-' + item.key"
+            :aria-label="text(item.zh, item.en)"
+            :disabled="disabled"
+            @update:model-value="value => toggleSwitch('general', item.key, value)"
           />
         </div>
       </div>
@@ -255,9 +269,10 @@ legend {
   border-top: 1px solid var(--bp-border-subtle);
 }
 select {
+  min-width: 148px;
   max-width: 55%;
   height: var(--bp-input-height);
-  padding: 0 10px;
+  padding: 0 12px;
   border: 1px solid var(--bp-border-strong);
   border-radius: var(--bp-radius-sm);
   background: var(--bp-surface-subtle);
@@ -269,7 +284,6 @@ select:focus-visible {
   outline: var(--bp-stroke-focus) solid var(--bp-border-focus);
   outline-offset: 2px;
 }
-fieldset:disabled,
 select:disabled {
   opacity: var(--bp-disabled-opacity);
 }

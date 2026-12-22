@@ -28,7 +28,6 @@ import {recoverRemoteOperationsWithPrompt as recoverRemoteOperations} from '@/fe
 import {createScanScheduler,scanTargets} from '@/features/library/scanScheduler'
 import { listen } from '@tauri-apps/api/event'
 import FilesHeader from '@/features/files/electron/FilesHeader.vue'
-import ElectronModal from '@/components/dialog/ElectronModal.vue'
 import { ArrowDownUp, Film, Folder, Heart, Home, Library, Link, PanelLeftClose, PanelLeftOpen, Play, Search, Settings, Sparkles, ChevronLeft, ChevronRight, ArrowUpRight, Music2, Clock3, Tv, CircleUserRound } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import BoxPlayerPro from '@/features/sources/BoxPlayerPro.vue'
@@ -53,40 +52,30 @@ import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import MainSidebarNav from '@/features/files/MainSidebarNav.vue'
-import { resourceModulePrefs, onResourceModulePrefsChanged } from '@/features/files/resourceModulePreferences'
+import { onResourceModulePrefsChanged, requestLibraryModule } from '@/features/files/resourceModulePreferences'
 import {cloudDriveEntries,preferredCloudEntry,cloudRoute,lastCloudAccountKey} from '@/features/files/cloudNavigation'
 import FileBrowser from '@/features/files/FileBrowser.vue'
 import { buildFileSidebarEntries, type FileSidebarEntry } from '@/features/files/sidebar'
 import { useI18n, type MessageKey } from '@/lib/i18n'
 import { t as tScan, useLocale as useScanLocale } from '@/features/files/electron/i18n'
 import { asAppError, isNative, openFile, openWebsite, openWindow, showContextMenu, playFile, nativeCall } from '@/platform/native'
-import SavedVideoPlaylists from '@/features/files/SavedVideoPlaylists.vue'
 function openTransfers(){void run(()=>openWindow('sources','transfers'))}
 const settings = useSettingsStore()
 const { t } = useI18n()
-const showVideoUrl = ref(false)
-const videoUrl = ref('')
-const openingVideoUrl = ref(false)
-const videoUrlError = ref('')
 const playUrlLabel = computed(() => settings.value.language === 'en' ? 'Play URL' : '播放网址')
-
-async function openVideoUrl() {
-  if (openingVideoUrl.value || !videoUrl.value.trim()) return
-  videoUrlError.value = ''
-  openingVideoUrl.value = true
-  try {
-    await nativeCall('player_open_video_url', { address: videoUrl.value.trim() })
-    videoUrl.value = ''
-    showVideoUrl.value = false
-  } catch (cause) {
-    videoUrlError.value = asAppError(cause).message
-  } finally {
-    openingVideoUrl.value = false
-  }
+function openNetworkLinksPage() {
+  select('files')
+  requestLibraryModule('network')
 }
 type Selection = { key: MessageKey | 'assistant'; source?: FileSidebarEntry; route?:string;serverRoute?:BrowseRoute }
 const agentStore = useAgentStore()
 const libraryPageTitle=ref(''),serverPageTitle=ref(''),filePageTitle=ref('')
+const fileModuleSubpageActive=ref(false)
+function onModuleSubpageEvent(event: Event) {
+  fileModuleSubpageActive.value = Boolean((event as CustomEvent<boolean>).detail)
+}
+onMounted(() => window.addEventListener('boxplayer:module-subpage-active', onModuleSubpageEvent))
+onUnmounted(() => window.removeEventListener('boxplayer:module-subpage-active', onModuleSubpageEvent))
 const fileWorkspace=ref<InstanceType<typeof FileBrowser>>(),fileCanBack=ref(false)
 const fileNavigationRevision = ref(0)
 const serverWorkspace=ref<InstanceType<typeof ServerWorkspace>>(),serverCanBack=ref(false)
@@ -543,12 +532,10 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
     </WindowBar>
     <div class="main-layout" :class="{ collapsed, 'with-window-title-bar': hasWindowsControls }">
       <aside class="sidebar">
-        <template v-if="resourceModulePrefs.searchTab">
-          <form v-if="!collapsed" class="search-box" role="search" @submit.prevent="search">
-            <Search :size="16" /><input ref="sidebarSearchInput" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" />
-          </form>
-          <button v-else class="sidebar-search-trigger" type="button" :aria-label="t('search')" :title="t('searchShort')" @click="run(openSidebarSearch)"><Search :size="19" /></button>
-        </template>
+        <form v-if="!collapsed" class="search-box" role="search" @submit.prevent="search">
+          <Search :size="16" /><input ref="sidebarSearchInput" v-model="searchText" @input="scheduleSearch" :placeholder="selectedServer ? '搜索 '+selectedServer.name : t('searchShort')" :aria-label="t('search')" />
+        </form>
+        <button v-else class="sidebar-search-trigger" type="button" :aria-label="t('search')" :title="t('searchShort')" @click="run(openSidebarSearch)"><Search :size="19" /></button>
         <MainSidebarNav :cloud-entries="cloudEntries" @open-cloud="openCloud" :entries="fileEntries" :collapsed="collapsed" :selected-key="selected.key === 'assistant' ? 'search' : selected.key" :selected-route="selected.route" :selected-source-id="selected.source?.id" @select="select" @catalog="selectSidebarCatalog" @server="openServer" @select-source="selectSource" />
         <footer class="sidebar-footer">
           <div class="sidebar-actions">
@@ -556,7 +543,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
             <Button variant="ghost" size="icon" :disabled="settings.preview || !settings.ready || settings.saving" :aria-label="collapsed ? t('expand') : t('collapse')" :title="collapsed ? t('expand') : t('collapse')" @click="run(toggleSidebar)"><component :is="collapsed ? PanelLeftOpen : PanelLeftClose" :size="18" /></Button>
             <template v-if="!collapsed">
               <Button variant="ghost" size="icon" :aria-label="playUrlLabel" :title="playUrlLabel"
-                      @click="videoUrlError = ''; showVideoUrl = true"><Link :size="18" /></Button>
+                      @click="openNetworkLinksPage"><Link :size="18" /></Button>
               <Button variant="ghost" size="icon" :aria-label="t('settings')" :title="t('settings')" @click="run(() => openWindow('settings'))"><Settings :size="18" /></Button>
               <Button variant="ghost" size="icon" :aria-label="t('account')" :title="t('account')" @click="showBoxPlayerAccount = true"><CircleUserRound :size="18" /></Button>
             </template>
@@ -571,7 +558,7 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
       </aside>
       <main class="main-content">
         <WindowBar v-show="!mediaRoute && !libraryDetail && !(selectedServer && serverDetailActive)" :controls="!hasWindowsControls" :class="{'electron-files-window-bar':!selectedServer}">
-          <FilesHeader v-if="selected.key==='files'&&!selectedServer" :title="selectionTitle" @back="selected.source||history.length||fileCanBack?back():select('home')"><button type="button" class="files-agent-toggle" :class="{ active: agentStore.drawerOpen }" title="展开/收起网盘助手 (⌘I / Ctrl+I)" data-testid="files-agent-toggle" @click="agentStore.drawerOpen = !agentStore.drawerOpen"><Sparkles :size="14" /><span>AI 助手</span></button><div id="file-toolbar-actions"/></FilesHeader><LibraryHeader v-else-if="selected.key!=='files'" v-show="!(selected.key==='library'&&!selected.route)" :title="selectionTitle" :home="(selected.route||selected.key)==='home'" @back="back"><div id="library-toolbar-actions"/></LibraryHeader><div v-else class="toolbar"><Button v-if="(selected.route||selected.key)!=='home'&&(history.length||(selected.key==='files'&&(selectedServer?serverCanBack:fileCanBack)))" class="toolbar-back" variant="outline" size="icon" :aria-label="t('back')" @click="back"><ChevronLeft :size="20" /></Button><span class="toolbar-title">{{ selectionTitle }}</span><div class="toolbar-spacer" /><div v-if="selected.key === 'files'" id="file-toolbar-actions" /><div v-else id="library-toolbar-actions"/></div>
+          <FilesHeader v-if="selected.key==='files'&&!selectedServer&&!fileModuleSubpageActive" :title="selectionTitle" @back="selected.source||history.length||fileCanBack?back():select('home')"><button type="button" class="files-agent-toggle" :class="{ active: agentStore.drawerOpen }" title="展开/收起网盘助手 (⌘I / Ctrl+I)" data-testid="files-agent-toggle" @click="agentStore.drawerOpen = !agentStore.drawerOpen"><Sparkles :size="14" /><span>AI 助手</span></button><div id="file-toolbar-actions"/></FilesHeader><div v-else-if="selected.key==='files'&&!selectedServer&&fileModuleSubpageActive" class="toolbar module-subpage-drag-bar"><div class="toolbar-spacer" /></div><LibraryHeader v-else-if="selected.key!=='files'" v-show="!(selected.key==='library'&&!selected.route)" :title="selectionTitle" :home="(selected.route||selected.key)==='home'" @back="back"><div id="library-toolbar-actions"/></LibraryHeader><div v-else class="toolbar"><Button v-if="(selected.route||selected.key)!=='home'&&(history.length||(selected.key==='files'&&(selectedServer?serverCanBack:fileCanBack)))" class="toolbar-back" variant="outline" size="icon" :aria-label="t('back')" @click="back"><ChevronLeft :size="20" /></Button><span class="toolbar-title">{{ selectionTitle }}</span><div class="toolbar-spacer" /><div v-if="selected.key === 'files'" id="file-toolbar-actions" /><div v-else id="library-toolbar-actions"/></div>
         </WindowBar>
         <div ref="contentBody" class="content-body" :class="{'files-content':selected.key==='files'&&!selectedServer,'server-content':selected.key==='files'&&!!selectedServer,'media-content':!!mediaRoute,'library-detail-content':libraryDetail,'assistant-content':selected.key==='assistant'||!!selected.route?.startsWith('acquisition:')}">
           <MediaWorkspace v-if="mediaVisited.music" v-show="mediaRoute==='music'" kind="music" :active="mediaRoute==='music'" embedded :payload="mediaPayload?.view!=='bookLibrary'?mediaPayload:undefined"/>
@@ -614,15 +601,6 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
     <DocumentAIHost/>
     <PdfToolsHost/>
     <IntelligenceDriveDialogHost/>
-    <ElectronModal v-if="showVideoUrl" :title="playUrlLabel" :busy="openingVideoUrl" @close="showVideoUrl = false">
-      <form class="video-url-form" @submit.prevent="openVideoUrl">
-        <input v-model="videoUrl" type="url" :aria-label="playUrlLabel" placeholder="https://"
-               required :disabled="openingVideoUrl" maxlength="4096" />
-        <Button type="submit" :disabled="openingVideoUrl || !videoUrl.trim()">{{ playUrlLabel }}</Button>
-        <p v-if="videoUrlError" role="alert">{{ videoUrlError }}</p>
-      </form>
-      <SavedVideoPlaylists :source="{web:true}" embedded @played="showVideoUrl = false" />
-    </ElectronModal>
     <BoxPlayerPro v-if="showPro" @close="closePro" @account="openProAccount" />
     <BoxPlayerAccount v-if="showBoxPlayerAccount" @close="showBoxPlayerAccount=false"/>
     <Transition name="startup-splash-fade">
@@ -641,9 +619,6 @@ onUnmounted(() => {mainDisposed=true;favoriteHandoffUnlisten?.();stopBackgroundI
 <style scoped>
 .with-window-title-bar .sidebar { padding-top: 10px; }
 .main-window-title { font-size: var(--bp-type-compact-size); font-weight: var(--bp-weight-semibold); }
-.video-url-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--bp-space-3); }
-.video-url-form input { min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--bp-radius-sm); }
-.video-url-form p { grid-column: 1 / -1; color: var(--destructive); }
 .files-agent-toggle{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:1px solid var(--border);border-radius:999px;background:var(--secondary);color:var(--foreground);font-size:12px;font-weight:600;cursor:pointer}
 .files-agent-toggle.active,.files-agent-toggle:hover{border-color:var(--primary);color:var(--primary)}
 .files-with-agent-shell{display:flex;flex:1;min-width:0;min-height:0;height:100%;overflow:hidden;position:relative}
