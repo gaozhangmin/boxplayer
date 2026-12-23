@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.10",
+  "base_tag": "v6.0.9",
+  "base_commit": "cf1d6c018606b1f553eac7bd326d9ac64ebcd46f",
+  "diff_sha256": "aff911f0683980fbcc95c824b3c2e11c2a6f62ffc2a0e168bdfa4585ffdc359e",
+  "notes": {
+    "zh-Hans": "### 修复\n- 对齐 Apple 媒体服务器首页默认展示规则（默认仅显示视频库与服务端收藏分类），并消除首页管理中内置分类与实际媒体库的电影、电视剧重复项（#551）。\n- 修复 Jellyfin/Emby「接下来观看」（Shows/NextUp）查询误带 Recursive 与 IncludeItemTypes 过滤参数的问题（#551）。\n- 修复 NFO XML 无效或包含不安全 DTD 声明时中断刮削的问题，容错回退至 TMDB 文件名匹配。",
+    "zh-Hant": "### 修正\n- 對齊 Apple 媒體伺服器首頁預設顯示規則（預設僅顯示影片庫與伺服器端收藏分類），並消除首頁管理中內建分類與實際媒體庫的電影、電視劇重複項（#551）。\n- 修正 Jellyfin/Emby「接下來觀看」（Shows/NextUp）查詢誤帶 Recursive 與 IncludeItemTypes 過濾參數的問題（#551）。\n- 修正 NFO XML 無效或包含不安全 DTD 聲明時中斷擷取的問題，容錯回退至 TMDB 檔名比對。",
+    "en-US": "### Fixed\n- Aligned media server Home defaults with Apple (showing only video libraries and server favorite categories by default) and removed duplicate movie/show entries between built-in categories and actual libraries in Home Management (#551).\n- Omitted erroneous Recursive and IncludeItemTypes query filters on Jellyfin/Emby Shows/NextUp requests (#551).\n- Hardened NFO XML parsing to reject unsupported roots or unsafe DTD declarations and fall back to TMDB filename matching."
+  }
+}
