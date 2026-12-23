@@ -30,7 +30,7 @@ import { useVideoCatalog } from '../library/catalog'
 import { serverPlaybackItem } from './playbackItem'
 import { createServerPlaylist, deleteServerPlaylist, deleteServerMedia, listServerPlaylists, serverPlaylistMembership, setServerPlaylistMembership, type ServerPlaylist } from '../sources/playlists'
 import { browseServer, createPlexCatalogPager, serverHomeStatistics, serverDetail, setWatched, isServerPlaylistCandidate, collectPlayable, collectEpisodeQueue, categories, favoriteTypes, sortFields, facetNames, serverFacets, similarServerItems, needsLocalSort, compareItems, allServerItems, type BrowseRoute, type BrowseOptions, type ServerItem, type ServerPage, type Category, type FacetEntry, type ServerPerson } from './workspace'
-import { readPreferences, writePreferences, putFavorite, routeKey, type ServerPreferences, type Favorite } from './preferences'
+import { readPreferences, writePreferences, putFavorite, routeKey, effectiveServerHomeKeys, isCategoryCoveredByLibraries, SERVER_FAVORITE_HOME_CATEGORIES, type ServerPreferences, type Favorite } from './preferences'
 import { isLocalCoverData, validServerCover } from './cover'
 import ServerArtwork from './ServerArtwork.vue'
 import DownloadChoiceDialog from '@/features/library/detailDialogs/DownloadChoiceDialog.vue'
@@ -89,7 +89,12 @@ const ratingItem = ref<ServerItem>(), shareItem = ref<ServerItem>()
 let generation = 0, operation = 0, alive = true
 function isCurrentAccount(account: Account) { return alive && account.id === props.account.id && account.providerId === props.account.providerId && account.baseUrl === props.account.baseUrl && account.userId === props.account.userId }
 const title = computed(() => ['home', 'root'].includes(route.value.kind) ? props.account.name : route.value.title)
-const choices = computed(() => [...categories.map(c => ({ key: c.id, title: c.title, route: categoryRoute(c.id, c.title) })), ...libraries.value.map(item => ({ key: `library:${item.id}`, title: item.name, route: serverContainerRoute(item) }))])
+const choices = computed(() => [
+  ...categories.filter(c => !isCategoryCoveredByLibraries(c, libraries.value)).map(c => ({ key: c.id, title: c.title, route: categoryRoute(c.id, c.title) })),
+  ...libraries.value.map(item => ({ key: `library:${item.id}`, title: item.name, route: serverContainerRoute(item) })),
+  ...(props.account.providerId === 'plex' ? [] : SERVER_FAVORITE_HOME_CATEGORIES.map(fav => ({ key: fav.id, title: fav.title, route: categoryRoute('favorites', fav.title, fav.type) }))),
+])
+const effectiveHomeKeys = computed(() => effectiveServerHomeKeys(props.account.providerId, preferences.value, libraries.value))
 const visibleItems = computed(() => route.value.kind === 'root' || needsLocalSort(props.account, options.value.sort) ? [...items.value].sort((a, b) => compareItems(a, b, options.value.sort || 'sortName', options.value.descending, seed.value)) : items.value)
 
 const selectedItems = computed(() => items.value.filter(item => selected.value.includes(item.id)))
@@ -191,7 +196,7 @@ async function loadHomeRow(row: HomeRow, interactive = false) {
 function syncHomeRows() {
   const available = new Map(choices.value.map(choice => [choice.key, choice]))
   const existing = new Map(homeRows.value.map(row => [row.key, row]))
-  homeRows.value = preferences.value.home.flatMap(key => {
+  homeRows.value = effectiveHomeKeys.value.flatMap(key => {
     const choice = available.get(key)
     return choice ? [existing.get(key) ?? { ...choice, items: [], viewport: {}, requested: false, loading: false }] : []
   })
@@ -612,7 +617,7 @@ const { ambientStyle: serverAmbientStyle } = useWorkspaceAmbient({
     <template v-else><button v-for="mode in (['play','loop','shuffle'] as const)" :key="mode" role="menuitem" :disabled="working" @click="play(menu.target,mode,menu.item);menu=undefined">{{{play:'播放',loop:'循环播放',shuffle:'随机播放'}[mode]}}</button><template v-if="menu.favorite?.content"><button role="menuitem" @click="toggleContentFavorite">收藏</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><template v-else-if="menu.favorite"><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!))">从收藏夹中移除</button><button role="menuitem" @click="prompt={kind:'rename',route:menu.target,favorite:menu.favorite,value:menu.favorite.title};menu=undefined">重命名收藏夹</button><button role="menuitem" @click="safely(async()=>mutateFavorite(menu!.favorite!,{hiddenOnHome:!menu!.favorite!.hiddenOnHome}))">{{menu.favorite.hiddenOnHome?'在主屏幕显示':'在主屏幕隐藏'}}</button><button role="menuitem" @click="openCover(menu.favorite)">选择封面</button></template><button v-else role="menuitem" @click="askFavorite(menu.target,menu.item)">添加到收藏夹</button></template>
 
   </AnchoredMenu>
-  <ServerHomeManager v-if="manager" :choices="choices" :visible="preferences.home" @close="manager=false" @save="keys=>{changePreference({home:keys});manager=false;if(route.kind==='home')void load()}"/>
+  <ServerHomeManager v-if="manager" :choices="choices" :visible="effectiveHomeKeys" @close="manager=false" @save="keys=>{changePreference({home:keys,homeCustomized:true});manager=false;if(route.kind==='home')void load()}"/>
   <ElectronModal v-if="prompt" :title="prompt.kind==='delete'?'确认删除':prompt.kind==='cover'?'选择封面':prompt.kind==='rename'?'重命名收藏夹':'添加到收藏夹'" :busy="working" @close="prompt=undefined;favoriteQueue=[]" @submit.prevent="submitPrompt"><form class="server-prompt-form" :aria-label="prompt.kind === 'delete' ? '确认删除' : '收藏夹设置'"><p v-if="prompt.kind === 'delete'">{{ prompt.value }}：此操作会删除服务器中的内容。</p><div v-if="prompt.kind === 'cover'"><button type="button" :disabled="working" @click="chooseCoverImage">选择图片</button><button type="button" :disabled="working" @click="prompt.value = ''">恢复默认封面</button><span v-if="prompt.value" class="cover-choice"><ServerArtwork :account="account" :path="prompt.value" alt="封面预览" /></span></div><label v-if="prompt.kind !== 'delete' && !isLocalCoverData(prompt.value)">{{ prompt.kind === 'cover' ? '或使用服务器图片相对路径' : '名称' }}<input v-model="prompt.value" :required="prompt.kind !== 'cover'" /></label><div v-if="prompt.kind === 'cover'" class="cover-grid"><button v-for="cover in coverChoices" :key="cover.path" type="button" :aria-pressed="prompt.value === cover.path" @click="prompt.value = cover.path"><span class="cover-choice"><ServerArtwork :account="account" :path="cover.path" :alt="cover.title" /></span>{{ cover.title }}</button></div><div class="server-prompt-footer"><button type="button" @click="prompt=undefined;favoriteQueue=[]">取消</button><button :disabled="working" class="primary">保存</button></div></form></ElectronModal>
   <DownloadChoiceDialog v-if="downloadChoice" :single-disabled="!downloadChoice.playable" @close="downloadChoice=undefined" @choose="chooseDetailDownload"/>
   <ServerPlaylistPicker v-if="playlistDialog&&playlistItem" :account="account" :item="playlistItem" @close="playlistDialog=false"/>
