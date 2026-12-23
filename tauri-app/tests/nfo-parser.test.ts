@@ -33,6 +33,12 @@ describe('Tauri TMM / Kodi NFO parser', () => {
     })
   })
 
+  it('rejects unsupported or invalid XML instead of treating nested metadata as a valid NFO', () => {
+    expect(parseNfoXml('<unsupported><movie><title>Wrong Title</title></movie></unsupported>')).toBeNull()
+    expect(parseNfoXml('<movie><title>Incomplete</title>')).toBeNull()
+    expect(parseNfoXml('<!DOCTYPE movie [<!ENTITY custom "Bad">]><movie><title>&custom;</title></movie>')).toBeNull()
+  })
+
   it('merges show and episode NFOs and assigns stable negative synthetic IDs offline', () => {
     const show = parseNfoXml(`<tvshow><title>Show Title</title><year>2024</year></tvshow>`)
     const ep = parseNfoXml(`<episodedetails><title>Pilot</title><season>1</season><episode>1</episode></episodedetails>`)

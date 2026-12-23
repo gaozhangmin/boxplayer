@@ -742,3 +742,32 @@ it('retries a batch removal against the latest revision and preserves other coll
  expect(catalog.data.playlists).toEqual({mix: [kept.id]})
  expect(catalog.data.series).toEqual({series: [kept.id]})
 })
+
+it('falls back to default filename metadata on invalid or unreadable NFO and preserves TMDB misses',async()=>{
+ vi.mocked(localSources).mockResolvedValue([{id:'s',name:'Synthetic',path:'/synthetic'}])
+ const names=['Broken.2021.mkv','Unreadable.2022.mkv','Miss.2023.mkv']
+ const entries=names.flatMap(name=>[name,name.replace(/\.mkv$/,'.nfo')].map(path=>({id:path,name:path,relativePath:path,isDirectory:false,playable:path.endsWith('.mkv'),size:42,modified:0})))
+ vi.mocked(localList).mockResolvedValue({sourceId:'s',relativePath:'',parentPath:null,entries})
+ useSettingsStore().value.nfoScrapingEnabled=true
+ const original=vi.mocked(nativeCall).getMockImplementation()!
+ vi.mocked(nativeCall).mockImplementation(async(command,args:any)=>{
+  if(command==='local_read_text'){
+   if(args.relativePath.startsWith('Unreadable'))throw Error('NFO read failed')
+   return '<unsupported><movie><title>Wrong title</title><uniqueid type="tmdb">999</uniqueid></movie></unsupported>'
+  }
+  if(command==='catalog_metadata'){
+   if(args.query==='broken')return {id:123,title:'Broken',release_date:'2021-01-01'}
+   if(args.query==='unreadable')return {id:124,title:'Unreadable',release_date:'2022-01-01'}
+   return {code:404}
+  }
+  return original(command,args)
+ })
+ const catalog=useVideoCatalog();await catalog.scan('s')
+ const queries=vi.mocked(nativeCall).mock.calls.filter(([command])=>command==='catalog_metadata').map(([,args])=>args as any)
+ expect(queries.map(args=>args.query)).toEqual(expect.arrayContaining(['broken','unreadable','miss']))
+ expect(queries.every(args=>!args.tmdbId)).toBe(true)
+ expect(catalog.items).toHaveLength(3)
+ expect(catalog.items.find(item=>item.fileName===names[0])).toMatchObject({type:'movie',tmdbId:123,metadataSource:'tmdb'})
+ expect(catalog.items.find(item=>item.fileName===names[1])).toMatchObject({type:'movie',tmdbId:124,metadataSource:'tmdb'})
+ expect(catalog.items.find(item=>item.fileName===names[2])).toMatchObject({type:'unmatched',fileId:names[2]})
+})

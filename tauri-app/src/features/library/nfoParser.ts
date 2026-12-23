@@ -174,6 +174,18 @@ export function parseNfoXml(rawXml: string): ParsedNfoMetadata | null {
     .replace(/^\uFEFF/, '')
     .replace(/&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
 
+  // Treat invalid or unsupported XML as absent metadata so the catalog can
+  // continue its normal filename/TMDB lookup. Never process DTDs or entities.
+  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(sanitized)) return null
+  try {
+    const document = new DOMParser().parseFromString(sanitized, 'application/xml')
+    const root = document.documentElement
+    if (!root || !/^(movie|tvshow|episodedetails)$/i.test(root.tagName)
+      || document.getElementsByTagName('parsererror').length) return null
+  } catch {
+    return null
+  }
+
   const rootMatch = sanitized.match(/<(movie|tvshow|episodedetails)\b[^>]*>([\s\S]*?)<\/\1>/i)
   if (!rootMatch) return null
   const kind = rootMatch[1].toLowerCase() as ParsedNfoKind
