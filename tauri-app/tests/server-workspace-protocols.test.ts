@@ -314,6 +314,16 @@ it('requests movies and episodes for Emby continue watching', async () => {
  expect(url.searchParams.get('IncludeItemTypes')).toBe('Movie,Episode')
 })
 
+it('queries Shows/NextUp without Recursive or Movie,Series,Video type filtering', async () => {
+ vi.mocked(json).mockResolvedValueOnce({Items:[],TotalRecordCount:0})
+ await browseServer(account('jellyfin'),{kind:'category',category:'nextup',title:'接下来观看'})
+ const url=new URL(vi.mocked(json).mock.lastCall![2])
+ expect(url.pathname).toBe('/prefix/Shows/NextUp')
+ expect(url.searchParams.get('UserId')).toBe('u/a')
+ expect(url.searchParams.has('Recursive')).toBe(false)
+ expect(url.searchParams.has('IncludeItemTypes')).toBe(false)
+})
+
 it('uses Plex audience and critic ratings in their original categories', () => {
  const base = {ratingKey: 'movie', type: 'movie', title: 'Movie', rating: 7.2, audienceRating: 9.1}
  expect(normalizeItem(base, true)).toMatchObject({rating: 9.1, criticRating: 72,
