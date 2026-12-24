@@ -196,6 +196,16 @@ pub struct PlaybackContext {
     #[serde(skip)]
     pub(crate) media_format: Option<crate::playback_diagnostics::MediaFormat>,
 }
+impl PlaybackContext {
+    pub(crate) fn normalized_play_method(&self) -> &'static str {
+        match self.play_method {
+            "DirectPlay" => "direct_play",
+            "DirectStream" => "direct_stream",
+            "Transcode" => "transcode",
+            _ => "unknown",
+        }
+    }
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resolution {
@@ -279,6 +289,49 @@ fn external_subtitles(
     }
     Ok(result)
 }
+fn direct_play_url(
+    account: &Account,
+    item_id: &str,
+    source_id: &str,
+    source: &Value,
+    play_session_id: &str,
+) -> Result<String, AppError> {
+    if account.provider_id == "emby" {
+        if let Some(raw) = source["DirectStreamUrl"]
+            .as_str()
+            .filter(|value| !value.is_empty())
+        {
+            return absolute(account, raw);
+        }
+    }
+    let mut stream = url::Url::parse(&endpoint(account, "Videos/")).unwrap();
+    stream
+        .path_segments_mut()
+        .unwrap()
+        .pop_if_empty()
+        .push(item_id)
+        .push("stream");
+    {
+        let mut query = stream.query_pairs_mut();
+        query.extend_pairs([
+            ("Static", "true"),
+            ("MediaSourceId", source_id),
+            ("DeviceId", account.device_id.as_str()),
+        ]);
+        if !play_session_id.is_empty() {
+            query.append_pair("PlaySessionId", play_session_id);
+        }
+        if let Some(tag) = source["ETag"]
+            .as_str()
+            .or_else(|| source["Etag"].as_str())
+            .filter(|value| !value.is_empty())
+        {
+            query.append_pair("Tag", tag);
+        }
+    }
+    Ok(stream.into())
+}
+
 fn select<'a>(
     sources: &'a [Value],
     direct_only: bool,
@@ -855,20 +908,9 @@ async fn negotiate(
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| error("服务器媒体源缺少标识"))?;
+    let play_session_id = data["PlaySessionId"].as_str().unwrap_or("");
     let url = if method == "DirectPlay" {
-        let mut stream = url::Url::parse(&endpoint(&account, "Videos/")).unwrap();
-        stream
-            .path_segments_mut()
-            .unwrap()
-            .pop_if_empty()
-            .push(item_id)
-            .push("stream");
-        stream.query_pairs_mut().extend_pairs([
-            ("Static", "true"),
-            ("MediaSourceId", source_id),
-            ("DeviceId", account.device_id.as_str()),
-        ]);
-        stream.into()
+        direct_play_url(&account, item_id, source_id, source, play_session_id)?
     } else {
         let key = if method == "DirectStream" {
             "DirectStreamUrl"
@@ -905,7 +947,7 @@ async fn negotiate(
     }
     let context = PlaybackContext {
         media_source_id: source_id.into(),
-        play_session_id: data["PlaySessionId"].as_str().unwrap_or("").into(),
+        play_session_id: play_session_id.into(),
         play_method: method,
         audio_stream_index: resolved_audio,
         subtitle_stream_index: resolved_subtitle,
@@ -1330,6 +1372,52 @@ mod protocol_tests {
             );
         }
         task.abort();
+    }
+
+    #[test]
+    fn emby_direct_play_prefers_direct_stream_url_and_includes_session_and_tag() {
+        let emby = Account {
+            id: "emby-acc".into(),
+            provider_id: "emby".into(),
+            name: "Emby".into(),
+            base_url: "http://emby.test:8096/emby".into(),
+            user_id: "user1".into(),
+            device_id: "dev1".into(),
+            auth_origins: vec!["http://emby.test:8096".into()],
+        };
+        let with_direct = json!({
+            "Id": "src-1",
+            "ETag": "etag-abc",
+            "DirectStreamUrl": "/Videos/42/stream.mkv?Static=true&MediaSourceId=src-1&PlaySessionId=ps-1&api_key=tok",
+        });
+        assert_eq!(
+            direct_play_url(&emby, "42", "src-1", &with_direct, "ps-1").unwrap(),
+            "http://emby.test:8096/emby/Videos/42/stream.mkv?Static=true&MediaSourceId=src-1&PlaySessionId=ps-1&api_key=tok"
+        );
+
+        let without_direct = json!({
+            "Id": "src-1",
+            "ETag": "etag-abc",
+        });
+        let fallback = direct_play_url(&emby, "42", "src-1", &without_direct, "ps-1").unwrap();
+        let parsed = url::Url::parse(&fallback).unwrap();
+        assert_eq!(parsed.path(), "/emby/Videos/42/stream");
+        let params: std::collections::BTreeMap<_, _> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(params.get("Static").map(String::as_str), Some("true"));
+        assert_eq!(params.get("MediaSourceId").map(String::as_str), Some("src-1"));
+        assert_eq!(params.get("DeviceId").map(String::as_str), Some("dev1"));
+        assert_eq!(params.get("PlaySessionId").map(String::as_str), Some("ps-1"));
+        assert_eq!(params.get("Tag").map(String::as_str), Some("etag-abc"));
+
+        let jellyfin = Account {
+            provider_id: "jellyfin".into(),
+            base_url: "http://emby.test:8096".into(),
+            ..emby
+        };
+        let jf_url = direct_play_url(&jellyfin, "42", "src-1", &with_direct, "ps-1").unwrap();
+        assert!(jf_url.starts_with("http://emby.test:8096/Videos/42/stream?"));
+        assert!(jf_url.contains("PlaySessionId=ps-1"));
+        assert!(jf_url.contains("Tag=etag-abc"));
     }
 }
 

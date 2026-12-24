@@ -1310,6 +1310,7 @@ fn run_worker(
     };
     let observes_tracks = mpv.observe_changes("track-list", TRACK_LIST_OBSERVER);
     let observes_chapters = mpv.observe_changes("chapter-list", CHAPTER_LIST_OBSERVER);
+    mpv.enable_error_log_classifier();
     let mut tracks_changed = true;
     let mut chapters_changed = true;
     let mut hdr = hdr::HdrOutput::default();
@@ -1333,6 +1334,7 @@ fn run_worker(
     let mut stopping = false;
     let mut hls_recoveries = 0usize;
     let mut diagnostic: Option<Incident> = None;
+    let mut load_started = Instant::now();
     let mut recovery_position: Option<f64> = None;
     let mut pending_seek: Option<PendingSeek> = None;
     let mut remote_subtitles: Vec<Subtitle> = Vec::new();
@@ -1408,6 +1410,7 @@ fn run_worker(
             remote_subtitles.clear();
             sidecars.reset(&mut mpv);
             owner.publish(app, state.clone());
+            load_started = Instant::now();
             let result = load(&mut mpv, &queue[index], gateway, library, &mut proxies,
                 &mut state, app, &load_cancel);
             if load_cancel.is_cancelled() {
@@ -1419,7 +1422,12 @@ fn run_worker(
                     load_failed = true;
                     let _ = mpv.command(&["stop"]);
                     proxies.clear();
-                    if let Some(report) = Incident::start(app, &state, &queue[index].media.url, "resolve_source", None) {
+                    let ctx = crate::playback_diagnostics::FailureContext {
+                        gateway_error: Some(crate::playback_diagnostics::resolve_error_code(&error.code)),
+                        elapsed_ms: Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32),
+                        ..Default::default()
+                    };
+                    if let Some(report) = Incident::start_with_context(app, &state, &queue[index].media.url, "resolve_source", None, ctx) {
                         report.finish("failed", "resolve_source");
                     }
                     state.state = "error".into();
@@ -1825,15 +1833,16 @@ fn run_worker(
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
             let change = pending_quality.take().unwrap();
-            let (gw_status, gw_code) = proxies
+            let gw_diag = proxies
                 .urls
                 .first()
-                .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
-                .unwrap_or((None, None));
+                .and_then(|url| tauri::async_runtime::block_on(gateway.last_diagnostic_snapshot(url)));
+            let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
             refresh_diagnostic_format(&mpv, &mut state);
-            Incident::record_failure_with_gateway(
+            Incident::record_failure_with_context(
                 &mut diagnostic, app, &state, &queue[index].media.url,
-                "open_input", None, gw_status, gw_code,
+                "open_input", None,
+                crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms),
             );
             if let Some(report) = &mut diagnostic { report.retry(); }
             let _ = change.reply.send(Err(quality_unavailable()));
@@ -2016,15 +2025,16 @@ fn run_worker(
                             if pending_quality.is_some() {
                                 if end.error < 0 {
                                     let change = pending_quality.take().unwrap();
-                                    let (gw_status, gw_code) = proxies
+                                    let gw_diag = proxies
                                         .urls
                                         .first()
-                                        .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
-                                        .unwrap_or((None, None));
+                                        .and_then(|url| tauri::async_runtime::block_on(gateway.last_diagnostic_snapshot(url)));
+                                    let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
                                     refresh_diagnostic_format(&mpv, &mut state);
-                                    Incident::record_failure_with_gateway(
+                                    Incident::record_failure_with_context(
                                         &mut diagnostic, app, &state, &queue[index].media.url,
-                                        "open_input", Some(end.error), gw_status, gw_code,
+                                        "open_input", Some(end.error),
+                                        crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms),
                                     );
                                     if let Some(report) = &mut diagnostic { report.retry(); }
                                     let _ = change.reply.send(Err(quality_unavailable()));
@@ -2034,15 +2044,25 @@ fn run_worker(
                             }
                             if end.error < 0 {
                                 let stage = if loaded { "during_playback" } else { "open_input" };
-                                let (gw_status, gw_code) = proxies
+                                let gw_diag = proxies
                                     .urls
                                     .first()
-                                    .and_then(|url| tauri::async_runtime::block_on(gateway.last_failure_diagnostic(url)))
-                                    .unwrap_or((None, None));
+                                    .and_then(|url| tauri::async_runtime::block_on(gateway.last_diagnostic_snapshot(url)));
+                                let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
+                                let mut ctx = crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms);
+                                if let Some(mpv_class) = mpv.take_last_error_class() {
+                                    if ctx.gateway_error.is_none() && ctx.http_status.is_none() {
+                                        if let Some(status) = mpv_class.strip_prefix("http_").and_then(|s| s.parse::<u16>().ok()) {
+                                            ctx.http_status = Some(status);
+                                        } else {
+                                            ctx.gateway_error = Some(mpv_class.to_owned());
+                                        }
+                                    }
+                                }
                                 refresh_diagnostic_format(&mpv, &mut state);
-                                Incident::record_failure_with_gateway(
+                                Incident::record_failure_with_context(
                                     &mut diagnostic, app, &state, &queue[index].media.url,
-                                    stage, Some(end.error), gw_status, gw_code,
+                                    stage, Some(end.error), ctx,
                                 );
                                 if !loaded
                                     && ffi::is_iso_fallback_error(end.error)

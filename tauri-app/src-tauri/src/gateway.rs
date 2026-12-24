@@ -32,6 +32,11 @@ const MEDIA_RANGE_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
 ];
 const MEDIA_RANGE_RECOVERY_WINDOW: Duration = Duration::from_secs(3);
+// Match OpenList's quark_uc native proxy profile (Concurrency: 3, PartSize: 10 MiB).
+const QUARK_PROXY_CONCURRENCY: usize = 3;
+const QUARK_PROXY_PART_SIZE: u64 = 10 * 1024 * 1024;
+const CONCURRENT_PREFETCH_THRESHOLD: u64 = 256 * 1024;
+const CONCURRENT_QUEUE_CAPACITY: usize = 32;
 const EARLY_CANCEL_TTL: Duration = Duration::from_secs(30);
 const MAX_EARLY_CANCEL_IDS: usize = 1024;
 
@@ -172,6 +177,46 @@ impl ProxyFailure {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProxyResponseMeta {
+    pub status: u16,
+    pub content_category: Option<&'static str>,
+    pub redirect_count: u8,
+    pub response_ms: u32,
+    pub range_supported: Option<bool>,
+    pub is_hls: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GatewayDiagnostic {
+    pub http_status: Option<u16>,
+    pub gateway_error: Option<String>,
+    pub response: Option<ProxyResponseMeta>,
+}
+
+pub(crate) fn content_category(content_type: Option<&str>) -> Option<&'static str> {
+    let raw = content_type?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mime = raw.split(';').next().unwrap_or(raw).trim().to_ascii_lowercase();
+    if mime.contains("html") {
+        Some("html")
+    } else if mime.contains("json") {
+        Some("json")
+    } else if mime.contains("mpegurl") || mime.contains("dash+xml") {
+        Some("playlist")
+    } else if mime.starts_with("video/") {
+        Some("video")
+    } else if mime.starts_with("audio/") {
+        Some("audio")
+    } else if mime.starts_with("text/") {
+        Some("text")
+    } else {
+        Some("other")
+    }
+}
+
 fn hls_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.contains(".m3u8") || lower.contains("type=hls") || lower.contains("format=hls")
@@ -188,6 +233,7 @@ struct Resource {
     media: AsyncMutex<ResolvedMedia>,
     refresh_lock: AsyncMutex<()>,
     last_failure: Mutex<Option<ProxyFailure>>,
+    last_response: Mutex<Option<ProxyResponseMeta>>,
     cancel: CancellationToken,
 }
 struct RequestCancellation {
@@ -580,6 +626,7 @@ impl Gateway {
                 media: AsyncMutex::new(media),
                 refresh_lock: AsyncMutex::new(()),
                 last_failure: Mutex::new(None),
+                last_response: Mutex::new(None),
                 cancel,
             }),
         );
@@ -610,11 +657,30 @@ impl Gateway {
         Some(failure.describe())
     }
     pub(crate) async fn last_failure_diagnostic(&self, url: &str) -> Option<(Option<u16>, Option<String>)> {
+        let diag = self.last_diagnostic_snapshot(url).await?;
+        Some((diag.http_status, diag.gateway_error))
+    }
+    pub(crate) async fn last_diagnostic_snapshot(&self, url: &str) -> Option<GatewayDiagnostic> {
         let resource = self.resource_for_url(url).await?;
-        let failure = resource.last_failure.lock().unwrap().clone()?;
-        Some(match failure {
-            ProxyFailure::HttpStatus(status) => (Some(status), None),
-            ProxyFailure::Error { code, .. } => (None, Some(code.to_owned())),
+        let failure = resource.last_failure.lock().unwrap().clone();
+        let (http_status, gateway_error) = match failure {
+            Some(ProxyFailure::HttpStatus(status)) => (Some(status), None),
+            Some(ProxyFailure::Error { code, .. }) => (None, Some(code.to_owned())),
+            None => (None, None),
+        };
+        let mut response = resource.last_response.lock().unwrap().clone();
+        if let Some(meta) = &mut response {
+            if resource.is_hls.load(Ordering::Relaxed) {
+                meta.is_hls = true;
+            }
+        }
+        if http_status.is_none() && gateway_error.is_none() && response.is_none() {
+            return None;
+        }
+        Some(GatewayDiagnostic {
+            http_status,
+            gateway_error,
+            response,
         })
     }
     pub async fn revoke(&self, url: &str) {
@@ -856,8 +922,43 @@ impl Gateway {
             || url.to_ascii_lowercase().contains("/emby/");
         self.send_stream(client, method, url, headers, body, emby_compat, is_emby_stream).await
     }
-    async fn send_stream(&self,client:&Client,method:Method,url:String,headers:Headers,body:Option<Vec<u8>>,emby_compat:bool,is_emby:bool)->Result<reqwest::Response,AppError>{
-        self.send_controlled(client,method,url,headers,body,None,emby_compat, is_emby.then_some("playback")).await
+    async fn send_stream(
+        &self,
+        client: &Client,
+        method: Method,
+        url: String,
+        headers: Headers,
+        body: Option<Vec<u8>>,
+        emby_compat: bool,
+        is_emby: bool,
+    ) -> Result<reqwest::Response, AppError> {
+        self.send_stream_with_meta(client, method, url, headers, body, emby_compat, is_emby, None)
+            .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn send_stream_with_meta(
+        &self,
+        client: &Client,
+        method: Method,
+        url: String,
+        headers: Headers,
+        body: Option<Vec<u8>>,
+        emby_compat: bool,
+        is_emby: bool,
+        response_meta: Option<&Mutex<Option<ProxyResponseMeta>>>,
+    ) -> Result<reqwest::Response, AppError> {
+        self.send_controlled_with_meta(
+            client,
+            method,
+            url,
+            headers,
+            body,
+            None,
+            emby_compat,
+            is_emby.then_some("playback"),
+            response_meta,
+        )
+        .await
     }
     async fn send_controlled(
         &self,
@@ -869,6 +970,32 @@ impl Gateway {
         flow: Option<crate::transfer::upload::UploadFlow>,
         emby_compat: bool,
         emby_report_phase: Option<&str>,
+    ) -> Result<reqwest::Response, AppError> {
+        self.send_controlled_with_meta(
+            client,
+            method,
+            url,
+            headers,
+            body,
+            flow,
+            emby_compat,
+            emby_report_phase,
+            None,
+        )
+        .await
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn send_controlled_with_meta(
+        &self,
+        client: &Client,
+        method: Method,
+        url: String,
+        headers: Headers,
+        body: Option<Vec<u8>>,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+        emby_compat: bool,
+        emby_report_phase: Option<&str>,
+        response_meta: Option<&Mutex<Option<ProxyResponseMeta>>>,
     ) -> Result<reqwest::Response, AppError> {
         let initial_compat = emby_compat
             && (Url::parse(&url)
@@ -893,8 +1020,9 @@ impl Gateway {
                 })
                 .unwrap_or("boxplayer")
         };
-        let response = self
-            .send_controlled_once(
+        let started = Instant::now();
+        let (response, initial_hops) = self
+            .send_controlled_once_with_hops(
                 client,
                 method.clone(),
                 url.clone(),
@@ -906,6 +1034,7 @@ impl Gateway {
                 false,
             )
             .await?;
+        record_response_meta(response_meta, &response, initial_hops, started.elapsed());
         let status = response.status().as_u16();
         let initial_server_header = crate::network_diagnostics::extract_server_header_map(response.headers());
         let initial_ct = response
@@ -914,8 +1043,9 @@ impl Gateway {
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
         if emby_report_phase.is_some() && !initial_compat && status == 403 && flow.is_none() {
-            let retry = self
-                .send_controlled_once(
+            let retry_started = Instant::now();
+            let (retry, retry_hops) = self
+                .send_controlled_once_with_hops(
                     client,
                     method.clone(),
                     url.clone(),
@@ -927,6 +1057,7 @@ impl Gateway {
                     true,
                 )
                 .await?;
+            record_response_meta(response_meta, &retry, retry_hops, retry_started.elapsed());
             let retry_status = retry.status().as_u16();
             if (200..300).contains(&retry_status) {
                 self.remember_senplayer_host(&url);
@@ -997,7 +1128,8 @@ impl Gateway {
         }
         Ok(response)
     }
-    async fn send_controlled_once(
+    #[allow(clippy::too_many_arguments)]
+    async fn send_controlled_once_with_hops(
         &self,
         client: &Client,
         mut method: Method,
@@ -1008,7 +1140,7 @@ impl Gateway {
         emby_compat: bool,
         use_cached_senplayer_host: bool,
         force_senplayer_ua: bool,
-    ) -> Result<reqwest::Response, AppError> {
+    ) -> Result<(reqwest::Response, u8), AppError> {
         let mut url = parsed_url(&url)?;
         for hop in 0..=5 {
             let mut builder = client.request(method.clone(), url.clone());
@@ -1049,7 +1181,7 @@ impl Gateway {
                 .await
                 .map_err(|error| failure("HTTP_NETWORK",if error.is_timeout(){"网络请求超时，请检查代理设置"}else if error.is_connect(){"无法连接服务器，请检查网络与代理设置"}else{"网络请求失败，请检查代理设置"}))?;
             // Google resumable upload uses 308 as a range acknowledgement, without Location.
-            if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok(response)}
+            if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok((response, hop as u8))}
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 if emby_compat && matches!(response.status().as_u16(), 401 | 403) {
                     let auth = headers.keys().any(|name| matches!(name.to_ascii_lowercase().as_str(), "authorization" | "x-emby-token" | "x-mediabrowser-token"));
@@ -1060,7 +1192,7 @@ impl Gateway {
                 {
                     log::warn!("115 media upstream rejected: status={} redirects={} emby_compat={}", response.status().as_u16(), hop, compat);
                 }
-                return Ok(response);
+                return Ok((response, hop as u8));
             }
             if hop == 5 {
                 return Err(failure("REDIRECT_LIMIT", "Too many HTTP redirects"));
@@ -1141,7 +1273,7 @@ impl Gateway {
         let mut request_url = original.url.clone();
         let client = crate::network_proxy::client()?;
         let mut response = self
-            .send_stream(
+            .send_stream_with_meta(
                 &client,
                 method.clone(),
                 request_url.clone(),
@@ -1149,6 +1281,7 @@ impl Gateway {
                 None,
                 true,
                 is_emby_stream,
+                (!child).then_some(&resource.last_response),
             )
             .await?;
         if resource.refresh_allowed
@@ -1191,7 +1324,16 @@ impl Gateway {
                 }
             }
             response = self
-                .send_stream(&client, method.clone(), request_url.clone(), headers.clone(), None, true, is_emby_stream)
+                .send_stream_with_meta(
+                    &client,
+                    method.clone(),
+                    request_url.clone(),
+                    headers.clone(),
+                    None,
+                    true,
+                    is_emby_stream,
+                    (!child).then_some(&resource.last_response),
+                )
                 .await?;
         }
         let manifest = response.status().is_success()
@@ -1260,6 +1402,23 @@ impl Gateway {
             let etag = etag.to_owned();
             headers.retain(|name, _| !name.eq_ignore_ascii_case("range") && !name.eq_ignore_ascii_case("if-range"));
             headers.insert("if-range".into(), etag.clone());
+            if let Some((concurrency, part_size)) = concurrent_range_config(&response_url)
+                .filter(|(c, p)| *c > 1 && *p > 0 && range.end - range.start + 1 > *p)
+            {
+                let ctx = RangeFetchCtx {
+                    gateway,
+                    client,
+                    resource,
+                    request_url,
+                    response_url,
+                    headers,
+                    etag,
+                    generation,
+                    is_emby_stream,
+                    cancel: cancel.child_token(),
+                };
+                concurrent_range_body(ctx, response, range, concurrency, part_size)
+            } else {
             let stream = async_stream::stream! {
                 let mut upstream = response.bytes_stream();
                 let mut offset = range.start;
@@ -1272,6 +1431,12 @@ impl Gateway {
                             continue;
                         }
                         Some(Ok(_)) => {
+                            record_body_failure(
+                                &resource,
+                                "RANGE_EXCEEDED",
+                                "媒体源返回的字节范围超出请求长度",
+                            );
+                            log::warn!("Media proxy stream exceeded requested byte range");
                             yield Err(std::io::Error::other("Upstream exceeded the media range"));
                             return;
                         }
@@ -1316,19 +1481,54 @@ impl Gateway {
                             || strong_etag(next.headers()) != Some(etag.as_str())
                             || resource.hls.generation() != generation
                         {
+                            record_body_failure(
+                                &resource,
+                                "RANGE_CHANGED",
+                                "媒体源分段内容发生变化，无法继续续传",
+                            );
+                            log::warn!("Media proxy stream range changed during resume");
                             yield Err(std::io::Error::other("Upstream changed the media range"));
                             return;
                         }
                         upstream = next.bytes_stream();
                         continue 'transfer;
                     }
+                    record_body_failure(
+                        &resource,
+                        "STREAM_INTERRUPTED",
+                        "媒体传输中断且续传重试失败，请检查网络或稍后重试",
+                    );
+                    log::warn!("Media proxy stream failed to resume after retries");
                     yield Err(std::io::Error::other("Unable to resume the media range"));
                     return;
                 }
             };
             Body::from_stream(stream.take_until(cancel.cancelled_owned()))
+            }
         } else {
-            Body::from_stream(response.bytes_stream().take_until(cancel.cancelled_owned()))
+            let stream = async_stream::stream! {
+                let mut upstream = response.bytes_stream();
+                while let Some(item) = upstream.next().await {
+                    match item {
+                        Ok(chunk) => yield Ok(chunk),
+                        Err(err) => {
+                            let is_timeout = err.is_timeout();
+                            let code = if is_timeout { "TIMEOUT" } else { "STREAM_INTERRUPTED" };
+                            let message = if is_timeout {
+                                "媒体传输超时，请检查网络或代理设置"
+                            } else {
+                                "媒体传输中断，请检查网络或稍后重试"
+                            };
+                            let err = err.without_url();
+                            record_body_failure(&resource, code, message);
+                            log::warn!("Media proxy stream failed: code={} err={}", code, err);
+                            yield Err(err);
+                            return;
+                        }
+                    }
+                }
+            };
+            Body::from_stream(stream.take_until(cancel.cancelled_owned()))
         };
         builder
             .body(body)
@@ -1441,6 +1641,36 @@ async fn proxy_hls(
     }
 }
 
+fn record_response_meta(
+    slot: Option<&Mutex<Option<ProxyResponseMeta>>>,
+    response: &reqwest::Response,
+    hops: u8,
+    elapsed: Duration,
+) {
+    let Some(slot) = slot else { return };
+    let ct = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let category = content_category(ct);
+    let range_supported = response
+        .headers()
+        .get(reqwest::header::ACCEPT_RANGES)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.eq_ignore_ascii_case("bytes"));
+    let is_hls = category == Some("playlist")
+        || response.url().path().to_ascii_lowercase().ends_with(".m3u8");
+    let meta = ProxyResponseMeta {
+        status: response.status().as_u16(),
+        content_category: category,
+        redirect_count: hops,
+        response_ms: elapsed.as_millis().min(u32::MAX as u128) as u32,
+        range_supported,
+        is_hls,
+    };
+    *slot.lock().unwrap() = Some(meta);
+}
+
 fn record_proxy_outcome(resource: &Resource, result: &Result<Response, AppError>) {
     let mut guard = resource.last_failure.lock().unwrap();
     match result {
@@ -1454,6 +1684,312 @@ fn record_proxy_outcome(resource: &Resource, result: &Result<Response, AppError>
             })
         }
     }
+}
+
+fn concurrent_range_config(url: &Url) -> Option<(usize, u64)> {
+    url.host_str()
+        .is_some_and(|host| host == "quark.cn" || host.ends_with(".quark.cn"))
+        .then_some((QUARK_PROXY_CONCURRENCY, QUARK_PROXY_PART_SIZE))
+}
+
+struct CancelOnDrop(CancellationToken);
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
+}
+
+type PrefetchChunk = Result<axum::body::Bytes, (&'static str, &'static str, std::io::Error)>;
+
+#[derive(Clone)]
+struct RangeFetchCtx {
+    gateway: Arc<Gateway>,
+    client: Client,
+    resource: Arc<Resource>,
+    request_url: String,
+    response_url: Url,
+    headers: Headers,
+    etag: String,
+    generation: u64,
+    is_emby_stream: bool,
+    cancel: CancellationToken,
+}
+
+async fn send_resumed_range(
+    ctx: &RangeFetchCtx,
+    range: MediaByteRange,
+    retry_delays: &mut std::array::IntoIter<Duration, 3>,
+    immediate: bool,
+) -> Result<reqwest::Response, (&'static str, &'static str, std::io::Error)> {
+    let mut req_headers = ctx.headers.clone();
+    req_headers.insert("range".into(), format!("bytes={}-{}", range.start, range.end));
+    let deadline = tokio::time::Instant::now() + MEDIA_RANGE_RECOVERY_WINDOW;
+    let mut extra_wait = Duration::ZERO;
+    let mut first = immediate;
+    loop {
+        if ctx.cancel.is_cancelled() {
+            return Err(("CANCELLED", "Media cancelled", std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled")));
+        }
+        let wait = if first {
+            first = false;
+            Duration::ZERO
+        } else {
+            let Some(delay) = retry_delays.next() else { break; };
+            delay.max(extra_wait)
+        };
+        extra_wait = Duration::ZERO;
+        let retry_at = tokio::time::Instant::now() + wait;
+        if retry_at >= deadline || ctx.resource.hls.generation() != ctx.generation {
+            break;
+        }
+        if !wait.is_zero() {
+            tokio::select! {
+                biased;
+                _ = ctx.cancel.cancelled() => {
+                    return Err(("CANCELLED", "Media cancelled", std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled")));
+                }
+                _ = tokio::time::sleep_until(retry_at) => {}
+            }
+        }
+        if tokio::time::Instant::now() >= deadline || ctx.resource.hls.generation() != ctx.generation {
+            break;
+        }
+        let next = match tokio::select! {
+            biased;
+            _ = ctx.cancel.cancelled() => {
+                return Err(("CANCELLED", "Media cancelled", std::io::Error::new(std::io::ErrorKind::Interrupted, "cancelled")));
+            }
+            res = tokio::time::timeout_at(
+                deadline,
+                ctx.gateway.send_stream(
+                    &ctx.client,
+                    Method::GET,
+                    ctx.request_url.clone(),
+                    req_headers.clone(),
+                    None,
+                    true,
+                    ctx.is_emby_stream,
+                ),
+            ) => res,
+        } {
+            Ok(Ok(next)) => next,
+            Ok(Err(_)) => continue,
+            Err(_) => break,
+        };
+        if matches!(
+            next.status(),
+            StatusCode::TOO_MANY_REQUESTS
+                | StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT
+        ) {
+            if next.status() == StatusCode::TOO_MANY_REQUESTS {
+                extra_wait = retry_after_delay(next.headers()).unwrap_or(Duration::ZERO);
+            }
+            continue;
+        }
+        if next.status() != StatusCode::PARTIAL_CONTENT
+            || next.url() != &ctx.response_url
+            || MediaByteRange::from_response(&next) != Some(range)
+            || strong_etag(next.headers()) != Some(ctx.etag.as_str())
+            || ctx.resource.hls.generation() != ctx.generation
+        {
+            return Err((
+                "RANGE_CHANGED",
+                "媒体源分段内容发生变化，无法继续续传",
+                std::io::Error::other("Upstream changed the media range"),
+            ));
+        }
+        return Ok(next);
+    }
+    Err((
+        "STREAM_INTERRUPTED",
+        "媒体传输中断且续传重试失败，请检查网络或稍后重试",
+        std::io::Error::other("Unable to resume the media range"),
+    ))
+}
+
+fn spawn_range_part(
+    ctx: RangeFetchCtx,
+    part: MediaByteRange,
+) -> tokio::sync::mpsc::Receiver<PrefetchChunk> {
+    let (tx, rx) = tokio::sync::mpsc::channel(CONCURRENT_QUEUE_CAPACITY);
+    tokio::spawn(async move {
+        let mut offset = part.start;
+        let mut retry_delays = MEDIA_RANGE_RETRY_DELAYS.into_iter();
+        let mut current = match send_resumed_range(&ctx, part, &mut retry_delays, true).await {
+            Ok(resp) => resp.bytes_stream(),
+            Err(err) => {
+                if err.0 != "CANCELLED" {
+                    let _ = tx.send(Err(err)).await;
+                }
+                return;
+            }
+        };
+        while offset <= part.end {
+            let next_item = tokio::select! {
+                biased;
+                _ = ctx.cancel.cancelled() => return,
+                item = current.next() => item,
+            };
+            match next_item {
+                Some(Ok(chunk)) => {
+                    let remaining = part.end - offset + 1;
+                    if chunk.len() as u64 > remaining {
+                        let _ = tx
+                            .send(Err((
+                                "RANGE_EXCEEDED",
+                                "媒体源返回的字节范围超出请求长度",
+                                std::io::Error::other("Upstream exceeded the media range"),
+                            )))
+                            .await;
+                        return;
+                    }
+                    offset += chunk.len() as u64;
+                    tokio::select! {
+                        biased;
+                        _ = ctx.cancel.cancelled() => return,
+                        sent = tx.send(Ok(chunk)) => {
+                            if sent.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    let resumed = MediaByteRange { start: offset, ..part };
+                    match send_resumed_range(&ctx, resumed, &mut retry_delays, false).await {
+                        Ok(resp) => current = resp.bytes_stream(),
+                        Err(err) => {
+                            if err.0 != "CANCELLED" {
+                                let _ = tx.send(Err(err)).await;
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    rx
+}
+
+fn concurrent_range_body(
+    ctx: RangeFetchCtx,
+    initial: reqwest::Response,
+    range: MediaByteRange,
+    concurrency: usize,
+    part_size: u64,
+) -> Body {
+    let max_prefetch = concurrency.saturating_sub(1);
+    let stream_cancel = ctx.cancel.clone();
+    let outer_cancel = ctx.cancel.clone();
+    let stream = async_stream::stream! {
+        let _guard = CancelOnDrop(stream_cancel.clone());
+        let chunk0_end = (range.start + part_size - 1).min(range.end);
+        let mut next_start = chunk0_end + 1;
+        let mut inflight: VecDeque<tokio::sync::mpsc::Receiver<PrefetchChunk>> = VecDeque::new();
+        let mut bytes_yielded = 0u64;
+        let mut prefetch_started = false;
+
+        let enqueue_prefetches = |next_start: &mut u64,
+                                  inflight: &mut VecDeque<tokio::sync::mpsc::Receiver<PrefetchChunk>>| {
+            while inflight.len() < max_prefetch && *next_start <= range.end {
+                let end = (*next_start + part_size - 1).min(range.end);
+                let part = MediaByteRange {
+                    start: *next_start,
+                    end,
+                    total: range.total,
+                };
+                *next_start = end + 1;
+                inflight.push_back(spawn_range_part(ctx.clone(), part));
+            }
+        };
+
+        // Stream chunk 0 from the already-opened response to avoid extra TTFB.
+        {
+            let mut upstream = initial.bytes_stream();
+            let mut offset = range.start;
+            let mut retry_delays = MEDIA_RANGE_RETRY_DELAYS.into_iter();
+            while offset <= chunk0_end {
+                match upstream.next().await {
+                    Some(Ok(chunk)) => {
+                        let remaining = chunk0_end - offset + 1;
+                        let part_end = chunk.len() as u64;
+                        if part_end <= remaining {
+                            offset += part_end;
+                            bytes_yielded += part_end;
+                            if !prefetch_started && bytes_yielded >= CONCURRENT_PREFETCH_THRESHOLD {
+                                prefetch_started = true;
+                                enqueue_prefetches(&mut next_start, &mut inflight);
+                            }
+                            yield Ok(chunk);
+                            continue;
+                        }
+                        // The initial open-ended response continues past chunk 0:
+                        // slice the boundary cleanly, drop the open stream, and switch to prefetched parts.
+                        let slice_len = remaining as usize;
+                        yield Ok(chunk.slice(..slice_len));
+                        break;
+                    }
+                    _ => {
+                        let resumed = MediaByteRange {
+                            start: offset,
+                            end: chunk0_end,
+                            total: range.total,
+                        };
+                        match send_resumed_range(&ctx, resumed, &mut retry_delays, false).await {
+                            Ok(resp) => upstream = resp.bytes_stream(),
+                            Err((code, message, io_err)) => {
+                                if code != "CANCELLED" {
+                                    record_body_failure(&ctx.resource, code, message);
+                                    log::warn!("Media concurrent chunk0 failed: code={code}");
+                                }
+                                yield Err(io_err);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !prefetch_started {
+            enqueue_prefetches(&mut next_start, &mut inflight);
+        }
+
+        while let Some(mut rx) = inflight.pop_front() {
+            enqueue_prefetches(&mut next_start, &mut inflight);
+            while let Some(item) = rx.recv().await {
+                match item {
+                    Ok(chunk) => yield Ok(chunk),
+                    Err((code, message, io_err)) => {
+                        if code != "CANCELLED" {
+                            record_body_failure(&ctx.resource, code, message);
+                            log::warn!("Media concurrent prefetch chunk failed: code={code}");
+                        }
+                        yield Err(io_err);
+                        return;
+                    }
+                }
+            }
+            if rx.is_closed() && next_start <= range.end {
+                enqueue_prefetches(&mut next_start, &mut inflight);
+            }
+        }
+    };
+    Body::from_stream(stream.take_until(outer_cancel.cancelled_owned()))
+}
+
+fn record_body_failure(resource: &Resource, code: &'static str, message: &'static str) {
+    if resource.cancel.is_cancelled() {
+        return;
+    }
+    let mut guard = resource.last_failure.lock().unwrap();
+    *guard = Some(ProxyFailure::Error {
+        code,
+        message: message.into(),
+    });
 }
 
 pub fn provider_headers(provider: &str, url: &str, headers: &mut Headers) {

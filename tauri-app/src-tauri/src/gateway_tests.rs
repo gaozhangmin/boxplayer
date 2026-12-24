@@ -1225,3 +1225,201 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
     gateway.revoke(&emby_url).await;
     server.abort();
 }
+
+#[tokio::test]
+async fn gateway_records_body_failure_after_200_and_206_responses() {
+    use axum::body::Bytes;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route("/direct-drop", get(|| async {
+            let stream = async_stream::stream! {
+                yield Ok::<_, std::io::Error>(Bytes::from_static(b"partial"));
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+            };
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "video/mp4")
+                .header("content-length", 1024)
+                .body(Body::from_stream(stream))
+                .unwrap()
+        }))
+        .route("/range-changed", get({
+            let calls = calls.clone();
+            move || {
+                let calls = calls.clone();
+                async move {
+                    if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                        let stream = async_stream::stream! {
+                            yield Ok::<_, std::io::Error>(Bytes::from_static(b"abcd"));
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+                        };
+                        Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("content-type", "video/mp4")
+                            .header("etag", "\"v1\"")
+                            .header("content-length", 8)
+                            .header("content-range", "bytes 0-7/16")
+                            .body(Body::from_stream(stream))
+                            .unwrap()
+                    } else {
+                        Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header("content-type", "video/mp4")
+                            .header("etag", "\"v2\"")
+                            .header("content-length", 4)
+                            .header("content-range", "bytes 4-7/16")
+                            .body(Body::from(&b"wxyz"[..]))
+                            .unwrap()
+                    }
+                }
+            }
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let base = format!("http://{addr}");
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let client = Client::new();
+
+    let direct_url = gateway.register_test(media(&base, "/direct-drop")).await.unwrap();
+    let direct_resp = client.get(&direct_url).send().await.unwrap();
+    assert_eq!(direct_resp.status(), StatusCode::OK);
+    assert!(direct_resp.bytes().await.is_err());
+    assert_eq!(
+        gateway.last_failure_diagnostic(&direct_url).await,
+        Some((None, Some("STREAM_INTERRUPTED".into())))
+    );
+    assert_eq!(
+        gateway.last_failure_reason(&direct_url).await.as_deref(),
+        Some("媒体传输中断，请检查网络或稍后重试")
+    );
+    gateway.revoke(&direct_url).await;
+
+    let range_url = gateway.register_test(media(&base, "/range-changed")).await.unwrap();
+    let range_resp = client.get(&range_url).header("Range", "bytes=0-7").send().await.unwrap();
+    assert_eq!(range_resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert!(range_resp.bytes().await.is_err());
+    assert_eq!(
+        gateway.last_failure_diagnostic(&range_url).await,
+        Some((None, Some("RANGE_CHANGED".into())))
+    );
+    assert_eq!(
+        gateway.last_failure_reason(&range_url).await.as_deref(),
+        Some("媒体源分段内容发生变化，无法继续续传")
+    );
+    gateway.revoke(&range_url).await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn concurrent_range_body_reassembles_in_parallel_and_records_etag_mismatch() {
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let payload: Arc<Vec<u8>> = Arc::new((0..(100 * 1024)).map(|i| (i * 31 % 251) as u8).collect());
+    let mismatch_mode = Arc::new(AtomicBool::new(false));
+    let app = Router::new().route("/concurrent", get({
+        let active = active.clone();
+        let peak = peak.clone();
+        let payload = payload.clone();
+        let mismatch_mode = mismatch_mode.clone();
+        move |headers: HeaderMap| {
+            let active = active.clone();
+            let peak = peak.clone();
+            let payload = payload.clone();
+            let mismatch_mode = mismatch_mode.clone();
+            async move {
+                let raw = headers
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("bytes="))
+                    .unwrap_or("0-");
+                let (s, e) = raw.split_once('-').unwrap_or(("0", ""));
+                let start: usize = s.parse().unwrap_or(0);
+                let total = payload.len();
+                let end: usize = if e.is_empty() { total - 1 } else { e.parse().unwrap_or(total - 1) };
+                let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(cur, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                let etag = if mismatch_mode.load(Ordering::SeqCst) && start > 0 {
+                    "\"changed\""
+                } else {
+                    "\"stable\""
+                };
+                Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header("content-type", "video/mp4")
+                    .header("etag", etag)
+                    .header("content-length", end - start + 1)
+                    .header("content-range", format!("bytes {start}-{end}/{total}"))
+                    .body(Body::from(payload[start..=end].to_vec()))
+                    .unwrap()
+            }
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let upstream = format!("http://{addr}/concurrent");
+    let parsed = Url::parse(&upstream).unwrap();
+    assert_eq!(concurrent_range_config(&Url::parse("https://dl-pc-zb.drive.quark.cn/file").unwrap()), Some((3, 10 * 1024 * 1024)));
+    assert_eq!(concurrent_range_config(&parsed), None);
+
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let resource = Arc::new(Resource {
+        is_hls: AtomicBool::new(false),
+        recovery_pending: AtomicBool::new(false),
+        startup_retryable: AtomicBool::new(false),
+        startup_retried: AtomicBool::new(false),
+        refresh_allowed: false,
+        variant_refresh: None,
+        hls: crate::hls::HlsKey::new().unwrap(),
+        media: AsyncMutex::new(media(&format!("http://{addr}"), "/concurrent")),
+        refresh_lock: AsyncMutex::new(()),
+        last_failure: Mutex::new(None),
+        last_response: Mutex::new(None),
+        cancel: CancellationToken::new(),
+    });
+    let client = Client::new();
+    let initial = client.get(&upstream).header("Range", "bytes=0-32767").send().await.unwrap();
+    let range = MediaByteRange { start: 0, end: payload.len() as u64 - 1, total: payload.len() as u64 };
+    let ctx = RangeFetchCtx {
+        gateway: gateway.clone(),
+        client: client.clone(),
+        resource: resource.clone(),
+        request_url: upstream.clone(),
+        response_url: parsed.clone(),
+        headers: Headers::from([("if-range".into(), "\"stable\"".into())]),
+        etag: "\"stable\"".into(),
+        generation: resource.hls.generation(),
+        is_emby_stream: false,
+        cancel: resource.cancel.child_token(),
+    };
+    let body = concurrent_range_body(ctx, initial, range, 3, 16 * 1024);
+    let collected = axum::body::to_bytes(body, 256 * 1024).await.unwrap();
+    assert_eq!(collected.as_ref(), payload.as_slice());
+    assert!(peak.load(Ordering::SeqCst) >= 2, "expected concurrent prefetch requests");
+
+    // ETag change on a prefetched part records RANGE_CHANGED on the consumer.
+    mismatch_mode.store(true, Ordering::SeqCst);
+    let initial2 = client.get(&upstream).header("Range", "bytes=0-16383").send().await.unwrap();
+    let ctx2 = RangeFetchCtx {
+        gateway,
+        client,
+        resource: resource.clone(),
+        request_url: upstream,
+        response_url: parsed,
+        headers: Headers::from([("if-range".into(), "\"stable\"".into())]),
+        etag: "\"stable\"".into(),
+        generation: resource.hls.generation(),
+        is_emby_stream: false,
+        cancel: resource.cancel.child_token(),
+    };
+    let body2 = concurrent_range_body(ctx2, initial2, range, 3, 16 * 1024);
+    assert!(axum::body::to_bytes(body2, 256 * 1024).await.is_err());
+    let recorded = resource.last_failure.lock().unwrap().clone();
+    assert!(matches!(recorded, Some(ProxyFailure::Error { code: "RANGE_CHANGED", .. })));
+    server.abort();
+}

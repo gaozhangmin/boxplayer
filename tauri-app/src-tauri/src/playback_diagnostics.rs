@@ -343,7 +343,23 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     http_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    last_http_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     gateway_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content_category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    redirect_count: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_ms: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range_supported: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    play_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    is_hls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    elapsed_ms: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     url_scheme: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1132,6 +1148,12 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
     if let Some(hdr) = &root.hdr {
         tags["hdr"] = json!(hdr);
     }
+    if let Some(category) = &root.content_category {
+        tags["content_category"] = json!(category);
+    }
+    if let Some(play_method) = &root.play_method {
+        tags["play_method"] = json!(play_method);
+    }
     let payload = json!({
         "event_id":id,"platform":"other","logger":"playback",
         "environment":if verification {"verification"} else {"production"},
@@ -1207,6 +1229,58 @@ pub struct Incident {
 }
 
 // Never send AppError.message, which may contain file names or signed URLs.
+pub fn resolve_error_code(code: &str) -> String {
+    let cleaned: String = code
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(40)
+        .collect();
+    if cleaned.is_empty() {
+        "RESOLVE_FAILED".into()
+    } else {
+        cleaned.to_ascii_lowercase()
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FailureContext {
+    pub http_status: Option<u16>,
+    pub last_http_status: Option<u16>,
+    pub gateway_error: Option<String>,
+    pub content_category: Option<String>,
+    pub redirect_count: Option<u8>,
+    pub response_ms: Option<u32>,
+    pub range_supported: Option<bool>,
+    pub is_hls: Option<bool>,
+    pub elapsed_ms: Option<u32>,
+}
+
+impl FailureContext {
+    pub fn from_gateway(
+        diag: Option<crate::gateway::GatewayDiagnostic>,
+        elapsed_ms: Option<u32>,
+    ) -> Self {
+        let mut ctx = Self {
+            elapsed_ms,
+            ..Self::default()
+        };
+        if let Some(diag) = diag {
+            ctx.http_status = diag.http_status;
+            ctx.gateway_error = diag.gateway_error;
+            if let Some(resp) = diag.response {
+                ctx.last_http_status = Some(resp.status);
+                ctx.content_category = resp.content_category.map(str::to_owned);
+                ctx.redirect_count = Some(resp.redirect_count);
+                ctx.response_ms = Some(resp.response_ms);
+                ctx.range_supported = resp.range_supported;
+                ctx.is_hls = Some(resp.is_hls);
+            }
+        }
+        ctx
+    }
+}
+
+// Never send AppError.message, which may contain file names or signed URLs.
 fn worker_cause(code: &str) -> &'static str {
     match code {
         "MPV_RUNTIME" => "mpv_runtime",
@@ -1222,7 +1296,15 @@ fn worker_cause(code: &str) -> &'static str {
 impl Incident {
     pub fn worker_failure(app: &AppHandle, snapshot: &Snapshot, media_url: &str, code: &str) {
         let stage = if snapshot.video_ready { "during_playback" } else { "open_input" };
-        if let Some(report) = Self::start_detailed(app, snapshot, media_url, stage, None, None, None, Some(worker_cause(code))) {
+        if let Some(report) = Self::start_detailed(
+            app,
+            snapshot,
+            media_url,
+            stage,
+            None,
+            FailureContext::default(),
+            Some(worker_cause(code)),
+        ) {
             report.finish("failed", stage);
         }
     }
@@ -1235,23 +1317,30 @@ impl Incident {
         stage: &str,
         code: Option<i32>,
     ) {
-        Self::record_failure_with_gateway(incident, app, snapshot, media_url, stage, code, None, None);
+        Self::record_failure_with_context(
+            incident,
+            app,
+            snapshot,
+            media_url,
+            stage,
+            code,
+            FailureContext::default(),
+        );
     }
 
-    pub fn record_failure_with_gateway(
+    pub fn record_failure_with_context(
         incident: &mut Option<Self>,
         app: &AppHandle,
         snapshot: &Snapshot,
         media_url: &str,
         stage: &str,
         code: Option<i32>,
-        http_status: Option<u16>,
-        gateway_error: Option<String>,
+        ctx: FailureContext,
     ) {
         if let Some(report) = incident {
-            report.record_detailed("failure", stage, code, Some(snapshot), http_status, gateway_error);
+            report.record_detailed("failure", stage, code, Some(snapshot), ctx);
         } else {
-            *incident = Self::start_detailed(app, snapshot, media_url, stage, code, http_status, gateway_error, None);
+            *incident = Self::start_detailed(app, snapshot, media_url, stage, code, ctx, None);
         }
     }
 
@@ -1262,7 +1351,18 @@ impl Incident {
         stage: &str,
         code: Option<i32>,
     ) -> Option<Self> {
-        Self::start_detailed(app, snapshot, media_url, stage, code, None, None, None)
+        Self::start_detailed(app, snapshot, media_url, stage, code, FailureContext::default(), None)
+    }
+
+    pub fn start_with_context(
+        app: &AppHandle,
+        snapshot: &Snapshot,
+        media_url: &str,
+        stage: &str,
+        code: Option<i32>,
+        ctx: FailureContext,
+    ) -> Option<Self> {
+        Self::start_detailed(app, snapshot, media_url, stage, code, ctx, None)
     }
 
     fn start_detailed(
@@ -1271,8 +1371,7 @@ impl Incident {
         media_url: &str,
         stage: &str,
         code: Option<i32>,
-        http_status: Option<u16>,
-        gateway_error: Option<String>,
+        ctx: FailureContext,
         worker_error: Option<&'static str>,
     ) -> Option<Self> {
         let diagnostics = app.try_state::<Arc<Diagnostics>>()?.inner().clone();
@@ -1335,12 +1434,12 @@ impl Incident {
             last_position: None,
             progress: 0.0,
         };
-        incident.record_detailed("failure", stage, code, Some(snapshot), http_status, gateway_error);
+        incident.record_detailed("failure", stage, code, Some(snapshot), ctx);
         Some(incident)
     }
 
     fn record(&mut self, event: &str, stage: &str, code: Option<i32>, snapshot: Option<&Snapshot>) {
-        self.record_detailed(event, stage, code, snapshot, None, None);
+        self.record_detailed(event, stage, code, snapshot, FailureContext::default());
     }
 
     fn record_detailed(
@@ -1349,8 +1448,7 @@ impl Incident {
         stage: &str,
         code: Option<i32>,
         snapshot: Option<&Snapshot>,
-        http_status: Option<u16>,
-        gateway_error: Option<String>,
+        ctx: FailureContext,
     ) {
         if self.step >= 8 || (!self.terminal && self.step >= 7) {
             return;
@@ -1417,8 +1515,18 @@ impl Incident {
                 error_domain: self.worker_error.map(|_| "player_worker".to_owned())
                     .or_else(|| code.map(|_| "mpv".to_owned())),
                 what: code,
-                http_status,
-                gateway_error,
+                http_status: ctx.http_status,
+                last_http_status: ctx.last_http_status,
+                gateway_error: ctx.gateway_error,
+                content_category: ctx.content_category,
+                redirect_count: ctx.redirect_count,
+                response_ms: ctx.response_ms,
+                range_supported: ctx.range_supported,
+                play_method: snapshot
+                    .and_then(|s| s.server_playback.as_ref())
+                    .map(|c| c.normalized_play_method().to_owned()),
+                is_hls: ctx.is_hls,
+                elapsed_ms: ctx.elapsed_ms,
                 url_scheme: self.url_scheme.clone(),
                 url_length_bucket: self.url_length_bucket.clone(),
                 file_ext: media.file_ext,
@@ -1653,6 +1761,65 @@ mod tests {
         assert!(payload.contains("512_1024"));
         assert_eq!(url_scheme("smb://secret-host/share/file.mkv").as_deref(), Some("smb"));
         assert_eq!(url_length_bucket("https://example.com/a").as_deref(), Some("lt_256"));
+    }
+
+    #[test]
+    fn encodes_response_metadata_play_method_and_resolve_error_code() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let ctx = FailureContext::from_gateway(
+            Some(crate::gateway::GatewayDiagnostic {
+                http_status: None,
+                gateway_error: Some("STREAM_INTERRUPTED".into()),
+                response: Some(crate::gateway::ProxyResponseMeta {
+                    status: 206,
+                    content_category: Some("video"),
+                    redirect_count: 1,
+                    response_ms: 420,
+                    range_supported: Some(true),
+                    is_hls: false,
+                }),
+            }),
+            Some(43_120),
+        );
+        let failure: Event = serde_json::from_value(serde_json::json!({
+            "diagnostic_id": id,
+            "step": 1,
+            "occurred_at_ms": now_ms(),
+            "event": "failure",
+            "app_version": "6.0.9",
+            "device": device(),
+            "source": "media_server",
+            "provider": "emby",
+            "engine": "mpv",
+            "stage": "open_input",
+            "what": -13,
+            "http_status": ctx.http_status,
+            "last_http_status": ctx.last_http_status,
+            "gateway_error": ctx.gateway_error,
+            "content_category": ctx.content_category,
+            "redirect_count": ctx.redirect_count,
+            "response_ms": ctx.response_ms,
+            "range_supported": ctx.range_supported,
+            "play_method": "transcode",
+            "is_hls": ctx.is_hls,
+            "elapsed_ms": ctx.elapsed_ms,
+        }))
+        .unwrap();
+        let mut terminal = failure.clone();
+        terminal.step = 2;
+        terminal.event = "failed".into();
+        let payload = envelope(&[failure, terminal], true).unwrap();
+        assert!(payload.contains("\"cause\":\"STREAM_INTERRUPTED\""));
+        assert!(payload.contains("\"last_http_status\":206"));
+        assert!(payload.contains("\"content_category\":\"video\""));
+        assert!(payload.contains("\"redirect_count\":1"));
+        assert!(payload.contains("\"response_ms\":420"));
+        assert!(payload.contains("\"range_supported\":true"));
+        assert!(payload.contains("\"play_method\":\"transcode\""));
+        assert!(payload.contains("\"elapsed_ms\":43120"));
+        assert_eq!(resolve_error_code("QUARK"), "quark");
+        assert_eq!(resolve_error_code("HTTP/403 secret!"), "http403secret");
+        assert_eq!(resolve_error_code("!!!"), "RESOLVE_FAILED");
     }
 
     #[test]

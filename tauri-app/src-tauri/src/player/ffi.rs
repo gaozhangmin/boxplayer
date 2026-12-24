@@ -18,6 +18,7 @@ pub const ERROR_UNKNOWN_FORMAT: i32 = -17;
 pub(super) fn is_iso_fallback_error(error: i32) -> bool {
     matches!(error, ERROR_LOADING_FAILED | ERROR_UNKNOWN_FORMAT)
 }
+pub(super) const EVENT_LOG_MESSAGE: i32 = 2;
 pub(super) const EVENT_COMMAND_REPLY: i32 = 5;
 pub(super) const EVENT_START_FILE: i32 = 6;
 pub(super) const EVENT_END_FILE: i32 = 7;
@@ -25,6 +26,14 @@ pub(super) const EVENT_FILE_LOADED: i32 = 8;
 pub(super) const EVENT_PLAYBACK_RESTART: i32 = 21;
 pub(super) const EVENT_PROPERTY_CHANGE: i32 = 22;
 pub(super) const EVENT_QUEUE_OVERFLOW: i32 = 24;
+
+#[repr(C)]
+struct LogMessage {
+    prefix: *const c_char,
+    level: *const c_char,
+    text: *const c_char,
+    log_level: c_int,
+}
 
 #[repr(C)]
 struct StartFile {
@@ -93,6 +102,7 @@ pub struct Mpv {
     free_node: FreeNode,
     _library: Library,
     playback_events: PlaybackEvents,
+    last_log_error: Option<&'static str>,
     iso_fallback: Option<(i64, String)>,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     renderer: Option<super::soia::Renderer>,
@@ -261,6 +271,7 @@ impl Mpv {
                     .map_err(|_| error())?,
                 _library: library,
                 playback_events: PlaybackEvents::default(),
+                last_log_error: None,
                 iso_fallback: None,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
@@ -331,6 +342,7 @@ impl Mpv {
         let entry = entry.or_else(|| self.json("playlist/0/id").and_then(|id| id.as_i64()))
             .ok_or_else(error)?;
         self.playback_events.replace(entry);
+        self.last_log_error = None;
         Ok(entry)
     }
 
@@ -426,6 +438,7 @@ impl Mpv {
                     .map_err(|_| error())?,
                 _library: library,
                 playback_events: PlaybackEvents::default(),
+                last_log_error: None,
                 iso_fallback: None,
                 #[cfg(any(target_os = "linux", target_os = "windows"))]
                 renderer: None,
@@ -587,13 +600,49 @@ impl Mpv {
     pub fn wait(&mut self, timeout: f64) -> *mut Event {
         unsafe { (self.wait)(self.ctx, timeout) }
     }
+    pub(super) fn enable_error_log_classifier(&mut self) {
+        type RequestLogMessages = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
+        unsafe {
+            if let Ok(req) = self._library.get::<RequestLogMessages>(b"mpv_request_log_messages\0") {
+                let _ = req(self.ctx, c"error".as_ptr());
+            }
+        }
+    }
+    pub(super) fn take_last_error_class(&mut self) -> Option<&'static str> {
+        self.last_log_error.take()
+    }
     pub(super) fn wait_playback_event(&mut self, timeout: f64) -> *mut Event {
         let event = self.wait(timeout);
-        if unsafe { event.as_ref() }.is_some_and(|event| self.playback_events.accept(event)) {
-            event
-        } else {
-            std::ptr::null_mut()
+        if let Some(ev) = unsafe { event.as_ref() } {
+            if ev.id == EVENT_LOG_MESSAGE {
+                if let Some(msg) = unsafe { ev.data.cast::<LogMessage>().as_ref() } {
+                    let prefix = if msg.prefix.is_null() {
+                        ""
+                    } else {
+                        unsafe { CStr::from_ptr(msg.prefix) }.to_str().unwrap_or("")
+                    };
+                    let text = if msg.text.is_null() {
+                        ""
+                    } else {
+                        unsafe { CStr::from_ptr(msg.text) }.to_str().unwrap_or("")
+                    };
+                    if let Some(class) = classify_mpv_log_error(prefix, text) {
+                        // Prefer specific HTTP codes over generic open/format errors.
+                        if self.last_log_error.is_none() || class.starts_with("http_") {
+                            self.last_log_error = Some(class);
+                        }
+                    }
+                }
+                return std::ptr::null_mut();
+            }
+            if ev.id == EVENT_START_FILE {
+                self.last_log_error = None;
+            }
+            if self.playback_events.accept(ev) {
+                return event;
+            }
         }
+        std::ptr::null_mut()
     }
 
     #[cfg(test)]
@@ -792,6 +841,99 @@ mod audio_frame_tests{
         assert_eq!(parse(2,128,8,&mut vec![0;1024]).unwrap().1,None);
     }
 }
+/// Maps libmpv/FFmpeg error log text to a fixed low-cardinality enum without retaining raw text.
+pub(super) fn classify_mpv_log_error(prefix: &str, text: &str) -> Option<&'static str> {
+    let p = prefix.to_ascii_lowercase();
+    if !(p.contains("ffmpeg")
+        || p.contains("stream")
+        || p.contains("demux")
+        || p.contains("lavf")
+        || p.contains("cplayer")
+        || p.contains("http")
+        || p.contains("tls")
+        || p.contains("hls"))
+    {
+        return None;
+    }
+    let t = text.to_ascii_lowercase();
+    if t.contains("http error 401") || t.contains("server returned 401") {
+        return Some("http_401");
+    }
+    if t.contains("http error 403") || t.contains("server returned 403") {
+        return Some("http_403");
+    }
+    if t.contains("http error 404") || t.contains("server returned 404") {
+        return Some("http_404");
+    }
+    if t.contains("http error 416") || t.contains("server returned 416") {
+        return Some("http_416");
+    }
+    if t.contains("http error 429") || t.contains("server returned 429") {
+        return Some("http_429");
+    }
+    if t.contains("http error 500") || t.contains("server returned 500") {
+        return Some("http_500");
+    }
+    if t.contains("http error 502") || t.contains("server returned 502") {
+        return Some("http_502");
+    }
+    if t.contains("http error 503") || t.contains("server returned 503") {
+        return Some("http_503");
+    }
+    if t.contains("http error 504") || t.contains("server returned 504") {
+        return Some("http_504");
+    }
+    if t.contains("server returned 5xx") {
+        return Some("http_5xx");
+    }
+    if t.contains("server returned 4xx") {
+        return Some("http_4xx");
+    }
+    if t.contains("tls") || t.contains("ssl") || t.contains("certificate") || t.contains("handshake") {
+        return Some("tls_error");
+    }
+    if t.contains("failed to resolve hostname")
+        || t.contains("name or service not known")
+        || t.contains("temporary failure in name resolution")
+    {
+        return Some("dns_error");
+    }
+    if t.contains("connection refused") {
+        return Some("connection_refused");
+    }
+    if t.contains("connection reset") || t.contains("broken pipe") {
+        return Some("connection_reset");
+    }
+    if t.contains("timed out") || t.contains("timeout") {
+        return Some("timeout");
+    }
+    if t.contains("moov atom not found") {
+        return Some("moov_missing");
+    }
+    if t.contains("invalid data found") {
+        return Some("invalid_data");
+    }
+    if t.contains("protocol not found") {
+        return Some("protocol_not_found");
+    }
+    if t.contains("no such file or directory") {
+        return Some("no_such_file");
+    }
+    if t.contains("permission denied") {
+        return Some("permission_denied");
+    }
+    if t.contains("unexpected eof") || t.contains("end of file") {
+        return Some("eof");
+    }
+    if t.contains("failed to recognize file format") || t.contains("could not recognize file format") {
+        return Some("unrecognized_format");
+    }
+    if t.contains("failed to open") || t.contains("error opening") {
+        return Some("open_failed");
+    }
+    None
+}
+
 #[cfg(test)]
 mod raw_screenshot_tests {
     use super::*;
@@ -880,6 +1022,18 @@ mod raw_screenshot_tests {
         assert!(is_iso_fallback_error(ERROR_UNKNOWN_FORMAT));
         assert!(!is_iso_fallback_error(0));
         assert!(!is_iso_fallback_error(-1));
+    }
+
+    #[test]
+    fn classifies_mpv_ffmpeg_errors_without_retaining_raw_text() {
+        assert_eq!(classify_mpv_log_error("ffmpeg", "HTTP error 403 Forbidden https://secret.invalid/a?tok=1"), Some("http_403"));
+        assert_eq!(classify_mpv_log_error("ffmpeg", "Server returned 404 Not Found"), Some("http_404"));
+        assert_eq!(classify_mpv_log_error("stream", "Failed to resolve hostname secret.invalid"), Some("dns_error"));
+        assert_eq!(classify_mpv_log_error("ffmpeg/demuxer", "moov atom not found"), Some("moov_missing"));
+        assert_eq!(classify_mpv_log_error("ffmpeg", "Invalid data found when processing input"), Some("invalid_data"));
+        assert_eq!(classify_mpv_log_error("cplayer", "Failed to recognize file format."), Some("unrecognized_format"));
+        assert_eq!(classify_mpv_log_error("ffmpeg", "TLS fatal alert received"), Some("tls_error"));
+        assert_eq!(classify_mpv_log_error("vo/gpu", "Failed to open shader"), None);
     }
 
     #[test]
