@@ -1067,8 +1067,15 @@ pub fn run() {
                 .build(app)?;
             #[cfg(target_os = "macos")]
             app.set_menu(tauri::menu::Menu::default(app.handle())?)?;
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            #[cfg(target_os = "windows")]
             app.deep_link().register_all()?;
+            #[cfg(target_os = "linux")]
+            if app.deep_link().register_all().is_err() {
+                // Desktop integration is optional. On Linux xdg-mime can reject a
+                // missing or invalid handler entry; keep the app and URL inbox usable.
+                // Do not include local paths or callback values in diagnostics.
+                log::warn!("Linux URL handler registration failed; BoxPlayer will continue. Browser sign-in callbacks may require repairing the system URL handler.");
+            }
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 accept_open(&handle, event.urls().into_iter().map(|url| url.to_string()));

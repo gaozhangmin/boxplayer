@@ -82,6 +82,17 @@ class DesktopRelease(unittest.TestCase):
             self.assertIn("--draft", (root / "calls").read_text())
             self.assertIn("latest.json", (root / "SHA256SUMS.txt").read_text())
 
+    def test_linux_url_handler_registration_does_not_abort_setup(self):
+        source = (APP / "src-tauri/src/lib.rs").read_text()
+        setup = source[source.index('app.set_menu(tauri::menu::Menu::default'):source.index('// Resume jobs that were already queued')]
+        self.assertRegex(setup, r'#\[cfg\(target_os = "windows"\)\]\s*app\.deep_link\(\)\.register_all\(\)\?;')
+        self.assertRegex(setup, r'#\[cfg\(target_os = "linux"\)\]\s*if app\.deep_link\(\)\.register_all\(\)\.is_err\(\)\s*\{\s*//')
+        self.assertIn('log::warn!("Linux URL handler registration failed;', setup)
+        self.assertLess(setup.index('register_all().is_err()'), setup.index('on_open_url'))
+        self.assertLess(setup.index('on_open_url'), setup.index('main.show()?'))
+        self.assertIn('get_current()?', setup)
+        self.assertIn('accept_open(app.handle(), std::env::args().skip(1));', setup)
+
     def test_pinned_targets(self):
         pins = json.loads((APP / "scripts/playback-runtimes.json").read_text())
         for os in ("win32", "linux"):
