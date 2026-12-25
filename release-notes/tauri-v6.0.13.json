@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.13",
+  "base_tag": "v6.0.12",
+  "base_commit": "5a554dceb1a66b644fe27083745a3b492636151d",
+  "diff_sha256": "81981ba2b2ca6e69490d5b24e66af85406abcfca4661c4720c2ef3a350312617",
+  "notes": {
+    "zh-Hans": "### 修复\n- 首次上传账号加密同步数据前，必须确认已保存恢复密钥。取消或关闭备份界面不会启动首次上传，避免上传完成但未保存密钥就离开界面。\n- 改进首次同步失败、响应丢失及版本冲突时的处理：仅确认云端快照及加密密钥匹配后才保存新的本地解密密钥，保留已有云端加密信封，不自动重试上传。\n- 增加独立的同步密钥解锁入口，使用原有恢复密钥或同步密码解锁，无需先选择覆盖数据。",
+    "zh-Hant": "### 修正\n- 首次上傳帳號加密同步資料前，必須確認已儲存復原金鑰。取消或關閉備份畫面不會啟動首次上傳，避免上傳完成但未儲存金鑰就離開畫面。\n- 改善首次同步失敗、回應遺失及版本衝突時的處理：僅確認雲端快照及加密金鑰相符後才儲存新的本機解密金鑰，保留既有雲端加密信封，不自動重試上傳。\n- 新增獨立的同步金鑰解鎖入口，使用原有復原金鑰或同步密碼解鎖，無須先選擇覆寫資料。",
+    "en-US": "### Fixed\n- Require confirmation that the recovery key has been saved before the first encrypted account sync upload. Cancelling or closing the backup screen does not start the first upload.\n- Improve recovery from a failed first sync, a lost response, or a revision conflict: save a new local decryption key only after verifying the corresponding cloud snapshot and encryption key, preserve existing cloud encryption envelopes, and do not retry uploads automatically.\n- Add a separate way to unlock the sync key using an existing recovery key or sync passphrase without having to choose a data overwrite first."
+  }
+}
