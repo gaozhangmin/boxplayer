@@ -36,8 +36,9 @@ export async function nativeCall<T>(command: string, args?: Record<string, unkno
     attempt?.('source_add_success')
     return result
   } catch (error) {
-    attempt?.('source_add_failed')
-    throw asAppError(error)
+    const appError = asAppError(error)
+    attempt?.(appError.code === 'LOGIN_CANCELLED' ? 'source_add_cancelled' : 'source_add_failed')
+    throw appError
   }
 }
 export const getSettings = () => nativeCall<Settings>('settings_get')

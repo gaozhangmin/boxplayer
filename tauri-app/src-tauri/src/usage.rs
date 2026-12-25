@@ -138,7 +138,7 @@ impl Data {
             _ => "unknown",
         };
         match action {
-            "source_add_start" | "source_add_success" | "source_add_failed" => {
+            "source_add_start" | "source_add_success" | "source_add_failed" | "source_add_cancelled" => {
                 let Some(id) = view.and_then(|id| Uuid::parse_str(id).ok()) else {
                     return false;
                 };
@@ -493,6 +493,26 @@ mod tests {
             .unwrap()
             .contains("private"));
         assert_eq!(d.events[1]["source"], "unknown");
+    }
+
+    #[test]
+    fn source_cancellation_has_separate_private_terminal_event() {
+        let mut d = Data::default();
+        d.install = Some(Uuid::new_v4());
+        let attempt = Uuid::new_v4().to_string();
+        assert!(d.detail("source_add_start", "emby", Some(&attempt), None, 1));
+        assert!(d.detail("source_add_cancelled", "emby", Some(&attempt), None, 2));
+        assert!(!d.detail("source_add_cancelled", "emby", Some("not-a-uuid"), None, 3));
+        assert_eq!(d.events.len(), 2);
+        assert!(!requires_server(&d.events[1]));
+        let direct = capture(&d.events[1], true).unwrap();
+        assert_eq!(direct["event"], "bp_source_add_cancelled");
+        assert_eq!(direct["properties"]["attempt_id"], attempt);
+        assert_eq!(direct["properties"]["source"], "emby");
+        assert!(direct["properties"]["outcome"].is_null());
+        assert!(direct["properties"]["url"].is_null());
+        assert!(direct["properties"]["error"].is_null());
+        assert!(direct["properties"]["credentials"].is_null());
     }
 
     #[test]
