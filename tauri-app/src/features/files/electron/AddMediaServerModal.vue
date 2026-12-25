@@ -180,7 +180,7 @@ const handleSubmit = () => {
     return
   }
   let address: ReturnType<typeof buildMediaServerAddress>
-  try { address = buildMediaServerAddress(form.host, form.port || defaultPortMap[form.type], form.path, form.httpsMode) }
+  try { address = buildMediaServerAddress(form.host, form.port, form.path, form.httpsMode, props.editingServer ? '' : defaultPortMap[form.type]) }
   catch { message.error(t('mediaServer.invalidAddress')); return }
   const baseUrl = address.baseUrl
   const backupAddresses = form.backupAddresses.reduce<Record<string, string>>((acc, item) => {

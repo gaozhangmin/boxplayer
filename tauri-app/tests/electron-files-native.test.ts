@@ -41,6 +41,41 @@ it('cancels pending native Plex discovery instead of saving accounts on exit',as
 it('edits an existing server through its stable native identity and keeps blank passwords native',async()=>{
  const wrapper=mount(NativeServerRegistry,{props:{embedded:true,editingServer:{id:'server',type:'emby',name:'Home',baseUrl:'https://server.example',username:'user',createdAt:0,updatedAt:0}},attachTo:document.body});await wrapper.get('#server-add-name').setValue('Renamed');await wrapper.get('form').trigger('submit');await tick();expect(nativeCall).toHaveBeenCalledWith('server_update_connection',expect.objectContaining({accountId:'server',name:'Renamed',username:'user',password:null}));expect(nativeCall).not.toHaveBeenCalledWith('server_login',expect.anything())
 })
+
+it.each([
+  ['nas.local', 'http://nas.local:8096'],
+  ['nas.local:80', 'http://nas.local'],
+  ['nas.local:443', 'https://nas.local'],
+  ['http://nas.local:443/emby', 'http://nas.local:443/emby'],
+  ['https://proxy.test/emby', 'https://proxy.test/emby'],
+  ['[2001:db8::1]', 'http://[2001:db8::1]:8096'],
+])('submits the intended embedded Emby address: %s', async (address, baseUrl) => {
+  vi.mocked(nativeCall).mockImplementation(async command => command === 'server_login'
+    ? { id: 'synthetic', providerId: 'emby', name: 'Test', baseUrl, authOrigins: [] } as never : [] as never)
+  const wrapper = mount(NativeServerRegistry, { props: { defaultType: 'emby', embedded: true }, attachTo: document.body })
+  try {
+    await wrapper.get('#server-add-host').setValue(address)
+    await wrapper.get('form').trigger('submit'); await tick()
+    expect(nativeCall).toHaveBeenCalledWith('server_login', expect.objectContaining({ providerId: 'emby', baseUrl }))
+  } finally { wrapper.unmount() }
+})
+
+it.each([
+  ['https://proxy.test:9443/emby', 'https://proxy.test:9443/emby'],
+  ['https://proxy.test/emby', 'https://proxy.test:8920/emby'],
+])('preserves explicitly typed address-port precedence without discarding an otherwise chosen port: %s', async (address, baseUrl) => {
+  vi.mocked(nativeCall).mockImplementation(async command => command === 'server_login'
+    ? { id: 'synthetic', providerId: 'emby', name: 'Test', baseUrl, authOrigins: [] } as never : [] as never)
+  const wrapper = mount(NativeServerRegistry, { props: { defaultType: 'emby', embedded: true }, attachTo: document.body })
+  try {
+    await wrapper.get('#server-add-host').setValue(address)
+    await wrapper.get('.sheet-advanced').trigger('click')
+    await wrapper.get('#server-add-port').setValue('8920')
+    await wrapper.get('form').trigger('submit'); await tick()
+    expect(nativeCall).toHaveBeenCalledWith('server_login', expect.objectContaining({ providerId: 'emby', baseUrl }))
+  } finally { wrapper.unmount() }
+})
+
 it('removes a server shortcut without removing its source account',async()=>{
  const pinia=createPinia(),store=useFileSourcesStore(pinia);store.accounts=[{id:'server',providerId:'emby',name:'Server',baseUrl:'https://server.example',authOrigins:['https://server.example']}];writePreferences('server',{...readPreferences('server'),favorites:[{key:'favorite',title:'Movies',route:{kind:'category',id:'movies',category:'all',title:'Movies'}}]});store.refreshServerFavorites();let ports!:FilesPorts
  mount(defineComponent({setup(){ports=useFilesPorts(()=>{});return()=>h('div')}}),{global:{plugins:[pinia]}});const route=ports.originalModel.libraryBookmarks.favorites[0];await ports.action('server-category:'+route,'removeFavoriteFolder');expect(store.accounts).toHaveLength(1);expect(readPreferences('server').favorites).toEqual([]);expect(nativeCall).not.toHaveBeenCalledWith('account_remove',expect.anything())

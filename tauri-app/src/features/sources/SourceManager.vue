@@ -4,6 +4,7 @@ import SourceFormPresentation, { sourceProviderOptions as options } from './Sour
 import OperationProgressDialog from '@/features/library/detailDialogs/OperationProgressDialog.vue'
 import ConnectionFailureDialog from '@/features/library/detailDialogs/ConnectionFailureDialog.vue'
 import {testHttpConnection} from './testConnection'
+import { buildMediaServerAddress } from '@/features/files/electron/mediaServerAddress'
 import {toast} from 'vue-sonner'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import {readPreferences,writePreferences} from '@/features/servers/preferences'
@@ -269,16 +270,26 @@ async function save() {
       return
     }
     const address = url.value.trim()
-    if (address.includes('://') && !/^https?:\/\//i.test(address)) throw new Error('请输入 HTTP(S) 来源地址')
-    const base = new URL(/^https?:\/\//i.test(address) ? address : `${httpsMode.value === 'https' ? 'https' : 'http'}://${address}`)
-    if (httpsMode.value !== 'auto') base.protocol = httpsMode.value + ':'
-    if (serverPort.value) {
-      if (!/^\d+$/.test(serverPort.value) || Number(serverPort.value) < 1 || Number(serverPort.value) > 65535) throw new Error('请输入有效端口')
-      base.port = serverPort.value
+    const mediaServer = provider.value === 'jellyfin' || provider.value === 'emby'
+    let base: URL
+    if (mediaServer) {
+      const mode = httpsMode.value === 'https' ? 'on' : httpsMode.value === 'http' ? 'off' : 'auto'
+      try {
+        base = new URL(buildMediaServerAddress(address, serverPort.value, '', mode, '8096', 'advanced').baseUrl)
+      } catch {
+        throw new Error('请输入不含凭据和查询参数的有效 HTTP(S) 服务器地址及端口')
+      }
+    } else {
+      if (address.includes('://') && !/^https?:\/\//i.test(address)) throw new Error('请输入 HTTP(S) 来源地址')
+      base = new URL(/^https?:\/\//i.test(address) ? address : `${httpsMode.value === 'https' ? 'https' : 'http'}://${address}`)
+      if (httpsMode.value !== 'auto') base.protocol = httpsMode.value + ':'
+      if (serverPort.value) {
+        if (!/^\d+$/.test(serverPort.value) || Number(serverPort.value) < 1 || Number(serverPort.value) > 65535) throw new Error('请输入有效端口')
+        base.port = serverPort.value
+      }
+      if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('请输入不含凭据和查询参数的 HTTP(S) 来源地址')
     }
-    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('请输入不含凭据和查询参数的 HTTP(S) 来源地址')
-    if (provider.value === 'jellyfin' || provider.value === 'emby' || (provider.value === 'alist' && !alistToken.value)) {
-      const mediaServer = provider.value === 'jellyfin' || provider.value === 'emby'
+    if (mediaServer || (provider.value === 'alist' && !alistToken.value)) {
       const selectedLibraryMode = libraryMode.value
       const saved = await nativeCall<Account>('server_login', { requestId, providerId: provider.value, baseUrl: base.href.replace(/\/$/, ''), name: name.value.trim() || '我的 '+title.value, username: username.value, password: secret.value, ...(provider.value === 'alist' ? {otpCode: otpCode.value.trim() || null} : {}) })
       if (mediaServer) writePreferences(saved.id, { ...readPreferences(saved.id), libraryMode: selectedLibraryMode })

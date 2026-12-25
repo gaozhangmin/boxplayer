@@ -60,6 +60,34 @@ it('uses the configured server port and HTTPS mode for native authentication',as
  expect(nativeCall).toHaveBeenCalledWith('server_login',expect.objectContaining({providerId:'emby',baseUrl:'https://nas.local:8920',name:'我的 Emby'}))
 })
 
+
+it.each([
+  ['Emby', 'nas.local', 'emby', 'http://nas.local:8096'],
+  ['Jellyfin', '[2001:db8::1]', 'jellyfin', 'http://[2001:db8::1]:8096'],
+  ['Emby', 'http://nas.local:443/emby', 'emby', 'http://nas.local:443/emby'],
+  ['Emby', 'https://proxy.test/emby', 'emby', 'https://proxy.test/emby'],
+  ['Emby', 'nas.local:80', 'emby', 'http://nas.local'],
+  ['Emby', 'nas.local:443', 'emby', 'https://nas.local'],
+])('connects %s using the address actually shown in the form: %s', async (label, address, providerId, baseUrl) => {
+  wrapper = mount(SourceManager, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  await flushPromises(); const view = new DOMWrapper(document.body)
+  await selectProvider(view, label); await flushPromises()
+  await view.get('input[placeholder="iMac.local"]').setValue(address)
+  await view.get('form').trigger('submit'); await flushPromises()
+  expect(nativeCall).toHaveBeenCalledWith('server_login', expect.objectContaining({ providerId, baseUrl }))
+})
+
+it('preserves the unified form\'s explicitly entered Advanced port override', async () => {
+  wrapper = mount(SourceManager, { attachTo: document.body, global: { plugins: [createPinia()] } })
+  await flushPromises(); const view = new DOMWrapper(document.body)
+  await selectProvider(view, 'Emby'); await flushPromises()
+  await view.get('input[placeholder="iMac.local"]').setValue('https://proxy.test:9443/emby')
+  await view.findAll('button').find(button => button.text() === '高级')!.trigger('click')
+  await view.get('input[placeholder="8096"]').setValue('8920')
+  await view.get('form').trigger('submit'); await flushPromises()
+  expect(nativeCall).toHaveBeenCalledWith('server_login', expect.objectContaining({ providerId: 'emby', baseUrl: 'https://proxy.test:8920/emby' }))
+})
+
 it.each(['百度网盘','123 网盘','OneDrive','Google Drive','Dropbox','Box'])('keeps %s login free of advanced application credentials',async(label)=>{
  wrapper=mount(SourceManager,{attachTo:document.body,global:{plugins:[createPinia()]}});await flushPromises();const view=new DOMWrapper(document.body)
  await selectProvider(view,label);await flushPromises()
