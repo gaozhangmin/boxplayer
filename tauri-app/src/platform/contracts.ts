@@ -202,6 +202,12 @@ export interface AccountSyncUnlockResult {
   keyVersion: number
 }
 
+export interface AccountSyncPreparedRecovery {
+  id: string
+  userId: string
+  recoveryKey: string
+}
+
 export interface AccountSyncUploadResult {
   snapshotId: string
   revision: number

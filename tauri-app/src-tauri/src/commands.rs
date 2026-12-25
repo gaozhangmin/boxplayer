@@ -3491,10 +3491,24 @@ pub async fn account_sync_unlock(
 }
 
 #[tauri::command]
+pub async fn account_sync_prepare_recovery(
+    state: State<'_, Backend>,
+) -> Result<crate::account_sync::AccountSyncPreparedRecovery, AppError> {
+    let site = crate::provider_config::site_url()?;
+    crate::account_sync::prepare_recovery(&state.gateway, &state.accounts, &site).await
+}
+
+#[tauri::command]
+pub fn account_sync_cancel_recovery(id: String) -> Result<(), AppError> {
+    crate::account_sync::cancel_recovery(&id)
+}
+
+#[tauri::command]
 pub async fn account_sync_overwrite_cloud(
     state: State<'_, Backend>,
     passphrase: Option<String>,
     favorite_folders: Option<Vec<crate::account_sync::RestoredFavoriteFolder>>,
+    acknowledged_recovery_id: Option<String>,
 ) -> Result<crate::account_sync::AccountSyncUploadResult, AppError> {
     let site = crate::provider_config::site_url()?;
     crate::account_sync::overwrite_cloud(
@@ -3505,6 +3519,7 @@ pub async fn account_sync_overwrite_cloud(
         &site,
         passphrase.as_deref(),
         favorite_folders.as_deref(),
+        acknowledged_recovery_id.as_deref(),
     )
     .await
 }

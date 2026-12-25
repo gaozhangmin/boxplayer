@@ -832,6 +832,8 @@ pub fn run() {
             commands::boxplayer_browser,
             commands::account_sync_status,
             commands::account_sync_unlock,
+            commands::account_sync_prepare_recovery,
+            commands::account_sync_cancel_recovery,
             commands::account_sync_overwrite_cloud,
             commands::account_sync_overwrite_device,
             commands::account_sync_rollback_cloud,

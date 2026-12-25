@@ -92,14 +92,16 @@ export const importMigration = () => nativeCall<import('./contracts').MigrationR
 export const inspectMigration=()=>nativeCall<{schemaVersion:number;sourceVersion:string;tables:Record<string,number>;sha256:string}|null>('migration_inspect')
 export const accountSyncStatus = () => nativeCall<import('./contracts').AccountSyncStatus>('account_sync_status')
 export const accountSyncUnlock = (secret: string, isPassphrase: boolean) => nativeCall<import('./contracts').AccountSyncUnlockResult>('account_sync_unlock', { secret, isPassphrase })
+export const accountSyncPrepareRecovery = () => nativeCall<import('./contracts').AccountSyncPreparedRecovery>('account_sync_prepare_recovery')
+export const accountSyncCancelRecovery = (id: string) => nativeCall<void>('account_sync_cancel_recovery', { id })
 export const accountSyncOverwriteCloud = (
   passphrase?: string,
   favoriteFolders?: import('./contracts').AccountSyncFavoriteFolder[],
+  acknowledgedRecoveryId?: string,
 ) => nativeCall<import('./contracts').AccountSyncUploadResult>(
   'account_sync_overwrite_cloud',
-  favoriteFolders
-    ? { passphrase: passphrase || null, favoriteFolders }
-    : { passphrase: passphrase || null },
+  { passphrase: passphrase || null, ...(favoriteFolders ? { favoriteFolders } : {}),
+    ...(acknowledgedRecoveryId ? { acknowledgedRecoveryId } : {}) },
 )
 export const accountSyncOverwriteDevice = () => nativeCall<import('./contracts').AccountSyncRestoreResult>('account_sync_overwrite_device')
 export const accountSyncRollbackCloud = () => nativeCall<import('./contracts').AccountSyncRollbackResult>('account_sync_rollback_cloud')

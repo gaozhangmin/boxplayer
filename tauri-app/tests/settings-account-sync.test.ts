@@ -46,6 +46,8 @@ vi.mock('@/platform/native', async importOriginal => {
     })),
     onAppUpdateProgress: vi.fn(async () => () => {}),
     accountSyncStatus: vi.fn(),
+    accountSyncPrepareRecovery: vi.fn(),
+    accountSyncCancelRecovery: vi.fn(async () => {}),
     accountSyncUnlock: vi.fn(),
     accountSyncOverwriteCloud: vi.fn(),
     accountSyncOverwriteDevice: vi.fn(),
@@ -114,7 +116,7 @@ describe('Tauri settings sync panel', () => {
     wrapper.unmount()
   })
 
-  it('overwrites cloud and shows newly generated one-time recovery key', async () => {
+  it('shows a first recovery key before upload and waits for explicit acknowledgment', async () => {
     vi.mocked(native.accountSyncStatus).mockResolvedValue({
       signedIn: true,
       email: 'user@example.com',
@@ -134,12 +136,13 @@ describe('Tauri settings sync panel', () => {
       hasPassphrase: false,
       hasRecoveryEnvelope: false,
     })
+    vi.mocked(native.accountSyncPrepareRecovery).mockResolvedValue({ id: 'prepared-1', userId: '00000000-0000-4000-8000-000000000001', recoveryKey: 'BPXK-TEST-RECOVERY-KEY' })
     vi.mocked(native.accountSyncOverwriteCloud).mockResolvedValue({
       snapshotId: 'snap-1',
       revision: 1,
       sourceCount: 1,
       mediaWorkCount: 2,
-      recoveryKeyCreated: 'BPXK-TEST-RECOVERY-KEY',
+      recoveryKeyCreated: null,
     })
 
     const wrapper = await renderSync()
@@ -147,8 +150,51 @@ describe('Tauri settings sync panel', () => {
     await wrapper.get('[data-testid="account-sync-confirm-submit"]').trigger('click')
     await flushPromises()
 
-    expect(native.accountSyncOverwriteCloud).toHaveBeenCalledWith(undefined)
+    expect(native.accountSyncOverwriteCloud).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="account-sync-recovery-key"]').text()).toContain('BPXK-TEST-RECOVERY-KEY')
+    await wrapper.get('[data-testid="account-sync-recovery-cancel"]').trigger('click')
+    expect(native.accountSyncCancelRecovery).toHaveBeenCalledWith('prepared-1')
+    expect(native.accountSyncOverwriteCloud).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="account-sync-overwrite-cloud"]').trigger('click')
+    await wrapper.get('[data-testid="account-sync-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(native.accountSyncOverwriteCloud).not.toHaveBeenCalled()
+    wrapper.unmount()
+    const reopened = await renderSync()
+    await reopened.get('[data-testid="account-sync-overwrite-cloud"]').trigger('click')
+    await reopened.get('[data-testid="account-sync-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(native.accountSyncOverwriteCloud).not.toHaveBeenCalled()
+    await reopened.get('[data-testid="account-sync-recovery-confirm"]').trigger('click')
+    await flushPromises()
+    expect(native.accountSyncOverwriteCloud).toHaveBeenCalledWith(undefined, undefined, 'prepared-1')
+    reopened.unmount()
+  })
+
+  it('refreshes cloud state after a lost acknowledged upload reply without retrying or reissuing the key', async () => {
+    const initial = {
+      signedIn: true, email: 'user@example.com', userId: 'fixture-user',
+      hasLocalDek: false, localSourceCount: 1, localMediaCount: 2,
+      cloudExists: false, revision: 0, hasRollback: false,
+      cloudSourceCount: 0, cloudMediaCount: 0, devicePlatform: null, committedAt: null,
+      usedBytes: 0, maxSnapshotBytes: 20 * 1024 * 1024, hasPassphrase: false,
+      hasRecoveryEnvelope: false,
+    }
+    vi.mocked(native.accountSyncStatus).mockResolvedValue(initial)
+    vi.mocked(native.accountSyncPrepareRecovery).mockResolvedValue({ id: 'fixture-token', userId: 'fixture-user', recoveryKey: 'BPXK-TEST-RECOVERY-KEY' })
+    vi.mocked(native.accountSyncOverwriteCloud).mockRejectedValueOnce(new Error('reply lost'))
+    const wrapper = await renderSync()
+    await wrapper.get('[data-testid="account-sync-overwrite-cloud"]').trigger('click')
+    await wrapper.get('[data-testid="account-sync-confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(native.accountSyncOverwriteCloud).not.toHaveBeenCalled()
+    vi.mocked(native.accountSyncStatus).mockResolvedValue({ ...initial, cloudExists: true, revision: 1, hasLocalDek: true, hasRecoveryEnvelope: true })
+    await wrapper.get('[data-testid="account-sync-recovery-confirm"]').trigger('click')
+    await flushPromises()
+    expect(native.accountSyncOverwriteCloud).toHaveBeenCalledTimes(1)
+    expect(native.accountSyncPrepareRecovery).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="account-sync-recovery-key"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="account-sync-summary"]').text()).toContain('#1')
     wrapper.unmount()
   })
 

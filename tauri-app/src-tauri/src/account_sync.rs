@@ -3423,12 +3423,20 @@ async fn upload_full_overwrite_with_wrapped_at(
     bearer_token: &str,
     user_id: &str,
     expected_revision: u64,
-    recovery_key: &[u8; 32],
+    recovery_key: Option<&[u8; 32]>,
     dek_record: &UnwrappedDek,
     existing_wrapped_recovery: Option<Value>,
     passphrase_envelope: Option<Value>,
     favorite_folders: &[RestoredFavoriteFolder],
 ) -> Result<(Value, usize, usize), AppError> {
+    let wrapped_rec = match existing_wrapped_recovery {
+        Some(existing) if valid_recovery_envelope(&existing) => existing,
+        Some(_) => return Err(sync_err("SYNC_MANIFEST", "现有云端恢复密钥信息无效，已停止覆盖", false)),
+        None => serde_json::to_value(wrap_dek_with_recovery_key(
+            recovery_key.ok_or_else(|| sync_err("SYNC_RECOVERY_BACKUP_REQUIRED", "请先生成并保存恢复密钥，再确认上传", false))?,
+            &dek_record.dek, user_id, dek_record.key_version,
+        )?).map_err(|_| sync_err("SYNC_SERIALIZE", "无法编码恢复密钥信封", false))?,
+    };
     let (mut snapshot, source_map) = export_sources_snapshot_with_map(accounts)?;
     snapshot.favorite_folders = build_exported_favorite_folders(favorite_folders, &source_map);
     snapshot.music_complete = Some(true);
@@ -3555,16 +3563,6 @@ async fn upload_full_overwrite_with_wrapped_at(
         }
     }
 
-    let wrapped_rec = match existing_wrapped_recovery {
-        Some(existing) if existing.is_object() => existing,
-        _ => serde_json::to_value(wrap_dek_with_recovery_key(
-            recovery_key,
-            &dek_record.dek,
-            user_id,
-            dek_record.key_version,
-        )?)
-        .map_err(|_| sync_err("SYNC_SERIALIZE", "无法编码恢复密钥信封", false))?,
-    };
     let mut manifest = json!({
         "schemaVersion": SYNC_SCHEMA_VERSION,
         "keyVersion": dek_record.key_version,
@@ -3589,6 +3587,12 @@ async fn upload_full_overwrite_with_wrapped_at(
     .await?;
     if commit_status != 200 {
         return Err(sync_err("SYNC_COMMIT", "提交账号云端快照失败", true));
+    }
+    if commit_data["snapshotId"].as_str() != Some(snapshot_id.as_str())
+        || commit_data["revision"].as_u64() != expected_revision.checked_add(1)
+        || commit_data["keyVersion"].as_u64() != Some(u64::from(dek_record.key_version))
+    {
+        return Err(sync_err("SYNC_COMMIT", "无法验证云端快照提交结果，请刷新同步状态", true));
     }
     Ok((commit_data, source_count, media_work_count))
 }
@@ -3978,6 +3982,137 @@ pub async fn unlock(
     Ok(AccountSyncUnlockResult { key_version })
 }
 
+// First-snapshot recovery preparation is local-only, scoped to the current account and
+// revision. A second native call must acknowledge the exact prepared token.
+struct PendingRecovery {
+    id: String,
+    user_id: String,
+    revision: u64,
+    key_version: u32,
+    session_fingerprint: String,
+    local_dek_fingerprint: Option<String>,
+    expires_at: std::time::Instant,
+    seed: [u8; 32],
+}
+static ACCOUNT_SYNC_UPLOAD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static PENDING_RECOVERY: std::sync::Mutex<Option<PendingRecovery>> = std::sync::Mutex::new(None);
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSyncPreparedRecovery {
+    pub id: String,
+    pub user_id: String,
+    pub recovery_key: String,
+}
+
+fn consume_prepared_recovery(
+    pending: &mut Option<PendingRecovery>,
+    acknowledged_id: Option<&str>,
+    user_id: &str,
+    revision: u64,
+    key_version: u32,
+    session_fingerprint: &str,
+    local_dek_fingerprint: Option<&str>,
+    cloud_exists: bool,
+    recovery_envelope: &Value,
+) -> Result<Option<[u8; 32]>, AppError> {
+    if cloud_exists {
+        if acknowledged_id.is_some() {
+            return Err(sync_err("SYNC_RECOVERY_CHANGED", "云端同步已存在，请刷新同步状态；不要重复创建恢复密钥", false));
+        }
+        if !valid_recovery_envelope(recovery_envelope) {
+            return Err(sync_err("SYNC_MANIFEST", "现有云端恢复密钥信息无效，已停止覆盖", false));
+        }
+        return Ok(None);
+    }
+    if !pending.as_ref().is_some_and(|key| {
+        Some(key.id.as_str()) == acknowledged_id && key.user_id == user_id
+            && key.revision == revision && key.key_version == key_version
+            && key.session_fingerprint == session_fingerprint
+            && key.local_dek_fingerprint.as_deref() == local_dek_fingerprint
+            && key.expires_at > std::time::Instant::now()
+    }) {
+        return Err(sync_err("SYNC_RECOVERY_BACKUP_REQUIRED", "请先生成并保存恢复密钥，再确认上传", false));
+    }
+    Ok(pending.take().map(|key| key.seed))
+}
+
+fn valid_recovery_envelope(value: &Value) -> bool {
+    serde_json::from_value::<WrappedDekEnvelope>(value.clone()).ok().is_some_and(|env| {
+        env.v == 1 && decode_fixed_12(&env.nonce).is_ok()
+            && URL_SAFE_NO_PAD.decode(env.ciphertext.trim()).is_ok_and(|ct| ct.len() == 48)
+    })
+}
+
+fn cancel_pending_recovery(pending: &mut Option<PendingRecovery>, id: &str) {
+    if pending.as_ref().is_some_and(|value| value.id == id) {
+        *pending = None;
+    }
+}
+
+pub fn cancel_recovery(id: &str) -> Result<(), AppError> {
+    cancel_pending_recovery(
+        &mut *PENDING_RECOVERY.lock().map_err(|_| sync_err("SYNC_VAULT", "无法取消恢复密钥", true))?, id);
+    Ok(())
+}
+
+pub async fn prepare_recovery(
+    gateway: &Arc<Gateway>,
+    accounts: &Accounts,
+    site: &str,
+) -> Result<AccountSyncPreparedRecovery, AppError> {
+    let _upload_guard = ACCOUNT_SYNC_UPLOAD_LOCK.lock().await;
+    let (_account, token, latest) = session_and_latest(gateway, accounts, site).await?;
+    if latest["exists"].as_bool() != Some(false) {
+        return Err(sync_err("SYNC_RECOVERY_CHANGED", "云端同步状态已变化，请刷新", false));
+    }
+    let user_id = resolve_sync_user_id(&latest)
+        .ok_or_else(|| sync_err("SYNC_USER_ID", "无法获取账号同步标识，请重新登录", true))?;
+    let revision = latest["revision"].as_u64()
+        .ok_or_else(|| sync_err("SYNC_LATEST", "获取账号云端快照版本失败", true))?;
+    let local_dek = load_local_dek(accounts, &user_id)?;
+    let key_version = local_dek.as_ref().map(|r| r.key_version).unwrap_or(1);
+    let local_dek_fingerprint = local_dek.as_ref().map(|r| sha256_hex(&r.dek));
+    let seed = generate_dek()?;
+    let prepared = AccountSyncPreparedRecovery {
+        id: uuid::Uuid::new_v4().to_string(),
+        user_id: user_id.clone(),
+        recovery_key: format_recovery_key(&seed),
+    };
+    *PENDING_RECOVERY.lock().map_err(|_| sync_err("SYNC_VAULT", "无法准备恢复密钥", true))? =
+        Some(PendingRecovery {
+            id: prepared.id.clone(), user_id, revision, key_version,
+            session_fingerprint: sha256_hex(token.as_bytes()), local_dek_fingerprint,
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(15 * 60),
+            seed,
+        });
+    Ok(prepared)
+}
+
+fn first_commit_matches(
+    current: &Value,
+    committed: &Value,
+    same_session: bool,
+    user_id: &str,
+    key_version: u32,
+    seed: Option<&[u8;32]>,
+    dek: &[u8;32],
+) -> bool {
+    same_session
+        && resolve_sync_user_id(current).as_deref() == Some(user_id)
+        && current["exists"].as_bool() == Some(true)
+        && current["snapshotId"].as_str().is_some_and(|id| !id.is_empty())
+        && current["snapshotId"] == committed["snapshotId"]
+        && current["revision"].as_u64().is_some()
+        && current["revision"] == committed["revision"]
+        && snapshot_key_version(current) == key_version
+        && seed.is_some_and(|seed| {
+            serde_json::from_value::<WrappedDekEnvelope>(current["manifest"]["wrappedDekByRecoveryKey"].clone())
+                .ok().and_then(|env| unwrap_dek_with_recovery_key(seed, user_id, key_version, &env).ok())
+                .is_some_and(|unwrapped| &unwrapped == dek)
+        })
+}
+
 pub async fn overwrite_cloud(
     gateway: &Arc<Gateway>,
     accounts: &Accounts,
@@ -3986,12 +4121,16 @@ pub async fn overwrite_cloud(
     site: &str,
     optional_passphrase: Option<&str>,
     favorite_folders: Option<&[RestoredFavoriteFolder]>,
+    acknowledged_recovery_id: Option<&str>,
 ) -> Result<AccountSyncUploadResult, AppError> {
+    let _upload_guard = ACCOUNT_SYNC_UPLOAD_LOCK.lock().await;
     let (_account, token, latest) = session_and_latest(gateway, accounts, site).await?;
     let user_id = resolve_sync_user_id(&latest)
         .ok_or_else(|| sync_err("SYNC_USER_ID", "无法获取账号同步标识，请重新登录", true))?;
-    let cloud_exists = latest["exists"].as_bool().unwrap_or(false);
-    let expected_revision = latest["revision"].as_u64().unwrap_or(0);
+    let cloud_exists = latest["exists"].as_bool()
+        .ok_or_else(|| sync_err("SYNC_LATEST", "获取账号云端快照状态失败", true))?;
+    let expected_revision = latest["revision"].as_u64()
+        .ok_or_else(|| sync_err("SYNC_LATEST", "获取账号云端快照版本失败", true))?;
     let cloud_key_version = snapshot_key_version(&latest);
 
     let existing_dek = load_local_dek(accounts, &user_id)?;
@@ -4003,11 +4142,25 @@ pub async fn overwrite_cloud(
         ));
     }
 
+    // Call the backup gate before creating any new local DEK or uploading anything.
+    let key_version = existing_dek.as_ref().map(|r| r.key_version).unwrap_or(1);
+    let local_dek_fingerprint = existing_dek.as_ref().map(|r| sha256_hex(&r.dek));
+    let prepared_seed = consume_prepared_recovery(
+        &mut *PENDING_RECOVERY.lock().map_err(|_| sync_err("SYNC_VAULT", "无法确认恢复密钥", true))?,
+        acknowledged_recovery_id,
+        &user_id,
+        expected_revision,
+        key_version,
+        &sha256_hex(token.as_bytes()),
+        local_dek_fingerprint.as_deref(),
+        cloud_exists,
+        &latest["manifest"]["wrappedDekByRecoveryKey"],
+    )?;
+    let new_local_dek = existing_dek.is_none();
     let dek_record = match existing_dek {
         Some(record) => record,
         None => {
             let fresh = generate_dek()?;
-            save_local_dek(accounts, &user_id, &fresh, 1)?;
             UnwrappedDek {
                 dek: fresh,
                 key_version: 1,
@@ -4024,13 +4177,9 @@ pub async fn overwrite_cloud(
         None
     };
 
-    let mut created_recovery_key = [0u8; 32];
-    let recovery_key_created = if existing_recovery_env.is_none() {
-        created_recovery_key = generate_dek()?;
-        Some(format_recovery_key(&created_recovery_key))
-    } else {
-        None
-    };
+    // The user has already seen and explicitly saved the exact seed before this call.
+    // Existing snapshots retain the original envelope, including on retries after lost ACK.
+    let recovery_key_created = None;
 
     let passphrase_value = if let Some(raw_pass) = optional_passphrase.map(str::trim).filter(|s| !s.is_empty()) {
         let env = wrap_dek_with_passphrase(
@@ -4062,7 +4211,7 @@ pub async fn overwrite_cloud(
         &token,
         &user_id,
         expected_revision,
-        &created_recovery_key,
+        prepared_seed.as_ref(),
         &dek_record,
         existing_recovery_env,
         passphrase_value,
@@ -4070,6 +4219,23 @@ pub async fn overwrite_cloud(
     )
     .await?;
 
+    // A failed first commit, including a competing device's revision conflict or
+    // lost reply, must not persist this device's uncommitted DEK as the winner's v1.
+    if new_local_dek {
+        let (_current_account, current_token, current) = session_and_latest(gateway, accounts, site).await?;
+        let verified = first_commit_matches(
+            &current, &committed, current_token == token, &user_id, dek_record.key_version,
+            prepared_seed.as_ref(), &dek_record.dek,
+        );
+        if !verified {
+            return Err(sync_err("SYNC_COMMIT", "云端提交后状态已变化，请刷新并使用已保存的恢复密钥解锁", true));
+        }
+        match load_local_dek(accounts, &user_id)? {
+            Some(current) if current.key_version == dek_record.key_version && current.dek == dek_record.dek => (),
+            Some(_) => return Err(sync_err("SYNC_COMMIT", "本地同步密钥已变化，请刷新状态并确认已保存的恢复密钥", false)),
+            None => save_local_dek(accounts, &user_id, &dek_record.dek, dek_record.key_version)?,
+        }
+    }
     Ok(AccountSyncUploadResult {
         snapshot_id: committed["snapshotId"].as_str().unwrap_or("").to_owned(),
         revision: committed["revision"].as_u64().unwrap_or(expected_revision + 1),
@@ -4197,6 +4363,55 @@ mod tests {
             self.0.lock().unwrap().remove(id);
             Ok(())
         }
+    }
+
+    #[test]
+    fn recovery_backup_gate_requires_exact_token_and_retains_existing_envelope() {
+        let make = || Some(PendingRecovery { id: "fixture".into(), user_id: "user-a".into(), revision: 0,
+            key_version: 1, session_fingerprint: "fixture-session".into(), local_dek_fingerprint: None,
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(60),
+            seed: [7u8; 32] });
+        let mut pending = make();
+        cancel_pending_recovery(&mut pending, "different");
+        assert!(pending.is_some());
+        cancel_pending_recovery(&mut pending, "fixture");
+        assert!(pending.is_none());
+        pending = make();
+        let null = Value::Null;
+        assert!(consume_prepared_recovery(&mut pending, None, "user-a", 0, 1, "fixture-session", None, false, &null).is_err());
+        assert!(consume_prepared_recovery(&mut pending, Some("other"), "user-a", 0, 1, "fixture-session", None, false, &null).is_err());
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-b", 0, 1, "fixture-session", None, false, &null).is_err());
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 1, 1, "fixture-session", None, false, &null).is_err());
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 0, 2, "fixture-session", None, false, &null).is_err());
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 0, 1, "changed-session", None, false, &null).is_err());
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 0, 1, "fixture-session", Some("changed-dek"), false, &null).is_err());
+        assert_eq!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 0, 1, "fixture-session", None, false, &null).unwrap(), Some([7; 32]));
+        assert!(pending.is_none());
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 0, 1, "fixture-session", None, false, &null).is_err());
+        let envelope = serde_json::to_value(wrap_dek_with_recovery_key_nonce(
+            &[7;32], &[8;32], "user-a", 1, &[9;12],
+        ).unwrap()).unwrap();
+        assert!(consume_prepared_recovery(&mut pending, Some("fixture"), "user-a", 1, 1, "fixture-session", None, true, &envelope).is_err());
+        assert_eq!(consume_prepared_recovery(&mut pending, None, "user-a", 1, 1, "fixture-session", None, true, &envelope).unwrap(), None);
+        assert!(consume_prepared_recovery(&mut pending, None, "user-a", 1, 1, "fixture-session", None, true, &null).is_err());
+    }
+
+    #[test]
+    fn first_commit_requires_matching_snapshot_session_and_wrapped_dek() {
+        let envelope = serde_json::to_value(wrap_dek_with_recovery_key_nonce(
+            &[7;32], &[8;32], "user-a", 1, &[9;12],
+        ).unwrap()).unwrap();
+        let committed = json!({"snapshotId":"own","revision":1,"keyVersion":1});
+        let mut current = json!({"exists":true,"userId":"user-a","snapshotId":"own","revision":1,
+            "keyVersion":1,"manifest":{"wrappedDekByRecoveryKey":envelope}});
+        assert!(first_commit_matches(&current, &committed, true, "user-a", 1, Some(&[7;32]), &[8;32]));
+        assert!(!first_commit_matches(&current, &committed, false, "user-a", 1, Some(&[7;32]), &[8;32]));
+        assert!(!first_commit_matches(&current, &committed, true, "user-b", 1, Some(&[7;32]), &[8;32]));
+        assert!(!first_commit_matches(&current, &committed, true, "user-a", 1, None, &[8;32]));
+        assert!(!first_commit_matches(&current, &committed, true, "user-a", 1, Some(&[6;32]), &[8;32]));
+        assert!(!first_commit_matches(&current, &committed, true, "user-a", 1, Some(&[7;32]), &[6;32]));
+        current["snapshotId"] = json!("competing-device");
+        assert!(!first_commit_matches(&current, &committed, true, "user-a", 1, Some(&[7;32]), &[8;32]));
     }
 
     #[test]

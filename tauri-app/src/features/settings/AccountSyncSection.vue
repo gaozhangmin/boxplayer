@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { CloudDownload, CloudUpload, Copy, History, KeyRound, RefreshCw } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { useSettingsStore } from '@/stores/settings'
 import {
   accountSyncOverwriteCloud,
+  accountSyncPrepareRecovery,
+  accountSyncCancelRecovery,
   accountSyncOverwriteDevice,
   accountSyncRollbackCloud,
   accountSyncStatus,
@@ -14,7 +16,7 @@ import {
   asAppError,
   isNative,
 } from '@/platform/native'
-import type { AccountSyncStatus } from '@/platform/contracts'
+import type { AccountSyncPreparedRecovery, AccountSyncStatus } from '@/platform/contracts'
 import { useFileSourcesStore } from '@/stores/fileSources'
 import { useVideoCatalog } from '@/features/library/catalog'
 
@@ -41,7 +43,24 @@ const unlockAfterSuccess = ref<'overwrite-cloud' | 'overwrite-device' | null>(nu
 const unlockMode = ref<'recovery' | 'passphrase'>('recovery')
 const unlockSecret = ref('')
 
-const createdRecoveryKey = ref('')
+const preparedRecovery = ref<AccountSyncPreparedRecovery | null>(null)
+const createdRecoveryKey = computed(() => preparedRecovery.value?.recoveryKey ?? '')
+let disposed = false
+const recoveryPanel = ref<HTMLDivElement | null>(null)
+const uploadButton = ref<HTMLButtonElement | null>(null)
+
+function discardPreparation() {
+  const id = preparedRecovery.value?.id
+  preparedRecovery.value = null
+  if (id) void accountSyncCancelRecovery(id).catch(() => {})
+}
+async function cancelRecovery() {
+  discardPreparation()
+  pendingConfirm.value = null
+  uploadPassphrase.value = ''
+  await nextTick()
+  uploadButton.value?.focus()
+}
 
 const disabled = computed(() => settings.preview || busy.value)
 
@@ -77,8 +96,15 @@ async function refresh() {
   loading.value = true
   error.value = ''
   try {
-    status.value = await accountSyncStatus()
+    const next = await accountSyncStatus()
+    if (preparedRecovery.value && (next.userId !== preparedRecovery.value.userId || next.cloudExists)) {
+      discardPreparation()
+      pendingConfirm.value = null
+      uploadPassphrase.value = ''
+    }
+    status.value = next
   } catch (cause) {
+    if (preparedRecovery.value) { discardPreparation(); pendingConfirm.value = null; uploadPassphrase.value = '' }
     error.value = asAppError(cause).message
   } finally {
     loading.value = false
@@ -89,6 +115,7 @@ function requestAction(kind: ConfirmKind) {
   if (disabled.value) return
   error.value = ''
   feedback.value = ''
+  discardPreparation()
   if (!status.value?.signedIn) {
     emit('open-account')
     return
@@ -133,7 +160,8 @@ async function submitUnlock() {
   }
 }
 
-async function confirmAction() {
+async function confirmAction(backupAcknowledged = false) {
+  backupAcknowledged = backupAcknowledged === true
   const kind = pendingConfirm.value
   if (!kind || disabled.value) return
   busy.value = true
@@ -141,18 +169,39 @@ async function confirmAction() {
   feedback.value = ''
   try {
     if (kind === 'overwrite-cloud') {
+      const current = status.value
+      if (!current?.cloudExists) {
+        if (!backupAcknowledged) {
+          const prepared = await accountSyncPrepareRecovery()
+          if (disposed) { void accountSyncCancelRecovery(prepared.id).catch(() => {}); return }
+          if (status.value?.userId !== prepared.userId || status.value?.cloudExists) {
+            void accountSyncCancelRecovery(prepared.id).catch(() => {})
+            pendingConfirm.value = null
+            return
+          }
+          preparedRecovery.value = prepared
+          await nextTick()
+          recoveryPanel.value?.focus()
+          return
+        }
+        if (!preparedRecovery.value || current?.userId !== preparedRecovery.value.userId) return
+      } else if (backupAcknowledged) {
+        return
+      }
+      const acknowledgement = backupAcknowledged ? preparedRecovery.value?.id : undefined
+      // The upload consumes its native preparation token. Failed or lost replies
+      // require a refreshed state and, only if still first upload, a new backup.
+      preparedRecovery.value = null
       const passphrase = uploadPassphrase.value.trim() || undefined
       const remoteFavorites = sources.preferences.favorites
         .filter(f => !f.local)
         .map(f => ({ sourceId: f.sourceId, path: f.path, name: f.name, local: false }))
-      const result = remoteFavorites.length
-        ? await accountSyncOverwriteCloud(passphrase, remoteFavorites)
-        : await accountSyncOverwriteCloud(passphrase)
+      const result = acknowledgement
+        ? await accountSyncOverwriteCloud(passphrase, remoteFavorites.length ? remoteFavorites : undefined, acknowledgement)
+        : remoteFavorites.length ? await accountSyncOverwriteCloud(passphrase, remoteFavorites)
+          : await accountSyncOverwriteCloud(passphrase)
       pendingConfirm.value = null
       uploadPassphrase.value = ''
-      if (result.recoveryKeyCreated) {
-        createdRecoveryKey.value = result.recoveryKeyCreated
-      }
       feedback.value = en.value
         ? `Uploaded cloud snapshot Rev #${result.revision} (${result.sourceCount} sources, ${result.mediaWorkCount} media).`
         : `已上传覆盖账号云端（版本 #${result.revision}，${result.sourceCount} 个来源，${result.mediaWorkCount} 部已刮削媒体）。`
@@ -211,6 +260,10 @@ async function confirmAction() {
       unlockSecret.value = ''
       unlockOpen.value = true
     } else {
+      if (kind === 'overwrite-cloud' && (backupAcknowledged || appErr.code === 'SYNC_RECOVERY_CHANGED')) {
+        pendingConfirm.value = null
+        await refresh()
+      }
       error.value = appErr.message
       toast.error(error.value)
     }
@@ -233,11 +286,14 @@ let unlistenAccount: UnlistenFn | undefined
 watch(() => props.refreshTrigger, () => { void refresh() })
 onMounted(async () => {
   if (isNative()) {
-    unlistenAccount = await listen('boxplayer:account-changed', () => { void refresh() })
+    unlistenAccount = await listen('boxplayer:account-changed', () => {
+      if (preparedRecovery.value) { discardPreparation(); pendingConfirm.value = null; uploadPassphrase.value = '' }
+      void refresh()
+    })
   }
   void refresh()
 })
-onUnmounted(() => { unlistenAccount?.() })
+onUnmounted(() => { disposed = true; discardPreparation(); unlistenAccount?.() })
 </script>
 
 <template>
@@ -265,15 +321,17 @@ onUnmounted(() => { unlistenAccount?.() })
       </div>
       <div v-else-if="summaryText" class="settings-card-note account-sync-status-bar" data-testid="account-sync-summary">
         <span>{{ summaryText }}</span>
-        <span v-if="status?.cloudExists && !status?.hasLocalDek" class="account-sync-locked-pill" data-testid="account-sync-locked-badge">
-          <KeyRound :size="12" />{{ en ? 'Locked' : '需解锁' }}
-        </span>
+        <button v-if="status?.cloudExists && !status?.hasLocalDek" type="button" class="account-sync-locked-pill" data-testid="account-sync-locked-badge" :disabled="disabled"
+          @click="unlockAfterSuccess = null; unlockMode = status?.hasPassphrase ? 'passphrase' : 'recovery'; unlockSecret = ''; unlockOpen = true">
+          <KeyRound :size="12" />{{ en ? 'Unlock sync key' : '解锁同步密钥' }}
+        </button>
       </div>
 
       <button
         type="button"
         class="setting-row account-sync-action-row"
         :disabled="disabled"
+        ref="uploadButton"
         data-testid="account-sync-overwrite-cloud"
         @click="requestAction('overwrite-cloud')"
       >
@@ -311,7 +369,7 @@ onUnmounted(() => { unlistenAccount?.() })
         : '同步的数据包含已登录网盘、媒体服务器、网络共享服务器及已刮削媒体（不含本机文件夹），端到端加密。' }}
     </p>
 
-    <div v-if="pendingConfirm" class="settings-card account-sync-dialog" data-testid="account-sync-confirm-dialog">
+    <div v-if="pendingConfirm && !preparedRecovery" class="settings-card account-sync-dialog" data-testid="account-sync-confirm-dialog">
       <div class="settings-card-note">
         <p class="account-sync-dialog-title">
           <template v-if="pendingConfirm === 'overwrite-cloud'">{{ en ? 'Overwrite Account Cloud?' : '覆盖账号云端数据？' }}</template>
@@ -353,7 +411,7 @@ onUnmounted(() => { unlistenAccount?.() })
         <Button variant="outline" :disabled="busy" data-testid="account-sync-confirm-cancel" @click="pendingConfirm = null">
           {{ en ? 'Cancel' : '取消' }}
         </Button>
-        <Button :disabled="busy" data-testid="account-sync-confirm-submit" @click="confirmAction()">
+        <Button :disabled="busy" data-testid="account-sync-confirm-submit" @click="confirmAction(false)">
           {{ busy ? (en ? 'Processing…' : '处理中…') : (en ? 'Confirm' : '确认') }}
         </Button>
       </div>
@@ -393,15 +451,16 @@ onUnmounted(() => { unlistenAccount?.() })
       </div>
     </div>
 
-    <div v-if="createdRecoveryKey" class="settings-card account-sync-dialog" data-testid="account-sync-recovery-key">
+    <div v-if="createdRecoveryKey" ref="recoveryPanel" tabindex="-1" role="group" aria-labelledby="account-sync-recovery-title" class="settings-card account-sync-dialog" data-testid="account-sync-recovery-key">
       <div class="settings-card-note">
-        <p class="account-sync-dialog-title">{{ en ? 'Save Your One-Time Recovery Key' : '请妥善保存一次性恢复密钥' }}</p>
-        <p>{{ en ? 'BoxPlayer cannot recover this key. You will need it (or a synced device QR scan) to decrypt cloud snapshots on new devices.' : '此密钥仅在本地生成并显示一次，请保存好，用于在其他新设备上解锁云端同步数据。' }}</p>
+        <p id="account-sync-recovery-title" class="account-sync-dialog-title">{{ en ? 'Save Your Recovery Key Before Upload' : '上传前请妥善保存恢复密钥' }}</p>
+        <p>{{ en ? 'Save this key before uploading. BoxPlayer cannot recover it for you. You will need it, a passphrase or an unlocked device to decrypt cloud data on new devices.' : '请先保存密钥再上传。BoxPlayer 无法代您找回此密钥；换设备时需使用恢复密钥、同步密码或已解锁设备才能解密。' }}</p>
         <code class="account-sync-recovery-code">{{ createdRecoveryKey }}</code>
       </div>
       <div class="account-sync-dialog-actions">
         <Button variant="outline" @click="copyRecoveryKey()"><Copy :size="14" />{{ en ? 'Copy' : '复制' }}</Button>
-        <Button @click="createdRecoveryKey = ''">{{ en ? 'Saved' : '我已保存' }}</Button>
+        <Button variant="outline" :disabled="busy" data-testid="account-sync-recovery-cancel" @click="cancelRecovery()">{{ en ? 'Cancel' : '取消' }}</Button>
+        <Button :disabled="busy" data-testid="account-sync-recovery-confirm" @click="confirmAction(true)">{{ en ? 'I saved the key — upload' : '已保存密钥，开始上传' }}</Button>
       </div>
     </div>
 
