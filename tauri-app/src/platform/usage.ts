@@ -1,4 +1,5 @@
 import { isNative, nativeCall } from './native'
+import type { PlaybackSource, PlayerSnapshot } from './contracts'
 
 export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'limit' | 'tap' | 'progress' | 'feature_used' | 'success' | 'player_failed', params: { ms?: number; view?: string; source?: string } = {}) {
   if (!isNative()) return ''
@@ -37,12 +38,23 @@ export function playbackSampler() {
   }
 }
 
+function usagePlaybackSource(media: PlayerSnapshot): PlaybackSource {
+  switch (media.playbackSource) {
+    case 'media_server': case 'nas': case 'cloud': case 'local': case 'web': case 'unknown':
+      return media.playbackSource
+    default:
+      // Older native snapshots can prove a negotiated media-server context,
+      // but a display title or quality label alone is not a source category.
+      return media.playbackSource === undefined && media.serverPlayback ? 'media_server' : 'unknown'
+  }
+}
+
 export function trackQuality() {
   let session = ''
   let started: number | undefined
   let reported = false
   const used = new Set<string>()
-  return (media: import('./contracts').PlayerSnapshot) => {
+  return (media: PlayerSnapshot) => {
     const key = JSON.stringify([media.sessionId, media.itemId])
     if (key !== session) {
       session = key
@@ -52,8 +64,7 @@ export function trackQuality() {
     }
     const playing = media.state === 'playing' && !media.buffering && media.position > 0
     if (!reported && (playing || media.state === 'error')) {
-      const source = media.serverPlayback ? 'media_server' : media.cloudQuality ? 'cloud'
-        : media.displayPath && !media.displayPath.includes('://') ? 'local' : 'unknown'
+      const source = usagePlaybackSource(media)
       const ms = playing && started !== undefined ? Math.round(performance.now() - started) : undefined
       void usage(playing ? 'success' : 'player_failed', { source, ms })
       reported = true

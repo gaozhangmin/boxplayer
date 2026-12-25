@@ -126,6 +126,60 @@ pub struct QueueEntry {
     pub item_id: String,
     pub title: String,
 }
+/// Fixed analytics category of the selected source, independent of its
+/// negotiated URL, media title, playback status or provider credentials.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackSource {
+    MediaServer,
+    Nas,
+    Cloud,
+    Local,
+    Web,
+    #[default]
+    Unknown,
+}
+
+impl PlaybackSource {
+    fn classify(media: &ResolvedMedia, provider: Option<&str>) -> Self {
+        match provider {
+            Some("emby" | "jellyfin" | "plex") => return Self::MediaServer,
+            Some("smb" | "nfs" | "ftp" | "webdav" | "alist" | "openlist") => return Self::Nas,
+            Some("aliyun" | "alipan-open" | "alipan" | "baidu" | "123" | "drive123"
+                | "115" | "drive115" | "quark" | "pikpak" | "onedrive" | "dropbox"
+                | "box" | "google" | "139" | "189" | "guangya") => return Self::Cloud,
+            _ => {}
+        }
+        let url = media.url.as_str();
+        if ["smb://", "nfs://", "ftp://", "webdav://", "dav://", "davs://"]
+            .iter().any(|prefix| url.starts_with(*prefix))
+        {
+            Self::Nas
+        } else if media.account_id == "local" && url.starts_with("file://") {
+            Self::Local
+        } else if media.account_id == "public"
+            && (url.starts_with("http://") || url.starts_with("https://"))
+        {
+            Self::Web
+        } else {
+            Self::Unknown
+        }
+    }
+
+    fn for_media(app: &tauri::AppHandle, media: &ResolvedMedia) -> Self {
+        // Only one indexed account-metadata read for a newly selected remote
+        // item, on the blocking/worker thread. Never access the credential vault.
+        let provider = if matches!(media.account_id.as_str(), "local" | "public" | "") {
+            None
+        } else {
+            app.try_state::<crate::commands::Backend>()
+                .and_then(|backend| backend.accounts.get(&media.account_id).ok().flatten())
+                .map(|account| account.provider_id)
+        };
+        Self::classify(media, provider.as_deref())
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -135,6 +189,7 @@ pub struct Snapshot {
     pub source_id: String,
     pub title: String,
     pub display_path: String,
+    pub playback_source: PlaybackSource,
     pub state: String,
     pub cloud_quality: Option<String>,
     pub server_playback: Option<crate::server_playback::PlaybackContext>,
@@ -185,6 +240,7 @@ impl Default for Snapshot {
             source_id: String::new(),
             title: String::new(),
             display_path: String::new(),
+            playback_source: PlaybackSource::Unknown,
             state: "idle".into(),
             cloud_quality: None,
             server_playback: None,
@@ -224,6 +280,13 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    fn set_playback_target(&mut self, item: &PlayItem, source: PlaybackSource) {
+        self.item_id = item.media.file_id.clone();
+        self.source_id = item.media.source_id.clone();
+        self.title = item.title.clone();
+        self.playback_source = source;
+    }
+
     fn replace_queue(&mut self, items: &[PlayItem]) {
         let entries = items.iter().map(|item| QueueEntry {
             item_id: item.media.file_id.clone(),
@@ -838,9 +901,7 @@ impl Player {
         let mut initial = Snapshot::default();
         initial.state = "loading".into();
         initial.session_id = uuid::Uuid::new_v4().to_string();
-        initial.item_id = queue[index].media.file_id.clone();
-        initial.source_id = queue[index].media.source_id.clone();
-        initial.title = queue[index].title.clone();
+        initial.set_playback_target(&queue[index], PlaybackSource::for_media(&app, &queue[index].media));
         initial.replace_queue(&queue);
         initial.queue_index = index;
         initial.runtime = runtime.to_string_lossy().into_owned();
@@ -1364,15 +1425,18 @@ fn run_worker(
             index = request.index;
             load_cancel = request.cancel;
             if request.automatic { want_paused = false; }
-            if !first_load || index != state.queue_index {
+            let new_attempt = !first_load || index != state.queue_index;
+            let source = if new_attempt {
                 state.session_id = uuid::Uuid::new_v4().to_string();
-            }
+                PlaybackSource::for_media(app, &queue[index].media)
+            } else {
+                // The first loading snapshot already captured this exact item.
+                state.playback_source
+            };
             first_load = false;
             state.queue_index = index;
             state.queue_recoverable = false;
-            state.item_id = queue[index].media.file_id.clone();
-            state.source_id = queue[index].media.source_id.clone();
-            state.title = queue[index].title.clone();
+            state.set_playback_target(&queue[index], source);
             state.display_path = state.title.clone();
             state.position = 0.0;
             state.duration = 0.0;
@@ -2609,6 +2673,68 @@ mod hls_fmp4_test;
 #[cfg(test)]
 #[path = "integration_tests.rs"]
 mod integration_tests;
+
+#[cfg(test)]
+mod playback_source_tests {
+    use super::*;
+
+    fn media(account: &str, url: &str) -> ResolvedMedia {
+        ResolvedMedia {
+            schema_version: 1, source_id: "synthetic-source".into(), account_id: account.into(),
+            file_id: "synthetic-item".into(), url: url.into(),
+            headers: Default::default(), expires_at: None,
+        }
+    }
+
+    fn item(account: &str, url: &str) -> PlayItem {
+        PlayItem {
+            direct_file: false, media: media(account, url), title: "Synthetic title".into(),
+            subtitles: vec![], subtitle_discovery: None, tracks: None, server_resume: None,
+        }
+    }
+
+    #[test]
+    fn category_uses_original_source_before_resolution() {
+        for provider in ["emby", "jellyfin", "plex"] {
+            assert_eq!(PlaybackSource::classify(&media("fixture", "boxplayer-queue:"), Some(provider)), PlaybackSource::MediaServer);
+        }
+        for provider in ["smb", "nfs", "ftp", "webdav", "alist", "openlist"] {
+            assert_eq!(PlaybackSource::classify(&media("fixture", "boxplayer-queue:"), Some(provider)), PlaybackSource::Nas);
+        }
+        for provider in ["aliyun", "alipan-open", "baidu", "123", "115", "quark", "pikpak", "onedrive", "dropbox", "box", "google", "139", "189", "guangya"] {
+            assert_eq!(PlaybackSource::classify(&media("fixture", "boxplayer-queue:"), Some(provider)), PlaybackSource::Cloud);
+        }
+        assert_eq!(PlaybackSource::classify(&media("local", "file:///fixture/movie.mkv"), None), PlaybackSource::Local);
+        assert_eq!(PlaybackSource::classify(&media("public", "https://example.invalid/movie"), None), PlaybackSource::Web);
+        assert_eq!(PlaybackSource::classify(&media("fixture", "https://example.invalid/movie"), None), PlaybackSource::Unknown);
+        assert_eq!(PlaybackSource::classify(&media("fixture", "boxplayer-queue:"), Some("not-a-source")), PlaybackSource::Unknown);
+        assert_eq!(PlaybackSource::classify(&media("fixture", "smb://example.invalid/video"), None), PlaybackSource::Nas);
+    }
+
+    #[test]
+    fn selected_item_category_survives_early_error_and_changes_with_next_item() {
+        let mut state = Snapshot::default();
+        assert_eq!(state.playback_source, PlaybackSource::Unknown);
+        let first = item("fixture-emby", "boxplayer-queue:");
+        state.set_playback_target(&first, PlaybackSource::classify(&first.media, Some("emby")));
+        state.display_path = first.title.clone();
+        state.state = "error".into();
+        assert!(state.server_playback.is_none() && state.cloud_quality.is_none());
+        let encoded = serde_json::to_value(&state).unwrap();
+        assert_eq!(encoded["playbackSource"], "media_server");
+        assert_eq!(encoded["state"], "error");
+        // Recovery and quality changes need not derive a new category.
+        state.state = "loading".into();
+        state.timeline_revision += 1;
+        assert_eq!(state.playback_source, PlaybackSource::MediaServer);
+        let local = item("local", "file:///fixture/movie.mkv");
+        state.set_playback_target(&local, PlaybackSource::classify(&local.media, None));
+        assert_eq!(serde_json::to_value(&state).unwrap()["playbackSource"], "local");
+        let next = item("fixture-drive", "boxplayer-queue:");
+        state.set_playback_target(&next, PlaybackSource::classify(&next.media, Some("quark")));
+        assert_eq!(serde_json::to_value(&state).unwrap()["playbackSource"], "cloud");
+    }
+}
 
 #[cfg(test)]
 mod identity_tests {

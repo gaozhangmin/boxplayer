@@ -175,7 +175,7 @@ Tauri 应用图标设置移除“默认／恢复默认”按钮及对应样式�
 
 启用后，未注册用户按随机安装 ID 统计日活。关闭后停止后续采集。登录时仅向自有 API 的 profile_snapshot 提交会话令牌两次 SHA-256 的结果，第一次摘要使用原始字节。服务端校验会话并生成加盐账号假名，入库前移除校验值。登录账号数与安装数分开统计，不能直接相加。设备当天最后一次会员快照用于分组，未知状态单列。
 
-资源添加用随机 attempt_id 关联 source_add_start 与 source_add_success 或 source_add_failed，仅覆盖已接入的提交入口。新版桌面端明确取消的 LOGIN_CANCELLED 以 source_add_cancelled 结案（PostHog 事件 bp_source_add_cancelled），不再计入连接失败；仍只发送随机 attempt_id 和固定来源分类，不记录错误文本或凭据。按 attempt_id 去重后，连接成功率按 success / (success + failed) 计算，取消及未结案另列；旧版 failed 可能混有取消，不可把版本前后变化直接等同于连接稳定性改善。feature_used 记录固定功能类别。play_quality 记录来源、结果及起播耗时区间，没有计时则为 unknown。禁止传入账号、文件名、媒体地址和原始错误。按安装统计的 7 天购买关联仅纳入观察期完整的样本，不能据此推断因果。
+资源添加用随机 attempt_id 关联 source_add_start 与 source_add_success 或 source_add_failed，仅覆盖已接入的提交入口。新版桌面端明确取消的 LOGIN_CANCELLED 以 source_add_cancelled 结案（PostHog 事件 bp_source_add_cancelled），不再计入连接失败；仍只发送随机 attempt_id 和固定来源分类，不记录错误文本或凭据。按 attempt_id 去重后，连接成功率按 success / (success + failed) 计算，取消及未结案另列；旧版 failed 可能混有取消，不可把版本前后变化直接等同于连接稳定性改善。feature_used 记录固定功能类别。play_quality 记录来源、结果及起播耗时区间，没有计时则为 unknown。新版桌面端在选择原始播放条目时确定有限的来源分类（media_server、nas、cloud、local、web、unknown），即使在媒体地址协商前失败也保持来源；不以标题、路径或画质字符串猜测来源。旧版 local/unknown 可能包含还未完成协商的远程条目，跨版本比较时必须单列口径变化；播放器窗口建立前的预检失败仍不属于此指标。禁止传入账号、文件名、媒体地址和原始错误。按安装统计的 7 天购买关联仅纳入观察期完整的样本，不能据此推断因果。
 
 ## 购买分析（2026-12-19）
 

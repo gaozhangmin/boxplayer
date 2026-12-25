@@ -24,7 +24,7 @@ it('reports once per media item without sending paths or identifiers', async () 
   vi.mocked(nativeCall).mockClear()
   const track = trackQuality()
   const send = (state: string, itemId = 'private') => track({
-    state, itemId, position: 1, speed: 2, displayPath: '/private',
+    state, itemId, position: 1, speed: 2, displayPath: '/private', playbackSource: 'local',
   } as Parameters<typeof track>[0])
   send('loading')
   send('playing')
@@ -34,5 +34,58 @@ it('reports once per media item without sending paths or identifiers', async () 
     { action: 'success', source: 'local', ms: expect.any(Number) },
     { action: 'feature_used', source: 'playback_speed' },
     { action: 'player_failed', source: 'local', ms: undefined },
+  ])
+})
+
+it.each(['media_server', 'nas', 'cloud', 'local', 'web', 'unknown'] as const)(
+  'keeps %s source on a failed item before any URL or playback context is available', async (playbackSource) => {
+    const { trackQuality } = await import('../src/platform/usage')
+    vi.mocked(nativeCall).mockClear()
+    const track = trackQuality()
+    const item = {
+      sessionId: 'synthetic-session', itemId: 'synthetic-item', sourceId: 'synthetic-account',
+      displayPath: 'Synthetic title', serverPlayback: null, cloudQuality: null,
+      playbackSource, position: 0, speed: 1,
+    }
+    track({ ...item, state: 'loading' } as Parameters<typeof track>[0])
+    track({ ...item, state: 'error' } as Parameters<typeof track>[0])
+    track({ ...item, state: 'error' } as Parameters<typeof track>[0])
+    expect(vi.mocked(nativeCall).mock.calls).toEqual([
+      ['usage_event', { action: 'player_failed', source: playbackSource, ms: undefined }],
+    ])
+  },
+)
+
+it('keeps per-session source identity across retries and mixed-source queue items', async () => {
+  const { trackQuality } = await import('../src/platform/usage')
+  vi.mocked(nativeCall).mockClear()
+  const track = trackQuality()
+  const send = (sessionId: string, itemId: string, playbackSource: string, state: string, position = 0) => track({
+    sessionId, itemId, playbackSource, state, position, speed: 1, displayPath: 'Synthetic title',
+  } as Parameters<typeof track>[0])
+  send('local-session', 'a', 'local', 'loading')
+  send('local-session', 'a', 'local', 'playing', 1)
+  send('server-session', 'b', 'media_server', 'loading')
+  send('server-session', 'b', 'media_server', 'loading')
+  send('server-session', 'b', 'media_server', 'error')
+  send('cloud-session', 'c', 'cloud', 'loading')
+  send('cloud-session', 'c', 'cloud', 'playing', 1)
+  expect(vi.mocked(nativeCall).mock.calls.map(([, args]) => [args?.action, args?.source])).toEqual([
+    ['success', 'local'], ['player_failed', 'media_server'], ['success', 'cloud'],
+  ])
+})
+
+it('never labels legacy titles or quality strings as local or cloud, and rejects arbitrary category values', async () => {
+  const { trackQuality } = await import('../src/platform/usage')
+  vi.mocked(nativeCall).mockClear()
+  const track = trackQuality()
+  const common = { state: 'error', position: 0, speed: 1, displayPath: 'Synthetic private title' }
+  track({ ...common, sessionId: 'legacy', itemId: 'a', cloudQuality: 'max' } as Parameters<typeof track>[0])
+  track({ ...common, sessionId: 'legacy-server', itemId: 'b', serverPlayback: { mediaSourceId: 'private', playSessionId: 'private', playMethod: 'DirectPlay' } } as Parameters<typeof track>[0])
+  track({ ...common, sessionId: 'invalid', itemId: 'c', playbackSource: 'private-value' } as unknown as Parameters<typeof track>[0])
+  expect(vi.mocked(nativeCall).mock.calls.map(([, args]) => args)).toEqual([
+    { action: 'player_failed', source: 'unknown', ms: undefined },
+    { action: 'player_failed', source: 'media_server', ms: undefined },
+    { action: 'player_failed', source: 'unknown', ms: undefined },
   ])
 })

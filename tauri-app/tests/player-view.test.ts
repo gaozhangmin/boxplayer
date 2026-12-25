@@ -104,6 +104,35 @@ it('keeps episode selection available after a recoverable queue error', async ()
   }
 })
 
+it('reports an early server error and next source only, never a stale local snapshot', async () => {
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const server: PlayerSnapshot = {
+      ...initial, sessionId: 'server-generation', itemId: 'same-item', sourceId: 'synthetic-server',
+      title: 'Synthetic private title', displayPath: 'Synthetic private title', playbackSource: 'media_server',
+      serverPlayback: null, cloudQuality: null, state: 'loading', position: 0, sequence: 10,
+    }
+    listener({ payload: server }); await flushPromises()
+    listener({ payload: { ...server, state: 'error', error: 'Synthetic error', sequence: 11 } }); await flushPromises()
+    // A late local error from the old item must not become a fresh terminal outcome.
+    listener({ payload: { ...initial, playbackSource: 'local', state: 'error', sequence: 9 } }); await flushPromises()
+    const cloud: PlayerSnapshot = {
+      ...server, sessionId: 'cloud-generation', sourceId: 'synthetic-cloud',
+      playbackSource: 'cloud', state: 'loading', error: null, sequence: 12,
+    }
+    listener({ payload: cloud }); await flushPromises()
+    listener({ payload: { ...cloud, state: 'playing', position: 1, sequence: 13 } }); await flushPromises()
+    listener({ payload: { ...cloud, state: 'playing', position: 2, sequence: 14 } }); await flushPromises()
+    const outcomes = vi.mocked(native.nativeCall).mock.calls.filter(([command, args]) =>
+      command === 'usage_event' && (args?.action === 'success' || args?.action === 'player_failed'))
+    expect(outcomes).toEqual([
+      ['usage_event', { action: 'player_failed', source: 'media_server', ms: undefined }],
+      ['usage_event', { action: 'success', source: 'cloud', ms: expect.any(Number) }],
+    ])
+  } finally { wrapper.unmount() }
+})
+
 it('sends play controls with the current session and rejects an older event', async () => {
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } }); await flushPromises()
   listener({ payload: { ...initial, sequence: 3, sessionId: 'session-b' } }); await flushPromises()
