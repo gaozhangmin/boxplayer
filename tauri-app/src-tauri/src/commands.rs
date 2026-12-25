@@ -1693,6 +1693,83 @@ pub fn account_save(
     state.accounts.save(account, credentials)
 }
 
+fn media_server_login_status_error(status: u16) -> AppError {
+    let (code, summary, recovery, retryable) = match status {
+        400 => ("LOGIN_BAD_REQUEST", "服务器无法处理登录请求", "请检查服务器类型、地址及登录方式。", false),
+        401 => ("LOGIN_AUTH_REQUIRED", "服务器未通过身份验证", "请检查用户名、密码及登录方式。", false),
+        403 | 418 | 451 => ("LOGIN_FORBIDDEN", "服务器拒绝登录", "请检查账号访问权限或服务器访问规则，必要时联系服务器管理员。", false),
+        404 | 405 => ("LOGIN_ENDPOINT", "服务器登录接口不可用", "请检查服务器地址、端口及反向代理路径。", false),
+        429 => ("LOGIN_RATE_LIMITED", "登录请求过于频繁", "请稍后重试。", true),
+        500..=599 => ("LOGIN_SERVER_ERROR", "服务器暂时无法处理登录", "请检查服务状态后重试。", true),
+        _ => ("LOGIN_FAILED", "服务器登录失败", "请检查服务器状态及连接设置。", false),
+    };
+    AppError::new(code, format!("{summary}（HTTP {status}）。{recovery}"), retryable)
+}
+
+fn media_server_login_response_error(content_type: Option<&str>) -> AppError {
+    let is_html = content_type
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|mime| {
+            mime.trim().eq_ignore_ascii_case("text/html")
+                || mime.trim().eq_ignore_ascii_case("application/xhtml+xml")
+        });
+    AppError::new(
+        "LOGIN_RESPONSE_INVALID",
+        if is_html {
+            "服务器登录接口返回了网页而非登录数据。请检查服务器地址及反向代理路径。"
+        } else {
+            "服务器返回了无效的登录数据。请确认服务器类型及服务状态。"
+        },
+        false,
+    )
+}
+
+#[cfg(test)]
+mod media_server_login_error_tests {
+    use super::*;
+
+    #[test]
+    fn login_status_preserves_distinct_recovery_categories() {
+        let cases = [
+            (400, "LOGIN_BAD_REQUEST", "服务器类型", false),
+            (401, "LOGIN_AUTH_REQUIRED", "用户名、密码", false),
+            (403, "LOGIN_FORBIDDEN", "账号访问权限", false),
+            (418, "LOGIN_FORBIDDEN", "服务器访问规则", false),
+            (451, "LOGIN_FORBIDDEN", "服务器管理员", false),
+            (404, "LOGIN_ENDPOINT", "反向代理路径", false),
+            (405, "LOGIN_ENDPOINT", "服务器地址", false),
+            (429, "LOGIN_RATE_LIMITED", "稍后重试", true),
+            (503, "LOGIN_SERVER_ERROR", "服务状态", true),
+            (408, "LOGIN_FAILED", "连接设置", false),
+        ];
+        for (status, code, recovery, retryable) in cases {
+            let error = media_server_login_status_error(status);
+            assert_eq!(error.code, code);
+            assert!(error.message.contains(&format!("HTTP {status}")));
+            assert!(error.message.contains(recovery));
+            assert_eq!(error.retryable, retryable);
+            if matches!(status, 403 | 418 | 451) {
+                assert!(!error.message.contains("密码"));
+            }
+        }
+    }
+
+    #[test]
+    fn html_is_an_endpoint_recovery_not_a_credential_failure() {
+        for mime in ["text/html; charset=utf-8", "Application/XHTML+XML"] {
+            let error = media_server_login_response_error(Some(mime));
+            assert_eq!(error.code, "LOGIN_RESPONSE_INVALID");
+            assert!(error.message.contains("网页"));
+            assert!(error.message.contains("反向代理路径"));
+            assert!(!error.retryable);
+        }
+        let malformed = media_server_login_response_error(Some("application/json"));
+        assert!(!malformed.message.contains("网页"));
+        assert_eq!(malformed.code, "LOGIN_RESPONSE_INVALID");
+        assert!(!media_server_login_response_error(None).retryable);
+    }
+}
+
 async fn server_login_inner(
     state: &Backend,
     provider_id: String,
@@ -1761,11 +1838,7 @@ async fn server_login_inner(
         })
         .await?;
     if response.status != 200 {
-        return Err(AppError::new(
-            "LOGIN_FAILED",
-            format!("服务器登录失败（{}）", response.status),
-            false,
-        ));
+        return Err(media_server_login_status_error(response.status));
     }
     let data: serde_json::Value = match serde_json::from_slice(&response.body) {
         Ok(value) => value,
@@ -1791,7 +1864,9 @@ async fn server_login_inner(
                     ..Default::default()
                 });
             }
-            return Err(AppError::new("LOGIN_FAILED", "服务器登录响应无效", false));
+            return Err(media_server_login_response_error(
+                response.headers.get("content-type").map(String::as_str),
+            ));
         }
     };
     let report_missing = |path: &str, expected: &str| {
