@@ -349,6 +349,8 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     gateway_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    network_failure: Option<crate::settings::NetworkFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     content_category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     opening_body: Option<String>,
@@ -1147,6 +1149,9 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         tags["last_failure_engine"] = json!(last.engine);
         tags["last_failure_cause"] = json!(failure_cause(last));
     }
+    if let Some(kind) = root.network_failure {
+        tags["network_failure"] = json!(kind);
+    }
     if let Some(range) = &root.last_range_result {
         tags["last_range_result"] = json!(range);
     }
@@ -1274,6 +1279,7 @@ pub struct FailureContext {
     pub last_http_status: Option<u16>,
     pub last_range_result: Option<String>,
     pub gateway_error: Option<String>,
+    pub network_failure: Option<crate::settings::NetworkFailure>,
     pub content_category: Option<String>,
     pub opening_body: Option<String>,
     pub last_auth_refresh: Option<String>,
@@ -1296,6 +1302,7 @@ impl FailureContext {
         if let Some(diag) = diag {
             ctx.http_status = diag.http_status;
             ctx.gateway_error = diag.gateway_error;
+            ctx.network_failure = diag.network_failure;
             ctx.opening_body = diag.opening_body.map(str::to_owned);
             ctx.last_auth_refresh = diag.last_auth_refresh.map(str::to_owned);
             if let Some(resp) = diag.response {
@@ -1555,6 +1562,7 @@ impl Incident {
                 last_http_status: ctx.last_http_status,
                 last_range_result: ctx.last_range_result,
                 gateway_error: ctx.gateway_error,
+                network_failure: ctx.network_failure,
                 content_category: ctx.content_category,
                 opening_body: ctx.opening_body,
                 last_auth_refresh: ctx.last_auth_refresh,
@@ -1807,12 +1815,34 @@ mod tests {
     }
 
     #[test]
+    fn network_failure_keeps_the_existing_issue_fingerprint() {
+        let failure = Event {
+            diagnostic_id: uuid::Uuid::new_v4().to_string(),
+            event: "failure".into(),
+            engine: "mpv".into(),
+            stage: "open_input".into(),
+            gateway_error: Some("HTTP_NETWORK".into()),
+            network_failure: Some(crate::settings::NetworkFailure::ConnectionRefused),
+            ..Default::default()
+        };
+        let mut terminal = failure.clone();
+        terminal.event = "failed".into();
+        terminal.network_failure = None;
+        let payload = envelope(&[failure, terminal], true).unwrap();
+        let event: serde_json::Value = serde_json::from_str(payload.lines().nth(2).unwrap()).unwrap();
+        assert_eq!(event["tags"]["network_failure"], "connection_refused");
+        assert_eq!(event["tags"]["cause"], "HTTP_NETWORK");
+        assert_eq!(event["fingerprint"].as_array().unwrap().last().unwrap(), "HTTP_NETWORK");
+    }
+
+    #[test]
     fn encodes_response_metadata_play_method_and_resolve_error_code() {
         let id = uuid::Uuid::new_v4().to_string();
         let ctx = FailureContext::from_gateway(
             Some(crate::gateway::GatewayDiagnostic {
                 http_status: None,
                 gateway_error: Some("STREAM_INTERRUPTED".into()),
+                network_failure: None,
                 opening_body: Some("mp4"),
                 last_auth_refresh: Some("headers_changed"),
                 response: Some(crate::gateway::ProxyResponseMeta {

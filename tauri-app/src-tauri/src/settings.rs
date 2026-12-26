@@ -467,6 +467,21 @@ pub struct SettingsPatch {
     pub local_mcp_enabled: Option<bool>,
     pub local_mcp_port: Option<u16>,
 }
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkFailure {
+    ConnectTimeout,
+    RequestTimeout,
+    ConnectionRefused,
+    ConnectionReset,
+    ConnectionAborted,
+    Unreachable,
+    BrokenPipe,
+    UnexpectedEof,
+    Connect,
+    Request,
+}
+
 #[derive(Debug, Clone, Serialize, thiserror::Error)]
 #[serde(rename_all = "camelCase")]
 #[error("{message}")]
@@ -474,6 +489,9 @@ pub struct AppError {
     pub code: &'static str,
     pub message: String,
     pub retryable: bool,
+    // Internal diagnosis only. Preserve the public error and retry contract.
+    #[serde(skip)]
+    pub(crate) network_failure: Option<NetworkFailure>,
 }
 impl AppError {
     pub fn new(code: &'static str, message: impl Into<String>, retryable: bool) -> Self {
@@ -481,6 +499,7 @@ impl AppError {
             code,
             message: message.into(),
             retryable,
+            network_failure: None,
         }
     }
     pub fn io(_: std::io::Error) -> Self {

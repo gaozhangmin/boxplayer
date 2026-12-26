@@ -1526,3 +1526,28 @@ fn range_shape_does_not_infer_a_failure_from_a_full_response() {
     assert_eq!(range_result(Some("bytes=0-"), StatusCode::OK, None), Some("initial_full"));
     assert_eq!(range_result(None, StatusCode::OK, None), None);
 }
+
+#[tokio::test]
+async fn network_timeout_preserves_public_errors_and_clears_on_success() {
+    // Keep the listener open without serving a response.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let client = Client::builder().no_proxy().timeout(Duration::from_millis(500)).build().unwrap();
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let url = gateway.register_test(media(&base, "/movie")).await.unwrap();
+    let resource = gateway.resource_for_url(&url).await.unwrap();
+    let error = gateway.send(&client, Method::GET, format!("{base}/?token=private"), Headers::new(), None, false)
+        .await.unwrap_err();
+    assert_eq!(error.code, "HTTP_NETWORK");
+    assert!(error.retryable);
+    let public = serde_json::to_string(&error).unwrap();
+    assert!(!public.contains("private"));
+    assert!(!public.contains("request_timeout"));
+    record_proxy_outcome(&resource, &Err(error));
+    let diag = gateway.last_diagnostic_snapshot(&url).await.unwrap();
+    assert_eq!(diag.gateway_error.as_deref(), Some("HTTP_NETWORK"));
+    assert_eq!(diag.network_failure, Some(NetworkFailure::RequestTimeout));
+    record_proxy_outcome(&resource, &Ok(Response::new(Body::empty())));
+    assert!(gateway.last_diagnostic_snapshot(&url).await.is_none());
+    gateway.revoke(&url).await;
+}

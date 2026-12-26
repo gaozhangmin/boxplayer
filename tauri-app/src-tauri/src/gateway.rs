@@ -1,4 +1,4 @@
-use crate::settings::AppError;
+use crate::settings::{AppError, NetworkFailure};
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -149,7 +149,7 @@ pub type IdentityHook = Arc<dyn Fn(&ResolvedMedia) -> Result<ResolvedMedia, AppE
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProxyFailure {
     HttpStatus(u16),
-    Error { code: &'static str, message: String },
+    Error { code: &'static str, message: String, network_failure: Option<NetworkFailure> },
 }
 
 impl ProxyFailure {
@@ -192,6 +192,7 @@ pub(crate) struct ProxyResponseMeta {
 pub(crate) struct GatewayDiagnostic {
     pub http_status: Option<u16>,
     pub gateway_error: Option<String>,
+    pub network_failure: Option<NetworkFailure>,
     pub response: Option<ProxyResponseMeta>,
     pub opening_body: Option<&'static str>,
     pub last_auth_refresh: Option<&'static str>,
@@ -343,6 +344,45 @@ pub struct Gateway {
 fn failure(code: &'static str, message: &'static str) -> AppError {
     AppError::new(code, message, true)
 }
+// Classify before discarding reqwest's source chain. Never format errors, which
+// can contain the signed URL, an address or proxy configuration.
+fn request_failure(error: reqwest::Error) -> AppError {
+    use std::error::Error;
+    use std::io::ErrorKind;
+    let mut result = failure("HTTP_NETWORK", if error.is_timeout() {
+        "网络请求超时，请检查代理设置"
+    } else if error.is_connect() {
+        "无法连接服务器，请检查网络与代理设置"
+    } else {
+        "网络请求失败，请检查代理设置"
+    });
+    let mut source = error.source();
+    let mut category = match (error.is_connect(), error.is_timeout()) {
+        (true, true) => NetworkFailure::ConnectTimeout,
+        (false, true) => NetworkFailure::RequestTimeout,
+        (true, false) => NetworkFailure::Connect,
+        (false, false) => NetworkFailure::Request,
+    };
+    while let Some(cause) = source {
+        source = cause.source();
+        let Some(io) = cause.downcast_ref::<std::io::Error>() else { continue };
+        category = match io.kind() {
+            ErrorKind::ConnectionRefused => NetworkFailure::ConnectionRefused,
+            ErrorKind::ConnectionReset => NetworkFailure::ConnectionReset,
+            ErrorKind::ConnectionAborted => NetworkFailure::ConnectionAborted,
+            ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => NetworkFailure::Unreachable,
+            ErrorKind::BrokenPipe => NetworkFailure::BrokenPipe,
+            ErrorKind::UnexpectedEof => NetworkFailure::UnexpectedEof,
+            ErrorKind::TimedOut if error.is_connect() => NetworkFailure::ConnectTimeout,
+            ErrorKind::TimedOut => NetworkFailure::RequestTimeout,
+            _ => continue,
+        };
+        break;
+    }
+    result.network_failure = Some(category);
+    result
+}
+
 fn parsed_url(value: &str) -> Result<Url, AppError> {
     let u = Url::parse(value).map_err(|_| failure("URL_INVALID", "Invalid HTTP URL"))?;
     if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
@@ -714,10 +754,10 @@ impl Gateway {
     pub(crate) async fn last_diagnostic_snapshot(&self, url: &str) -> Option<GatewayDiagnostic> {
         let resource = self.resource_for_url(url).await?;
         let failure = resource.last_failure.lock().unwrap().clone();
-        let (http_status, gateway_error) = match failure {
-            Some(ProxyFailure::HttpStatus(status)) => (Some(status), None),
-            Some(ProxyFailure::Error { code, .. }) => (None, Some(code.to_owned())),
-            None => (None, None),
+        let (http_status, gateway_error, network_failure) = match failure {
+            Some(ProxyFailure::HttpStatus(status)) => (Some(status), None, None),
+            Some(ProxyFailure::Error { code, network_failure, .. }) => (None, Some(code.to_owned()), network_failure),
+            None => (None, None, None),
         };
         let mut response = resource.last_response.lock().unwrap().clone();
         if let Some(meta) = &mut response {
@@ -732,6 +772,7 @@ impl Gateway {
         Some(GatewayDiagnostic {
             http_status,
             gateway_error,
+            network_failure,
             response,
             opening_body: resource.opening_body.get().copied(),
             last_auth_refresh,
@@ -1235,7 +1276,7 @@ impl Gateway {
             let response = builder
                 .send()
                 .await
-                .map_err(|error| failure("HTTP_NETWORK",if error.is_timeout(){"网络请求超时，请检查代理设置"}else if error.is_connect(){"无法连接服务器，请检查网络与代理设置"}else{"网络请求失败，请检查代理设置"}))?;
+                .map_err(request_failure)?;
             // Google resumable upload uses 308 as a range acknowledgement, without Location.
             if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok((response, hop as u8))}
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
@@ -1806,6 +1847,7 @@ fn record_proxy_outcome(resource: &Resource, result: &Result<Response, AppError>
             *guard = Some(ProxyFailure::Error {
                 code: error.code,
                 message: error.message.clone(),
+                network_failure: error.network_failure,
             })
         }
     }
@@ -2117,6 +2159,7 @@ fn record_body_failure(resource: &Resource, code: &'static str, message: &'stati
     *guard = Some(ProxyFailure::Error {
         code,
         message: message.into(),
+        network_failure: None,
     });
 }
 
