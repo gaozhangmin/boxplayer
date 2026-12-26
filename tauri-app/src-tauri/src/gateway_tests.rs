@@ -1493,3 +1493,36 @@ fn opening_shape_only_returns_bounded_categories() {
     assert_eq!(opening_shape(b""), "empty");
     assert_eq!(opening_shape(&[0xff]), "other");
 }
+
+#[tokio::test]
+async fn range_diagnostics_distinguish_rejected_valid_requests_and_eof() {
+    let app = Router::new().route("/movie", get(|| async {
+        (StatusCode::RANGE_NOT_SATISFIABLE, [("content-range", "bytes */100")])
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let url = gateway.register(media(&base, "/movie")).await.unwrap();
+    for (range, expected) in [("bytes=0-", "in_bounds_rejected"), ("bytes=100-", "past_end")] {
+        let response = Client::new().get(&url).header("range", range).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        let diag = gateway.last_diagnostic_snapshot(&url).await.unwrap();
+        assert_eq!(diag.response.unwrap().range_result, Some(expected));
+    }
+    gateway.revoke(&url).await;
+    server.abort();
+}
+
+#[test]
+fn range_shape_does_not_infer_a_failure_from_a_full_response() {
+    let partial = StatusCode::PARTIAL_CONTENT;
+    let bad = StatusCode::RANGE_NOT_SATISFIABLE;
+    assert_eq!(range_result(Some("bytes=5-"), partial, Some("bytes 0-9/10")), Some("wrong_start"));
+    assert_eq!(range_result(Some("bytes=5-"), partial, Some("bytes 5-9/10")), Some("seek_partial"));
+    assert_eq!(range_result(None, bad, None), Some("no_range"));
+    assert_eq!(range_result(Some("bytes=0-"), bad, Some("bytes */0")), Some("empty_resource"));
+    assert_eq!(range_result(Some("bytes=5-3"), bad, None), Some("malformed"));
+    assert_eq!(range_result(Some("bytes=0-"), StatusCode::OK, None), Some("initial_full"));
+    assert_eq!(range_result(None, StatusCode::OK, None), None);
+}

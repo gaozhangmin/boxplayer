@@ -345,6 +345,8 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     last_http_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    last_range_result: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     gateway_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     content_category: Option<String>,
@@ -1145,6 +1147,9 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         tags["last_failure_engine"] = json!(last.engine);
         tags["last_failure_cause"] = json!(failure_cause(last));
     }
+    if let Some(range) = &root.last_range_result {
+        tags["last_range_result"] = json!(range);
+    }
     if let Some(outcome) = &root.last_auth_refresh {
         tags["last_auth_refresh"] = json!(outcome);
     }
@@ -1267,6 +1272,7 @@ pub fn resolve_error_code(code: &str) -> String {
 pub struct FailureContext {
     pub http_status: Option<u16>,
     pub last_http_status: Option<u16>,
+    pub last_range_result: Option<String>,
     pub gateway_error: Option<String>,
     pub content_category: Option<String>,
     pub opening_body: Option<String>,
@@ -1294,6 +1300,7 @@ impl FailureContext {
             ctx.last_auth_refresh = diag.last_auth_refresh.map(str::to_owned);
             if let Some(resp) = diag.response {
                 ctx.last_http_status = Some(resp.status);
+                ctx.last_range_result = resp.range_result.map(str::to_owned);
                 ctx.content_category = resp.content_category.map(str::to_owned);
                 ctx.redirect_count = Some(resp.redirect_count);
                 ctx.response_ms = Some(resp.response_ms);
@@ -1542,6 +1549,7 @@ impl Incident {
                 what: code,
                 http_status: ctx.http_status,
                 last_http_status: ctx.last_http_status,
+                last_range_result: ctx.last_range_result,
                 gateway_error: ctx.gateway_error,
                 content_category: ctx.content_category,
                 opening_body: ctx.opening_body,
@@ -1805,6 +1813,7 @@ mod tests {
                     redirect_count: 1,
                     response_ms: 420,
                     range_supported: Some(true),
+                    range_result: Some("seek_partial"),
                     is_hls: false,
                 }),
             }),
@@ -1824,6 +1833,7 @@ mod tests {
             "what": -13,
             "http_status": ctx.http_status,
             "last_http_status": ctx.last_http_status,
+            "last_range_result": ctx.last_range_result,
             "gateway_error": ctx.gateway_error,
             "content_category": ctx.content_category,
             "opening_body": ctx.opening_body,
@@ -1842,6 +1852,7 @@ mod tests {
         let payload = envelope(&[failure, terminal], true).unwrap();
         assert!(payload.contains("\"cause\":\"STREAM_INTERRUPTED\""));
         assert!(payload.contains("\"last_http_status\":206"));
+        assert!(payload.contains("\"last_range_result\":\"seek_partial\""));
         assert!(payload.contains("\"opening_body\":\"mp4\""));
         assert!(payload.contains("\"last_auth_refresh\":\"headers_changed\""));
         assert!(payload.contains("\"last_failure_cause\":\"STREAM_INTERRUPTED\""));

@@ -184,6 +184,7 @@ pub(crate) struct ProxyResponseMeta {
     pub redirect_count: u8,
     pub response_ms: u32,
     pub range_supported: Option<bool>,
+    pub range_result: Option<&'static str>,
     pub is_hls: bool,
 }
 
@@ -1087,7 +1088,9 @@ impl Gateway {
                 false,
             )
             .await?;
-        record_response_meta(response_meta, &response, initial_hops, started.elapsed());
+        let requested_range = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("range"))
+            .map(|(_, value)| value.as_str());
+        record_response_meta(response_meta, &response, initial_hops, started.elapsed(), requested_range);
         let status = response.status().as_u16();
         let initial_server_header = crate::network_diagnostics::extract_server_header_map(response.headers());
         let initial_ct = response
@@ -1102,7 +1105,7 @@ impl Gateway {
                     client,
                     method.clone(),
                     url.clone(),
-                    headers,
+                    headers.clone(),
                     body,
                     None,
                     emby_compat,
@@ -1110,7 +1113,7 @@ impl Gateway {
                     true,
                 )
                 .await?;
-            record_response_meta(response_meta, &retry, retry_hops, retry_started.elapsed());
+            record_response_meta(response_meta, &retry, retry_hops, retry_started.elapsed(), requested_range);
             let retry_status = retry.status().as_u16();
             if (200..300).contains(&retry_status) {
                 self.remember_senplayer_host(&url);
@@ -1723,11 +1726,49 @@ async fn proxy_hls(
     }
 }
 
+// Classify only the observed root request. Never store offsets, sizes or URLs.
+fn range_result(request: Option<&str>, status: StatusCode, content_range: Option<&str>) -> Option<&'static str> {
+    let Some(request) = request else {
+        return (status == StatusCode::RANGE_NOT_SATISFIABLE).then_some("no_range");
+    };
+    let Some(bounds) = request.trim().strip_prefix("bytes=") else { return Some("other"); };
+    if bounds.contains(',') { return Some("multiple"); }
+    let Some((start, end)) = bounds.split_once('-') else { return Some("malformed"); };
+    if start.is_empty() {
+        return Some(if end.parse::<u64>().is_ok_and(|v| v > 0) { "suffix" } else { "malformed" });
+    }
+    let Ok(start) = start.parse::<u64>() else { return Some("malformed"); };
+    if !end.is_empty() && !end.parse::<u64>().is_ok_and(|v| v >= start) { return Some("malformed"); }
+    let origin = start == 0;
+    Some(match status {
+        StatusCode::RANGE_NOT_SATISFIABLE => match content_range
+            .and_then(|v| v.strip_prefix("bytes */")).and_then(|v| v.parse::<u64>().ok()) {
+            Some(0) => "empty_resource",
+            Some(total) if start >= total => "past_end",
+            Some(_) => "in_bounds_rejected",
+            None if origin => "initial_rejected",
+            None => "seek_rejected",
+        },
+        StatusCode::OK if origin => "initial_full",
+        StatusCode::OK => "seek_full",
+        StatusCode::PARTIAL_CONTENT => match content_range.and_then(|v| v.strip_prefix("bytes "))
+            .and_then(|v| v.split_once('-')).and_then(|(v, _)| v.parse::<u64>().ok()) {
+            Some(actual) if actual != start => "wrong_start",
+            Some(_) if origin => "initial_partial",
+            Some(_) => "seek_partial",
+            None => "missing_start",
+        },
+        _ if origin => "initial",
+        _ => "seek",
+    })
+}
+
 fn record_response_meta(
     slot: Option<&Mutex<Option<ProxyResponseMeta>>>,
     response: &reqwest::Response,
     hops: u8,
     elapsed: Duration,
+    requested_range: Option<&str>,
 ) {
     let Some(slot) = slot else { return };
     let ct = response
@@ -1748,6 +1789,8 @@ fn record_response_meta(
         redirect_count: hops,
         response_ms: elapsed.as_millis().min(u32::MAX as u128) as u32,
         range_supported,
+        range_result: range_result(requested_range, response.status(),
+            response.headers().get("content-range").and_then(|v| v.to_str().ok())),
         is_hls,
     };
     *slot.lock().unwrap() = Some(meta);
