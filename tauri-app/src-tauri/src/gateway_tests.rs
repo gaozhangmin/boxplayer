@@ -544,6 +544,7 @@ async fn proxy_refreshes_expired_url_preserves_range_and_subtitle_identity() {
     assert_eq!(response.status(), 206);
     assert_eq!(response.bytes().await.unwrap().as_ref(), &SAMPLE[10..30]);
     assert_eq!(f.refreshes.load(Ordering::SeqCst), 1);
+    assert_eq!(g.last_diagnostic_snapshot(&stream).await.unwrap().last_auth_refresh, Some("url_changed"));
     let mut subtitle = media(&f.base, "/subtitle");
     subtitle.file_id = "subtitle".into();
     subtitle
@@ -1166,6 +1167,17 @@ async fn gateway_records_terminal_403_reason_for_player_errors() {
         gateway.last_failure_reason(&url).await.as_deref(),
         Some("媒体源拒绝访问（HTTP 403），可能是登录态失效、链接过期或触发风控")
     );
+    let diag = gateway.last_diagnostic_snapshot(&url).await.unwrap();
+    assert_eq!(diag.last_auth_refresh, Some("unchanged"));
+    assert_eq!(diag.http_status, Some(403));
+    let mut public = media(&base, "/forbidden");
+    public.account_id = "public".into();
+    public.source_id = "public".into();
+    public.headers.clear();
+    let plain = gateway.register_public(public).await.unwrap();
+    assert_eq!(Client::new().get(&plain).send().await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(gateway.last_diagnostic_snapshot(&plain).await.unwrap().last_auth_refresh, Some("disabled"));
+    gateway.revoke(&plain).await;
     gateway.revoke(&url).await;
     server.abort();
 }
@@ -1383,6 +1395,7 @@ async fn concurrent_range_body_reassembles_in_parallel_and_records_etag_mismatch
         last_failure: Mutex::new(None),
         last_response: Mutex::new(None),
         opening_body: Default::default(),
+        last_auth_refresh: Default::default(),
         cancel: CancellationToken::new(),
     });
     let client = Client::new();

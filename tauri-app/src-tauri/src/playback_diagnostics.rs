@@ -351,6 +351,8 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     opening_body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    last_auth_refresh: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     redirect_count: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     response_ms: Option<u32>,
@@ -1143,6 +1145,9 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         tags["last_failure_engine"] = json!(last.engine);
         tags["last_failure_cause"] = json!(failure_cause(last));
     }
+    if let Some(outcome) = &root.last_auth_refresh {
+        tags["last_auth_refresh"] = json!(outcome);
+    }
     if let Some(shape) = &root.opening_body {
         tags["opening_body"] = json!(shape);
     }
@@ -1265,6 +1270,7 @@ pub struct FailureContext {
     pub gateway_error: Option<String>,
     pub content_category: Option<String>,
     pub opening_body: Option<String>,
+    pub last_auth_refresh: Option<String>,
     pub redirect_count: Option<u8>,
     pub response_ms: Option<u32>,
     pub range_supported: Option<bool>,
@@ -1285,6 +1291,7 @@ impl FailureContext {
             ctx.http_status = diag.http_status;
             ctx.gateway_error = diag.gateway_error;
             ctx.opening_body = diag.opening_body.map(str::to_owned);
+            ctx.last_auth_refresh = diag.last_auth_refresh.map(str::to_owned);
             if let Some(resp) = diag.response {
                 ctx.last_http_status = Some(resp.status);
                 ctx.content_category = resp.content_category.map(str::to_owned);
@@ -1538,6 +1545,7 @@ impl Incident {
                 gateway_error: ctx.gateway_error,
                 content_category: ctx.content_category,
                 opening_body: ctx.opening_body,
+                last_auth_refresh: ctx.last_auth_refresh,
                 redirect_count: ctx.redirect_count,
                 response_ms: ctx.response_ms,
                 range_supported: ctx.range_supported,
@@ -1790,6 +1798,7 @@ mod tests {
                 http_status: None,
                 gateway_error: Some("STREAM_INTERRUPTED".into()),
                 opening_body: Some("mp4"),
+                last_auth_refresh: Some("headers_changed"),
                 response: Some(crate::gateway::ProxyResponseMeta {
                     status: 206,
                     content_category: Some("video"),
@@ -1818,6 +1827,7 @@ mod tests {
             "gateway_error": ctx.gateway_error,
             "content_category": ctx.content_category,
             "opening_body": ctx.opening_body,
+            "last_auth_refresh": ctx.last_auth_refresh,
             "redirect_count": ctx.redirect_count,
             "response_ms": ctx.response_ms,
             "range_supported": ctx.range_supported,
@@ -1833,6 +1843,7 @@ mod tests {
         assert!(payload.contains("\"cause\":\"STREAM_INTERRUPTED\""));
         assert!(payload.contains("\"last_http_status\":206"));
         assert!(payload.contains("\"opening_body\":\"mp4\""));
+        assert!(payload.contains("\"last_auth_refresh\":\"headers_changed\""));
         assert!(payload.contains("\"last_failure_cause\":\"STREAM_INTERRUPTED\""));
         assert!(payload.contains("\"content_category\":\"video\""));
         assert!(payload.contains("\"redirect_count\":1"));

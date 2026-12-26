@@ -193,6 +193,7 @@ pub(crate) struct GatewayDiagnostic {
     pub gateway_error: Option<String>,
     pub response: Option<ProxyResponseMeta>,
     pub opening_body: Option<&'static str>,
+    pub last_auth_refresh: Option<&'static str>,
 }
 
 pub(crate) fn content_category(content_type: Option<&str>) -> Option<&'static str> {
@@ -265,6 +266,7 @@ struct Resource {
     last_failure: Mutex<Option<ProxyFailure>>,
     last_response: Mutex<Option<ProxyResponseMeta>>,
     opening_body: std::sync::OnceLock<&'static str>,
+    last_auth_refresh: Mutex<Option<&'static str>>,
     cancel: CancellationToken,
 }
 struct RequestCancellation {
@@ -674,6 +676,7 @@ impl Gateway {
                 last_failure: Mutex::new(None),
                 last_response: Mutex::new(None),
                 opening_body: Default::default(),
+                last_auth_refresh: Default::default(),
                 cancel,
             }),
         );
@@ -724,11 +727,13 @@ impl Gateway {
         if http_status.is_none() && gateway_error.is_none() && response.is_none() {
             return None;
         }
+        let last_auth_refresh = *resource.last_auth_refresh.lock().unwrap();
         Some(GatewayDiagnostic {
             http_status,
             gateway_error,
             response,
             opening_body: resource.opening_body.get().copied(),
+            last_auth_refresh,
         })
     }
     pub async fn revoke(&self, url: &str) {
@@ -1324,23 +1329,39 @@ impl Gateway {
                 (!child).then_some(&resource.last_response),
             )
             .await?;
-        if resource.refresh_allowed
+        let auth_denied = matches!(response.status(), StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED);
+        if !child && auth_denied && !resource.refresh_allowed {
+            *resource.last_auth_refresh.lock().unwrap() = Some("disabled");
+        }
+        if resource.refresh_allowed && auth_denied
             && (!child || same_origin(&parsed_url(&root_media.url)?, &parsed_url(&original.url)?))
-            && matches!(
-                response.status(),
-                StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED
-            )
         {
             let _refresh = resource.refresh_lock.lock().await;
             let mut refreshed = resource.media.lock().await.clone();
             if refreshed.url == root_media.url && refreshed.headers == root_media.headers {
-                refreshed = self.resolve_media(root_media.clone(), resource.variant_refresh.as_ref().unwrap_or(&self.refresh)).await?;
+                refreshed = self.resolve_media(root_media.clone(), resource.variant_refresh.as_ref().unwrap_or(&self.refresh))
+                    .await.inspect_err(|_| {
+                        if !child {
+                            *resource.last_auth_refresh.lock().unwrap() = Some("resolve_failed");
+                        }
+                    })?;
                 parsed_url(&refreshed.url)?;
                 let mut current = resource.media.lock().await;
                 if refreshed.url != root_media.url {
                     resource.hls.invalidate_session();
                 }
                 *current = refreshed.clone();
+            }
+            // Only classify the root retry. Never retain links, headers or account data.
+            if !child {
+                let outcome = if refreshed.url != root_media.url {
+                    "url_changed"
+                } else if refreshed.headers != root_media.headers {
+                    "headers_changed"
+                } else {
+                    "unchanged"
+                };
+                *resource.last_auth_refresh.lock().unwrap() = Some(outcome);
             }
             // Existing sealed child links belong to this exact HLS session. A new
             // root may use different segment timestamps/keys; never guess paths.
