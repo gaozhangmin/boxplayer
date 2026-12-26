@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "boxplayer"
-version = "6.0.13"
+version = "6.0.14"
 dependencies = [
  "async-stream",
  "axum",
