@@ -917,6 +917,12 @@ impl Player {
             .name("boxplayer-mpv".into())
             .spawn(move || {
                 let mut queue = queue;
+                let required_renderer = match &host {
+                    #[cfg(any(target_os = "linux", target_os = "windows"))]
+                    VideoOutput::Soia(_) => Some(soia::LIBRARY_NAME),
+                    #[cfg(not(target_os = "windows"))]
+                    _ => None,
+                };
                 let result = run_worker(
                     &owner,
                     &app,
@@ -941,7 +947,12 @@ impl Player {
                         current.error = None;
                     } else {
                         let url = queue.get(current.queue_index).map(|item| item.media.url.as_str()).unwrap_or_default();
-                        Incident::worker_failure(&app, &current, url, error.code);
+                        let diagnostic_code = if error.code == "MPV_RUNTIME" {
+                            ffi::runtime_failure_code(&runtime, required_renderer)
+                        } else {
+                            error.code
+                        };
+                        Incident::worker_failure(&app, &current, url, diagnostic_code);
                         current.state = "error".into();
                         current.error = Some(error.message);
                     }

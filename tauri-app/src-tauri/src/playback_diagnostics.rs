@@ -1316,6 +1316,10 @@ impl FailureContext {
 fn worker_cause(code: &str) -> &'static str {
     match code {
         "MPV_RUNTIME" => "mpv_runtime",
+        "MPV_LIBRARY_MISSING" => "mpv_library_missing",
+        "MPV_RENDERER_MISSING" => "mpv_renderer_missing",
+        "MPV_RUNTIME_INACCESSIBLE" => "mpv_runtime_inaccessible",
+        "MPV_RUNTIME_LOAD_FAILED" => "mpv_runtime_load_failed",
         "RENDER_PLATFORM" => "render_platform",
         "MPV_INPUT" => "mpv_input",
         "MPV_ERROR" => "mpv_error",
@@ -1677,6 +1681,10 @@ mod tests {
     #[test]
     fn worker_errors_are_bounded_and_grouped_without_fake_mpv_codes() {
         for (code, expected) in [("RENDER_PLATFORM", "render_platform"), ("MPV_RUNTIME", "mpv_runtime"),
+                                 ("MPV_LIBRARY_MISSING", "mpv_library_missing"),
+                                 ("MPV_RENDERER_MISSING", "mpv_renderer_missing"),
+                                 ("MPV_RUNTIME_INACCESSIBLE", "mpv_runtime_inaccessible"),
+                                 ("MPV_RUNTIME_LOAD_FAILED", "mpv_runtime_load_failed"),
                                  ("private", "worker_failed")] {
             let mut row = Event {
                 diagnostic_id: uuid::Uuid::new_v4().to_string(),
