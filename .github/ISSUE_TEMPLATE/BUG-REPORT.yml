@@ -27,9 +27,13 @@ body:
       required: true
   - type: textarea
     attributes:
-      label: 日志提交(**截取部分日志**) / 使用Ctrl+Shift+F12打开DevTools截图错误的网络请求
-      description: 设置-运行日志-复制日志(**截取部分日志**) / 使用Ctrl+Shift+F12打开DevTools截图错误的网络请求
-      placeholder: "请用```将日志内容包裹"
+      label: 日志或截图（可选） / Logs or screenshots (optional)
+      description: |
+        如有相关日志或截图，请仅提供与问题有关的片段。若当前平台提供运行日志，可从设置中复制；桌面端也可以用 Ctrl+Shift+F12 打开 DevTools 查看失败的网络请求。
+        If available, include only the relevant excerpts from the app's logs or screenshots. On desktop, Ctrl+Shift+F12 can also open DevTools for failed network requests.
+        请勿公开密码、令牌、API 密钥、私有媒体地址或其他个人信息。也可以使用[官网支持工单（需要登录）](https://xbyvideohub.com/support/)。
+        Do not post passwords, tokens, API keys, private media URLs, or personal information. Alternatively, use the [official support form (sign-in required)](https://xbyvideohub.com/support/).
+      placeholder: "请用```将日志内容包裹 / Wrap log excerpts in triple backticks"
   - type: input
     attributes:
       label: 软件版本 / App version
@@ -38,16 +42,20 @@ body:
   - type: dropdown
     attributes:
       label: 系统类型 / System type
-      description: 运行环境
+      description: 请选择实际运行 BoxPlayer 的平台 / Select the platform actually running BoxPlayer
       multiple: false
       options:
         - Windows
         - Linux
         - Mac
+        - Android (phone/tablet)
+        - Android TV
+        - iOS/iPadOS
+        - tvOS
+        - 其他 / Other or unsure
     validations:
       required: true 
   - type: input
     attributes:
       label: 系统版本 / System Version
-      description: 系统版本
-      
+      description: 系统版本及设备型号（如 Android 14，电视型号） / OS version and device model (e.g. Android 14, TV model)
