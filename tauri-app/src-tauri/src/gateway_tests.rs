@@ -29,7 +29,6 @@ async fn emby_user_agent_is_applied_to_matching_hops_without_leaking_on_redirect
     let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
     let url = format!("http://emby.younoyes.com:{}/initial", address.port());
     let headers = Headers::from([
-        ("user-agent".into(), "BoxPlayer".into()),
         ("X-Emby-Token".into(), "synthetic-token".into()),
         ("X-MediaBrowser-Token".into(), "synthetic-token".into()),
     ]);
@@ -41,9 +40,12 @@ async fn emby_user_agent_is_applied_to_matching_hops_without_leaking_on_redirect
 #[test]
 fn server_media_user_agent_matches_ios_host_policy() {
     for host in ["emby.younoyes.com", "onatoshi.example", "drivemby.com", "a.drivemby.com"] {
-        let mut headers = Headers::from([("user-agent".into(), "BoxPlayer".into())]);
+        let mut headers = Headers::new();
         apply_server_media_user_agent(&format!("https://{host}/Items/1/Download"), &mut headers);
         assert_eq!(headers, Headers::from([("User-Agent".into(), "senplayer".into())]));
+        let mut explicit = Headers::from([("user-agent".into(), "BoxPlayer".into())]);
+        apply_server_media_user_agent(&format!("https://{host}/Items/1/Download"), &mut explicit);
+        assert_eq!(explicit["user-agent"], "BoxPlayer");
     }
     for url in ["https://drivemby.com.example/", "https://unrelated.test/younoyes"] {
         let mut headers = Headers::new();
@@ -1198,6 +1200,8 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
                     .unwrap_or("");
                 if ua == "senplayer" {
                     (StatusCode::OK, "ok-stream")
+                } else if ua == "Allowed/2" {
+                    (StatusCode::FORBIDDEN, "custom")
                 } else {
                     (StatusCode::FORBIDDEN, "blocked")
                 }
@@ -1223,6 +1227,7 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
     gateway.mark_emby_account("emby-1");
     let mut emby_media = media(&base, "/videos/123/stream.mp4");
     emby_media.account_id = "emby-1".into();
+    emby_media.headers.remove("user-agent"); // Auto mode, as in a server account without an override.
     emby_media.headers.insert("Authorization".into(), "MediaBrowser Token=\"tok\"".into());
     let emby_url = gateway.register_test(emby_media).await.unwrap();
     let resp1 = Client::new().get(&emby_url).send().await.unwrap();
@@ -1235,6 +1240,17 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
     assert_eq!(resp2.status(), StatusCode::OK);
     assert_eq!(calls.load(Ordering::SeqCst), 4);
 
+    // A hand-configured account on the same host never inherits the cached UA.
+    let mut explicit = media(&base, "/videos/123/stream.mp4");
+    explicit.account_id = "emby-2".into();
+    gateway.mark_emby_account("emby-2");
+    explicit.headers.insert("user-agent".into(), "Allowed/2".into());
+    let explicit_url = gateway.register_test(explicit).await.unwrap();
+    let denied = Client::new().get(&explicit_url).send().await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(denied.text().await.unwrap(), "custom");
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+    gateway.revoke(&explicit_url).await;
     gateway.revoke(&non_emby_url).await;
     gateway.revoke(&emby_url).await;
     server.abort();

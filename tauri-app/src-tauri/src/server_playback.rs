@@ -1270,6 +1270,7 @@ mod protocol_tests {
                 assert!(headers.get("x-emby-authorization").is_none());
             } else {
                 assert_eq!(headers["x-emby-token"], token);
+                assert_eq!(headers["user-agent"], "Library/2");
             }
         }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1320,7 +1321,12 @@ mod protocol_tests {
                         auth_origins: vec![base.clone()],
                     },
                     crate::accounts::Credentials {
-                        headers: Headers::from([(
+                        headers: if provider == "emby" {
+                            Headers::from([
+                                ("User-Agent".into(), "Library/2".into()),
+                                ("X-Emby-Token".into(), "synthetic-token".into()),
+                            ])
+                        } else { Headers::from([(
                             if provider == "plex" {
                                 "X-Plex-Token"
                             } else {
@@ -1328,7 +1334,7 @@ mod protocol_tests {
                             }
                             .into(),
                             "synthetic-token".into(),
-                        )]),
+                        )]) },
                         ..Default::default()
                     },
                 )
@@ -1336,9 +1342,12 @@ mod protocol_tests {
             let result=resolve_selected(&accounts,&gateway,&prepared,&account.id,"video",json!({"Action":"replace","DirectPlayProfiles":[{"Type":"Video","VideoCodec":"h264"}],"TranscodingProfiles":[]}),Some(20000000),false,false,if provider=="plex"{None}else{Some("source")}).await.unwrap();
             let public = serde_json::to_string(&result).unwrap();
             assert!(!public.contains("synthetic-token"));
+            assert!(!public.contains("Library/2"));
             assert!(result.media.url.starts_with("boxplayer-prepared:"));
             let mut media = result.media;
             prepared.hydrate(&mut media).unwrap();
+            accounts.media_headers(&mut media).unwrap();
+            assert_eq!(media.headers.get("User-Agent").map(String::as_str), (provider == "emby").then_some("Library/2"));
             assert!(media.url.contains("synthetic-token"));
             assert!(media.url.starts_with(&format!("{base}/prefix/")));
             let selection = gateway.server_selection(&media).unwrap();

@@ -1770,6 +1770,36 @@ mod media_server_login_error_tests {
     }
 }
 
+fn emby_user_agent(provider: &str, raw: Option<&str>) -> Result<Option<String>, AppError> {
+    if provider != "emby" { return Ok(None); }
+    let value = raw.unwrap_or_default();
+    if value.len() > 256 || !value.bytes().all(|b| (32..=126).contains(&b)) {
+        return Err(AppError::new("INVALID_USER_AGENT", "User-Agent 仅支持最多 256 个可打印 ASCII 字符", false));
+    }
+    let value = value.trim();
+    Ok((!value.is_empty()).then(|| value.to_owned()))
+}
+
+fn set_emby_user_agent(headers: &mut crate::gateway::Headers, value: Option<&str>) {
+    headers.retain(|key, _| !key.eq_ignore_ascii_case("user-agent"));
+    if let Some(agent) = value {
+        headers.insert("User-Agent".into(), agent.to_owned());
+    }
+}
+
+#[test]
+fn emby_agent_validation_and_clear() {
+    for input in ["x\r\nX: 1", "x\t", "中文", &"x".repeat(257)] {
+        assert!(emby_user_agent("emby", Some(input)).is_err());
+    }
+    assert_eq!(emby_user_agent("jellyfin", Some("private")).unwrap(), None);
+    let mut headers = crate::gateway::Headers::new();
+    set_emby_user_agent(&mut headers, emby_user_agent("emby", Some("  Test/1  ")).unwrap().as_deref());
+    assert_eq!(headers["User-Agent"], "Test/1");
+    set_emby_user_agent(&mut headers, emby_user_agent("emby", Some(" ")).unwrap().as_deref());
+    assert!(headers.is_empty());
+}
+
 async fn server_login_inner(
     state: &Backend,
     provider_id: String,
@@ -1779,6 +1809,7 @@ async fn server_login_inner(
     password: String,
     otp_code: Option<String>,
     existing_account_id: Option<String>,
+    user_agent: Option<String>,
 ) -> Result<crate::accounts::Account, AppError> {
     if provider_id == "alist" {
         return crate::alist_auth::login(
@@ -1816,6 +1847,12 @@ async fn server_login_inner(
     } else {
         "Authorization"
     };
+    let agent = emby_user_agent(&provider_id, user_agent.as_deref())?;
+    let mut login_headers = crate::gateway::Headers::from([
+        ("Content-Type".into(), "application/json".into()),
+        (auth_name.into(), authorization),
+    ]);
+    set_emby_user_agent(&mut login_headers, agent.as_deref());
     let login_url = format!("{}/Users/AuthenticateByName", base_url.trim_end_matches('/'));
     let response = state
         .gateway
@@ -1825,10 +1862,7 @@ async fn server_login_inner(
             account_id: String::new(),
             method: "POST".into(),
             url: login_url.clone(),
-            headers: std::collections::BTreeMap::from([
-                ("Content-Type".into(), "application/json".into()),
-                (auth_name.into(), authorization),
-            ]),
+            headers: login_headers,
             body: Some(
                 serde_json::to_vec(&serde_json::json!({"Username":username,"Pw":password}))
                     .unwrap(),
@@ -1838,7 +1872,11 @@ async fn server_login_inner(
         })
         .await?;
     if response.status != 200 {
-        return Err(media_server_login_status_error(response.status));
+        let mut error = media_server_login_status_error(response.status);
+        if provider_id == "emby" && matches!(response.status, 403 | 418 | 451) {
+            error.message.push_str(" 若服务器限制 User-Agent，请在高级设置中填写管理员允许的值。");
+        }
+        return Err(error);
     }
     let data: serde_json::Value = match serde_json::from_slice(&response.body) {
         Ok(value) => value,
@@ -1850,6 +1888,7 @@ async fn server_login_inner(
                     method: "POST".into(),
                     url: Some(login_url.clone()),
                     operation: Some("AuthenticateUserByName".into()),
+                    configured_user_agent_class: agent.as_ref().map(|_| "custom".into()),
                     status_code: Some(response.status),
                     content_type: response.headers.get("content-type").cloned(),
                     body_bytes: Some(response.body.len()),
@@ -1877,6 +1916,7 @@ async fn server_login_inner(
                 method: "POST".into(),
                 url: Some(login_url.clone()),
                 operation: Some("AuthenticateUserByName".into()),
+                configured_user_agent_class: agent.as_ref().map(|_| "custom".into()),
                 status_code: Some(response.status),
                 content_type: response.headers.get("content-type").cloned(),
                 body_bytes: Some(response.body.len()),
@@ -1907,7 +1947,9 @@ async fn server_login_inner(
         })?
         .to_owned();
     let account=crate::accounts::Account{id:existing_account_id.clone().unwrap_or_default(),provider_id:provider_id.clone(),name,base_url,user_id,device_id:device_id.clone(),auth_origins:vec![base.origin().ascii_serialization()]};
-    let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers:crate::accounts::media_server_auth_headers(&provider_id,&device_id,token),..Default::default()};
+    let mut headers = crate::accounts::media_server_auth_headers(&provider_id, &device_id, token);
+    set_emby_user_agent(&mut headers, agent.as_deref());
+    let credentials=crate::accounts::Credentials{provider_data:serde_json::json!({"username":username}),headers,..Default::default()};
     if existing_account_id.is_some(){state.accounts.save(account,credentials)}else{state.accounts.save_login(account,credentials)}
 
 }
@@ -1989,9 +2031,10 @@ pub async fn server_login(
     username: String,
     password: String,
     otp_code: Option<String>,
+    user_agent: Option<String>,
 ) -> Result<crate::accounts::Account, AppError> {
     let job = AuthJob::start(&state, request_id)?;
-    tokio::select! {result=server_login_inner(&state,provider_id,base_url,name,username,password,otp_code,None)=>result,_=job.cancel.cancelled()=>Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))}
+    tokio::select! {result=server_login_inner(&state,provider_id,base_url,name,username,password,otp_code,None,user_agent)=>result,_=job.cancel.cancelled()=>Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))}
 }
 
 impl Backend {
@@ -3390,17 +3433,25 @@ pub async fn server_endpoints(app:tauri::AppHandle,state:State<'_,Backend>,accou
 pub fn server_connection_info(state:State<'_,Backend>,account_id:String)->Result<serde_json::Value,AppError>{
  let account=state.accounts.list()?.into_iter().find(|a|a.id==account_id&&matches!(a.provider_id.as_str(),"jellyfin"|"emby"|"plex")).ok_or_else(||AppError::new("ACCOUNT_MISSING","服务器来源不存在",false))?;
  let credentials=state.accounts.credentials(&account.id)?;
- Ok(serde_json::json!({"username":credentials.provider_data["username"].as_str().unwrap_or("")}))
+ let mut info = serde_json::json!({"username":credentials.provider_data["username"].as_str().unwrap_or("")});
+ if account.provider_id == "emby" {
+     info["userAgent"] = credentials.headers.get("User-Agent").cloned().unwrap_or_default().into();
+ }
+ Ok(info)
 }
 #[tauri::command]
-pub async fn server_update_connection(app:tauri::AppHandle,state:State<'_,Backend>,request_id:String,account_id:String,name:String,username:String,password:Option<String>)->Result<crate::accounts::Account,AppError>{
+pub async fn server_update_connection(app:tauri::AppHandle,state:State<'_,Backend>,request_id:String,account_id:String,name:String,username:String,password:Option<String>,user_agent:Option<String>)->Result<crate::accounts::Account,AppError>{
  let job=AuthJob::start(&state,request_id)?;
  let mut account=state.accounts.list()?.into_iter().find(|a|a.id==account_id&&matches!(a.provider_id.as_str(),"jellyfin"|"emby"|"plex")).ok_or_else(||AppError::new("ACCOUNT_MISSING","服务器来源不存在",false))?;
  if name.trim().is_empty()||name.len()>512{return Err(AppError::new("SOURCE_NAME","来源名称无效",false))}
- let credentials=state.accounts.credentials(&account_id)?;
+ let mut credentials=state.accounts.credentials(&account_id)?;
+ if account.provider_id == "emby" && user_agent.is_some() {
+     let agent = emby_user_agent(&account.provider_id, user_agent.as_deref())?;
+     set_emby_user_agent(&mut credentials.headers, agent.as_deref());
+ }
  let result=if let Some(password)=password.filter(|value|!value.is_empty()){
   if account.provider_id=="plex"{return Err(AppError::new("SOURCE_CONNECTION","Plex 账号请使用浏览器重新授权",false))}
-  tokio::select!{result=server_login_inner(&state,account.provider_id.clone(),account.base_url.clone(),name.trim().into(),username,password,None,Some(account_id.clone()))=>result,_=job.cancel.cancelled()=>Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))}
+  tokio::select!{result=server_login_inner(&state,account.provider_id.clone(),account.base_url.clone(),name.trim().into(),username,password,None,Some(account_id.clone()),credentials.headers.get("User-Agent").cloned())=>result,_=job.cancel.cancelled()=>Err(AppError::new("LOGIN_CANCELLED","登录已取消",false))}
  }else{let previous=credentials.provider_data["username"].as_str().unwrap_or("");if !username.is_empty()&&username!=previous{return Err(AppError::new("SOURCE_CONNECTION","修改用户名时请输入密码",false))}account.name=name.trim().into();state.accounts.save(account,credentials)}?;
  state.gateway.revoke_account(&account_id).await;let _=app.emit("library:changed",());Ok(result)
 }

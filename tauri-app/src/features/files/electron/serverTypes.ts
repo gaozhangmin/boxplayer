@@ -18,6 +18,7 @@ export interface MediaServerConfig {
   port?: string
   path?: string
   username?: string
+  userAgent?: string
   password?: string
   useHttps?: boolean
   libraryMode?: boolean

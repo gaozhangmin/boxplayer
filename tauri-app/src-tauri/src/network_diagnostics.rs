@@ -226,25 +226,18 @@ impl NetworkDiagnostics {
                 }
             }
         }
-        if matches!(
-            kind,
-            "emby_access_denied" | "emby_ua_whitelist_candidate"
-        ) {
+        if is_emby {
             if let Some(agent) = input.configured_user_agent_class.as_deref() {
                 if matches!(agent, "system" | "senplayer" | "boxplayer" | "custom") {
                     metadata.insert("configured_user_agent_class".into(), agent.into());
                 }
             }
-            let phase = input.access_phase.clone().unwrap_or_else(|| {
-                if operation == "Playback" {
-                    "playback".into()
-                } else if operation == "AuthenticateUserByName" {
-                    "login".into()
-                } else {
-                    "api".into()
-                }
-            });
-            metadata.insert("access_phase".into(), safe_identifier(&phase, "api"));
+            let phase = match operation.as_str() {
+                "AuthenticateUserByName" => "login",
+                "Playback" => "playback",
+                _ => input.access_phase.as_deref().unwrap_or("api"),
+            };
+            metadata.insert("access_phase".into(), safe_identifier(phase, "api"));
         }
 
         let endpoint = classify_media_server_endpoint(parsed_url.as_ref(), is_media_server);
@@ -698,6 +691,24 @@ mod tests {
             "6.0.6".into(),
         );
         NetworkDiagnostics::new(diag, "6.0.6".into())
+    }
+
+    #[test]
+    fn emby_login_reports_phase_without_exposing_header_values() {
+        let reporter = reporter();
+        for class in ["custom", "private-agent/1"] {
+            let report = reporter.make_report(NetworkFailureInput {
+                service: "emby".into(),
+                operation: Some("AuthenticateUserByName".into()),
+                access_phase: Some("api".into()),
+                configured_user_agent_class: Some(class.into()),
+                status_code: Some(403),
+                ..Default::default()
+            }).unwrap();
+            assert_eq!(report.metadata["access_phase"], "login");
+            assert_eq!(report.metadata.contains_key("configured_user_agent_class"), class == "custom");
+            assert!(!report.metadata.contains_key("user_agent_retry"));
+        }
     }
 
     #[test]

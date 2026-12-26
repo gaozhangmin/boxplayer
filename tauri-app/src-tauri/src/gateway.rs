@@ -97,8 +97,8 @@ fn uses_emby_compat_user_agent(url: &Url) -> bool {
 }
 
 pub(crate) fn apply_server_media_user_agent(url: &str, headers: &mut Headers) {
-    if Url::parse(url).is_ok_and(|url| uses_emby_compat_user_agent(&url)) {
-        headers.retain(|name, _| !name.eq_ignore_ascii_case("user-agent"));
+    if !headers.keys().any(|k| k.eq_ignore_ascii_case("user-agent"))
+        && Url::parse(url).is_ok_and(|url| uses_emby_compat_user_agent(&url)) {
         headers.insert("User-Agent".into(), EMBY_COMPAT_USER_AGENT.into());
     }
 }
@@ -1092,6 +1092,9 @@ impl Gateway {
         emby_report_phase: Option<&str>,
         response_meta: Option<&Mutex<Option<ProxyResponseMeta>>>,
     ) -> Result<reqwest::Response, AppError> {
+        // Explicit headers take precedence over host rules, cached hints and 403 retries.
+        let has_agent = headers.keys().any(|k| k.eq_ignore_ascii_case("user-agent"));
+        let emby_compat = emby_compat && !has_agent;
         let initial_compat = emby_compat
             && (Url::parse(&url)
                 .ok()
@@ -1139,7 +1142,7 @@ impl Gateway {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        if emby_report_phase.is_some() && !initial_compat && status == 403 && flow.is_none() {
+        if emby_report_phase.is_some() && !has_agent && !initial_compat && status == 403 && flow.is_none() {
             let retry_started = Instant::now();
             let (retry, retry_hops) = self
                 .send_controlled_once_with_hops(

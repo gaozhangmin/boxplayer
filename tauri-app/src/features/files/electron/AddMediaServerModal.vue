@@ -9,6 +9,7 @@
       <div class="sheet-field"><label for="server-add-password">{{ t('mediaServer.password') }}</label><input id="server-add-password" v-model="form.password" type="password" :placeholder="t('mediaServer.password')" :disabled="loading" autocomplete="current-password" /></div>
       <button type="button" class="sheet-advanced" data-glass-control="off" :aria-expanded="advanced" :disabled="loading" @click="advanced = !advanced">{{ t('mediaServer.advanced') }}<ChevronUp v-if="advanced" :size="16" /><ChevronDown v-else :size="16" /></button>
       <div v-if="advanced" class="sheet-advanced-fields">
+        <div v-if="form.type === 'emby'" class="sheet-field"><label for="server-add-agent">User-Agent</label><input id="server-add-agent" v-model="form.userAgent" :disabled="loading" :placeholder="t('mediaServer.agentHint')" :title="t('mediaServer.agentInvalid')" pattern="[ -~]{0,256}" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
         <div class="sheet-field"><label for="server-add-port">{{ t('mediaServer.port') }}</label><input id="server-add-port" v-model="form.port" inputmode="numeric" :placeholder="defaultPortMap[form.type]" :disabled="loading" /></div>
         <div class="sheet-field"><label for="server-add-https">HTTPS</label><select id="server-add-https" v-model="form.httpsMode" :disabled="loading"><option value="auto">{{ t('mediaServer.httpsAuto') }}</option><option value="on">{{ t('mediaServer.httpsOn') }}</option><option value="off">{{ t('mediaServer.httpsOff') }}</option></select></div>
         <div v-if="editingServer && form.path" class="sheet-field"><label for="server-add-path">{{ t('mediaServer.path') }}</label><input id="server-add-path" v-model="form.path" :disabled="loading" :readonly="!!editingServer" /></div>
@@ -59,6 +60,7 @@ const emit = defineEmits<{
     host?: string
     port?: string
     path?: string
+    userAgent?: string
     username?: string
     password?: string
     useHttps?: boolean
@@ -82,6 +84,7 @@ const form = reactive({
   port: '',
   path: '',
   username: '',
+  userAgent: '',
   password: '',
   useHttps: false,
   httpsMode: 'auto' as ServerHttpsMode,
@@ -135,6 +138,7 @@ const fillForm = () => {
     form.host = props.editingServer.host || parsed.host
     form.port = props.editingServer.port || parsed.port
     form.path = props.editingServer.path || parsed.path
+    form.userAgent = props.editingServer.userAgent || ''
     form.username = props.editingServer.username || ''
     form.password = props.editingServer.password || ''
     form.useHttps = props.editingServer.useHttps ?? parsed.useHttps
@@ -150,6 +154,7 @@ const fillForm = () => {
   form.host = ''
   form.port = ''
   form.path = ''
+  form.userAgent = ''
   form.username = ''
   form.password = ''
   form.useHttps = false
@@ -198,6 +203,7 @@ const handleSubmit = () => {
     host: address.host,
     port: address.port,
     path: address.path,
+    ...(form.type === 'emby' ? {userAgent: form.userAgent.trim()} : {}),
     username: form.username.trim(),
     password: form.password,
     useHttps: address.useHttps,

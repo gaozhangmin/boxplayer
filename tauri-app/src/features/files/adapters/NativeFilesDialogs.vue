@@ -10,7 +10,7 @@ import {readPreferences} from '@/features/servers/preferences'
 import ServerEndpoints from '@/features/servers/ServerEndpoints.vue'
 import type {FilesPorts} from './filesPorts'
 const props=defineProps<{ports:FilesPorts}>()
-const editingServer=computed(()=>{const account=props.ports.dialogAccount.value,target=props.ports.dialog.value;return account&&target&&['jellyfin','emby','plex'].includes(account.providerId)?{id:account.id,name:target.name,type:account.providerId as 'jellyfin'|'emby'|'plex',baseUrl:account.baseUrl,username:target.username,libraryMode:readPreferences(account.id).libraryMode,createdAt:0,updatedAt:0}:undefined})
+const editingServer=computed(()=>{const account=props.ports.dialogAccount.value,target=props.ports.dialog.value;return account&&target&&['jellyfin','emby','plex'].includes(account.providerId)?{id:account.id,name:target.name,type:account.providerId as 'jellyfin'|'emby'|'plex',baseUrl:account.baseUrl,username:target.username,userAgent:target.userAgent,libraryMode:readPreferences(account.id).libraryMode,createdAt:0,updatedAt:0}:undefined})
 const sourceDialog=computed(()=>props.ports.dialog.value),account=computed(()=>props.ports.dialogAccount.value)
 async function chooseCover() {
  const target = sourceDialog.value
@@ -28,7 +28,7 @@ async function chooseCover() {
 </script>
 <template>
  <ServerEndpoints v-if="sourceDialog?.action==='endpoint'&&account" :account="account" @close="ports.dialog.value=undefined"/>
- <a-modal v-else-if="sourceDialog?.action==='editShare'&&editingServer" :visible="true" :footer="false" :closable="false" @cancel="ports.dialog.value=undefined"><NativeServerRegistry embedded :editing-server="editingServer" @close="ports.dialog.value=undefined" @saved="ports.dialog.value=undefined;ports.refresh()"/></a-modal>
+ <a-modal v-else-if="sourceDialog?.action==='editShare'&&editingServer" :visible="true" :footer="false" :closable="false" @cancel="ports.dialog.value=undefined"><NativeServerRegistry v-if="editingServer.userAgent!==undefined" embedded :editing-server="editingServer" @close="ports.dialog.value=undefined" @saved="ports.dialog.value=undefined;ports.refresh()"/></a-modal>
  <a-modal v-else :visible="!!sourceDialog" :title="sourceDialog?.action==='editShare'?'编辑共享':sourceDialog?.action==='renameCollection'?'重命名收藏夹':sourceDialog?.action==='cover'?'选择封面':'添加到收藏夹'" :footer="sourceDialog?.action==='editShare'?false:undefined" :confirm-loading="ports.busy.value" @cancel="ports.dialog.value=undefined" @ok="ports.saveDialog">
   <a-form v-if="sourceDialog?.action==='editShare'" :model="sourceDialog" layout="vertical" @submit-success="ports.saveDialog">
    <a-form-item label="名称"><a-input v-model="sourceDialog.name"/></a-form-item>

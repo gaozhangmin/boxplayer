@@ -82,7 +82,7 @@ const groups = [
  { title: '云服务', ids: ['google','dropbox','onedrive','box','alipan-open','123','115','baidu','pikpak','quark','139','189','guangya'] },
  { title: '媒体服务器', ids: ['plex','emby','jellyfin'] }
 ]
-function chooseProvider(id: string) { back(); provider.value = id; name.value = ''; url.value = ''; username.value = ''; serverPort.value = ''; httpsMode.value = 'auto'; advanced.value = false;backupAddresses.value = '';libraryMode.value=false }
+function chooseProvider(id: string) { back(); provider.value = id; name.value = ''; url.value = ''; username.value = ''; userAgent.value = ''; serverPort.value = ''; httpsMode.value = 'auto'; advanced.value = false;backupAddresses.value = '';libraryMode.value=false }
 function back() {
   cancelConnection()
   activeConnection = undefined
@@ -99,7 +99,7 @@ function back() {
 
 const oauthProviders = ['onedrive', 'google', 'dropbox', 'box','baidu','123']
 const alistToken = ref(false), otpCode = ref('')
-const name = ref(''), url = ref(''), username = ref(''), secret = ref('')
+const name = ref(''), url = ref(''), username = ref(''), userAgent = ref(''), secret = ref('')
 const libraryMode=ref(false)
 const advanced = ref(false), serverPort = ref(''), httpsMode = ref('auto')
 const backupAddresses = ref('')
@@ -291,7 +291,7 @@ async function save() {
     }
     if (mediaServer || (provider.value === 'alist' && !alistToken.value)) {
       const selectedLibraryMode = libraryMode.value
-      const saved = await nativeCall<Account>('server_login', { requestId, providerId: provider.value, baseUrl: base.href.replace(/\/$/, ''), name: name.value.trim() || '我的 '+title.value, username: username.value, password: secret.value, ...(provider.value === 'alist' ? {otpCode: otpCode.value.trim() || null} : {}) })
+      const saved = await nativeCall<Account>('server_login', { requestId, providerId: provider.value, baseUrl: base.href.replace(/\/$/, ''), name: name.value.trim() || '我的 '+title.value, username: username.value, password: secret.value, ...(provider.value === 'emby' ? {userAgent:userAgent.value.trim()} : {}), ...(provider.value === 'alist' ? {otpCode: otpCode.value.trim() || null} : {}) })
       if (mediaServer) writePreferences(saved.id, { ...readPreferences(saved.id), libraryMode: selectedLibraryMode })
       publishSaved(operation, saved)
       return
@@ -358,6 +358,7 @@ async function save() {
             <button class="advanced-toggle" type="button" :aria-expanded="advanced" @click="advanced=!advanced">
               {{ t('mediaServer.advanced') }}<ChevronDown :size="16" :style="{transform:advanced?'rotate(180deg)':undefined}" />
             </button>
+            <label v-if="advanced && provider === 'emby'">User-Agent<input v-model="userAgent" :disabled="busy" :placeholder="t('mediaServer.agentHint')" :title="t('mediaServer.agentInvalid')" pattern="[ -~]{0,256}" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
             <template v-if="advanced && hasHttpAdvancedOptions"><label>端口<input v-model="serverPort" :disabled="busy" inputmode="numeric" :placeholder="provider === 'emby' || provider === 'jellyfin' ? '8096' : '默认'" /></label><label>HTTPS<select v-model="httpsMode" :disabled="busy"><option value="auto">自动</option><option value="https">启用</option><option value="http">停用</option></select></label><label v-if="['jellyfin','emby'].includes(provider)" class="library-mode">媒体库模式<input v-model="libraryMode" type="checkbox" :disabled="busy"/></label></template>
           </template>
           <label v-if="advanced && supportsBackupAddresses">

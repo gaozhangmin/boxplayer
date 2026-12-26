@@ -38,6 +38,17 @@ it('uses the original Plex resources UI with opaque IDs and saves only selected 
 it('cancels pending native Plex discovery instead of saving accounts on exit',async()=>{
  vi.mocked(nativeCall).mockImplementation(async command=>command==='plex_login'?{sessionId:'session',resources:[{id:'r1',name:'Server',connections:1}]}:null as never);const wrapper=mount(NativeServerRegistry,{props:{defaultType:'plex',embedded:true}});await wrapper.get('form').trigger('submit');await tick();wrapper.unmount();await tick();expect(nativeCall).toHaveBeenCalledWith('plex_cancel_resources',{sessionId:'session'});expect(nativeCall).not.toHaveBeenCalledWith('plex_save_resources',expect.anything())
 })
+it('prefills and clears an Emby UA without requiring the password', async () => {
+  const wrapper = mount(NativeServerRegistry, {props:{embedded:true,editingServer:{id:'server',type:'emby',name:'Home',baseUrl:'https://server.example',userAgent:'Device/1',createdAt:0,updatedAt:0}}})
+  await wrapper.get('.sheet-advanced').trigger('click')
+  const field = wrapper.get<HTMLInputElement>('#server-add-agent')
+  expect(field.element.value).toBe('Device/1')
+  await field.setValue('')
+  await wrapper.get('form').trigger('submit'); await tick()
+  expect(nativeCall).toHaveBeenCalledWith('server_update_connection',expect.objectContaining({accountId:'server',userAgent:'',password:null}))
+  wrapper.unmount()
+})
+
 it('edits an existing server through its stable native identity and keeps blank passwords native',async()=>{
  const wrapper=mount(NativeServerRegistry,{props:{embedded:true,editingServer:{id:'server',type:'emby',name:'Home',baseUrl:'https://server.example',username:'user',createdAt:0,updatedAt:0}},attachTo:document.body});await wrapper.get('#server-add-name').setValue('Renamed');await wrapper.get('form').trigger('submit');await tick();expect(nativeCall).toHaveBeenCalledWith('server_update_connection',expect.objectContaining({accountId:'server',name:'Renamed',username:'user',password:null}));expect(nativeCall).not.toHaveBeenCalledWith('server_login',expect.anything())
 })
@@ -55,8 +66,10 @@ it.each([
   const wrapper = mount(NativeServerRegistry, { props: { defaultType: 'emby', embedded: true }, attachTo: document.body })
   try {
     await wrapper.get('#server-add-host').setValue(address)
+    await wrapper.get('.sheet-advanced').trigger('click')
+    await wrapper.get('#server-add-agent').setValue(' Allowed/1 ')
     await wrapper.get('form').trigger('submit'); await tick()
-    expect(nativeCall).toHaveBeenCalledWith('server_login', expect.objectContaining({ providerId: 'emby', baseUrl }))
+    expect(nativeCall).toHaveBeenCalledWith('server_login', expect.objectContaining({ providerId: 'emby', baseUrl, userAgent:'Allowed/1' }))
   } finally { wrapper.unmount() }
 })
 

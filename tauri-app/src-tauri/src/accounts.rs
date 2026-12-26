@@ -801,7 +801,7 @@ impl Accounts {
                     | "x-plex-token"
                     | "x-emby-authorization"
             );
-            if private {
+            if private || (account.provider_id == "emby" && name.eq_ignore_ascii_case("user-agent")) {
                 request
                     .headers
                     .retain(|key, _| !key.eq_ignore_ascii_case(&name));

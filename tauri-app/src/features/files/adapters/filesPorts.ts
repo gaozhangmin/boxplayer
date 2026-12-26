@@ -38,7 +38,7 @@ export function useFilesPorts(emit:{(event:'selectSource',id:string):void;(event
  const sort=computed(()=>sources.preferences.sourceSort)
  const compareSources=(a:string,b:string)=>{const ranks=new Map(sources.cards.map((card,index)=>[key(card),index]));return (ranks.get(a)??9999)-(ranks.get(b)??9999)}
  function commitOrder(ids:string[]){sources.reorder(ids.map(id=>find(id)?.id).filter((id):id is string=>!!id))}
- const dialog=ref<{key:string;action:string;name:string;url:string;username:string;password:string;rootPath:string;backupAddresses?:string}>(),error=ref(''),busy=ref(false)
+ const dialog=ref<{key:string;action:string;name:string;url:string;username:string;userAgent?:string;password:string;rootPath:string;backupAddresses?:string}>(),error=ref(''),busy=ref(false)
  const dialogAccount=computed(()=>sources.accounts.find(account=>account.id===find(dialog.value?.key||'')?.sourceId))
  async function action(id:string,action:string){const card=find(id);if(!card)return;error.value='';
  if(card.serverFavorite&&action==='toggleServerFavorite'){const account=sources.accounts.find(a=>a.id===card.sourceId)!;const item=await serverDetail(account,card.serverFavorite.route.id||'');await serverFavorite(account,item.id,!item.favorite);return}
@@ -49,7 +49,15 @@ export function useFilesPorts(emit:{(event:'selectSource',id:string):void;(event
   Modal.confirm({title:action==='delete'?'删除':'从收藏夹中移除',content:'移除来源或收藏及不再被其他收藏覆盖的媒体记录？不会删除原始文件。',okButtonProps:{status:'danger'},onOk:async()=>{if(card.local||card.favorite)await toggleFolderFavorite(sources,catalog,card.sourceId,card.path,card.name,card.local);else if(action==='removeRootFavorite'){const favorites=[...sources.preferences.favorites.filter(f=>f.sourceId===card.sourceId&&!f.path)];for(const f of favorites)await toggleFolderFavorite(sources,catalog,f.sourceId,f.path,f.name,f.local)}else{await nativeCall('account_remove',{accountId:card.sourceId});sources.preferences.favorites=sources.preferences.favorites.filter(f=>f.sourceId!==card.sourceId);await sources.refresh()}}});return
  }
  dialog.value={key:id,action,name:action==='addToFavorites'?'所有文件':action==='cover'?card.cover||'':card.name,url:dialogAccount.value?.baseUrl||'',username:'',password:'',rootPath:''}
- const account=sources.accounts.find(a=>a.id===card.sourceId);if(account){dialog.value.url=account.baseUrl;if(['jellyfin','emby','plex'].includes(account.providerId)&&action==='editShare'){const info=await nativeCall<{username:string}>('server_connection_info',{accountId:account.id});if(dialog.value?.key===id)dialog.value.username=info.username}if(['webdav','smb','nfs','ftp'].includes(account.providerId)&&action==='editShare'){
+ const account=sources.accounts.find(a=>a.id===card.sourceId);if(account){dialog.value.url=account.baseUrl;if(['jellyfin','emby','plex'].includes(account.providerId)&&action==='editShare'){
+   const target=dialog.value
+   try {
+    const info=await nativeCall<{username:string;userAgent?:string}>('server_connection_info',{accountId:account.id})
+    if(dialog.value===target)Object.assign(target,{username:info.username,userAgent:info.userAgent||''})
+   } catch(cause) {
+    if(dialog.value===target){dialog.value=undefined;error.value=asAppError(cause).message}
+   }
+  }else if(['webdav','smb','nfs','ftp'].includes(account.providerId)&&action==='editShare'){
    const target=dialog.value
    try{
     const info=await nativeCall<{username:string;rootPath:string;url:string;backupAddresses?:string}>(account.providerId==='webdav'?'webdav_connection_info':'network_share_connection_info',{accountId:account.id})
