@@ -192,6 +192,7 @@ pub(crate) struct GatewayDiagnostic {
     pub http_status: Option<u16>,
     pub gateway_error: Option<String>,
     pub response: Option<ProxyResponseMeta>,
+    pub opening_body: Option<&'static str>,
 }
 
 pub(crate) fn content_category(content_type: Option<&str>) -> Option<&'static str> {
@@ -217,6 +218,35 @@ pub(crate) fn content_category(content_type: Option<&str>) -> Option<&'static st
     }
 }
 
+// Inspect only the first bytes already being delivered for the root resource.
+// The proxy retains a fixed label, never bytes, response text or URLs.
+fn opening_shape(bytes: &[u8]) -> &'static str {
+    if bytes.is_empty() {
+        return "empty";
+    }
+    let prefix = &bytes[..bytes.len().min(64)];
+    if prefix.get(4..8) == Some(b"ftyp") {
+        return "mp4";
+    }
+    if prefix.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        return "ebml";
+    }
+    let text = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix).trim_ascii_start();
+    if text.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"<html"))
+        || text.get(..14).is_some_and(|p| p.eq_ignore_ascii_case(b"<!doctype html"))
+    {
+        "html"
+    } else if text.starts_with(b"{") {
+        "json_object"
+    } else if text.starts_with(b"[") {
+        "json_array"
+    } else if text.starts_with(b"#EXTM3U") {
+        "playlist"
+    } else {
+        "other"
+    }
+}
+
 fn hls_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.contains(".m3u8") || lower.contains("type=hls") || lower.contains("format=hls")
@@ -234,6 +264,7 @@ struct Resource {
     refresh_lock: AsyncMutex<()>,
     last_failure: Mutex<Option<ProxyFailure>>,
     last_response: Mutex<Option<ProxyResponseMeta>>,
+    opening_body: std::sync::OnceLock<&'static str>,
     cancel: CancellationToken,
 }
 struct RequestCancellation {
@@ -642,6 +673,7 @@ impl Gateway {
                 refresh_lock: AsyncMutex::new(()),
                 last_failure: Mutex::new(None),
                 last_response: Mutex::new(None),
+                opening_body: Default::default(),
                 cancel,
             }),
         );
@@ -696,6 +728,7 @@ impl Gateway {
             http_status,
             gateway_error,
             response,
+            opening_body: resource.opening_body.get().copied(),
         })
     }
     pub async fn revoke(&self, url: &str) {
@@ -1343,6 +1376,14 @@ impl Gateway {
                 )
                 .await?;
         }
+        // A seek into an arbitrary part of a file cannot identify its prefix.
+        let opening = !child && method == Method::GET
+            && (response.status() == StatusCode::OK
+                || (response.status() == StatusCode::PARTIAL_CONTENT
+                    && MediaByteRange::from_response(&response).is_some_and(|r| r.start == 0)));
+        if opening && response.content_length() == Some(0) {
+            resource.opening_body.get_or_init(|| "empty");
+        }
         let manifest = response.status().is_success()
             && method != Method::HEAD
             && (response.url().path().to_ascii_lowercase().ends_with(".m3u8")
@@ -1370,6 +1411,9 @@ impl Gateway {
                     .get()
                     .ok_or_else(|| failure("PROXY_RESPONSE", "Media proxy unavailable"))?
             );
+            if opening {
+                resource.opening_body.get_or_init(|| opening_shape(&bytes));
+            }
             let rewritten = resource
                 .hls
                 .rewrite_at(&bytes, &upstream, &base, generation)?;
@@ -1433,6 +1477,9 @@ impl Gateway {
                 'transfer: while offset <= range.end {
                     match upstream.next().await {
                         Some(Ok(chunk)) if chunk.len() as u64 <= range.end - offset + 1 => {
+                            if offset == 0 && !chunk.is_empty() {
+                                resource.opening_body.get_or_init(|| opening_shape(&chunk));
+                            }
                             offset += chunk.len() as u64;
                             yield Ok(chunk);
                             continue;
@@ -1515,9 +1562,16 @@ impl Gateway {
         } else {
             let stream = async_stream::stream! {
                 let mut upstream = response.bytes_stream();
+                let mut inspect = opening;
                 while let Some(item) = upstream.next().await {
                     match item {
-                        Ok(chunk) => yield Ok(chunk),
+                        Ok(chunk) => {
+                            if inspect && !chunk.is_empty() {
+                                resource.opening_body.get_or_init(|| opening_shape(&chunk));
+                                inspect = false;
+                            }
+                            yield Ok(chunk);
+                        }
                         Err(err) => {
                             let is_timeout = err.is_timeout();
                             let code = if is_timeout { "TIMEOUT" } else { "STREAM_INTERRUPTED" };
@@ -1921,6 +1975,9 @@ fn concurrent_range_body(
             while offset <= chunk0_end {
                 match upstream.next().await {
                     Some(Ok(chunk)) => {
+                        if offset == 0 && !chunk.is_empty() {
+                            ctx.resource.opening_body.get_or_init(|| opening_shape(&chunk));
+                        }
                         let remaining = chunk0_end - offset + 1;
                         let part_end = chunk.len() as u64;
                         if part_end <= remaining {

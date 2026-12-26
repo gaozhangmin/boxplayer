@@ -349,6 +349,8 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     content_category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    opening_body: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     redirect_count: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     response_ms: Option<u32>,
@@ -1094,21 +1096,8 @@ fn failure_priority(row: &Event) -> u8 {
     }
 }
 
-fn envelope(rows: &[Event], verification: bool) -> Option<String> {
-    use serde_json::json;
-    let end = rows.last()?;
-    let id = uuid::Uuid::parse_str(&end.diagnostic_id).ok()?;
-    if end.event != "failed" && !(end.event == "recovered" && id.as_bytes()[0] < 13) {
-        return None;
-    }
-    let mut root: Option<&Event> = None;
-    for row in rows.iter().filter(|row| row.event == "failure") {
-        if root.is_none_or(|best| failure_priority(row) > failure_priority(best)) {
-            root = Some(row);
-        }
-    }
-    let root = root?;
-    let cause = if let Some(status) = root.http_status {
+fn failure_cause(root: &Event) -> String {
+    if let Some(status) = root.http_status {
         format!("http_{status}")
     } else if let Some(err) = &root.gateway_error {
         err.clone()
@@ -1123,13 +1112,40 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
             Some(code) => format!("mpv_{code}"),
             None => "unknown".into(),
         }
-    };
+    }
+}
+
+fn envelope(rows: &[Event], verification: bool) -> Option<String> {
+    use serde_json::json;
+    let end = rows.last()?;
+    let id = uuid::Uuid::parse_str(&end.diagnostic_id).ok()?;
+    if end.event != "failed" && !(end.event == "recovered" && id.as_bytes()[0] < 13) {
+        return None;
+    }
+    let mut root: Option<&Event> = None;
+    for row in rows.iter().filter(|row| row.event == "failure") {
+        if root.is_none_or(|best| failure_priority(row) > failure_priority(best)) {
+            root = Some(row);
+        }
+    }
+    let root = root?;
+    let cause = failure_cause(root);
     let crumbs: Vec<_> = rows.iter().map(|row| json!({
         "category":"playback","message":row.event,"timestamp":row.occurred_at_ms as f64/1000.0,"data":row
     })).collect();
     let id = id.simple().to_string();
     let mut tags = json!({"engine":root.engine,"device":root.device,"stage":root.stage,"source":root.source,
         "result":end.event,"cause":cause});
+    let mut failures = rows.iter().filter(|row| row.event == "failure");
+    tags["failure_count"] = json!(failures.clone().count().to_string());
+    tags["fallback_used"] = json!(rows.iter().any(|row| row.event == "fallback_started").to_string());
+    if let Some(last) = failures.next_back() {
+        tags["last_failure_engine"] = json!(last.engine);
+        tags["last_failure_cause"] = json!(failure_cause(last));
+    }
+    if let Some(shape) = &root.opening_body {
+        tags["opening_body"] = json!(shape);
+    }
     if let Some(provider) = &root.provider {
         tags["provider"] = json!(provider);
     }
@@ -1248,6 +1264,7 @@ pub struct FailureContext {
     pub last_http_status: Option<u16>,
     pub gateway_error: Option<String>,
     pub content_category: Option<String>,
+    pub opening_body: Option<String>,
     pub redirect_count: Option<u8>,
     pub response_ms: Option<u32>,
     pub range_supported: Option<bool>,
@@ -1267,6 +1284,7 @@ impl FailureContext {
         if let Some(diag) = diag {
             ctx.http_status = diag.http_status;
             ctx.gateway_error = diag.gateway_error;
+            ctx.opening_body = diag.opening_body.map(str::to_owned);
             if let Some(resp) = diag.response {
                 ctx.last_http_status = Some(resp.status);
                 ctx.content_category = resp.content_category.map(str::to_owned);
@@ -1519,6 +1537,7 @@ impl Incident {
                 last_http_status: ctx.last_http_status,
                 gateway_error: ctx.gateway_error,
                 content_category: ctx.content_category,
+                opening_body: ctx.opening_body,
                 redirect_count: ctx.redirect_count,
                 response_ms: ctx.response_ms,
                 range_supported: ctx.range_supported,
@@ -1770,6 +1789,7 @@ mod tests {
             Some(crate::gateway::GatewayDiagnostic {
                 http_status: None,
                 gateway_error: Some("STREAM_INTERRUPTED".into()),
+                opening_body: Some("mp4"),
                 response: Some(crate::gateway::ProxyResponseMeta {
                     status: 206,
                     content_category: Some("video"),
@@ -1797,6 +1817,7 @@ mod tests {
             "last_http_status": ctx.last_http_status,
             "gateway_error": ctx.gateway_error,
             "content_category": ctx.content_category,
+            "opening_body": ctx.opening_body,
             "redirect_count": ctx.redirect_count,
             "response_ms": ctx.response_ms,
             "range_supported": ctx.range_supported,
@@ -1811,6 +1832,8 @@ mod tests {
         let payload = envelope(&[failure, terminal], true).unwrap();
         assert!(payload.contains("\"cause\":\"STREAM_INTERRUPTED\""));
         assert!(payload.contains("\"last_http_status\":206"));
+        assert!(payload.contains("\"opening_body\":\"mp4\""));
+        assert!(payload.contains("\"last_failure_cause\":\"STREAM_INTERRUPTED\""));
         assert!(payload.contains("\"content_category\":\"video\""));
         assert!(payload.contains("\"redirect_count\":1"));
         assert!(payload.contains("\"response_ms\":420"));

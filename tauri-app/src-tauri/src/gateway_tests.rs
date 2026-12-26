@@ -1382,6 +1382,7 @@ async fn concurrent_range_body_reassembles_in_parallel_and_records_etag_mismatch
         refresh_lock: AsyncMutex::new(()),
         last_failure: Mutex::new(None),
         last_response: Mutex::new(None),
+        opening_body: Default::default(),
         cancel: CancellationToken::new(),
     });
     let client = Client::new();
@@ -1439,4 +1440,43 @@ fn redirect_handles_utf8_filenames_without_rewriting_signatures() {
     let invalid = HeaderValue::from_bytes(&[0xff]).unwrap();
     assert_eq!(redirect_target(&base, Some(&invalid)).unwrap_err().code, "REDIRECT_INVALID");
     assert!(redirect_target(&base, None).is_err());
+}
+
+#[tokio::test]
+async fn opening_shape_ignores_seeks_and_detects_html_behind_video_mime() {
+    const BODY: &str = " <!DOCTYPE html><html>private login</html>";
+    let app = Router::new().route("/movie", get(|headers: HeaderMap| async move {
+        if headers.contains_key("range") {
+            (StatusCode::PARTIAL_CONTENT, [("content-range", "bytes 10-11/100")], "{}").into_response()
+        } else {
+            ([("content-type", "video/mp4")], BODY).into_response()
+        }
+    }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
+    let url = gateway.register(media(&base, "/movie")).await.unwrap();
+    let client = Client::new();
+    let seek = client.get(&url).header("range", "bytes=10-11").send().await.unwrap();
+    assert_eq!(seek.text().await.unwrap(), "{}");
+    assert!(gateway.last_diagnostic_snapshot(&url).await.unwrap().opening_body.is_none());
+    let response = client.get(&url).send().await.unwrap();
+    assert_eq!(response.text().await.unwrap(), BODY);
+    let diag = gateway.last_diagnostic_snapshot(&url).await.unwrap();
+    assert_eq!(diag.opening_body, Some("html"));
+    assert_eq!(diag.response.unwrap().content_category, Some("video"));
+    gateway.revoke(&url).await;
+    server.abort();
+}
+
+#[test]
+fn opening_shape_only_returns_bounded_categories() {
+    assert_eq!(opening_shape(b"\xef\xbb\xbf { \"key\":\"private\"}"), "json_object");
+    assert_eq!(opening_shape(b"  []"), "json_array");
+    assert_eq!(opening_shape(b"#EXTM3U\n"), "playlist");
+    assert_eq!(opening_shape(b"\0\0\0\x18ftyp"), "mp4");
+    assert_eq!(opening_shape(&[26, 69, 223, 163]), "ebml");
+    assert_eq!(opening_shape(b""), "empty");
+    assert_eq!(opening_shape(&[0xff]), "other");
 }
