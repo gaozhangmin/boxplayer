@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.14",
+  "base_tag": "v6.0.13",
+  "base_commit": "224327f6b15aab2213773a4ee07a3ec6f0c6fdae",
+  "diff_sha256": "dc0a8c75cb427fec1597afe8d508ffd705f91e1e50d2e17fff4ab10186c84aaf",
+  "notes": {
+    "zh-Hans": "### 新增\n- 可为每个 Emby 服务器单独设置 User-Agent。添加服务器、登录和播放时都会使用该设置，留空则沿用默认策略。\n\n### 修复\n- 修复部分包含中文路径的链接在重定向后无法播放的问题。\n- 修复 115 网盘返回多条下载结果时可能播放错误文件的问题。",
+    "zh-Hant": "### 新增\n- 可為每個 Emby 伺服器個別設定 User-Agent。新增伺服器、登入和播放時都會使用此設定，留空則沿用預設策略。\n\n### 修正\n- 修正部分含中文路徑的連結在重新導向後無法播放的問題。\n- 修正 115 網盤傳回多筆下載結果時可能播放錯誤檔案的問題。",
+    "en-US": "### Added\n- Set a custom User-Agent for each Emby server. BoxPlayer uses it when adding the server, signing in and playing media. Leave it blank to keep the default behavior.\n\n### Fixed\n- Fixed playback after redirects for some URLs containing Chinese characters.\n- Fixed an issue where 115 Drive could play the wrong file when it returned multiple download results."
+  }
+}
