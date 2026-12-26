@@ -53,6 +53,7 @@ body:
         - iOS/iPadOS
         - tvOS
         - 其他 / Other or unsure
+      default: 7
     validations:
       required: true 
   - type: input
