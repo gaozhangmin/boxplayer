@@ -19,6 +19,7 @@ async fn emby_user_agent_is_applied_to_matching_hops_without_leaking_on_redirect
         .route("/final", get(|headers: HeaderMap| async move {
             assert_ne!(headers.get("user-agent").and_then(|value| value.to_str().ok()), Some("senplayer"));
             assert!(headers.get("x-emby-token").is_none());
+            assert!(headers.get("x-mediabrowser-token").is_none());
             StatusCode::OK
         }));
     let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
@@ -30,6 +31,7 @@ async fn emby_user_agent_is_applied_to_matching_hops_without_leaking_on_redirect
     let headers = Headers::from([
         ("user-agent".into(), "BoxPlayer".into()),
         ("X-Emby-Token".into(), "synthetic-token".into()),
+        ("X-MediaBrowser-Token".into(), "synthetic-token".into()),
     ]);
     let response = gateway.send(&client, Method::GET, url, headers, None, true).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -1422,4 +1424,19 @@ async fn concurrent_range_body_reassembles_in_parallel_and_records_etag_mismatch
     let recorded = resource.last_failure.lock().unwrap().clone();
     assert!(matches!(recorded, Some(ProxyFailure::Error { code: "RANGE_CHANGED", .. })));
     server.abort();
+}
+
+#[test]
+fn redirect_handles_utf8_filenames_without_rewriting_signatures() {
+    use reqwest::header::HeaderValue;
+    let base = Url::parse("https://media.example/folder/start").unwrap();
+    let value = HeaderValue::from_bytes("影片 1.mkv?sig=ab%2Bcd+ef&v=2".as_bytes()).unwrap();
+    let target = redirect_target(&base, Some(&value)).unwrap();
+    assert_eq!(target.as_str(), "https://media.example/folder/%E5%BD%B1%E7%89%87%201.mkv?sig=ab%2Bcd+ef&v=2");
+    for raw in ["", "  ", "file:///tmp/file", "https://user:password@media.example/"] {
+        assert!(redirect_target(&base, Some(&HeaderValue::from_str(raw).unwrap())).is_err());
+    }
+    let invalid = HeaderValue::from_bytes(&[0xff]).unwrap();
+    assert_eq!(redirect_target(&base, Some(&invalid)).unwrap_err().code, "REDIRECT_INVALID");
+    assert!(redirect_target(&base, None).is_err());
 }

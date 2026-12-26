@@ -320,6 +320,20 @@ fn parsed_url(value: &str) -> Result<Url, AppError> {
     }
     Ok(u)
 }
+fn redirect_target(base: &Url, location: Option<&reqwest::header::HeaderValue>) -> Result<Url, AppError> {
+    // Media servers sometimes return an unescaped UTF-8 file name. HeaderValue::to_str
+    // rejects it. Let Url encode the path without decoding signed query parameters.
+    let value = location
+        .and_then(|header| std::str::from_utf8(header.as_bytes()).ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.chars().any(char::is_control))
+        .ok_or_else(|| failure("REDIRECT_INVALID", "Missing or invalid redirect location"))?;
+    let next = base
+        .join(value)
+        .map_err(|_| failure("REDIRECT_INVALID", "Invalid redirect location"))?;
+    parsed_url(next.as_str())
+}
+
 fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme()
         && a.host_str() == b.host_str()
@@ -335,6 +349,7 @@ fn strip_credentials(headers: &mut Headers) {
                 | "x-api-key"
                 | "x-emby-token"
                 | "x-emby-authorization"
+                | "x-mediabrowser-token"
                 | "x-plex-token"
                 | "sessionkey"
                 | "signature"
@@ -1197,15 +1212,7 @@ impl Gateway {
             if hop == 5 {
                 return Err(failure("REDIRECT_LIMIT", "Too many HTTP redirects"));
             }
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|v| v.to_str().ok())
-                .ok_or_else(|| failure("REDIRECT_INVALID", "Missing redirect location"))?;
-            let next = url
-                .join(location)
-                .map_err(|_| failure("REDIRECT_INVALID", "Invalid redirect location"))?;
-            parsed_url(next.as_str())?;
+            let next = redirect_target(&url, response.headers().get("location"))?;
             if !same_origin(&url, &next) {
                 strip_credentials(&mut headers);
                 if matches!(response.status().as_u16(), 307 | 308) && body.is_some() {

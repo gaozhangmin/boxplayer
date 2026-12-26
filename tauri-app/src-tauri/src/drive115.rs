@@ -375,7 +375,11 @@ impl Sessions {
         })
     }
 }
-async fn pick_code(state: &Backend, account_id: &str, file_id: &str) -> Result<String, AppError> {
+async fn file_details(
+    state: &Backend,
+    account_id: &str,
+    file_id: &str,
+) -> Result<(String, Option<String>), AppError> {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("file_id", file_id)
         .finish();
@@ -389,15 +393,40 @@ async fn pick_code(state: &Backend, account_id: &str, file_id: &str) -> Result<S
     .await.map_err(|err| if err.code == "DRIVE115" {
         AppError::new("DRIVE115_FILE_INFO_FAILED", "115 文件信息查询失败", err.retryable)
     } else { err })?;
-    detail["data"]["pick_code"]
+    let pick = detail["data"]["pick_code"]
         .as_str()
+        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .ok_or_else(|| AppError::new("DRIVE115_PICK_CODE_MISSING", "115 文件缺少提取码", false))
+        .ok_or_else(|| AppError::new("DRIVE115_PICK_CODE_MISSING", "115 文件缺少提取码", false))?;
+    let sha1 = detail["data"]["sha1"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Ok((pick, sha1))
+}
+
+fn download_entry<'a>(
+    data: &'a serde_json::Value,
+    file_id: &str,
+    sha1: Option<&str>,
+) -> Option<&'a serde_json::Value> {
+    let entries = data.as_object()?;
+    entries.get(file_id)
+        .or_else(|| sha1.and_then(|hash| entries.get(hash)))
+        // Older file details can omit the hash. Preserve single-result
+        // responses but never choose an arbitrary entry from multiple files.
+        .or_else(|| {
+            if sha1.is_none() && entries.len() == 1 {
+                entries.values().next()
+            } else {
+                None
+            }
+        })
 }
 
 pub(crate) async fn video_play(state: &Backend, account_id: &str, file_id: &str) -> Result<(serde_json::Value, Headers), AppError> {
-    let pick = pick_code(state, account_id, file_id).await?;
+    let (pick, _) = file_details(state, account_id, file_id).await?;
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("pick_code", &pick)
         .finish();
@@ -434,7 +463,7 @@ pub async fn resolve(
         .into_iter()
         .find(|a| a.id == account_id && a.provider_id == "115")
         .ok_or_else(|| error("115 账号不存在"))?;
-    let pick = pick_code(state, account_id, file_id).await?;
+    let (pick, sha1) = file_details(state, account_id, file_id).await?;
     let body = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("pick_code", &pick)
         .finish();
@@ -467,9 +496,7 @@ pub async fn resolve(
         log::warn!("115 downurl rejected: numeric_code={:?}", numeric_failure_code(&data));
         return Err(AppError::new("DRIVE115_DOWNURL_REJECTED", "115 取链返回错误", false));
     }
-    let info = data["data"]
-        .as_object()
-        .and_then(|m| m.values().next())
+    let info = download_entry(&data["data"], file_id, sha1.as_deref())
         .ok_or_else(|| AppError::new("DRIVE115_DOWNURL_INFO_MISSING", "115 未返回下载信息", false))?;
     let url = info["url"]["url"]
         .as_str()
@@ -499,6 +526,17 @@ pub async fn resolve(
 #[cfg(test)]
 mod identity_tests {
     use super::*;
+    #[test]
+    fn download_selection_matches_id_or_hash_and_rejects_ambiguous_results() {
+        let data = serde_json::json!({"a": 1, "file": 2, "hash": 3});
+        assert_eq!(download_entry(&data, "file", Some("hash")), Some(&data["file"]));
+        assert_eq!(download_entry(&data, "id", Some("hash")), Some(&data["hash"]));
+        assert!(download_entry(&data, "id", None).is_none());
+        let single = serde_json::json!({"hash": 3});
+        assert_eq!(download_entry(&single, "id", None), Some(&single["hash"]));
+        assert!(download_entry(&single, "id", Some("other")).is_none());
+    }
+
     #[test]
     fn profile_requires_server_identity_and_preserves_large_numeric_ids() {
         let profile = serde_json::json!({"code":0,"data":{"user_id":18446744073709551614u64,"user_name":"测试"}});
