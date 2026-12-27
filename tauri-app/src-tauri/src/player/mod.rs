@@ -280,6 +280,11 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    fn accepts_load_events(&self) -> bool {
+        // An HDR routing warning can populate error while playback is still active.
+        self.state != "error"
+    }
+
     fn fail_load(&mut self, message: String) {
         self.cached_ranges.clear();
         self.video_ready = false;
@@ -1951,7 +1956,7 @@ fn run_worker(
                     ffi::EVENT_COMMAND_REPLY => {
                         sidecars.complete(&mut mpv, (*event).userdata, (*event).error >= 0);
                     }
-                    ffi::EVENT_START_FILE if state.error.is_none() => {
+                    ffi::EVENT_START_FILE if state.accepts_load_events() => {
                         sidecars.reset(&mut mpv);
                         state.video_ready = false;
                     }
@@ -1960,7 +1965,7 @@ fn run_worker(
                         mpv.update_renderer();
                         state.video_ready = true;
                     }
-                    ffi::EVENT_FILE_LOADED if state.error.is_none() => {
+                    ffi::EVENT_FILE_LOADED if state.accepts_load_events() => {
                         if pending_quality.is_some() {
                             let position = recovery_position.unwrap_or(0.0);
                             if position > 0.0 && seek_exact(&mut mpv, &mut pending_seek, position).is_err() {
@@ -2103,7 +2108,7 @@ fn run_worker(
                         }
                         log::info!("Player file loaded into native view");
                     }
-                    ffi::EVENT_END_FILE if state.error.is_none() => {
+                    ffi::EVENT_END_FILE if state.accepts_load_events() => {
                         if !(*event).data.is_null() {
                             let end = &*((*event).data as *const ffi::EndFile);
                             if pending_quality.is_some() {
@@ -2972,8 +2977,11 @@ mod timeline_target_tests {
             buffering: true, video_ready: true, cached_ranges: vec![[0.0, 1.0]],
             queue_length: 2, ..Default::default()
         };
+        state.state = "playing".into();
+        state.error = Some("HDR output routing failed".into());
+        assert!(state.accepts_load_events());
         for index in 0..64 {
-            if state.error.is_none() {
+            if state.accepts_load_events() {
                 state.fail_load(format!("HTTP 500 attempt {index}"));
             }
         }
@@ -2981,8 +2989,11 @@ mod timeline_target_tests {
         assert_eq!(state.state, "error");
         assert!(state.queue_recoverable && state.cached_ranges.is_empty());
         assert!(!state.buffering && !state.video_ready);
+        assert!(!state.accepts_load_events());
+        state.state = "loading".into();
         state.error = None;
         state.queue_length = 1;
+        assert!(state.accepts_load_events());
         state.fail_load("new load".into());
         assert!(!state.queue_recoverable);
         assert_eq!(state.error.as_deref(), Some("new load"));
