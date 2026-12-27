@@ -2584,10 +2584,14 @@ pub async fn player_coreaudio_dolby(app: tauri::AppHandle) -> Option<String> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf) -> PathBuf {
+fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf, renderer: Option<&str>) -> PathBuf {
+    let complete = |dir: &std::path::Path| {
+        dir.join(ffi::RUNTIME_LIBRARY).is_file()
+            && renderer.is_none_or(|name| dir.join(name).is_file())
+    };
     if let Some(dir) = override_dir {
-        // A stale override must not hide the installed runtime. Never search PATH.
-        if dir.join(ffi::RUNTIME_LIBRARY).is_file() || !bundled.join(ffi::RUNTIME_LIBRARY).is_file() {
+        // Select one complete runtime. Never mix DLLs or search PATH.
+        if complete(&dir) || !complete(&bundled) {
             return dir;
         }
     }
@@ -2595,6 +2599,17 @@ fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf) ->
 }
 
 pub fn runtime_directory(app: &tauri::AppHandle) -> PathBuf {
+    runtime_directory_for(app, None)
+}
+
+pub fn video_runtime_directory(app: &tauri::AppHandle) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    return runtime_directory_for(app, Some(soia::LIBRARY_NAME));
+    #[cfg(not(target_os = "windows"))]
+    runtime_directory(app)
+}
+
+fn runtime_directory_for(app: &tauri::AppHandle, _renderer: Option<&str>) -> PathBuf {
     let override_dir = std::env::var_os("BOXPLAYER_MPV_RUNTIME").map(PathBuf::from);
     #[cfg(not(target_os = "windows"))]
     if let Some(path) = override_dir {
@@ -2612,7 +2627,7 @@ pub fn runtime_directory(app: &tauri::AppHandle) -> PathBuf {
     #[cfg(target_os = "macos")]
     return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos");
     #[cfg(target_os = "windows")]
-    return windows_runtime_directory(override_dir, bundled);
+    return windows_runtime_directory(override_dir, bundled, _renderer);
     #[cfg(target_os = "linux")]
     PathBuf::new()
 }
@@ -3020,10 +3035,29 @@ mod timeline_target_tests {
     }
 
     #[test]
+    fn windows_video_prefers_a_complete_bundled_pair_over_a_partial_override() {
+        let installed = tempfile::tempdir().unwrap();
+        let custom = tempfile::tempdir().unwrap();
+        for dir in [installed.path(), custom.path()] {
+            std::fs::write(dir.join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
+        }
+        std::fs::write(installed.path().join("libsoia_utils.dll"), []).unwrap();
+        let select = || super::windows_runtime_directory(
+            Some(custom.path().into()), installed.path().into(), Some("libsoia_utils.dll"),
+        );
+        assert_eq!(select(), installed.path());
+        assert_eq!(super::windows_runtime_directory(
+            Some(custom.path().into()), installed.path().into(), None,
+        ), custom.path());
+        std::fs::write(custom.path().join("libsoia_utils.dll"), []).unwrap();
+        assert_eq!(select(), custom.path());
+    }
+
+    #[test]
     fn missing_override_uses_only_the_bundled_runtime() {
         let installed = tempfile::tempdir().unwrap();
         let custom = tempfile::tempdir().unwrap();
-        let select = || super::windows_runtime_directory(Some(custom.path().into()), installed.path().into());
+        let select = || super::windows_runtime_directory(Some(custom.path().into()), installed.path().into(), None);
         std::fs::write(installed.path().join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
         assert_eq!(select(), installed.path());
         std::fs::write(custom.path().join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
@@ -3064,7 +3098,14 @@ mod timeline_target_tests {
         use super::{ffi, invalid_media_hint};
         let mut ctx = crate::playback_diagnostics::FailureContext::default();
         ctx.content_category = Some("html".into());
-        assert!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx).is_some());
+        ctx.opening_body = Some("other".into());
+        let hint = invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx);
+        assert_eq!(hint, Some("服务器将响应标记为网页，请检查播放地址"));
+        assert!(super::format_playback_failure_error(ffi::ERROR_UNKNOWN_FORMAT, hint, None).contains("标记为网页"));
+        ctx.opening_body = Some("html".into());
+        assert_eq!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx), Some("播放地址返回了网页，请检查链接或登录状态"));
+        ctx.opening_body = Some("mp4".into());
+        assert!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx).is_none());
         ctx.opening_body = Some("playlist".into());
         assert!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx).is_none());
         ctx.opening_body = Some("json_object".into());

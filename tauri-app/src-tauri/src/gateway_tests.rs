@@ -1588,6 +1588,42 @@ async fn opening_shape_ignores_seeks_and_detects_html_behind_video_mime() {
 }
 
 #[test]
+fn opening_shape_recognizes_html_after_a_comment_without_matching_an_unrelated_tag() {
+    assert_eq!(opening_shape(b"<!-- edge -->\r\n<!DOCTYPE HTML><html>"), "html");
+    assert_eq!(opening_shape(b"<html5video>"), "other");
+}
+
+#[test]
+fn opening_probe_recognizes_split_headers_and_keeps_only_a_bounded_category() {
+    for (bytes, expected) in [
+        (&b"\xef\xbb\xbf  <!-- edge -->\r\n<Html class=\"private\">"[..], "html"),
+        (b"<!doctype html>", "html"),
+        (b"<HEAD>", "html"),
+        (b"<body class='login'>", "html"),
+        (b"\0\0\0\x18ftyp", "mp4"),
+        (b"#EXTM3U\n", "playlist"),
+        (b"<html5video>", "other"),
+    ] {
+        let label = std::sync::OnceLock::new();
+        {
+            let mut probe = OpeningProbe::new(&label, true);
+            for byte in bytes.chunks(1) {
+                probe.observe(byte);
+            }
+        }
+        assert_eq!(label.get(), Some(&expected));
+    }
+    let label = std::sync::OnceLock::new();
+    OpeningProbe::new(&label, false).observe(b"<html>");
+    assert!(label.get().is_none());
+    let mut probe = OpeningProbe::new(&label, true);
+    probe.observe(&[b' '; OPENING_LIMIT]);
+    probe.observe(b"<html>");
+    assert_eq!(label.get(), Some(&"other"));
+    assert!(probe.prefix.is_empty());
+}
+
+#[test]
 fn opening_shape_only_returns_bounded_categories() {
     assert_eq!(opening_shape(b"\xef\xbb\xbf { \"key\":\"private\"}"), "json_object");
     assert_eq!(opening_shape(b"  []"), "json_array");

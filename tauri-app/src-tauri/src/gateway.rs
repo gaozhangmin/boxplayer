@@ -222,23 +222,68 @@ pub(crate) fn content_category(content_type: Option<&str>) -> Option<&'static st
     }
 }
 
-// Inspect only the first bytes already being delivered for the root resource.
-// The proxy retains a fixed label, never bytes, response text or URLs.
+const OPENING_LIMIT: usize = 64;
+
+// Transport chunks may split a signature, even inside a UTF-8 BOM. This
+// scratch space is private to one outgoing stream. Never wait for a second
+// chunk before forwarding the first, or combine independent playback requests.
+struct OpeningProbe<'a> {
+    label: Option<&'a std::sync::OnceLock<&'static str>>,
+    prefix: Vec<u8>,
+}
+
+impl<'a> OpeningProbe<'a> {
+    fn new(slot: &'a std::sync::OnceLock<&'static str>, opening: bool) -> Self {
+        let label = (opening && slot.get().is_none()).then_some(slot);
+        Self { label, prefix: Vec::new() }
+    }
+
+    fn observe(&mut self, chunk: &[u8]) {
+        let Some(label) = self.label else { return };
+        if chunk.is_empty() { return; }
+        let count = chunk.len().min(OPENING_LIMIT - self.prefix.len());
+        self.prefix.extend_from_slice(&chunk[..count]);
+        let shape = opening_shape(&self.prefix);
+        if shape != "other" || self.prefix.len() == OPENING_LIMIT {
+            let _ = label.set(shape);
+            self.label = None;
+            self.prefix = Vec::new();
+        }
+    }
+}
+
+impl Drop for OpeningProbe<'_> {
+    fn drop(&mut self) {
+        if let Some(label) = self.label {
+            if !self.prefix.is_empty() {
+                let _ = label.set("other");
+            }
+        }
+    }
+}
+
+// Only fixed categories are retained on the resource.
 fn opening_shape(bytes: &[u8]) -> &'static str {
     if bytes.is_empty() {
         return "empty";
     }
-    let prefix = &bytes[..bytes.len().min(64)];
+    let prefix = &bytes[..bytes.len().min(OPENING_LIMIT)];
     if prefix.get(4..8) == Some(b"ftyp") {
         return "mp4";
     }
     if prefix.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
         return "ebml";
     }
-    let text = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix).trim_ascii_start();
-    if text.get(..5).is_some_and(|p| p.eq_ignore_ascii_case(b"<html"))
-        || text.get(..14).is_some_and(|p| p.eq_ignore_ascii_case(b"<!doctype html"))
-    {
+    let mut text = prefix.strip_prefix(b"\xef\xbb\xbf").unwrap_or(prefix).trim_ascii_start();
+    while text.starts_with(b"<!--") {
+        let Some(end) = text.windows(3).position(|part| part == b"-->") else { return "other" };
+        text = text[end + 3..].trim_ascii_start();
+    }
+    let tag = |name: &[u8]| {
+        text.get(..name.len()).is_some_and(|p| p.eq_ignore_ascii_case(name))
+            && text.get(name.len()).is_some_and(|c| *c == b'>' || c.is_ascii_whitespace())
+    };
+    if tag(b"<html") || tag(b"<!doctype html") || tag(b"<head") || tag(b"<body") {
         "html"
     } else if text.starts_with(b"{") {
         "json_object"
@@ -1555,14 +1600,13 @@ impl Gateway {
             } else {
             let stream = async_stream::stream! {
                 let mut upstream = response.bytes_stream();
+                let mut probe = OpeningProbe::new(&resource.opening_body, opening);
                 let mut offset = range.start;
                 let mut retry_delays = MEDIA_RANGE_RETRY_DELAYS.into_iter();
                 'transfer: while offset <= range.end {
                     match upstream.next().await {
                         Some(Ok(chunk)) if chunk.len() as u64 <= range.end - offset + 1 => {
-                            if offset == 0 && !chunk.is_empty() {
-                                resource.opening_body.get_or_init(|| opening_shape(&chunk));
-                            }
+                            probe.observe(&chunk);
                             offset += chunk.len() as u64;
                             yield Ok(chunk);
                             continue;
@@ -1645,14 +1689,11 @@ impl Gateway {
         } else {
             let stream = async_stream::stream! {
                 let mut upstream = response.bytes_stream();
-                let mut inspect = opening;
+                let mut probe = OpeningProbe::new(&resource.opening_body, opening);
                 while let Some(item) = upstream.next().await {
                     match item {
                         Ok(chunk) => {
-                            if inspect && !chunk.is_empty() {
-                                resource.opening_body.get_or_init(|| opening_shape(&chunk));
-                                inspect = false;
-                            }
+                            probe.observe(&chunk);
                             yield Ok(chunk);
                         }
                         Err(err) => {
@@ -2100,14 +2141,13 @@ fn concurrent_range_body(
         // Stream chunk 0 from the already-opened response to avoid extra TTFB.
         {
             let mut upstream = initial.bytes_stream();
+            let mut probe = OpeningProbe::new(&ctx.resource.opening_body, range.start == 0);
             let mut offset = range.start;
             let mut retry_delays = MEDIA_RANGE_RETRY_DELAYS.into_iter();
             while offset <= chunk0_end {
                 match upstream.next().await {
                     Some(Ok(chunk)) => {
-                        if offset == 0 && !chunk.is_empty() {
-                            ctx.resource.opening_body.get_or_init(|| opening_shape(&chunk));
-                        }
+                        probe.observe(&chunk);
                         let remaining = chunk0_end - offset + 1;
                         let part_end = chunk.len() as u64;
                         if part_end <= remaining {
