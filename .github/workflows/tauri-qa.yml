@@ -1,65 +1,18 @@
-name: Tauri Cross-OS UI & Playback QA
-
+name: Tauri BP183 focused Windows native QA (no release)
 on:
-  push:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
   workflow_dispatch:
     inputs:
-      run_playback_tests:
-        description: Run headless libmpv playback integration tests
-        required: false
-        default: true
-        type: boolean
-  pull_request:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
-
+      expected_source:
+        description: Exact approved production source SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tauri-bp183-focused-windows-a576512
+  cancel-in-progress: false
 jobs:
-  tauri-typecheck:
-    name: Tauri Typecheck & Upstream Check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      NODE_OPTIONS: --max-old-space-size=6144
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v3
-        with:
-          version: 10.32.1
-          run_install: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.12.0
-          cache: pnpm
-          cache-dependency-path: tauri-app/pnpm-lock.yaml
-
-      - name: Test desktop release guards
-        run: |
-          python3 -B tauri-app/tests/test_desktop_release.py
-          python3 -B tauri-app/tests/test_packaged_linux_runtime.py
-          python3 -B scripts/tests/test_reviewed_release_notes.py
-      - name: Run vue-tsc and soia upstream check
-        working-directory: tauri-app
-        run: |
-          pnpm --ignore-workspace install --frozen-lockfile
-          pnpm typecheck
-          node scripts/check-soia-upstream.mjs
-
   tauri-qa:
     name: Tauri QA & package (${{ matrix.os_id }})
     strategy:
@@ -68,19 +21,33 @@ jobs:
         include:
           - os_id: windows
             runner: windows-2025
-          - os_id: linux
-            runner: ubuntu-24.04
-          - os_id: macos
-            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       NODE_OPTIONS: --max-old-space-size=6144
 
     steps:
+      - name: Require reviewed branch and source
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+          REF: ${{ github.ref }}
+        run: |
+          test "$REF" = "refs/heads/qa/tauri-bp183-focused-20261227-a576512"
+          test "$EXPECTED" = "a5765128a261781ea52db9f6623f3d96e79f591d"
       - uses: actions/checkout@v4
         with:
+          ref: a5765128a261781ea52db9f6623f3d96e79f591d
+          persist-credentials: false
+          fetch-depth: 0
           sparse-checkout: tauri-app
+      - name: Verify exact packaged source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "a5765128a261781ea52db9f6623f3d96e79f591d"
+          git cat-file -e 9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a^{commit}
+          test "$(git diff --name-only 9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a a5765128a261781ea52db9f6623f3d96e79f591d)" = 'tauri-app/scripts/ci-tauri-native-l2.mjs'
+          echo 'Exact prior and current package source differ only in the L2 test driver'
 
       - uses: pnpm/action-setup@v3
         with:
@@ -221,55 +188,54 @@ jobs:
           JS
           pnpm --ignore-workspace install --frozen-lockfile
 
-      - name: Build and verify the native QA package
-        id: package
+      - name: Build the exact unchanged frontend for local WebDriver dev URL
         shell: bash
         working-directory: tauri-app
         run: |
-          output=.local/ci-packages
-          mkdir -p "$output"
-          case "$RUNNER_OS" in
-            Windows)
-              test -f .local/runtime/windows/libmpv-2.dll
-              pnpm tauri build --debug --bundles nsis --config '{"bundle":{"active":true,"resources":{"../.local/runtime/windows/":"runtime/"},"windows":{"nsis":{"compression":"lzma"}}}}' -- --locked
-              test -f src-tauri/target/debug/boxplayer.exe
-              test -f src-tauri/binaries/boxplayer-host-x86_64-pc-windows-msvc.exe
-              cp src-tauri/target/debug/bundle/nsis/*.exe "$output/"
-              ;;
-            Linux)
-              NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 CARGO_PROFILE_RELEASE_STRIP=symbols \
-                pnpm tauri build --bundles deb,rpm,appimage --config '{"bundle":{"active":true,"resources":{"../.local/runtime/linux/":"runtime/"},"linux":{"deb":{"depends":["libegl1","libpulse0"]},"rpm":{"depends":["libEGL.so.1()(64bit)","libpulse.so.0()(64bit)"]}}}}' -- --locked
-              cp src-tauri/target/release/bundle/deb/*.deb "$output/"
-              cp src-tauri/target/release/bundle/rpm/*.rpm "$output/"
-              cp src-tauri/target/release/bundle/appimage/*.AppImage "$output/"
-              test -f "$output"/*.rpm
-              test -f "$output"/*.AppImage
-              dpkg-deb --field "$output"/*.deb Package | grep -Fx box-player-6
-              installed="$PWD/.local/qa-installed"
-              dpkg-deb --extract "$output"/*.deb "$installed"
-              grep -Eq '^Exec=.* %u$' "$installed"/usr/share/applications/*.desktop
-              test -x "$installed/usr/bin/boxplayer-6"
-              test -x "$installed/usr/bin/boxplayer-host"
-              runtime="$installed/usr/lib/BoxPlayer 6/runtime"
-              env -u LD_LIBRARY_PATH python3 scripts/verify-packaged-playback.py "$runtime" x64 --staged-runtime .local/runtime/linux
-              echo "BOXPLAYER_MPV_RUNTIME=$runtime" >> "$GITHUB_ENV"
-              echo "BOXPLAYER_L2_BINARY=$installed/usr/bin/boxplayer-6" >> "$GITHUB_ENV"
-              ;;
-            macOS)
-              pnpm tauri build --debug --bundles app --config '{"bundle":{"active":true}}' -- --locked
-              app="src-tauri/target/debug/bundle/macos/BoxPlayer.app"
-              test -x "$app/Contents/MacOS/boxplayer"
-              test -x "$app/Contents/MacOS/boxplayer-host"
-              test -f "$app/Contents/Resources/runtime/libmpv.dylib"
-              runtime="$app/Contents/Resources/runtime"
-              python3 scripts/verify-packaged-playback.py "$runtime" "$(uname -m | sed -e s/x86_64/x64/)" --staged-runtime .local/runtime/macos --macos-headless
-              echo "BOXPLAYER_MPV_RUNTIME=$PWD/$runtime" >> "$GITHUB_ENV"
-              ditto -c -k --sequesterRsrc --keepParent "$app" "$output/BoxPlayer-macos-debug.zip"
-              ;;
-          esac
-          wc -c "$output"/*
-          cp ../LICENSE THIRD_PARTY_NOTICES.md "$output/"
+          pnpm build
           git diff --exit-code -- pnpm-lock.yaml src-tauri/Cargo.lock
+
+      - name: Verify prior native QA provenance and download exact packaged artifact
+        id: package
+        shell: pwsh
+        working-directory: tauri-app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = 'gaozhangmin/boxplayer'
+          $run = gh api "repos/$repo/actions/runs/52086623978" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'failure' -or $run.head_sha -ne 'dea785cfd87d2317c14cd3b7566a6247a41eeab1' -or $run.head_branch -ne 'qa/tauri-bp183-20261227-9cefc6f' -or $run.run_attempt -ne 1) { throw 'Prior exact QA run identity/terminal mismatch' }
+          $jobs = gh api "repos/$repo/actions/runs/52086623978/jobs?filter=latest" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $jobs.total_count -ne 2) { throw 'Prior exact QA jobs unavailable' }
+          $win = $jobs.jobs | Where-Object { $_.id -eq 161055472888 }
+          $type = $jobs.jobs | Where-Object { $_.id -eq 161055473241 }
+          if ($win.status -ne 'completed' -or $win.conclusion -ne 'failure' -or $type.status -ne 'completed' -or $type.conclusion -ne 'success') { throw 'Prior QA job identity/terminal mismatch' }
+          $required = @(
+            'Require reviewed branch and source','Verify exact packaged source',
+            'Build and verify the native QA package','Extract and verify the packaged Windows libmpv runtime',
+            'Run L1 Tauri UI render & screenshot smoke','Upload QA package','Upload L2 Native Tauri screenshots & summary',
+            'Run frontend and sidecar unit tests','Run Rust unit tests',
+            'Run headless libmpv playback integration tests','Verify local and authenticated remote Blu-ray ISO playback',
+            'Verify local video preview with the packaged Windows runtime'
+          )
+          foreach ($name in $required) {
+            if (@($win.steps | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' }).Count -ne 1) { throw "Prior gate not successful: $name" }
+          }
+          $failNames = @($win.steps | Where-Object { $_.conclusion -eq 'failure' } | ForEach-Object name | Sort-Object)
+          $expectedFailures = @('Require Windows native BP183 and following video evidence','Run L2 Native Tauri Window E2E (Windows Edge WebDriver)') | Sort-Object
+          if (Compare-Object $expectedFailures $failNames) { throw 'Unexpected prior failure set' }
+          if (@($type.steps | Where-Object { $_.name -eq 'Run vue-tsc and soia upstream check' -and $_.conclusion -eq 'success' }).Count -ne 1) { throw 'Prior typecheck unavailable' }
+          $artifact = gh api "repos/$repo/actions/artifacts/17966448733" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $artifact.id -ne 17966448733 -or $artifact.name -ne 'tauri-qa-package-windows' -or $artifact.expired -or $artifact.workflow_run.id -ne 52086623978 -or $artifact.workflow_run.head_sha -ne 'dea785cfd87d2317c14cd3b7566a6247a41eeab1' -or $artifact.size_in_bytes -ne 101292083 -or $artifact.digest -ne 'sha256:e7b31847ef4542ff3499f1510d3123f8ff2625b129ca1c58861340a74007294b') { throw 'Prior artifact provenance mismatch' }
+          $zip = Join-Path $env:RUNNER_TEMP 'bp183-exact-package.zip'
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/actions/artifacts/17966448733/zip" --output $zip
+          if ($LASTEXITCODE -ne 0 -or (Get-Item $zip).Length -ne 101292083 -or (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e7b31847ef4542ff3499f1510d3123f8ff2625b129ca1c58861340a74007294b') { throw 'Downloaded artifact bytes mismatch' }
+          $packages = Join-Path $PWD '.local/ci-packages'
+          if (Test-Path $packages) { throw 'Expected fresh QA package directory' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $packages
+          if (@(Get-ChildItem $packages -Filter '*.exe').Count -ne 1) { throw 'Expected one prior QA NSIS package' }
+          Write-Host 'Prior exact x64 QA package artifact SHA256 and identity verified; all non-L2 gates passed'
 
       - name: Extract and verify the packaged Windows libmpv runtime
         if: matrix.os_id == 'windows'
@@ -291,15 +257,6 @@ jobs:
           if (-not (Test-Path $executable)) { throw "The installer did not package the BoxPlayer executable" }
           "BOXPLAYER_L2_BINARY=$executable" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload QA package
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-qa-package-${{ matrix.os_id }}
-          path: tauri-app/.local/ci-packages/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
-
       - name: Cache tauri-driver
         if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id != 'macos' }}
         uses: actions/cache@v4
@@ -317,43 +274,6 @@ jobs:
             cargo install tauri-driver --version 2.1.0 --locked
           fi
           command -v tauri-driver
-
-      - name: Install temporary Playwright runner (no lockfile changes)
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id != 'linux' }}
-        shell: bash
-        run: |
-          mkdir -p "${RUNNER_TEMP}/pw-runner"
-          cd "${RUNNER_TEMP}/pw-runner"
-          npm init -y >/dev/null 2>&1
-          npm install --no-audit --no-fund playwright
-          npx playwright install chromium
-
-      - name: Install temporary Playwright runner on Linux
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'linux' }}
-        shell: bash
-        run: |
-          mkdir -p "${RUNNER_TEMP}/pw-runner"
-          cd "${RUNNER_TEMP}/pw-runner"
-          npm init -y >/dev/null 2>&1
-          npm install --no-audit --no-fund playwright
-          npx playwright install chromium
-          sudo npx playwright install-deps chromium
-
-      - name: Run L1 Tauri UI render & screenshot smoke
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        working-directory: tauri-app
-        env:
-          PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/pw-runner/node_modules/playwright
-          BOXPLAYER_UI_OUT_DIR: ${{ runner.temp }}/tauri-ui-screenshots
-        run: node scripts/ci-ui-smoke.mjs
-
-      - name: Upload L1 Tauri UI screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-ui-screenshots-${{ matrix.os_id }}
-          path: ${{ runner.temp }}/tauri-ui-screenshots
-          if-no-files-found: warn
 
       - name: Run L2 Native Tauri Window E2E (Windows Edge WebDriver)
         if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}
@@ -426,6 +346,19 @@ jobs:
           BOXPLAYER_L2_OUT_DIR: ${{ runner.temp }}/tauri-native-l2
         run: node scripts/ci-tauri-native-l2.mjs --mode macos-native
 
+      - name: Require Windows native BP183 and following video evidence
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}
+        shell: pwsh
+        run: |
+          $summary = Get-Content "$env:RUNNER_TEMP/tauri-native-l2/l2-summary.json" -Raw | ConvertFrom-Json
+          foreach ($name in @('imageDecoded','documentRendered','errorAndRetry','reuseAndClose','concurrentSingleWindow')) {
+            if ($summary.filePreviews.$name -ne $true) { throw "Missing native preview gate: $name" }
+          }
+          if ($summary.nativePlayback.width -ne 320 -or $summary.nativePlayback.height -ne 180 -or $summary.nativePlayback.position -le 0) {
+            throw 'Missing subsequent native video decode'
+          }
+          Write-Host 'BP183 native image/document retry/concurrent reuse/close and subsequent playback passed'
+
       - name: Upload L2 Native Tauri screenshots & summary
         if: always()
         uses: actions/upload-artifact@v4
@@ -434,58 +367,3 @@ jobs:
           path: ${{ runner.temp }}/tauri-native-l2
           if-no-files-found: warn
 
-      - name: Run frontend and sidecar unit tests
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        shell: bash
-        working-directory: tauri-app
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            export BOXPLAYER_TEST_POSIX_SHELL="$(cygpath -w "$(command -v sh)")"
-          fi
-          pnpm test
-          pnpm test:boxplayer
-
-      - name: Run Rust unit tests
-        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
-        working-directory: tauri-app
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-
-      - name: Run headless libmpv playback integration tests
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_playback_tests) }}
-        shell: bash
-        working-directory: tauri-app
-        run: |
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_applies_every_step_in_a_seek_burst -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::mpv_notifies_when_chapters_and_subtitle_tracks_change -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_uses_server_resume_then_preserves_local_history -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_sidecars_allow_playback_and_respect_selection_and_replacement -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_decodes_header_authenticated_http_after_403_and_loads_separate_subtitle -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_continues_playing_after_an_upstream_connection_drops -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_decodes_authenticated_nested_hls_without_exposing_segment_credentials -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::hls_fmp4_test::authenticated_fmp4_initialization_segments_reload_and_resume -- --ignored --nocapture
-
-      - name: Verify local and authenticated remote Blu-ray ISO playback
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.run_playback_tests) }}
-        shell: bash
-        working-directory: tauri-app
-        run: |
-          export BOXPLAYER_TEST_BLURAY_ISO="$(node -p 'require("node:path").resolve(".local", "bluray color bars.iso")')"
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs'
-          import { gunzipSync } from 'node:zlib'
-          writeFileSync(process.env.BOXPLAYER_TEST_BLURAY_ISO, gunzipSync(readFileSync('tests/fixtures/bluray-color-bars.iso.gz')))
-          JS
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::local_iso_uses_disc_timing -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::remote_iso_uses_authenticated_gateway -- --ignored --nocapture
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::nfs_iso_lists_and_plays -- --ignored --nocapture
-
-      - name: Verify local video preview with the packaged Windows runtime
-        if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}
-        shell: pwsh
-        working-directory: tauri-app
-        run: |
-          $env:BOXPLAYER_THUMBNAIL_RUNTIME = $env:BOXPLAYER_MPV_RUNTIME
-          $env:BOXPLAYER_THUMBNAIL_VIDEO = Join-Path $env:RUNNER_TEMP 'local preview #01.mp4'
-          & $env:BOXPLAYER_FFMPEG -hide_banner -loglevel error -y -f lavfi -i 'testsrc2=size=320x180:rate=24' -t 2 -c:v mpeg4 $env:BOXPLAYER_THUMBNAIL_VIDEO
-          if ($LASTEXITCODE -ne 0) { throw "Could not generate the local preview fixture" }
-          cargo test --locked --manifest-path src-tauri/Cargo.toml player::thumbnail::tests::real_local_preview_metadata -- --ignored --nocapture
