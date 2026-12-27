@@ -339,8 +339,12 @@ function save(server:ServerHome,value:ServerPreferences){try{writePreferences(se
 function toggle(server:ServerHome,key:string,checked:boolean){const current=serverHomeKeys(server);save(server,{...server.preferences,homeCustomized:true,home:checked?[...new Set([...current,key])]:current.filter(value=>value!==key)})}
 function move(server:ServerHome,key:string,offset:number){const keys=[...serverHomeKeys(server)],index=keys.indexOf(key),target=index+offset;if(index<0||target<0||target>=keys.length)return;[keys[index],keys[target]]=[keys[target]!,keys[index]!];save(server,{...server.preferences,homeCustomized:true,home:keys})}
 const items = computed<HomeManagementItem[]>(() => servers.value.flatMap(server => {
- const activeKeys = new Set(serverHomeKeys(server))
- return Array.from(choices(server).values(), choice => ({
+ const active = [...new Set(serverHomeKeys(server))]
+ const activeKeys = new Set(active)
+ const available = choices(server)
+ // The management draft must begin in the server's effective shelf order.
+ const ordered = [...active.flatMap(key => { const choice = available.get(key); return choice ? [choice] : [] }), ...[...available.values()].filter(choice => !activeKeys.has(choice.key))]
+ return ordered.map(choice => ({
   id:server.account.id+':'+choice.key,title:choice.title,sourceId:server.account.id,
   sourceTitle:server.account.name,available:true,optIn:!activeKeys.has(choice.key),
  }))

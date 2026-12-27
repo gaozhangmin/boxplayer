@@ -100,3 +100,43 @@ export function undiscoveredHomeIDs(order: string[], rowIDs: string[]): string[]
   const known = new Set(['sources', 'custom-series', 'resume', ...rowIDs])
   return [...new Set(order)].filter(id => !known.has(id) && !id.startsWith('source:'))
 }
+
+/** Only rows whose visibility or relative server-local order the user actually changed. */
+export interface ServerHomeEdit {
+  visibility: { id: string; enabled: boolean }[]
+  order: string[][]
+  remoteIds: string[]
+}
+
+export function serverHomeReorder(items: HomeManagementItem[], before: UnifiedHomeSettings, after: UnifiedHomeSettings): string[][] {
+  const sources = new Set(items.filter(item => item.sourceId !== 'local').map(item => item.sourceId))
+  return [...sources].flatMap(sourceId => {
+    const choices = items.filter(item => item.sourceId === sourceId)
+    const previous = visibleHomeItems(choices, before).map(item => item.id)
+    const next = visibleHomeItems(choices, after).map(item => item.id)
+    return previous.length === next.length && previous.some((id, index) => id !== next[index]) ? [next] : []
+  })
+}
+
+/** Preserve unavailable saved keys and newly discovered rows outside the explicit edit. */
+export function applyServerHomeEdit(current: string[], choices: HomeManagementItem[], edit: ServerHomeEdit): string[] {
+  const keys = new Map(choices.map(item => [item.id, item.id.slice(item.sourceId.length + 1)]))
+  let next = [...current]
+  for (const { id, enabled } of edit.visibility) {
+    const key = keys.get(id)
+    if (key === undefined) continue
+    if (enabled && !next.includes(key)) next.push(key)
+    else if (!enabled) next = next.filter(value => value !== key)
+  }
+  for (const order of edit.order) {
+    const selected = [...new Set(order.flatMap(id => {
+      const key = keys.get(id)
+      return key !== undefined && next.includes(key) ? [key] : []
+    }))]
+    const selectedKeys = new Set(selected)
+    const currentSlots = [...new Set(next.filter(key => selectedKeys.has(key)))]
+    const replacement = new Map(currentSlots.map((key, index) => [key, selected[index]!] as const))
+    next = next.map(key => replacement.get(key) ?? key)
+  }
+  return next
+}
