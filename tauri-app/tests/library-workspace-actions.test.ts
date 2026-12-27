@@ -13,7 +13,7 @@ import {serverLibraryStatistics,reorderSourceSlots} from '@/features/library/wor
 import {visibleHomeItems,visibleHomeSections,defaultHomeSettings} from '@/features/library/unifiedHomeManagement'
 import {libraryHomeId} from '@/features/library/categoryPlacement'
 import usePlacement from '@/stores/categoryPlacement'
-import {writePreferences} from '@/features/servers/preferences'
+import {writePreferences,readPreferences,preferenceKey,effectiveServerHomeKeys} from '@/features/servers/preferences'
 import Workspace from '@/features/library/LibraryWorkspace.vue'
 import {appendMembers,renameCollection,moveMember,objectMenu,posterMenu,playbackItems} from '@/features/library/workspaceMenus'
 import {generalPreferences,seriesPreferences,setDisplayPreference} from '@/features/library/displayPreferences'
@@ -896,4 +896,119 @@ it('looks up episode watched state by file identity while retaining the artwork 
  await flushPromises()
  expect(cards[0]!.find('.watched-corner').exists()).toBe(false)
  expect(cards[0]!.get('.episode-image').element).toBe(artwork)
+})
+
+describe('Home management server preference intent', () => {
+ const row=(sourceId:string,key:string,title:string,optIn=false)=>({id:sourceId+':'+key,sourceId,title,available:true,optIn})
+ const rows=[row('server','library:a1','Jellyfin A1'),row('server','library:a2','Jellyfin A2'),row('emby','library:b1','Emby B1'),row('emby','library:b2','Emby B2')]
+ async function setup() {
+  useFileSourcesStore().accounts.push(serverAccount,{...serverAccount,id:'emby',providerId:'emby',name:'Emby'})
+  const target=document.createElement('div'); target.id='server-intent-toolbar'; document.body.append(target)
+  const wrapper=page('home','#server-intent-toolbar')
+  await flushPromises()
+  const server=wrapper.findComponent({name:'ServerHomeSections'})
+  server.vm.$emit('items',rows)
+  await flushPromises()
+  // Arco retains the dialog DOM through its leave transition; visible is the
+  // actual controlled open state, and the next session must start fresh.
+  const modal=()=> {
+   const homeModal=wrapper.findAllComponents({name:'Modal'}).find(component=>component.props('modalClass')==='unified-home-management-modal')
+   expect(homeModal).toBeDefined()
+   return homeModal!
+  }
+  const waitClosed=()=>vi.waitFor(()=>expect(modal().props('visible')).toBe(false))
+  const open=async(editing=true)=>{
+   await waitClosed()
+   await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click')
+   await flushPromises()
+   expect(modal().props('visible')).toBe(true)
+   const management=new DOMWrapper(document.body).get('[data-testid="unified-home-management"]')
+   expect(management.find('.confirm').exists()).toBe(false)
+   if(editing) await management.findAll('button').find(button=>button.text()==='编辑')!.trigger('click')
+   await flushPromises()
+   return management
+  }
+  return {open,server,modal,waitClosed}
+ }
+ const toggle=async(management:Pick<DOMWrapper<Element>,'findAll'>,title:string)=>{
+  await management.findAll('button.visibility').find(button=>button.attributes('aria-label')?.includes(title))!.trigger('click')
+ }
+ it.each(['Jellyfin A1','音乐'])('saves only intent while leaving unrelated default discovery enabled (%s)', async title=>{
+  const {open}=await setup()
+  const management=await open()
+  await toggle(management,title)
+  await management.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(saved.has(preferenceKey('emby'))).toBe(false)
+  expect(saved.has(preferenceKey('server'))).toBe(title==='Jellyfin A1')
+  if(title==='Jellyfin A1') expect(readPreferences('server').home).not.toContain('library:a1')
+  expect(effectiveServerHomeKeys('emby',readPreferences('emby'),[{id:'new-b',libraryType:'tvshows'}])).toContain('library:new-b')
+ })
+ it('keeps both defaults on no-op toggles and cancel, including while B discovers a library',async()=>{
+  const {open,server,waitClosed}=await setup()
+  let management=await open()
+  await toggle(management,'Jellyfin A1')
+  await toggle(management,'Jellyfin A1')
+  server.vm.$emit('items',[...rows,row('emby','library:b3','Emby B3')])
+  await flushPromises()
+  await management.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(saved.has(preferenceKey('server'))).toBe(false)
+  expect(saved.has(preferenceKey('emby'))).toBe(false)
+  await waitClosed()
+  management=await open()
+  await toggle(management,'Emby B1')
+  await management.get('[aria-label="关闭"]').trigger('click')
+  await waitClosed()
+  expect(saved.has(preferenceKey('emby'))).toBe(false)
+  management=await open()
+  const untoggled=management.findAll('button.visibility').find(button=>button.attributes('aria-label')?.includes('Emby B1'))!
+  expect(untoggled.classes()).not.toContain('hidden')
+ })
+ it('preserves missing saved keys and other preferences on a deliberate server edit',async()=>{
+  const {open}=await setup()
+  writePreferences('emby',{version:1,homeCustomized:true,home:['library:b1','library:missing','library:b2'],favorites:[],layout:'list',portrait:false})
+  const management=await open()
+  await toggle(management,'Emby B1')
+  await management.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(saved.has(preferenceKey('server'))).toBe(false)
+  expect(readPreferences('emby')).toMatchObject({homeCustomized:true,home:['library:missing','library:b2'],layout:'list',portrait:false})
+ })
+ it('serializes rapid reorder and explicit Save without closing on the preceding write',async()=>{
+  const {open,modal,waitClosed}=await setup()
+  const placement=usePlacement()
+  const apply=placement.applyHome.bind(placement)
+  let release!:()=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  const spy=vi.spyOn(placement,'applyHome').mockImplementationOnce(async value=>{await gate;return apply(value)})
+  try{
+   const management=await open(false)
+   await management.get('[data-sort-id="server:library:a2"] .reorder-handle').trigger('keydown',{key:'ArrowUp'})
+   await management.get('[data-sort-id="emby:library:b2"] .reorder-handle').trigger('keydown',{key:'ArrowUp'})
+   await management.findAll('button').find(button=>button.text()==='编辑')!.trigger('click')
+   await toggle(management,'Emby B1')
+   await management.get('.confirm').trigger('click')
+   expect(management.get('.confirm').attributes('aria-busy')).toBe('true')
+   expect(modal().props('visible')).toBe(true)
+   expect(saved.has(preferenceKey('emby'))).toBe(false)
+   release()
+   await flushPromises()
+   expect(readPreferences('server').home.indexOf('library:a2')).toBeLessThan(readPreferences('server').home.indexOf('library:a1'))
+   expect(readPreferences('emby').home).toContain('library:b2')
+   expect(readPreferences('emby').home).not.toContain('library:b1')
+   await waitClosed()
+   await open(false)
+  }finally{release();spy.mockRestore()}
+ })
+ it('persists an intra-server keyboard reorder without freezing other servers',async()=>{
+  const {open}=await setup()
+  const management=await open(false)
+  await management.get('[data-sort-id="server:library:a2"] .reorder-handle').trigger('keydown',{key:'ArrowUp'})
+  await flushPromises()
+  expect(saved.has(preferenceKey('emby'))).toBe(false)
+  const {home,homeCustomized}=readPreferences('server')
+  expect(homeCustomized).toBe(true)
+  expect(home.indexOf('library:a2')).toBeLessThan(home.indexOf('library:a1'))
+ })
 })

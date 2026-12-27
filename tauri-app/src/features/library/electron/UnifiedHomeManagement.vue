@@ -3,12 +3,20 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, ChevronLeft, ChevronRight, Menu, Minus, Pencil, Plus, X } from 'lucide-vue-next'
 import { t } from '@/features/files/electron/i18n'
 import { categoryRouteForHomeId, isIndependentCategoryRoute } from '../categoryPlacement'
-import { homeItemTitle, homeMenuTitle, isHomeItemEnabled, mergeHomeOrder, moveHomeItem, visibleHomeItems, type HomeManagementGroup, type HomeManagementItem, type HomeManagementNode, type UnifiedHomeSettings } from '../unifiedHomeManagement'
+import { homeItemTitle, homeMenuTitle, isHomeItemEnabled, mergeHomeOrder, moveHomeItem, visibleHomeItems, serverHomeReorder, type ServerHomeEdit, type HomeManagementGroup, type HomeManagementItem, type HomeManagementNode, type UnifiedHomeSettings } from '../unifiedHomeManagement'
 
 const props = defineProps<{ items: HomeManagementItem[]; groups: HomeManagementGroup[]; settings: UnifiedHomeSettings; canEnable?: (id: string) => boolean; placementState?: (id: string) => { home: boolean; favorite: boolean } }>()
-const emit = defineEmits<{ (event: 'save', value: UnifiedHomeSettings): void; (event: 'close'): void; (event: 'reset'): void; (event: 'rename', id: string, title: string): void; (event: 'remove-placement', id: string): void }>()
+const emit = defineEmits<{ (event: 'save', value: UnifiedHomeSettings, serverEdit: ServerHomeEdit, completed?: (success: boolean, message?: string) => void): void; (event: 'close'): void; (event: 'reset'): void; (event: 'rename', id: string, title: string): void; (event: 'remove-placement', id: string): void }>()
 const draft = ref<UnifiedHomeSettings>({ order: mergeHomeOrder(props.settings.order, props.items), hidden: [...props.settings.hidden], titles: { ...props.settings.titles } })
 const editing = ref(false)
+const saving = ref(false)
+const saveError = ref('')
+let mounted = true
+const serverVisibility = new Map<string, boolean>()
+const remoteIds = new Set(props.items.filter(item => item.sourceId !== 'local').map(item => item.id))
+function emitSave(visibility: ServerHomeEdit['visibility'], order: ServerHomeEdit['order'], completed?: (success: boolean, message?: string) => void) {
+  emit('save', { order: [...draft.value.order], hidden: [...draft.value.hidden], titles: { ...draft.value.titles } }, { visibility, order, remoteIds: [...remoteIds] }, completed)
+}
 const path = ref<HomeManagementNode[]>([])
 const dragged = ref('')
 let dragCleanup: (() => void) | undefined
@@ -71,7 +79,7 @@ function startDrag(event: PointerEvent, id: string) {
     if (scroll.hasPointerCapture(event.pointerId)) scroll.releasePointerCapture(event.pointerId)
     dragged.value = ''
     if (!commit) draft.value.order = originalOrder
-    else if (changed) emit('save', draft.value)
+    else if (changed) emitSave([], serverHomeReorder(props.items, { ...draft.value, order: originalOrder }, draft.value))
   }
   const pointerUp = (next: PointerEvent) => { if (next.pointerId === event.pointerId) finish(true) }
   const cancel = () => finish(false)
@@ -84,7 +92,7 @@ function startDrag(event: PointerEvent, id: string) {
   scroll.addEventListener('lostpointercapture', cancel)
   dragCleanup = cancel
 }
-onBeforeUnmount(() => dragCleanup?.())
+onBeforeUnmount(() => { mounted = false; dragCleanup?.() })
 const renameTarget = ref<HomeManagementItem>()
 const renameText = ref('')
 const favoriteOnly = (item: HomeManagementItem) => {
@@ -111,17 +119,35 @@ const currentNodes = computed(() => currentNode.value?.children || [])
 const currentTitle = computed(() => currentNode.value?.title || t('libraryBrowse.addHome'))
 function title(item: HomeManagementItem) { return homeItemTitle(item, draft.value) }
 function toggle(item: HomeManagementItem) {
+  if (saving.value) return
   const enabled = isHomeItemEnabled(item, draft.value)
   if (!enabled && favoriteOnly(item)) { emit('remove-placement', item.id); return }
   if (!enabled && props.canEnable?.(item.id) === false) return
+  if (item.sourceId !== 'local') {
+    // A toggle and its inverse are a no-op; discovery alone is not a user edit.
+    if (serverVisibility.has(item.id)) serverVisibility.delete(item.id)
+    else serverVisibility.set(item.id, !enabled)
+  }
   draft.value.hidden = enabled ? [...draft.value.hidden, item.id] : draft.value.hidden.filter(id => id !== item.id)
   if (!enabled && !draft.value.order.includes(item.id)) draft.value.order.push(item.id)
 }
 function enabled(item: HomeManagementItem) { return isHomeItemEnabled(item, draft.value) || favoriteOnly(item) }
-function save() { emit('save', draft.value); emit('close') }
+function save() {
+  if (saving.value) return
+  saving.value = true
+  saveError.value = ''
+  emitSave([...serverVisibility].map(([id, enabled]) => ({ id, enabled })), [], (success, message) => {
+    if (!mounted) return
+    saving.value = false
+    if (!success) { saveError.value = message || t('common.retry'); return }
+    serverVisibility.clear()
+    emit('close')
+  })
+}
 function move(id: string, target: string) {
+  const previous = draft.value
   draft.value = moveHomeItem(draft.value, visible.value.map(item => item.id), id, target)
-  emit('save', draft.value)
+  emitSave([], serverHomeReorder(props.items, previous, draft.value))
 }
 function moveBy(id: string, delta: number) {
   const index = visible.value.findIndex(item => item.id === id)
@@ -136,7 +162,10 @@ function rename() {
   emit('rename', renameTarget.value.id, name)
   renameTarget.value = undefined
 }
-watch(() => props.items, items => { draft.value.order = mergeHomeOrder(draft.value.order, items) })
+watch(() => props.items, items => {
+  for (const item of items) if (item.sourceId !== 'local') remoteIds.add(item.id)
+  draft.value.order = mergeHomeOrder(draft.value.order, items)
+})
 </script>
 
 <template>
@@ -144,9 +173,10 @@ watch(() => props.items, items => { draft.value.order = mergeHomeOrder(draft.val
     <header>
       <button class="circle" :aria-label="path.length ? t('unified.back') : t('common.close')" @click="path.length ? path.pop() : emit('close')"><ChevronLeft v-if="path.length" :size="20" /><X v-else :size="18" /></button>
       <h2>{{ editing ? currentTitle : t('libraryBrowse.addHome') }}</h2>
-      <button v-if="editing" class="circle confirm" :aria-label="t('common.save')" @click="save"><Check :size="22" /></button>
+      <button v-if="editing" class="circle confirm" :disabled="saving" :aria-busy="saving" :aria-label="t('common.save')" @click="save"><Check :size="22" /></button>
       <button v-else class="edit" @click="editing = true">{{ t('unified.edit') }}</button>
     </header>
+    <p v-if="saveError" class="management-empty" role="alert">{{ saveError }}</p>
     <div class="management-scroll">
       <template v-if="!editing">
         <h3>{{ t('unified.displayItems') }}</h3>
@@ -162,7 +192,7 @@ watch(() => props.items, items => { draft.value.order = mergeHomeOrder(draft.val
             <button v-if="group.id !== 'display' && (node.expandable || node.children?.length)" class="node-title" @click="path.push(node)">{{ node.title }}</button><strong v-else>{{ group.id === 'display' && node.item ? homeMenuTitle(node.item, draft) : node.title }}</strong>
             <button v-if="group.id !== 'display' && (node.expandable || node.children?.length)" class="icon" :aria-label="t('common.open')" @click="path.push(node)"><ChevronRight :size="17" /></button>
             <button v-if="group.id === 'display' && node.item && node.id !== 'sources'" class="icon" :aria-label="t('file.rename')" @click="beginRename(node.item)"><Pencil :size="17" /></button>
-            <button v-if="node.item" class="visibility" :disabled="!enabled(node.item) && canEnable?.(node.item.id) === false" :class="{ hidden: !enabled(node.item) }" :aria-label="t(!enabled(node.item) ? 'unified.showItem' : 'unified.hideItem', { name: title(node.item) })" @click="toggle(node.item)"><Plus v-if="!enabled(node.item)" :size="13" /><Minus v-else :size="13" /></button>
+            <button v-if="node.item" class="visibility" :disabled="saving || !enabled(node.item) && canEnable?.(node.item.id) === false" :class="{ hidden: !enabled(node.item) }" :aria-label="t(!enabled(node.item) ? 'unified.showItem' : 'unified.hideItem', { name: title(node.item) })" @click="toggle(node.item)"><Plus v-if="!enabled(node.item)" :size="13" /><Minus v-else :size="13" /></button>
           </div>
         </template>
       </template>
