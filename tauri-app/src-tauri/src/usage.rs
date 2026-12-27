@@ -153,7 +153,11 @@ impl Data {
                     Some(5000..=9999) => "5_10s",
                     _ => "over_10s",
                 };
-                self.emit("play_quality",json!({"attempt_id":Uuid::new_v4(),"source":provider,"cohort":latency,"outcome":action}),at);
+                let mut props = json!({"source":provider,"cohort":latency,"outcome":action});
+                if let Some(id) = view.and_then(|id| Uuid::parse_str(id).ok()).filter(|id| id.get_version_num() == 4) {
+                    props["attempt_id"] = json!(id);
+                }
+                self.emit("play_quality", props, at);
             }
             _ => return false,
         }
@@ -481,6 +485,17 @@ mod tests {
         d.activity(DAY - 28800000, None);
         assert_eq!(d.events.len(), 4);
     }
+    #[test]
+    fn quality_attempt_is_the_native_session_or_absent() {
+        let mut d = Data::default();
+        d.install = Some(Uuid::new_v4());
+        let id = Uuid::new_v4().to_string();
+        assert!(d.detail("player_failed", "cloud", Some(&id), None, 1));
+        assert!(d.detail("success", "web", Some("private"), Some(42), 2));
+        assert_eq!(capture(&d.events[0], true).unwrap()["properties"]["attempt_id"], id);
+        assert!(capture(&d.events[1], true).unwrap()["properties"].get("attempt_id").is_none());
+    }
+
     #[test]
     fn private_values_never_reach_events() {
         let mut d = Data::default();

@@ -45,3 +45,20 @@ describe('PlaybackDiagnosticSettings unified anonymous reporting', () => {
     expect(wrapper.text()).not.toContain('最近的诊断编号')
   })
 })
+
+it('shows only bounded playback summaries and clears the list on opt-out', async () => {
+  const id = '96f76bf0-31c4-4842-92e6-ca87b59ba00e'
+  vi.mocked(nativeCall).mockImplementation(async command => command === 'playback_diagnostics_settings'
+    ? { enabled: true, lastId: id, recentFailures: [{ diagnosticId: id, playbackSessionId: 'private-session',
+        occurredAtMs: 1800000000000, failureStep: 'hls_key', httpStatus: 403, mpvError: -13 }] }
+    : { enabled: false, lastId: null, recentFailures: [] })
+  const wrapper = mount(PlaybackDiagnosticSettings, { props: { english: false } })
+  await flushPromises()
+  expect(wrapper.get('details').text()).toContain('HTTP 403')
+  expect(wrapper.get('details').text()).toContain(id.slice(0, 8))
+  expect(wrapper.text()).not.toContain('private-session')
+  await wrapper.get('[data-testid="anonymous-reporting-switch"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('details').exists()).toBe(false)
+  wrapper.unmount()
+})

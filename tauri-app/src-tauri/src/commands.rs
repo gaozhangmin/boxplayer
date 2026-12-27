@@ -745,7 +745,23 @@ async fn start(
         }
         backend.gateway.clone()
     };
+    let started_ms = crate::playback_diagnostics::now_ms();
     preflight_target_item(&gateway_for_preflight, &mut queue[index]).await.map_err(|err| {
+        if !matches!(err.code, "CANCELLED" | "PLAYER_STOPPED" | "APP_CLOSING") {
+            let mut attempt = player::Snapshot::default();
+            attempt.begin_item(&app, &queue[index], started_ms);
+            let ctx = crate::playback_diagnostics::FailureContext {
+                gateway_error: Some(crate::playback_diagnostics::resolve_error_code(err.code)),
+                network_failure: err.network_failure,
+                elapsed_ms: Some(crate::playback_diagnostics::now_ms().saturating_sub(started_ms).min(u32::MAX as u64) as u32),
+                ..Default::default()
+            };
+            if let Some(report) = crate::playback_diagnostics::Incident::start_with_context(
+                &app, &attempt, &queue[index].media.url, "resolve_source", None, ctx,
+            ) {
+                report.finish("failed", "resolve_source");
+            }
+        }
         log::warn!("Playback preflight failed: code={}", err.code);
         err
     })?;
@@ -788,7 +804,7 @@ async fn start(
     drop(state);
     let playback_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        player.start(playback_app, host, runtime, library, gateway, queue, index, loop_playback)
+        player.start(playback_app, host, runtime, library, gateway, queue, index, loop_playback, started_ms)
     })
     .await
     .map_err(|_| AppError::new("PLAYER_START", "Unable to start player", true))?

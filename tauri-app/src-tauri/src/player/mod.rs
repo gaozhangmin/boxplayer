@@ -166,7 +166,7 @@ impl PlaybackSource {
         }
     }
 
-    fn for_media(app: &tauri::AppHandle, media: &ResolvedMedia) -> Self {
+    fn provider(app: &tauri::AppHandle, media: &ResolvedMedia) -> Option<String> {
         // Only one indexed account-metadata read for a newly selected remote
         // item, on the blocking/worker thread. Never access the credential vault.
         let provider = if matches!(media.account_id.as_str(), "local" | "public" | "") {
@@ -176,7 +176,7 @@ impl PlaybackSource {
                 .and_then(|backend| backend.accounts.get(&media.account_id).ok().flatten())
                 .map(|account| account.provider_id)
         };
-        Self::classify(media, provider.as_deref())
+        provider.filter(|p| crate::accounts::PROVIDERS.contains(&p.as_str()))
     }
 }
 
@@ -230,6 +230,10 @@ pub struct Snapshot {
     note_seek_applied: bool,
     #[serde(skip)]
     pub(crate) diagnostic_format: Option<crate::playback_diagnostics::MediaFormat>,
+    #[serde(skip)]
+    pub(crate) diagnostic_provider: Option<String>,
+    #[serde(skip)]
+    pub(crate) timing: crate::playback_diagnostics::PlaybackTiming,
 }
 impl Default for Snapshot {
     fn default() -> Self {
@@ -275,6 +279,8 @@ impl Default for Snapshot {
             subtitle_translation: None,
             note_seek_applied: false,
             diagnostic_format: None,
+            diagnostic_provider: None,
+            timing: Default::default(),
         }
     }
 }
@@ -292,6 +298,13 @@ impl Snapshot {
         self.state = "error".into();
         self.queue_recoverable = self.queue_length > 1;
         self.error = Some(message);
+    }
+
+    pub(crate) fn begin_item(&mut self, app: &tauri::AppHandle, item: &PlayItem, started_ms: u64) {
+        self.session_id = uuid::Uuid::new_v4().to_string();
+        self.timing = crate::playback_diagnostics::PlaybackTiming::started(started_ms);
+        self.diagnostic_provider = PlaybackSource::provider(app, &item.media);
+        self.set_playback_target(item, PlaybackSource::classify(&item.media, self.diagnostic_provider.as_deref()));
     }
 
     fn set_playback_target(&mut self, item: &PlayItem, source: PlaybackSource) {
@@ -900,6 +913,7 @@ impl Player {
         queue: Vec<PlayItem>,
         index: usize,
         loop_playback: bool,
+        started_ms: u64,
     ) -> Result<(), AppError> {
         if queue.is_empty() || index >= queue.len() {
             return Err(AppError::new(
@@ -914,8 +928,7 @@ impl Player {
         }
         let mut initial = Snapshot::default();
         initial.state = "loading".into();
-        initial.session_id = uuid::Uuid::new_v4().to_string();
-        initial.set_playback_target(&queue[index], PlaybackSource::for_media(&app, &queue[index].media));
+        initial.begin_item(&app, &queue[index], started_ms);
         initial.replace_queue(&queue);
         initial.queue_index = index;
         initial.runtime = runtime.to_string_lossy().into_owned();
@@ -1125,6 +1138,7 @@ fn load(
         String::new()
     };
     mpv.set("http-proxy", &proxy_value)?;
+    snapshot.timing.open_at_ms = Some(crate::playback_diagnostics::now_ms());
     mpv.load_media(&url, is_remote_disc(item))?;
     Ok(preferences)
 }
@@ -1467,17 +1481,12 @@ fn run_worker(
             load_cancel = request.cancel;
             if request.automatic { want_paused = false; }
             let new_attempt = !first_load || index != state.queue_index;
-            let source = if new_attempt {
-                state.session_id = uuid::Uuid::new_v4().to_string();
-                PlaybackSource::for_media(app, &queue[index].media)
-            } else {
-                // The first loading snapshot already captured this exact item.
-                state.playback_source
-            };
+            if new_attempt {
+                state.begin_item(app, &queue[index], crate::playback_diagnostics::now_ms());
+            }
             first_load = false;
             state.queue_index = index;
             state.queue_recoverable = false;
-            state.set_playback_target(&queue[index], source);
             state.display_path = state.title.clone();
             state.position = 0.0;
             state.duration = 0.0;
@@ -1527,11 +1536,13 @@ fn run_worker(
                     proxies.clear();
                     let ctx = crate::playback_diagnostics::FailureContext {
                         gateway_error: Some(crate::playback_diagnostics::resolve_error_code(&error.code)),
+                        network_failure: error.network_failure,
                         elapsed_ms: Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32),
                         ..Default::default()
                     };
-                    if let Some(report) = Incident::start_with_context(app, &state, &queue[index].media.url, "resolve_source", None, ctx) {
-                        report.finish("failed", "resolve_source");
+                    let stage = if state.timing.open_at_ms.is_some() { "open_input" } else { "resolve_source" };
+                    if let Some(report) = Incident::start_with_context(app, &state, &queue[index].media.url, stage, None, ctx) {
+                        report.finish("failed", stage);
                     }
                     state.fail_load(error.message);
                     owner.publish(app, state.clone());
@@ -1934,13 +1945,14 @@ fn run_worker(
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| change.started.elapsed() >= Duration::from_secs(35)) {
             let change = pending_quality.take().unwrap();
-            let (mut attempt, ctx) = tauri::async_runtime::block_on(change.diagnostic(gateway, &state));
+            let (mut attempt, mut ctx) = tauri::async_runtime::block_on(change.diagnostic(gateway, &state));
+            ctx.capture_output(&mpv);
             refresh_diagnostic_format(&mpv, &mut attempt);
             Incident::record_failure_with_context(
                 &mut diagnostic, app, &attempt, &queue[index].media.url,
                 "open_input", None, ctx,
             );
-            if let Some(report) = &mut diagnostic { report.retry(); }
+            if let Some(report) = &mut diagnostic { report.retry("quality_rollback"); }
             let _ = change.reply.send(Err(quality_unavailable()));
             reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &proxies.urls[0])?;
         }
@@ -1966,11 +1978,13 @@ fn run_worker(
                     ffi::EVENT_START_FILE if state.accepts_load_events() => {
                         sidecars.reset(&mut mpv);
                         state.video_ready = false;
+                        state.timing.observe_wait(false, Instant::now());
                     }
                     ffi::EVENT_PLAYBACK_RESTART if loaded => {
                         #[cfg(any(target_os = "linux", target_os = "windows"))]
                         mpv.update_renderer();
                         state.video_ready = true;
+                        state.timing.restart_at_ms.get_or_insert_with(crate::playback_diagnostics::now_ms);
                     }
                     ffi::EVENT_FILE_LOADED if state.accepts_load_events() => {
                         if pending_quality.is_some() {
@@ -2123,12 +2137,13 @@ fn run_worker(
                                     let change = pending_quality.take().unwrap();
                                     let (mut attempt, mut ctx) = tauri::async_runtime::block_on(change.diagnostic(gateway, &state));
                                     ctx.supplement_mpv_error(mpv.take_last_error_class());
+                                    ctx.capture_output(&mpv);
                                     refresh_diagnostic_format(&mpv, &mut attempt);
                                     Incident::record_failure_with_context(
                                         &mut diagnostic, app, &attempt, &queue[index].media.url,
                                         "open_input", Some(end.error), ctx,
                                     );
-                                    if let Some(report) = &mut diagnostic { report.retry(); }
+                                    if let Some(report) = &mut diagnostic { report.retry("quality_rollback"); }
                                     let _ = change.reply.send(Err(quality_unavailable()));
                                     reload_stream(&mut mpv, gateway, playback_defaults.disk_cache, &proxies.urls[0])?;
                                 }
@@ -2143,6 +2158,7 @@ fn run_worker(
                                 let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
                                 let mut ctx = crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms);
                                 ctx.supplement_mpv_error(mpv.take_last_error_class());
+                                ctx.capture_output(&mpv);
                                 let retry_start = can_retry_initial_load(end.error, &ctx);
                                 let response_hint = invalid_media_hint(end.error, &ctx);
                                 refresh_diagnostic_format(&mpv, &mut state);
@@ -2154,7 +2170,7 @@ fn run_worker(
                                     && ffi::is_iso_fallback_error(end.error)
                                     && mpv.retry_non_bluray_iso(end.playlist_entry_id)?
                                 {
-                                    if let Some(report) = &mut diagnostic { report.retry(); }
+                                    if let Some(report) = &mut diagnostic { report.retry("iso_reader"); }
                                     log::info!("Retrying ISO through the regular media reader");
                                     continue;
                                 }
@@ -2169,7 +2185,7 @@ fn run_worker(
                                     })
                                     .cloned();
                                 if let Some(url) = recovery {
-                                    if let Some(report) = &mut diagnostic { report.retry(); }
+                                    if let Some(report) = &mut diagnostic { report.retry("hls_session"); }
                                     hls_recoveries += 1;
                                     // Reuse the native resource holding the renewed session;
                                     // registering the queue's original URL would revive the expired session.
@@ -2205,7 +2221,7 @@ fn run_worker(
                                                 ),
                                             )) {
                                                 Ok(true) => {
-                                                    if let Some(report) = &mut diagnostic { report.retry(); }
+                                                    if let Some(report) = &mut diagnostic { report.retry("refresh_link"); }
                                                     log::info!("Retrying initial media load with a refreshed link");
                                                     continue;
                                                 }
@@ -2240,7 +2256,11 @@ fn run_worker(
                                 }
                             } else if end.reason == 0 {
                                 if loaded && state.video_ready {
-                                    if let Some(report) = diagnostic.take() { report.finish("recovered", "during_playback"); }
+                                    if let Some(report) = diagnostic.take() {
+                                        let mut ctx = crate::playback_diagnostics::FailureContext::default();
+                                        ctx.capture_output(&mpv);
+                                        report.recovered(&state, ctx);
+                                    }
                                 }
                                 state.cached_ranges.clear();
                                 state.state = "ended".into();
@@ -2334,8 +2354,13 @@ fn run_worker(
                 state.position=state.duration;state.state="ended".into();
             }
             state.buffering = state.state == "playing" && mpv.flag("paused-for-cache") == Some(true);
+            state.timing.observe_wait(state.buffering, Instant::now());
             if diagnostic.as_mut().is_some_and(|report| report.observes_recovery(&state)) {
-                if let Some(report) = diagnostic.take() { report.finish("recovered", "during_playback"); }
+                if let Some(report) = diagnostic.take() {
+                    let mut ctx = crate::playback_diagnostics::FailureContext::default();
+                    ctx.capture_output(&mpv);
+                    report.recovered(&state, ctx);
+                }
             }
             #[cfg(target_os = "macos")]
             let was_hdr = hdr.enabled();

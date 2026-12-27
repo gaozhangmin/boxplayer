@@ -89,3 +89,16 @@ it('never labels legacy titles or quality strings as local or cloud, and rejects
     { action: 'player_failed', source: 'unknown', ms: undefined },
   ])
 })
+
+it('links quality to the native playback session once across identity remaps', async () => {
+  const { trackQuality } = await import('../src/platform/usage')
+  vi.mocked(nativeCall).mockClear()
+  const track = trackQuality()
+  const sessionId = 'b92a74b0-faab-4cf5-89f4-f755506ecdb1'
+  for (const itemId of ['private', 'remapped']) {
+    track({ sessionId, itemId, state: 'error', playbackSource: 'cloud' } as Parameters<typeof track>[0])
+  }
+  expect(vi.mocked(nativeCall).mock.calls).toEqual([
+    ['usage_event', { action: 'player_failed', source: 'cloud', view: sessionId, ms: undefined }],
+  ])
+})

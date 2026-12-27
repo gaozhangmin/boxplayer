@@ -176,8 +176,112 @@ impl ProxyFailure {
     }
 }
 
+// Only fixed classes from a real, already issued root request. No values
+// from URLs, header fields or response text are copied into the trace.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RootRequestTrace {
+    pub route: String,
+    #[serde(alias = "auth")]
+    pub access_mode: AccessMode,
+    pub user_agent: String,
+    pub crossed_origin: bool,
+    pub signed_expiry: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ua_retry_from: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link_refresh: Option<LinkRefresh>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AccessMode {
+    HeaderAndQuery,
+    Header,
+    Query,
+    NoneObserved,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LinkRefresh {
+    pub denied_at_ms: u64,
+    pub denied_status: u16,
+    pub denied_route: String,
+    pub denied_expiry: String,
+    pub retry_at_ms: u64,
+    pub target_route: String,
+    pub target_expiry: String,
+    pub retry_status: u16,
+}
+
+fn request_route(url: &Url) -> &'static str {
+    let path = url.path().to_ascii_lowercase();
+    let host = url.host_str().unwrap_or_default();
+    if host.ends_with(".aliyuncs.com") && host.split('.').any(|c| c == "oss" || c.starts_with("oss-")) {
+        "oss"
+    } else if host.ends_with(".aliyundrive.com") || host.ends_with(".alipan.com") {
+        "aliyun_drive"
+    } else if path.ends_with(".m3u8") {
+        "playlist"
+    } else if path.contains("/videos/") && path.contains("/stream") {
+        "video_stream"
+    } else if path.contains("/items/") && path.ends_with("/download") {
+        "download"
+    } else {
+        "unknown"
+    }
+}
+
+// An expiry hint is not signature validation. Reject conflicting or ambiguous
+// values and never infer freshness from an unsigned URL or an opaque token.
+fn signed_expiry(url: &Url, now: u64) -> &'static str {
+    let mut signed = false;
+    let mut expires = None;
+    for (key, value) in url.query_pairs() {
+        if key.eq_ignore_ascii_case("signature") && !value.is_empty() {
+            if signed { return "unknown"; }
+            signed = true;
+        } else if key.eq_ignore_ascii_case("expires") {
+            if expires.is_some() || value.len() != 10 { return "unknown"; }
+            let Ok(seconds) = value.parse::<u64>() else { return "unknown"; };
+            expires = Some(seconds);
+        }
+    }
+    match (signed, expires) {
+        (true, Some(t)) if t <= now => "expired_by_clock",
+        (true, Some(t)) if t - now <= 60 => "within_minute",
+        (true, Some(_)) => "future_by_clock",
+        _ => "unknown",
+    }
+}
+
+fn root_request_trace(url: &Url, headers: &Headers, compat: bool, crossed_origin: bool) -> RootRequestTrace {
+    let header = headers.iter().any(|(k, v)| !v.is_empty() && matches!(k.to_ascii_lowercase().as_str(),
+        "authorization" | "cookie" | "x-emby-token" | "x-emby-authorization" | "x-mediabrowser-token" | "x-api-key"));
+    let query = url.query_pairs().any(|(k, v)| !v.is_empty() && matches!(k.to_ascii_lowercase().as_str(),
+        "api_key" | "access_token" | "token" | "x-emby-token" | "x-mediabrowser-token" | "signature" | "x-oss-signature"));
+    let agent = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("user-agent")).map(|(_, v)| v);
+    let user_agent = if compat { "compat" } else if agent.is_some() { "explicit" } else { "default" };
+    RootRequestTrace {
+        route: request_route(url).into(),
+        access_mode: match (header, query) {
+            (true, true) => AccessMode::HeaderAndQuery,
+            (true, false) => AccessMode::Header,
+            (false, true) => AccessMode::Query,
+            (false, false) => AccessMode::NoneObserved,
+        },
+        user_agent: user_agent.into(),
+        crossed_origin,
+        signed_expiry: signed_expiry(url, crate::playback_diagnostics::now_ms() / 1000).into(),
+        ..Default::default()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProxyResponseMeta {
+    pub request: Option<RootRequestTrace>,
     pub status: u16,
     pub content_category: Option<&'static str>,
     pub redirect_count: u8,
@@ -1098,7 +1202,7 @@ impl Gateway {
         body: Option<Vec<u8>>,
         emby_compat: bool,
         is_emby: bool,
-        response_meta: Option<&Mutex<Option<ProxyResponseMeta>>>,
+        response_meta: Option<(&Mutex<Option<ProxyResponseMeta>>, Option<LinkRefresh>)>,
     ) -> Result<reqwest::Response, AppError> {
         self.send_controlled_with_meta(
             client,
@@ -1148,7 +1252,7 @@ impl Gateway {
         flow: Option<crate::transfer::upload::UploadFlow>,
         emby_compat: bool,
         emby_report_phase: Option<&str>,
-        response_meta: Option<&Mutex<Option<ProxyResponseMeta>>>,
+        response_meta: Option<(&Mutex<Option<ProxyResponseMeta>>, Option<LinkRefresh>)>,
     ) -> Result<reqwest::Response, AppError> {
         // Explicit headers take precedence over host rules, cached hints and 403 retries.
         let has_agent = headers.keys().any(|k| k.eq_ignore_ascii_case("user-agent"));
@@ -1177,7 +1281,7 @@ impl Gateway {
                 .unwrap_or("boxplayer")
         };
         let started = Instant::now();
-        let (response, initial_hops) = self
+        let (response, initial_hops, request) = self
             .send_controlled_once_with_hops(
                 client,
                 method.clone(),
@@ -1188,11 +1292,12 @@ impl Gateway {
                 emby_compat,
                 emby_report_phase.is_some(),
                 false,
+                response_meta.is_some(),
             )
             .await?;
         let requested_range = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("range"))
             .map(|(_, value)| value.as_str());
-        record_response_meta(response_meta, &response, initial_hops, started.elapsed(), requested_range);
+        record_response_meta(response_meta.as_ref(), &response, initial_hops, started.elapsed(), requested_range, request);
         let status = response.status().as_u16();
         let initial_server_header = crate::network_diagnostics::extract_server_header_map(response.headers());
         let initial_ct = response
@@ -1202,7 +1307,7 @@ impl Gateway {
             .map(str::to_owned);
         if emby_report_phase.is_some() && !has_agent && !initial_compat && status == 403 && flow.is_none() {
             let retry_started = Instant::now();
-            let (retry, retry_hops) = self
+            let (retry, retry_hops, mut request) = self
                 .send_controlled_once_with_hops(
                     client,
                     method.clone(),
@@ -1213,9 +1318,11 @@ impl Gateway {
                     emby_compat,
                     emby_report_phase.is_some(),
                     true,
+                    response_meta.is_some(),
                 )
                 .await?;
-            record_response_meta(response_meta, &retry, retry_hops, retry_started.elapsed(), requested_range);
+            if let Some(trace) = &mut request { trace.ua_retry_from = Some(status); }
+            record_response_meta(response_meta.as_ref(), &retry, retry_hops, retry_started.elapsed(), requested_range, request);
             let retry_status = retry.status().as_u16();
             if (200..300).contains(&retry_status) {
                 self.remember_senplayer_host(&url);
@@ -1298,8 +1405,10 @@ impl Gateway {
         emby_compat: bool,
         use_cached_senplayer_host: bool,
         force_senplayer_ua: bool,
-    ) -> Result<(reqwest::Response, u8), AppError> {
+        trace_root: bool,
+    ) -> Result<(reqwest::Response, u8, Option<RootRequestTrace>), AppError> {
         let mut url = parsed_url(&url)?;
+        let mut crossed_origin = false;
         for hop in 0..=5 {
             let mut builder = client.request(method.clone(), url.clone());
             let compat = force_senplayer_ua
@@ -1339,7 +1448,7 @@ impl Gateway {
                 .await
                 .map_err(request_failure)?;
             // Google resumable upload uses 308 as a range acknowledgement, without Location.
-            if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok((response, hop as u8))}
+            if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok((response, hop as u8, None))}
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 if emby_compat && matches!(response.status().as_u16(), 401 | 403) {
                     let auth = headers.keys().any(|name| matches!(name.to_ascii_lowercase().as_str(), "authorization" | "x-emby-token" | "x-mediabrowser-token"));
@@ -1350,13 +1459,15 @@ impl Gateway {
                 {
                     log::warn!("115 media upstream rejected: status={} redirects={} emby_compat={}", response.status().as_u16(), hop, compat);
                 }
-                return Ok((response, hop as u8));
+                let trace = trace_root.then(|| root_request_trace(&url, &headers, compat, crossed_origin));
+                return Ok((response, hop as u8, trace));
             }
             if hop == 5 {
                 return Err(failure("REDIRECT_LIMIT", "Too many HTTP redirects"));
             }
             let next = redirect_target(&url, response.headers().get("location"))?;
             if !same_origin(&url, &next) {
+                crossed_origin = true;
                 strip_credentials(&mut headers);
                 if matches!(response.status().as_u16(), 307 | 308) && body.is_some() {
                     return Err(failure(
@@ -1431,7 +1542,7 @@ impl Gateway {
                 None,
                 true,
                 is_emby_stream,
-                (!child).then_some(&resource.last_response),
+                (!child).then_some((&resource.last_response, None)),
             )
             .await?;
         let auth_denied = matches!(response.status(), StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED);
@@ -1441,6 +1552,7 @@ impl Gateway {
         if resource.refresh_allowed && auth_denied
             && (!child || same_origin(&parsed_url(&root_media.url)?, &parsed_url(&original.url)?))
         {
+            let denied_at_ms = crate::playback_diagnostics::now_ms();
             let _refresh = resource.refresh_lock.lock().await;
             let mut refreshed = resource.media.lock().await.clone();
             if refreshed.url == root_media.url && refreshed.headers == root_media.headers {
@@ -1491,6 +1603,17 @@ impl Gateway {
                     headers.insert(name.into(), value.into());
                 }
             }
+            let retry_at_ms = crate::playback_diagnostics::now_ms();
+            let refresh = (!child).then(|| Url::parse(&request_url).ok().map(|url| LinkRefresh {
+                denied_at_ms,
+                denied_status: response.status().as_u16(),
+                denied_route: request_route(response.url()).into(),
+                denied_expiry: signed_expiry(response.url(), denied_at_ms / 1000).into(),
+                retry_at_ms,
+                target_route: request_route(&url).into(),
+                target_expiry: signed_expiry(&url, retry_at_ms / 1000).into(),
+                retry_status: 0,
+            })).flatten();
             response = self
                 .send_stream_with_meta(
                     &client,
@@ -1500,7 +1623,7 @@ impl Gateway {
                     None,
                     true,
                     is_emby_stream,
-                    (!child).then_some(&resource.last_response),
+                    (!child).then_some((&resource.last_response, refresh)),
                 )
                 .await?;
         }
@@ -1864,13 +1987,20 @@ fn range_result(request: Option<&str>, status: StatusCode, content_range: Option
 }
 
 fn record_response_meta(
-    slot: Option<&Mutex<Option<ProxyResponseMeta>>>,
+    slot: Option<&(&Mutex<Option<ProxyResponseMeta>>, Option<LinkRefresh>)>,
     response: &reqwest::Response,
     hops: u8,
     elapsed: Duration,
     requested_range: Option<&str>,
+    mut request: Option<RootRequestTrace>,
 ) {
-    let Some(slot) = slot else { return };
+    let Some((slot, refresh)) = slot else { return };
+    if let Some(trace) = &mut request {
+        trace.link_refresh = refresh.clone().map(|mut retry| {
+            retry.retry_status = response.status().as_u16();
+            retry
+        });
+    }
     let ct = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -1884,6 +2014,7 @@ fn record_response_meta(
     let is_hls = category == Some("playlist")
         || response.url().path().to_ascii_lowercase().ends_with(".m3u8");
     let meta = ProxyResponseMeta {
+        request,
         status: response.status().as_u16(),
         content_category: category,
         redirect_count: hops,

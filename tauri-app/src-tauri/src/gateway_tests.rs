@@ -568,7 +568,11 @@ async fn only_a_denied_stream_requests_an_alternate_link_and_preserves_range() {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
         assert_eq!(*calls.lock().unwrap(), [false, true]);
-        assert_eq!(gateway.last_diagnostic_snapshot(&stream).await.unwrap().last_auth_refresh, Some("origin_changed"));
+        let diag = gateway.last_diagnostic_snapshot(&stream).await.unwrap();
+        assert_eq!(diag.last_auth_refresh, Some("origin_changed"));
+        let refresh = diag.response.unwrap().request.unwrap().link_refresh.unwrap();
+        assert_eq!(refresh.denied_status, 403);
+        assert_eq!(refresh.retry_status, if replacement == "/media" { 206 } else { 403 });
         gateway.revoke(&stream).await;
     }
 }
@@ -1321,6 +1325,10 @@ async fn emby_stream_without_emby_path_or_legacy_headers_retries_403_with_senpla
     assert_eq!(resp1.status(), StatusCode::OK);
     assert_eq!(resp1.text().await.unwrap(), "ok-stream");
     assert_eq!(calls.load(Ordering::SeqCst), 3); // 1 (non-emby) + 1 (403) + 1 (senplayer 200)
+    let trace = gateway.last_diagnostic_snapshot(&emby_url).await.unwrap().response.unwrap().request.unwrap();
+    assert_eq!(trace.user_agent, "compat");
+    assert_eq!(trace.ua_retry_from, Some(403));
+    assert_eq!(trace.access_mode, AccessMode::Header);
 
     // 3. Subsequent stream request to the same Emby host uses "senplayer" immediately (no extra 403)
     let resp2 = Client::new().get(&emby_url).send().await.unwrap();
@@ -1690,4 +1698,16 @@ async fn network_timeout_preserves_public_errors_and_clears_on_success() {
     record_proxy_outcome(&resource, "gateway_root", &Ok(Response::new(Body::empty())));
     assert!(gateway.last_diagnostic_snapshot(&url).await.is_none());
     gateway.revoke(&url).await;
+}
+
+#[test]
+fn signed_expiry_is_a_hint_only_for_unambiguous_signed_epoch_seconds() {
+    let hint = |query: &str| signed_expiry(&Url::parse(&format!("https://test.invalid/?{query}")).unwrap(), 1_900_000_000);
+    assert_eq!(hint("Signature=a&Expires=1900000000"), "expired_by_clock");
+    assert_eq!(hint("Signature=a&Expires=1900000060"), "within_minute");
+    assert_eq!(hint("Signature=a&Expires=1900000061"), "future_by_clock");
+    for query in ["Expires=1900000000", "Expires=1900000000000&Signature=a", "Signature=a",
+        "Signature=a&Expires=1900000000&Expires=1900000070", "Signature=&Expires=1900000000"] {
+        assert_eq!(hint(query), "unknown");
+    }
 }

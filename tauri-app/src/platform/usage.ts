@@ -1,6 +1,19 @@
 import { isNative, nativeCall } from './native'
 import type { PlaybackSource, PlayerSnapshot } from './contracts'
 
+export interface PlaybackDiagnosticSettings {
+  enabled: boolean
+  lastId: string | null
+  recentFailures?: {
+    diagnosticId: string
+    playbackSessionId: string | null
+    occurredAtMs: number
+    failureStep: string
+    httpStatus: number | null
+    mpvError: number | null
+  }[]
+}
+
 export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'limit' | 'tap' | 'progress' | 'feature_used' | 'success' | 'player_failed', params: { ms?: number; view?: string; source?: string } = {}) {
   if (!isNative()) return ''
   try {
@@ -55,7 +68,8 @@ export function trackQuality() {
   let reported = false
   const used = new Set<string>()
   return (media: PlayerSnapshot) => {
-    const key = JSON.stringify([media.sessionId, media.itemId])
+    // IDs may be remapped after a source refresh. The native session survives retries.
+    const key = media.sessionId || JSON.stringify([media.itemId])
     if (key !== session) {
       session = key
       started = media.state === 'loading' ? performance.now() : undefined
@@ -66,7 +80,9 @@ export function trackQuality() {
     if (!reported && (playing || media.state === 'error')) {
       const source = usagePlaybackSource(media)
       const ms = playing && started !== undefined ? Math.round(performance.now() - started) : undefined
-      void usage(playing ? 'success' : 'player_failed', { source, ms })
+      const view = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(media.sessionId)
+        ? media.sessionId : undefined
+      void usage(playing ? 'success' : 'player_failed', { source, ms, ...(view && { view }) })
       reported = true
     }
     if (!playing) return
