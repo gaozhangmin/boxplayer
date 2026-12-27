@@ -80,7 +80,7 @@ import useBookmarks from '@/stores/unifiedLibraryBookmarks'
 import useHome from '@/stores/unifiedHomePreferences'
 import useMusicLibraryStore from '@/features/media/electron/store/musiclibrary'
 import {categoryRouteForHomeId,libraryHomeId,type CategoryPlacementAction} from './categoryPlacement'
-import {visibleHomeItems,withFixedHomeMenus,type HomeManagementItem,type UnifiedHomeSettings,type HomeManagementGroup,type HomeManagementNode,moveHomeItem,isHomeItemEnabled,orderedHomeItems} from './unifiedHomeManagement'
+import {visibleHomeItems,withFixedHomeMenus,type HomeManagementItem,type UnifiedHomeSettings,type HomeManagementGroup,type HomeManagementNode,moveHomeItem,isHomeItemEnabled,orderedHomeItems,applyServerHomeEdit,type ServerHomeEdit} from './unifiedHomeManagement'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {playSource} from '@/features/sources/drivers'
 import {supportsSourceShare,createSourceShare} from '@/features/sources/share'
@@ -123,6 +123,9 @@ function handoffMediaDetailToAgent(){
  })
 }
 const mode=ref<'grid'|'list'>(readScopeLayout(libraryBrowseScope(props.route))),explicitSort=ref(false),selectionMode=ref(false),detail=ref<string>(),selected=ref<string[]>([]),error=ref(''),busy=ref(false),menu=ref(false),manageHome=ref(false),scanPicker=ref(false)
+// A rapid reopen can occur before the modal's leave transition unmounts its old draft.
+const homeManagementSession=ref(0)
+watch(manageHome,open=>{if(open)homeManagementSession.value++},{flush:'sync'})
 function normalizeLibraryFilter(raw:Record<string,unknown>){return{localOnly:raw.localOnly===true}}
 function syncMode(){mode.value=readScopeLayout(libraryBrowseScope(props.route))}
 function setMode(value:'grid'|'list'){mode.value=value;writeScopeLayout(libraryBrowseScope(props.route),value)}
@@ -464,7 +467,43 @@ const managementGroups=computed<HomeManagementGroup[]>(()=>{
  return [{id:'local',title:'媒体库',nodes:localNodes},...sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId)).map(account=>({id:account.id,title:account.name,nodes:serverManagementItems.value.filter(item=>item.sourceId===account.id).map(item=>({id:item.id,title:item.title,item}))}))]
 })
 const managementSettings=computed(()=>{void serverPreferenceRevision.value;const serverIDs=new Set(serverManagementItems.value.map(item=>item.id));const selected=serverManagementItems.value.filter(item=>!item.optIn).map(item=>item.id);return {...home.$state,order:[...new Set([...home.order,...selected])],hidden:[...home.hidden,...[...serverIDs].filter(id=>!selected.includes(id))]}})
-async function saveHomeSettings(value:UnifiedHomeSettings){await run(async()=>{const remoteIDs=new Set(serverManagementItems.value.map(item=>item.id));for(const account of sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId))){const choices=serverManagementItems.value.filter(item=>item.sourceId===account.id);if(!choices.length)continue;const selected=orderedHomeItems(choices,value).filter(item=>!value.hidden.includes(item.id)&&value.order.includes(item.id));writePreferences(account.id,{...readPreferences(account.id),homeCustomized:true,home:selected.map(item=>item.id.slice(account.id.length+1))})}await placement.applyHome({...value,order:value.order.filter(id=>!remoteIDs.has(id)),hidden:value.hidden.filter(id=>!remoteIDs.has(id))});window.dispatchEvent(new Event('boxplayer:server-home-changed'))})}
+// Home's reorder handles autosave immediately; serialize their distinct intents.
+let homeSaveTail: Promise<void> = Promise.resolve()
+let homeSaveMounted = true
+let finishHomeIdleWait: (()=>void)|undefined
+onUnmounted(()=>{homeSaveMounted=false;finishHomeIdleWait?.()})
+function waitForWorkspaceIdle():Promise<void>{
+ if(!busy.value)return Promise.resolve()
+ return new Promise(resolve=>{
+  const finish=()=>{stop();finishHomeIdleWait=undefined;resolve()}
+  const stop=watch(busy,value=>{if(!value)finish()},{flush:'sync'})
+  finishHomeIdleWait=finish
+ })
+}
+function saveHomeSettings(value:UnifiedHomeSettings, serverEdit:ServerHomeEdit, completed?:(success:boolean,message?:string)=>void){
+ const finish=(success:boolean,message?:string)=>{try{completed?.(success,message)}catch(cause){error.value=(cause as Error).message}}
+ homeSaveTail=homeSaveTail.then(async()=>{
+  while(busy.value && homeSaveMounted)await waitForWorkspaceIdle()
+  if(!homeSaveMounted){finish(false);return}
+  let success=false
+  await run(async()=>{
+  const remoteIDs=new Set([...serverManagementItems.value.map(item=>item.id),...(serverEdit?.remoteIds||[])])
+  if (serverEdit) for(const account of sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId))){
+   const choices=serverManagementItems.value.filter(item=>item.sourceId===account.id)
+   if(!choices.length)continue
+   const preferences=readPreferences(account.id)
+   const current=preferences.homeCustomized ? preferences.home : [...new Set([...preferences.home,...choices.filter(item=>!item.optIn).map(item=>item.id.slice(account.id.length+1))])]
+   const next=applyServerHomeEdit(current,choices,serverEdit)
+   if(current.length!==next.length || current.some((key,index)=>key!==next[index]))writePreferences(account.id,{...preferences,homeCustomized:true,home:next})
+  }
+  await placement.applyHome({...value,order:value.order.filter(id=>!remoteIDs.has(id)),hidden:value.hidden.filter(id=>!remoteIDs.has(id))})
+  window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+   success=true
+  })
+  finish(success,success ? undefined : error.value)
+ }).catch(cause=>{error.value=(cause as Error).message;finish(false,error.value)})
+ return homeSaveTail
+}
 const shelves=computed(()=>visibleHomeItems(withFixedHomeMenus(routes.value),home.$state).flatMap(item=>{
  const route = categoryRouteForHomeId(item.id)
  if (route === 'music') return [{ route, title: home.titles[item.id] || item.title, grouped: false, groups: [] }]
@@ -953,7 +992,7 @@ const { ambientStyle: workspaceAmbientStyle } = useWorkspaceAmbient({
               <LibraryObjectActions v-if="activeHomeMenuId" :route="categoryRouteForHomeId(activeHomeMenuId)" toolbar />
             </template>
 </template></a-dropdown></div></Teleport>
-  <a-modal v-model:visible="showHomeManagement" modal-class="unified-home-management-modal" :width="660" :footer="false" :closable="false" :hide-title="true" unmount-on-close :body-style="{padding:'0'}"><HomeManagement :items="managedRoutes" :groups="managementGroups" :settings="managementSettings" :placement-state="id=>placement.state(categoryRouteForHomeId(id))" @save="saveHomeSettings" @reset="placement.restoreOrder" @rename="placement.renameHome" @remove-placement="id=>placement.change(categoryRouteForHomeId(id),'remove')" @close="showHomeManagement=false"/></a-modal>
+  <a-modal v-model:visible="showHomeManagement" modal-class="unified-home-management-modal" :width="660" :footer="false" :closable="false" :hide-title="true" unmount-on-close :body-style="{padding:'0'}"><HomeManagement :key="homeManagementSession" :items="managedRoutes" :groups="managementGroups" :settings="managementSettings" :placement-state="id=>placement.state(categoryRouteForHomeId(id))" @save="saveHomeSettings" @reset="placement.restoreOrder" @rename="placement.renameHome" @remove-placement="id=>placement.change(categoryRouteForHomeId(id),'remove')" @close="showHomeManagement=false"/></a-modal>
   <ContentLoading v-if="statisticsLoading" label="正在读取服务器统计"/>
   <div v-if="libraryScanning && !toolbarTarget && !current" class="library-scan-toolbar" role="toolbar" :aria-label="t('footer.scanningMedia')">
     <button type="button" class="round-button" :aria-label="t('common.refresh')" aria-busy="true" disabled><MediaLoadingIndicator :size="18" /></button>
