@@ -141,6 +141,19 @@ pub(crate) async fn fixture() -> Fixture {
         )
         .route("/expired", get(|| async { StatusCode::FORBIDDEN }))
         .route("/unauthorized", get(|| async { StatusCode::UNAUTHORIZED }))
+        .route("/startup-truncated", get(|| async {
+            let stream = async_stream::stream! {
+                yield Ok::<_, std::io::Error>(axum::body::Bytes::new());
+                tokio::time::sleep(Duration::from_millis(30)).await;
+                yield Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+            };
+            Response::builder()
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header("content-type", "application/octet-stream")
+                .header("content-length", 65536)
+                .header("content-range", "bytes 0-65535/65536")
+                .body(Body::from_stream(stream)).unwrap()
+        }))
         .route("/startup-unavailable", get(|| async { StatusCode::SERVICE_UNAVAILABLE }))
         .route(
             "/redirect",

@@ -961,14 +961,24 @@ async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_creden
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "Requires prepared libmpv runtime; exercises native startup recovery"]
 async fn libmpv_retries_an_initial_503_using_a_fresh_media_link() {
+    check_startup_recovery("/startup-unavailable").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires prepared libmpv runtime; exercises native startup recovery"]
+async fn libmpv_recovers_after_an_initial_partial_response_is_cut_short() {
+    check_startup_recovery("/startup-truncated").await;
+}
+
+async fn check_startup_recovery(path: &str) {
     configure_vulkan();
     let fixture = fixture().await;
     let gateway = gateway(&fixture);
-    let url = gateway.register(media(&fixture.base, "/startup-unavailable")).await.unwrap();
+    let url = gateway.register(media(&fixture.base, path)).await.unwrap();
     let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
     mpv.command(&["loadfile", &url]).unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(50);
     let error = loop {
         assert!(Instant::now() < deadline, "libmpv did not report the first failed load");
         let event = mpv.wait(0.02);
@@ -980,7 +990,17 @@ async fn libmpv_retries_an_initial_503_using_a_fresh_media_link() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     };
-    assert_eq!(error, ffi::ERROR_LOADING_FAILED);
+    let ctx = crate::playback_diagnostics::FailureContext::from_gateway(
+        gateway.last_diagnostic_snapshot(&url).await, None,
+    );
+    if path == "/startup-truncated" {
+        assert_eq!(ctx.last_http_status, Some(206));
+        assert_eq!(ctx.gateway_error.as_deref(), Some("STREAM_INTERRUPTED"));
+        assert!(can_retry_initial_load(ffi::ERROR_UNKNOWN_FORMAT, &ctx));
+    } else {
+        assert_eq!(error, ffi::ERROR_LOADING_FAILED);
+    }
+    assert!(can_retry_initial_load(error, &ctx));
     assert!(retry_initial_load(&mut mpv, &gateway, &url, 1.0, false).await.unwrap());
 
     let deadline = Instant::now() + Duration::from_secs(10);

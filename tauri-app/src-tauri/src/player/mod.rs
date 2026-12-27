@@ -2148,6 +2148,7 @@ fn run_worker(
                                         }
                                     }
                                 }
+                                let retry_start = can_retry_initial_load(end.error, &ctx);
                                 let response_hint = invalid_media_hint(end.error, &ctx);
                                 refresh_diagnostic_format(&mpv, &mut state);
                                 Incident::record_failure_with_context(
@@ -2196,7 +2197,7 @@ fn run_worker(
                                     owner.publish(app, state.clone());
                                 } else {
                                     let mut refresh_failure: Option<String> = None;
-                                    if end.error == ffi::ERROR_LOADING_FAILED
+                                    if retry_start
                                         && !loaded
                                         && recovery_position.is_none()
                                         && state.cloud_quality.is_none()
@@ -3011,6 +3012,35 @@ mod timeline_target_tests {
     }
 
     #[test]
+    fn unknown_format_retries_only_for_a_truncated_media_response() {
+        use super::{can_retry_initial_load, ffi};
+        use crate::playback_diagnostics::FailureContext;
+        let interrupted = FailureContext {
+            last_http_status: Some(206),
+            gateway_error: Some("STREAM_INTERRUPTED".into()),
+            content_category: Some("other".into()),
+            ..Default::default()
+        };
+        let retry = |ctx: &FailureContext| can_retry_initial_load(ffi::ERROR_UNKNOWN_FORMAT, ctx);
+        assert!(retry(&interrupted));
+        assert!(retry(&FailureContext {
+            last_http_status: Some(200), gateway_error: Some("TIMEOUT".into()), ..interrupted.clone()
+        }));
+        assert!(!retry(&FailureContext { gateway_error: None, ..interrupted.clone() }));
+        assert!(!retry(&FailureContext { last_http_status: None, ..interrupted.clone() }));
+        assert!(!retry(&FailureContext { http_status: Some(403), ..interrupted.clone() }));
+        assert!(!retry(&FailureContext { is_hls: Some(true), ..interrupted.clone() }));
+        for kind in ["html", "json", "playlist", "text"] {
+            assert!(!retry(&FailureContext { content_category: Some(kind.into()), ..interrupted.clone() }));
+        }
+        for shape in ["html", "json_array", "json_object", "playlist"] {
+            assert!(!retry(&FailureContext { opening_body: Some(shape.into()), ..interrupted.clone() }));
+        }
+        assert!(can_retry_initial_load(ffi::ERROR_LOADING_FAILED, &FailureContext::default()));
+        assert!(!can_retry_initial_load(-16, &interrupted));
+    }
+
+    #[test]
     fn invalid_media_hint_respects_media_bytes_and_network_failures() {
         use super::{ffi, invalid_media_hint};
         let mut ctx = crate::playback_diagnostics::FailureContext::default();
@@ -3051,6 +3081,19 @@ mod timeline_target_tests {
 
 /// Formats a user-facing playback error combining gateway upstream rejections,
 /// initial-link refresh failures, and known libmpv failure codes.
+fn can_retry_initial_load(code: i32, ctx: &crate::playback_diagnostics::FailureContext) -> bool {
+    // A truncated probe can surface as UNKNOWN_FORMAT even after a successful 206.
+    // The gateway still enforces account identity, cancellation and the one-refresh limit.
+    code == ffi::ERROR_LOADING_FAILED
+        || (code == ffi::ERROR_UNKNOWN_FORMAT
+            && ctx.http_status.is_none()
+            && matches!(ctx.last_http_status, Some(200 | 206))
+            && matches!(ctx.gateway_error.as_deref(), Some("STREAM_INTERRUPTED" | "TIMEOUT"))
+            && ctx.is_hls != Some(true)
+            && !matches!(ctx.content_category.as_deref(), Some("html" | "json" | "playlist" | "text"))
+            && !matches!(ctx.opening_body.as_deref(), Some("html" | "json_object" | "json_array" | "playlist")))
+}
+
 fn invalid_media_hint(code: i32, ctx: &crate::playback_diagnostics::FailureContext) -> Option<&'static str> {
     if code != ffi::ERROR_UNKNOWN_FORMAT { return None; }
     match ctx.opening_body.as_deref() {
