@@ -1154,6 +1154,17 @@ pub fn capture_mpv_format(mpv: &crate::player::ffi::Mpv, snapshot: &Snapshot) ->
     fmt
 }
 
+// libmpv reports both "mpv 0.41.0" and "mpv v0.41.0". Discard build
+// suffixes and never include the raw version string in diagnostics.
+fn normalized_engine_version(raw: &str) -> Option<String> {
+    let version = raw.strip_prefix("mpv ").unwrap_or(raw);
+    let version = version.strip_prefix('v').unwrap_or(version).split('-').next()?;
+    (version.len() <= 24
+        && version.contains('.')
+        && version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())))
+        .then(|| version.to_owned())
+}
+
 fn codec(snapshot: Option<&Snapshot>, kind: &str) -> Option<String> {
     let tracks = &snapshot?.tracks;
     let track = tracks
@@ -1834,17 +1845,7 @@ impl Incident {
                 hw_decode: media.hw_decode,
                 fps: media.fps,
                 bitrate_bucket: media.bitrate_bucket,
-                engine_version: snapshot.and_then(|s| {
-                    let version = s
-                        .engine_version
-                        .trim_start_matches("mpv ")
-                        .split('-')
-                        .next()?;
-                    (version.len() <= 24
-                        && version.contains('.')
-                        && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
-                    .then(|| version.to_owned())
-                }),
+                engine_version: snapshot.and_then(|s| normalized_engine_version(&s.engine_version)),
                 width: media.width,
                 height: media.height,
             },
@@ -1930,6 +1931,19 @@ mod verification;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_version_keeps_only_nonempty_numeric_components() {
+        for raw in ["mpv v0.41.0", "mpv 0.41.0", "v0.41.0", "0.41.0", "mpv v0.41.0-27-gabc123"] {
+            assert_eq!(normalized_engine_version(raw).as_deref(), Some("0.41.0"));
+        }
+        assert_eq!(normalized_engine_version("mpv 0.40").as_deref(), Some("0.40"));
+        for raw in ["", "mpv v", "mpv v0", "mpv .", "mpv .41.0", "mpv v0..0", "0.41.",
+                    "mpv vv0.41.0", "mpv mpv 0.41.0", "mpv v0.41.0 private", "private.0",
+                    "mpv v０.41.0", "mpv v0.41.0/private", "v12345678901234567890123.0"] {
+            assert_eq!(normalized_engine_version(raw), None);
+        }
+    }
 
     #[test]
     fn worker_errors_are_bounded_and_grouped_without_fake_mpv_codes() {
