@@ -15,6 +15,20 @@ describe('PlaybackDiagnosticSettings unified anonymous reporting', () => {
     vi.clearAllMocks()
   })
 
+  it.each([
+    { english: false, scope: '播放和网络诊断信息及基本使用统计', excluded: '片名、完整播放地址或账号凭据' },
+    { english: true, scope: 'playback and network diagnostics and basic usage statistics', excluded: 'media titles, full playback URLs, and account credentials' },
+  ])('explains anonymous reporting without vendor names (english=$english)', async ({ english, scope, excluded }) => {
+    vi.mocked(nativeCall).mockResolvedValueOnce({ enabled: true, lastId: null })
+    const wrapper = mount(PlaybackDiagnosticSettings, { props: { english } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(scope)
+    expect(wrapper.text()).toContain(excluded)
+    expect(wrapper.text()).not.toMatch(/sentry|posthog/i)
+    wrapper.unmount()
+  })
+
   it('renders a single default-on anonymous reporting switch and toggles all telemetry together', async () => {
     const call = vi.mocked(nativeCall)
     call.mockImplementation(async (command: string, args?: Record<string, unknown>) => {

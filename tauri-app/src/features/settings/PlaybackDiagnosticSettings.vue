@@ -69,8 +69,8 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
       </div>
       <div class="settings-card-note">
         {{ english
-          ? 'On by default. Sends anonymous playback diagnostics and usage telemetry to Sentry and PostHog. Media titles, playback URLs, and credentials stay on this device.'
-          : '默认开启。开启后将向 Sentry 与 PostHog 上报匿名播放诊断和基础使用统计，不包含片名、播放地址或账号凭据。' }}
+          ? 'On by default. Sends anonymous playback and network diagnostics and basic usage statistics. Reports exclude media titles, full playback URLs, and account credentials.'
+          : '默认开启。匿名上报播放和网络诊断信息及基本使用统计，不包含片名、完整播放地址或账号凭据。' }}
       </div>
       <details v-if="state.enabled && state.recentFailures?.length">
         <summary class="setting-row">{{ english ? 'Recent playback failures' : '最近的播放失败' }} ({{ state.recentFailures.length }}/10)</summary>
