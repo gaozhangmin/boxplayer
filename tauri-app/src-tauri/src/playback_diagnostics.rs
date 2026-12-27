@@ -654,6 +654,10 @@ fn sanitize_token(raw: &str, max_len: usize) -> Option<String> {
 
 pub fn file_extension(name_or_url: &str) -> Option<String> {
     let clean = name_or_url.trim().split(['?', '#']).next()?;
+    let authority = clean.split_once("://").map(|(_, rest)| rest).or_else(|| clean.strip_prefix("//"));
+    if authority.is_some_and(|rest| !rest.contains('/')) {
+        return None;
+    }
     let tail = clean.rsplit(['/', '\\']).next()?;
     let (_, ext) = tail.rsplit_once('.')?;
     let ext = ext.to_ascii_lowercase();
@@ -1973,6 +1977,10 @@ mod tests {
             Some("rmvb")
         );
         assert_eq!(file_extension("challenge.html"), None);
+        assert_eq!(file_extension("https://media.top?name=/test.mp4"), None);
+        assert_eq!(file_extension("//media.one#clip.mkv"), None);
+        assert_eq!(file_extension("https://media.work/"), None);
+        assert_eq!(file_extension("https://media.work/archive.mkv/"), None);
 
         // Pre-playback Jellyfin MediaSource parsing
         let source = serde_json::json!({
