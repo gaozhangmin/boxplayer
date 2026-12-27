@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.15",
+  "base_tag": "v6.0.14",
+  "base_commit": "8e7feacb29bb390ea3a626adeef584b60970c5fd",
+  "diff_sha256": "9aef2ea091032add6fb79456698b2a3b2c84061efd8e99c9d3cf575bbe50435a",
+  "notes": {
+    "zh-Hans": "### 修复\n- 修复 Windows 上打开图片和文档预览时可能出现白屏、应用无响应的问题。",
+    "zh-Hant": "### 修正\n- 修正 Windows 上開啟圖片和文件預覽時可能出現白畫面、應用程式無回應的問題。",
+    "en-US": "### Fixed\n- Fixed an issue on Windows where opening image and document previews could show a blank window and cause the app to become unresponsive."
+  }
+}
