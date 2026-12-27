@@ -80,7 +80,7 @@ import useBookmarks from '@/stores/unifiedLibraryBookmarks'
 import useHome from '@/stores/unifiedHomePreferences'
 import useMusicLibraryStore from '@/features/media/electron/store/musiclibrary'
 import {categoryRouteForHomeId,libraryHomeId,type CategoryPlacementAction} from './categoryPlacement'
-import {visibleHomeItems,withFixedHomeMenus,type HomeManagementItem,type UnifiedHomeSettings,type HomeManagementGroup,type HomeManagementNode,moveHomeItem,isHomeItemEnabled,orderedHomeItems} from './unifiedHomeManagement'
+import {visibleHomeItems,withFixedHomeMenus,type HomeManagementItem,type UnifiedHomeSettings,type HomeManagementGroup,type HomeManagementNode,moveHomeItem,isHomeItemEnabled,orderedHomeItems,applyServerHomeEdit,type ServerHomeEdit} from './unifiedHomeManagement'
 import {useFileSourcesStore} from '@/stores/fileSources'
 import {playSource} from '@/features/sources/drivers'
 import {supportsSourceShare,createSourceShare} from '@/features/sources/share'
@@ -464,7 +464,43 @@ const managementGroups=computed<HomeManagementGroup[]>(()=>{
  return [{id:'local',title:'媒体库',nodes:localNodes},...sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId)).map(account=>({id:account.id,title:account.name,nodes:serverManagementItems.value.filter(item=>item.sourceId===account.id).map(item=>({id:item.id,title:item.title,item}))}))]
 })
 const managementSettings=computed(()=>{void serverPreferenceRevision.value;const serverIDs=new Set(serverManagementItems.value.map(item=>item.id));const selected=serverManagementItems.value.filter(item=>!item.optIn).map(item=>item.id);return {...home.$state,order:[...new Set([...home.order,...selected])],hidden:[...home.hidden,...[...serverIDs].filter(id=>!selected.includes(id))]}})
-async function saveHomeSettings(value:UnifiedHomeSettings){await run(async()=>{const remoteIDs=new Set(serverManagementItems.value.map(item=>item.id));for(const account of sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId))){const choices=serverManagementItems.value.filter(item=>item.sourceId===account.id);if(!choices.length)continue;const selected=orderedHomeItems(choices,value).filter(item=>!value.hidden.includes(item.id)&&value.order.includes(item.id));writePreferences(account.id,{...readPreferences(account.id),homeCustomized:true,home:selected.map(item=>item.id.slice(account.id.length+1))})}await placement.applyHome({...value,order:value.order.filter(id=>!remoteIDs.has(id)),hidden:value.hidden.filter(id=>!remoteIDs.has(id))});window.dispatchEvent(new Event('boxplayer:server-home-changed'))})}
+// Home's reorder handles autosave immediately; serialize their distinct intents.
+let homeSaveTail: Promise<void> = Promise.resolve()
+let homeSaveMounted = true
+let finishHomeIdleWait: (()=>void)|undefined
+onUnmounted(()=>{homeSaveMounted=false;finishHomeIdleWait?.()})
+function waitForWorkspaceIdle():Promise<void>{
+ if(!busy.value)return Promise.resolve()
+ return new Promise(resolve=>{
+  const finish=()=>{stop();finishHomeIdleWait=undefined;resolve()}
+  const stop=watch(busy,value=>{if(!value)finish()},{flush:'sync'})
+  finishHomeIdleWait=finish
+ })
+}
+function saveHomeSettings(value:UnifiedHomeSettings, serverEdit:ServerHomeEdit, completed?:(success:boolean,message?:string)=>void){
+ const finish=(success:boolean,message?:string)=>{try{completed?.(success,message)}catch(cause){error.value=(cause as Error).message}}
+ homeSaveTail=homeSaveTail.then(async()=>{
+  while(busy.value && homeSaveMounted)await waitForWorkspaceIdle()
+  if(!homeSaveMounted){finish(false);return}
+  let success=false
+  await run(async()=>{
+  const remoteIDs=new Set([...serverManagementItems.value.map(item=>item.id),...(serverEdit?.remoteIds||[])])
+  if (serverEdit) for(const account of sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId))){
+   const choices=serverManagementItems.value.filter(item=>item.sourceId===account.id)
+   if(!choices.length)continue
+   const preferences=readPreferences(account.id)
+   const current=preferences.homeCustomized ? preferences.home : [...new Set([...preferences.home,...choices.filter(item=>!item.optIn).map(item=>item.id.slice(account.id.length+1))])]
+   const next=applyServerHomeEdit(current,choices,serverEdit)
+   if(current.length!==next.length || current.some((key,index)=>key!==next[index]))writePreferences(account.id,{...preferences,homeCustomized:true,home:next})
+  }
+  await placement.applyHome({...value,order:value.order.filter(id=>!remoteIDs.has(id)),hidden:value.hidden.filter(id=>!remoteIDs.has(id))})
+  window.dispatchEvent(new Event('boxplayer:server-home-changed'))
+   success=true
+  })
+  finish(success,success ? undefined : error.value)
+ }).catch(cause=>{error.value=(cause as Error).message;finish(false,error.value)})
+ return homeSaveTail
+}
 const shelves=computed(()=>visibleHomeItems(withFixedHomeMenus(routes.value),home.$state).flatMap(item=>{
  const route = categoryRouteForHomeId(item.id)
  if (route === 'music') return [{ route, title: home.titles[item.id] || item.title, grouped: false, groups: [] }]
