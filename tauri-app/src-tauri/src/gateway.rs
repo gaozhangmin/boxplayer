@@ -149,30 +149,28 @@ type SourceRefreshHook = Arc<dyn Fn(ResolvedMedia, bool) -> RefreshFuture + Send
 pub type IdentityHook = Arc<dyn Fn(&ResolvedMedia) -> Result<ResolvedMedia, AppError> + Send + Sync>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProxyFailure {
-    HttpStatus(u16),
+    HttpStatus(u16, &'static str),
     Error { code: &'static str, message: String, network_failure: Option<NetworkFailure> },
 }
 
 impl ProxyFailure {
     fn describe(&self) -> String {
         match self {
-            Self::HttpStatus(401) => {
+            Self::HttpStatus(401, _) => {
                 "媒体源未授权访问（HTTP 401），请重新登录或刷新账号授权".into()
             }
-            Self::HttpStatus(403 | 418 | 451) => {
-                let status = match self { Self::HttpStatus(code) => *code, _ => 403 };
+            Self::HttpStatus(status @ (403 | 418 | 451), _) => {
                 format!("媒体源拒绝访问（HTTP {status}），可能是登录态失效、链接过期或触发风控")
             }
-            Self::HttpStatus(404 | 410) => {
-                let status = match self { Self::HttpStatus(code) => *code, _ => 404 };
+            Self::HttpStatus(status @ (404 | 410), _) => {
                 format!("媒体文件不存在或直链已失效（HTTP {status}）")
             }
-            Self::HttpStatus(416) => "媒体分段请求范围无效（HTTP 416）".into(),
-            Self::HttpStatus(429) => "媒体源请求过于频繁，已被限流（HTTP 429），请稍后重试".into(),
-            Self::HttpStatus(status) if *status >= 500 => {
+            Self::HttpStatus(416, _) => "媒体分段请求范围无效（HTTP 416）".into(),
+            Self::HttpStatus(429, _) => "媒体源请求过于频繁，已被限流（HTTP 429），请稍后重试".into(),
+            Self::HttpStatus(status, _) if *status >= 500 => {
                 format!("媒体服务器返回错误（HTTP {status}），请稍后重试")
             }
-            Self::HttpStatus(status) => format!("媒体源请求失败（HTTP {status}）"),
+            Self::HttpStatus(status, _) => format!("媒体源请求失败（HTTP {status}）"),
             Self::Error { message, .. } => message.clone(),
         }
     }
@@ -192,6 +190,8 @@ pub(crate) struct ProxyResponseMeta {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GatewayDiagnostic {
     pub http_status: Option<u16>,
+    pub http_status_source: Option<&'static str>,
+    pub first_upstream_failure: Option<(u16, &'static str)>,
     pub gateway_error: Option<String>,
     pub network_failure: Option<NetworkFailure>,
     pub response: Option<ProxyResponseMeta>,
@@ -267,6 +267,9 @@ struct Resource {
     media: AsyncMutex<ResolvedMedia>,
     refresh_lock: AsyncMutex<()>,
     last_failure: Mutex<Option<ProxyFailure>>,
+    // An HLS sibling may succeed after an earlier failure. Keep that first
+    // observed upstream rejection as context, never as the terminal cause.
+    first_upstream_failure: std::sync::OnceLock<(u16, &'static str)>,
     last_response: Mutex<Option<ProxyResponseMeta>>,
     opening_body: std::sync::OnceLock<&'static str>,
     last_auth_refresh: Mutex<Option<&'static str>>,
@@ -723,6 +726,7 @@ impl Gateway {
                 media: AsyncMutex::new(media),
                 refresh_lock: AsyncMutex::new(()),
                 last_failure: Mutex::new(None),
+                first_upstream_failure: Default::default(),
                 last_response: Mutex::new(None),
                 opening_body: Default::default(),
                 last_auth_refresh: Default::default(),
@@ -762,10 +766,10 @@ impl Gateway {
     pub(crate) async fn last_diagnostic_snapshot(&self, url: &str) -> Option<GatewayDiagnostic> {
         let resource = self.resource_for_url(url).await?;
         let failure = resource.last_failure.lock().unwrap().clone();
-        let (http_status, gateway_error, network_failure) = match failure {
-            Some(ProxyFailure::HttpStatus(status)) => (Some(status), None, None),
-            Some(ProxyFailure::Error { code, network_failure, .. }) => (None, Some(code.to_owned()), network_failure),
-            None => (None, None, None),
+        let (http_status, http_status_source, gateway_error, network_failure) = match failure {
+            Some(ProxyFailure::HttpStatus(status, role)) => (Some(status), Some(role), None, None),
+            Some(ProxyFailure::Error { code, network_failure, .. }) => (None, None, Some(code.to_owned()), network_failure),
+            None => (None, None, None, None),
         };
         let mut response = resource.last_response.lock().unwrap().clone();
         if let Some(meta) = &mut response {
@@ -779,6 +783,8 @@ impl Gateway {
         let last_auth_refresh = *resource.last_auth_refresh.lock().unwrap();
         Some(GatewayDiagnostic {
             http_status,
+            http_status_source,
+            first_upstream_failure: resource.first_upstream_failure.get().copied(),
             gateway_error,
             network_failure,
             response,
@@ -1726,7 +1732,7 @@ async fn proxy(
         Err(error) => matches!(error.code, "HTTP_NETWORK" | "TIMEOUT" | "HLS_BODY"),
     };
     resource.startup_retryable.store(retryable, Ordering::SeqCst);
-    record_proxy_outcome(&resource, &result);
+    record_proxy_outcome(&resource, "gateway_root", &result);
     match result {
         Ok(response) => {
             if !response.status().is_success() {
@@ -1757,7 +1763,7 @@ async fn proxy_hls(
         return Response::builder().status(404).body(Body::empty()).unwrap();
     };
     let generation = resource.hls.generation();
-    let target = match resource.hls.open(&sealed) {
+    let (target, role) = match resource.hls.open(&sealed) {
         Ok(value) => value,
         Err(_) => return Response::builder().status(404).body(Body::empty()).unwrap(),
     };
@@ -1768,7 +1774,7 @@ async fn proxy_hls(
         result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, Some((target, generation)))) =>
             result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|value| value),
     };
-    record_proxy_outcome(&resource, &result);
+    record_proxy_outcome(&resource, role, &result);
     match result {
         Ok(response) => response,
         Err(error) => Response::builder()
@@ -1849,11 +1855,17 @@ fn record_response_meta(
     *slot.lock().unwrap() = Some(meta);
 }
 
-fn record_proxy_outcome(resource: &Resource, result: &Result<Response, AppError>) {
+fn record_proxy_outcome(resource: &Resource, role: &'static str, result: &Result<Response, AppError>) {
     let mut guard = resource.last_failure.lock().unwrap();
     match result {
         Ok(response) if response.status().is_success() => *guard = None,
-        Ok(response) => *guard = Some(ProxyFailure::HttpStatus(response.status().as_u16())),
+        Ok(response) => {
+            let status = response.status();
+            if status.is_client_error() || status.is_server_error() {
+                resource.first_upstream_failure.get_or_init(|| (status.as_u16(), role));
+            }
+            *guard = Some(ProxyFailure::HttpStatus(status.as_u16(), role));
+        }
         Err(error) if error.code == "CANCELLED" => {}
         Err(error) => {
             *guard = Some(ProxyFailure::Error {

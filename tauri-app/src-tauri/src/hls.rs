@@ -8,6 +8,14 @@ use ring::{
 use std::sync::atomic::{AtomicU64, Ordering};
 use url::Url;
 pub struct HlsKey([u8; 32], AtomicU64);
+// These links live only for the current resource. Bind the request role to the
+// sealed target so even extensionless or signed child URLs can be classified.
+const PLAYLIST: u8 = b'p';
+const SEGMENT: u8 = b's';
+const KEY: u8 = b'k';
+const INIT: u8 = b'i';
+const CHILD: u8 = b'?';
+
 fn error() -> AppError {
     AppError::new("HLS_MANIFEST", "HLS 清单或子资源地址无效", false)
 }
@@ -30,7 +38,7 @@ impl HlsKey {
     }
     #[cfg(test)]
     pub fn wrap(&self, base: &str, upstream: &Url, value: &str) -> Result<String, AppError> {
-        self.wrap_at(base, upstream, value, self.generation())
+        self.wrap_at(base, upstream, value, self.generation(), CHILD)
     }
     fn wrap_at(
         &self,
@@ -38,6 +46,7 @@ impl HlsKey {
         upstream: &Url,
         value: &str,
         generation: u64,
+        role: u8,
     ) -> Result<String, AppError> {
         if value.starts_with("data:") {
             return Ok(value.into());
@@ -53,6 +62,7 @@ impl HlsKey {
         let mut nonce = [0u8; 12];
         SystemRandom::new().fill(&mut nonce).map_err(|_| error())?;
         let mut data = generation.to_be_bytes().to_vec();
+        data.push(role);
         data.extend_from_slice(url.as_str().as_bytes());
         self.key()?
             .seal_in_place_append_tag(
@@ -65,7 +75,7 @@ impl HlsKey {
         encoded.extend(data);
         Ok(format!("{base}/hls/{}", URL_SAFE_NO_PAD.encode(encoded)))
     }
-    pub fn open(&self, value: &str) -> Result<String, AppError> {
+    pub fn open(&self, value: &str) -> Result<(String, &'static str), AppError> {
         if value.len() > 24000 {
             return Err(error());
         }
@@ -82,10 +92,18 @@ impl HlsKey {
                 &mut data[12..],
             )
             .map_err(|_| error())?;
-        if text.len() < 8 || text[..8] != self.1.load(Ordering::SeqCst).to_be_bytes() {
+        if text.len() < 9 || text[..8] != self.1.load(Ordering::SeqCst).to_be_bytes() {
             return Err(error());
         }
-        String::from_utf8(text[8..].to_vec()).map_err(|_| error())
+        let role = match text[8] {
+            PLAYLIST => "hls_playlist",
+            SEGMENT => "hls_segment",
+            KEY => "hls_key",
+            INIT => "hls_init",
+            _ => "hls_child",
+        };
+        let target = String::from_utf8(text[9..].to_vec()).map_err(|_| error())?;
+        Ok((target, role))
     }
     #[cfg(test)]
     pub fn rewrite(&self, body: &[u8], upstream: &Url, base: &str) -> Result<String, AppError> {
@@ -109,19 +127,36 @@ impl HlsKey {
         }
         let uri = regex::Regex::new(r#"URI="([^"]+)""#).map_err(|_| error())?;
         let mut result = String::new();
+        let mut next = CHILD;
         for line in text.lines() {
             let trimmed = line.trim();
             if trimmed.starts_with('#') {
+                let role = match trimmed.split_once(':').map(|(tag, _)| tag) {
+                    Some("#EXT-X-STREAM-INF") => {
+                        next = PLAYLIST;
+                        CHILD
+                    }
+                    Some("#EXTINF") => {
+                        next = SEGMENT;
+                        CHILD
+                    }
+                    Some("#EXT-X-KEY" | "#EXT-X-SESSION-KEY") => KEY,
+                    Some("#EXT-X-MAP") => INIT,
+                    Some("#EXT-X-MEDIA" | "#EXT-X-I-FRAME-STREAM-INF" | "#EXT-X-RENDITION-REPORT") => PLAYLIST,
+                    Some("#EXT-X-PART") => SEGMENT,
+                    _ => CHILD,
+                };
                 let mut end = 0;
                 for captures in uri.captures_iter(line) {
                     let value = captures.get(1).ok_or_else(error)?;
                     result.push_str(&line[end..value.start()]);
-                    result.push_str(&self.wrap_at(base, upstream, value.as_str(), generation)?);
+                    result.push_str(&self.wrap_at(base, upstream, value.as_str(), generation, role)?);
                     end = value.end();
                 }
                 result.push_str(&line[end..]);
             } else if !trimmed.is_empty() {
-                result.push_str(&self.wrap_at(base, upstream, trimmed, generation)?)
+                result.push_str(&self.wrap_at(base, upstream, trimmed, generation, next)?);
+                next = CHILD;
             }
             result.push('\n');
             if result.len() > 16 * 1024 * 1024 {
@@ -138,6 +173,21 @@ impl HlsKey {
 mod tests {
     use super::*;
     #[test]
+    fn hls_roles_come_from_directives_without_guessing_from_extensions() {
+        let key = HlsKey::new().unwrap();
+        let upstream = Url::parse("https://source.invalid/master").unwrap();
+        let manifest = key.rewrite(
+            b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\ntrack\n#EXT-X-MAP:URI=\"init\"\nunknown.ts\n",
+            &upstream, "http://127.0.0.1/media/parent",
+        ).unwrap();
+        let roles: Vec<_> = manifest.lines().filter_map(|line| {
+            let (_, sealed) = line.rsplit_once('/')?;
+            Some(key.open(sealed.trim_end_matches('"')).unwrap().1)
+        }).collect();
+        assert_eq!(roles, ["hls_playlist", "hls_init", "hls_child"]);
+    }
+
+    #[test]
     fn manifests_cover_segments_keys_maps_and_nested_lists_without_disclosing_queries() {
         let key = HlsKey::new().unwrap();
         let upstream =
@@ -151,7 +201,7 @@ mod tests {
             .unwrap();
         let token = line.rsplit('/').next().unwrap();
         assert_eq!(
-            key.open(token).unwrap(),
+            key.open(token).unwrap().0,
             "https://server.test/prefix/child/list.m3u8?api_key=synthetic"
         );
         assert!(HlsKey::new().unwrap().open(token).is_err());
@@ -175,6 +225,7 @@ mod tests {
         assert!(key
             .open(fresh.rsplit('/').next().unwrap())
             .unwrap()
+            .0
             .ends_with("new.m3u8"));
     }
 }

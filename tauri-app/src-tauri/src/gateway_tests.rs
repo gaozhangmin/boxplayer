@@ -763,7 +763,7 @@ async fn changed_hls_session_invalidates_old_child_links() {
     let upstream = Url::parse(&format!("{}/hls/master.m3u8", f.base)).unwrap();
     let old = resource.hls.wrap(&local, &upstream, "key.bin").unwrap();
     let old_generation = resource.hls.generation();
-    let old_target = resource.hls.open(old.rsplit('/').next().unwrap()).unwrap();
+    let (old_target, _) = resource.hls.open(old.rsplit('/').next().unwrap()).unwrap();
     let client = Client::new();
     let rejected = client.get(&old).send().await.unwrap();
     assert_eq!(rejected.status(), StatusCode::BAD_GATEWAY);
@@ -857,6 +857,51 @@ pub(crate) async fn hls_fixture_with_segment(segment: Vec<u8>) -> Fixture {
         task,
     }
 }
+#[tokio::test]
+async fn hls_failures_keep_the_first_upstream_status_separate_from_root_metadata() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/master", get(|| async {
+            ([("content-type", "application/vnd.apple.mpegurl")],
+             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128\nvariant?token=private\n")
+        }))
+        .route("/variant", get(|| async {
+            ([("content-type", "application/vnd.apple.mpegurl")],
+             "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF:2,\n#EXT-X-BYTERANGE:80@0\nfirst\n#EXTINF:2,\nnext\n")
+        }))
+        .route("/first", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+        .route("/next", get(|| async { "ok" }));
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    let root = gateway.register_test(media(&base, "/master")).await.unwrap();
+    let client = Client::new();
+    let master = client.get(&root).send().await.unwrap().text().await.unwrap();
+    assert!(!master.contains("private"));
+    let playlist = client.get(master.lines().last().unwrap()).send().await.unwrap().text().await.unwrap();
+    let mut segments = playlist.lines().filter(|line| line.starts_with("http:"));
+    let key = playlist.split('"').nth(1).unwrap();
+    assert_eq!(client.get(segments.next().unwrap()).send().await.unwrap().status(), 500);
+    let diag = gateway.last_diagnostic_snapshot(&root).await.unwrap();
+    assert_eq!(diag.http_status, Some(500));
+    assert_eq!(diag.http_status_source, Some("hls_segment"));
+    assert_eq!(diag.response.as_ref().unwrap().status, 200);
+    assert_eq!(diag.response.unwrap().content_category, Some("playlist"));
+    assert_eq!(client.get(segments.next().unwrap()).send().await.unwrap().status(), 200);
+    let diag = gateway.last_diagnostic_snapshot(&root).await.unwrap();
+    assert_eq!(diag.http_status, None);
+    assert_eq!(diag.http_status_source, None);
+    assert_eq!(diag.first_upstream_failure, Some((500, "hls_segment")));
+    assert_eq!(client.get(key).send().await.unwrap().status(), 404);
+    let diag = gateway.last_diagnostic_snapshot(&root).await.unwrap();
+    assert_eq!(diag.http_status, Some(404));
+    assert_eq!(diag.http_status_source, Some("hls_key"));
+    assert_eq!(diag.first_upstream_failure, Some((500, "hls_segment")));
+    assert!(!format!("{diag:?}").contains("private"));
+    gateway.revoke(&root).await;
+    task.abort();
+}
+
 #[tokio::test]
 async fn hls_nested_manifests_keys_maps_and_segments_keep_auth_and_range_but_not_cross_origin_secrets(
 ) {
@@ -1451,6 +1496,7 @@ async fn concurrent_range_body_reassembles_in_parallel_and_records_etag_mismatch
         media: AsyncMutex::new(media(&format!("http://{addr}"), "/concurrent")),
         refresh_lock: AsyncMutex::new(()),
         last_failure: Mutex::new(None),
+        first_upstream_failure: Default::default(),
         last_response: Mutex::new(None),
         opening_body: Default::default(),
         last_auth_refresh: Default::default(),
@@ -1601,11 +1647,11 @@ async fn network_timeout_preserves_public_errors_and_clears_on_success() {
     let public = serde_json::to_string(&error).unwrap();
     assert!(!public.contains("private"));
     assert!(!public.contains("request_timeout"));
-    record_proxy_outcome(&resource, &Err(error));
+    record_proxy_outcome(&resource, "gateway_root", &Err(error));
     let diag = gateway.last_diagnostic_snapshot(&url).await.unwrap();
     assert_eq!(diag.gateway_error.as_deref(), Some("HTTP_NETWORK"));
     assert_eq!(diag.network_failure, Some(NetworkFailure::RequestTimeout));
-    record_proxy_outcome(&resource, &Ok(Response::new(Body::empty())));
+    record_proxy_outcome(&resource, "gateway_root", &Ok(Response::new(Body::empty())));
     assert!(gateway.last_diagnostic_snapshot(&url).await.is_none());
     gateway.revoke(&url).await;
 }

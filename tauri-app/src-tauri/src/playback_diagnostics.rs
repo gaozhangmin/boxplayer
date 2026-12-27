@@ -343,6 +343,12 @@ struct Event {
     #[serde(skip_serializing_if = "Option::is_none")]
     http_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    http_status_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_upstream_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_upstream_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     last_http_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_range_result: Option<String>,
@@ -1153,6 +1159,13 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
         tags["last_failure_engine"] = json!(last.engine);
         tags["last_failure_cause"] = json!(failure_cause(last));
     }
+    if let Some(source) = &root.http_status_source {
+        tags["http_status_source"] = json!(source);
+    }
+    if let (Some(status), Some(role)) = (root.first_upstream_status, &root.first_upstream_role) {
+        tags["first_upstream_status"] = json!(status.to_string());
+        tags["first_upstream_role"] = json!(role);
+    }
     if let Some(kind) = root.network_failure {
         tags["network_failure"] = json!(kind);
     }
@@ -1280,6 +1293,8 @@ pub fn resolve_error_code(code: &str) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct FailureContext {
     pub http_status: Option<u16>,
+    pub http_status_source: Option<&'static str>,
+    pub first_upstream_failure: Option<(u16, &'static str)>,
     pub last_http_status: Option<u16>,
     pub last_range_result: Option<String>,
     pub gateway_error: Option<String>,
@@ -1295,6 +1310,17 @@ pub struct FailureContext {
 }
 
 impl FailureContext {
+    pub(crate) fn supplement_mpv_error(&mut self, class: Option<&'static str>) {
+        let Some(class) = class else { return };
+        if self.gateway_error.is_some() || self.http_status.is_some() { return; }
+        if let Some(status) = class.strip_prefix("http_").and_then(|s| s.parse::<u16>().ok()) {
+            self.http_status = Some(status);
+            self.http_status_source = Some("mpv_log");
+        } else {
+            self.gateway_error = Some(class.to_owned());
+        }
+    }
+
     pub fn from_gateway(
         diag: Option<crate::gateway::GatewayDiagnostic>,
         elapsed_ms: Option<u32>,
@@ -1305,6 +1331,8 @@ impl FailureContext {
         };
         if let Some(diag) = diag {
             ctx.http_status = diag.http_status;
+            ctx.http_status_source = diag.http_status_source;
+            ctx.first_upstream_failure = diag.first_upstream_failure;
             ctx.gateway_error = diag.gateway_error;
             ctx.network_failure = diag.network_failure;
             ctx.opening_body = diag.opening_body.map(str::to_owned);
@@ -1563,6 +1591,9 @@ impl Incident {
                     .or_else(|| code.map(|_| "mpv".to_owned())),
                 what: code,
                 http_status: ctx.http_status,
+                http_status_source: ctx.http_status_source.map(str::to_owned),
+                first_upstream_status: ctx.first_upstream_failure.map(|(status, _)| status),
+                first_upstream_role: ctx.first_upstream_failure.map(|(_, role)| role.to_owned()),
                 last_http_status: ctx.last_http_status,
                 last_range_result: ctx.last_range_result,
                 gateway_error: ctx.gateway_error,
@@ -1819,6 +1850,42 @@ mod tests {
     }
 
     #[test]
+    fn hls_gateway_and_mpv_log_statuses_stay_distinct() {
+        let mut ctx = FailureContext::from_gateway(Some(crate::gateway::GatewayDiagnostic {
+            http_status: Some(500),
+            http_status_source: Some("hls_key"),
+            first_upstream_failure: Some((503, "hls_playlist")),
+            response: Some(crate::gateway::ProxyResponseMeta { status: 200, ..Default::default() }),
+            ..Default::default()
+        }), None);
+        ctx.supplement_mpv_error(Some("http_502"));
+        let failure = Event {
+            diagnostic_id: uuid::Uuid::new_v4().to_string(),
+            event: "failure".into(),
+            http_status: ctx.http_status,
+            http_status_source: ctx.http_status_source.map(str::to_owned),
+            first_upstream_status: ctx.first_upstream_failure.map(|(status, _)| status),
+            first_upstream_role: ctx.first_upstream_failure.map(|(_, role)| role.to_owned()),
+            last_http_status: ctx.last_http_status,
+            ..Default::default()
+        };
+        let mut terminal = failure.clone();
+        terminal.event = "failed".into();
+        let payload = envelope(&[failure, terminal], true).unwrap();
+        let event: serde_json::Value = serde_json::from_str(payload.lines().nth(2).unwrap()).unwrap();
+        assert_eq!(event["tags"]["cause"], "http_500");
+        assert_eq!(event["tags"]["http_status_source"], "hls_key");
+        assert_eq!(event["tags"]["first_upstream_status"], "503");
+        assert_eq!(event["tags"]["first_upstream_role"], "hls_playlist");
+        assert_eq!(event["contexts"]["playback"]["last_http_status"], 200);
+        let mut log_only = FailureContext::default();
+        log_only.supplement_mpv_error(Some("http_500"));
+        assert_eq!(log_only.http_status, Some(500));
+        assert_eq!(log_only.http_status_source, Some("mpv_log"));
+        assert!(log_only.first_upstream_failure.is_none());
+    }
+
+    #[test]
     fn network_failure_keeps_the_existing_issue_fingerprint() {
         let failure = Event {
             diagnostic_id: uuid::Uuid::new_v4().to_string(),
@@ -1845,6 +1912,8 @@ mod tests {
         let ctx = FailureContext::from_gateway(
             Some(crate::gateway::GatewayDiagnostic {
                 http_status: None,
+                http_status_source: None,
+                first_upstream_failure: None,
                 gateway_error: Some("STREAM_INTERRUPTED".into()),
                 network_failure: None,
                 opening_body: Some("mp4"),

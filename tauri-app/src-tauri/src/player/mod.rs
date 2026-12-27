@@ -1246,8 +1246,20 @@ struct StreamReplacement {
 
 struct PendingQuality {
     replacement: StreamReplacement,
-    deadline: Instant,
+    started: Instant,
     reply: tokio::sync::oneshot::Sender<Result<(), AppError>>,
+}
+
+impl PendingQuality {
+    async fn diagnostic(&self, gateway: &Gateway, current: &Snapshot) -> (Snapshot, crate::playback_diagnostics::FailureContext) {
+        // The active proxy and snapshot are not replaced until FILE_LOADED.
+        let mut attempt = current.clone();
+        attempt.server_playback = self.replacement.context.clone();
+        attempt.cloud_quality = Some(self.replacement.quality.clone());
+        let elapsed = self.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        let diag = gateway.last_diagnostic_snapshot(&self.replacement.proxy).await;
+        (attempt, crate::playback_diagnostics::FailureContext::from_gateway(diag, Some(elapsed)))
+    }
 }
 
 #[derive(Default, Clone)]
@@ -1784,7 +1796,7 @@ fn run_worker(
                             Ok(()) => {
                                 pending_quality = Some(PendingQuality {
                                     replacement, reply,
-                                    deadline: Instant::now() + Duration::from_secs(35),
+                                    started: Instant::now(),
                                 });
                                 recovery_position = Some(position);
                                 recovery_tracks = Some(tracks);
@@ -1920,18 +1932,13 @@ fn run_worker(
         }
         #[cfg(any(target_os = "linux", target_os = "windows"))]
         mpv.update_renderer();
-        if pending_quality.as_ref().is_some_and(|change| Instant::now() >= change.deadline) {
+        if pending_quality.as_ref().is_some_and(|change| change.started.elapsed() >= Duration::from_secs(35)) {
             let change = pending_quality.take().unwrap();
-            let gw_diag = proxies
-                .urls
-                .first()
-                .and_then(|url| tauri::async_runtime::block_on(gateway.last_diagnostic_snapshot(url)));
-            let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
-            refresh_diagnostic_format(&mpv, &mut state);
+            let (mut attempt, ctx) = tauri::async_runtime::block_on(change.diagnostic(gateway, &state));
+            refresh_diagnostic_format(&mpv, &mut attempt);
             Incident::record_failure_with_context(
-                &mut diagnostic, app, &state, &queue[index].media.url,
-                "open_input", None,
-                crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms),
+                &mut diagnostic, app, &attempt, &queue[index].media.url,
+                "open_input", None, ctx,
             );
             if let Some(report) = &mut diagnostic { report.retry(); }
             let _ = change.reply.send(Err(quality_unavailable()));
@@ -2114,16 +2121,12 @@ fn run_worker(
                             if pending_quality.is_some() {
                                 if end.error < 0 {
                                     let change = pending_quality.take().unwrap();
-                                    let gw_diag = proxies
-                                        .urls
-                                        .first()
-                                        .and_then(|url| tauri::async_runtime::block_on(gateway.last_diagnostic_snapshot(url)));
-                                    let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
-                                    refresh_diagnostic_format(&mpv, &mut state);
+                                    let (mut attempt, mut ctx) = tauri::async_runtime::block_on(change.diagnostic(gateway, &state));
+                                    ctx.supplement_mpv_error(mpv.take_last_error_class());
+                                    refresh_diagnostic_format(&mpv, &mut attempt);
                                     Incident::record_failure_with_context(
-                                        &mut diagnostic, app, &state, &queue[index].media.url,
-                                        "open_input", Some(end.error),
-                                        crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms),
+                                        &mut diagnostic, app, &attempt, &queue[index].media.url,
+                                        "open_input", Some(end.error), ctx,
                                     );
                                     if let Some(report) = &mut diagnostic { report.retry(); }
                                     let _ = change.reply.send(Err(quality_unavailable()));
@@ -2139,15 +2142,7 @@ fn run_worker(
                                     .and_then(|url| tauri::async_runtime::block_on(gateway.last_diagnostic_snapshot(url)));
                                 let elapsed_ms = Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32);
                                 let mut ctx = crate::playback_diagnostics::FailureContext::from_gateway(gw_diag, elapsed_ms);
-                                if let Some(mpv_class) = mpv.take_last_error_class() {
-                                    if ctx.gateway_error.is_none() && ctx.http_status.is_none() {
-                                        if let Some(status) = mpv_class.strip_prefix("http_").and_then(|s| s.parse::<u16>().ok()) {
-                                            ctx.http_status = Some(status);
-                                        } else {
-                                            ctx.gateway_error = Some(mpv_class.to_owned());
-                                        }
-                                    }
-                                }
+                                ctx.supplement_mpv_error(mpv.take_last_error_class());
                                 let retry_start = can_retry_initial_load(end.error, &ctx);
                                 let response_hint = invalid_media_hint(end.error, &ctx);
                                 refresh_diagnostic_format(&mpv, &mut state);
@@ -2970,6 +2965,30 @@ mod timeline_target_tests {
         assert!(old.matches(&state));
         state.session_id = "new-session".into();
         assert!(!old.matches(&state));
+    }
+
+    #[tokio::test]
+    async fn hls_pending_quality_uses_the_attempted_proxy_and_its_own_timer() {
+        use crate::gateway::tests::{fixture, gateway, media};
+        let source = fixture().await;
+        let gateway = gateway(&source);
+        let proxy = gateway.register_test(media(&source.base, "/missing.m3u8")).await.unwrap();
+        assert_eq!(reqwest::get(&proxy).await.unwrap().status(), 404);
+        let current = Snapshot { cloud_quality: Some("original".into()), ..Default::default() };
+        let change = super::PendingQuality {
+            replacement: super::StreamReplacement {
+                quality: "alternate".into(), proxy: proxy.clone(), context: None, subtitles: None, track: None,
+            },
+            started: std::time::Instant::now() - std::time::Duration::from_millis(100),
+            reply: tokio::sync::oneshot::channel().0,
+        };
+        let (attempt, ctx) = change.diagnostic(&gateway, &current).await;
+        assert_eq!(ctx.http_status, Some(404));
+        assert_eq!(ctx.http_status_source, Some("gateway_root"));
+        assert!(ctx.elapsed_ms.unwrap() >= 100);
+        assert_eq!(attempt.cloud_quality.as_deref(), Some("alternate"));
+        assert_eq!(current.cloud_quality.as_deref(), Some("original"));
+        gateway.revoke(&proxy).await;
     }
 
     #[test]
