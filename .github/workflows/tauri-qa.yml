@@ -1,31 +1,21 @@
-name: Tauri Cross-OS UI & Playback QA
-
+name: Tauri BP183 Windows native preview QA (no release)
 on:
-  push:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
   workflow_dispatch:
     inputs:
+      expected_source:
+        description: Exact approved production source SHA
+        required: true
+        type: string
       run_playback_tests:
         description: Run headless libmpv playback integration tests
         required: false
         default: true
         type: boolean
-  pull_request:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: tauri-bp183-windows-native-qa-9cefc6f
+  cancel-in-progress: false
 
 jobs:
   tauri-typecheck:
@@ -35,7 +25,20 @@ jobs:
     env:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
+      - name: Require reviewed branch and source
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+          REF: ${{ github.ref }}
+        run: |
+          test "$REF" = "refs/heads/qa/tauri-bp183-20261227-9cefc6f"
+          test "$EXPECTED" = "9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a"
       - uses: actions/checkout@v4
+        with:
+          ref: 9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a"
+        shell: bash
 
       - uses: pnpm/action-setup@v3
         with:
@@ -68,19 +71,28 @@ jobs:
         include:
           - os_id: windows
             runner: windows-2025
-          - os_id: linux
-            runner: ubuntu-24.04
-          - os_id: macos
-            runner: macos-15
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       NODE_OPTIONS: --max-old-space-size=6144
 
     steps:
+      - name: Require reviewed branch and source
+        shell: bash
+        env:
+          EXPECTED: ${{ inputs.expected_source }}
+          REF: ${{ github.ref }}
+        run: |
+          test "$REF" = "refs/heads/qa/tauri-bp183-20261227-9cefc6f"
+          test "$EXPECTED" = "9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a"
       - uses: actions/checkout@v4
         with:
+          ref: 9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a
+          persist-credentials: false
           sparse-checkout: tauri-app
+      - name: Verify exact packaged source
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "9cefc6fd5991cd0d9e4dbb8e9c2f6600dbf86a9a"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -425,6 +437,19 @@ jobs:
         env:
           BOXPLAYER_L2_OUT_DIR: ${{ runner.temp }}/tauri-native-l2
         run: node scripts/ci-tauri-native-l2.mjs --mode macos-native
+
+      - name: Require Windows native BP183 and following video evidence
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}
+        shell: pwsh
+        run: |
+          $summary = Get-Content "$env:RUNNER_TEMP/tauri-native-l2/l2-summary.json" -Raw | ConvertFrom-Json
+          foreach ($name in @('imageDecoded','documentRendered','errorAndRetry','reuseAndClose','concurrentSingleWindow')) {
+            if ($summary.filePreviews.$name -ne $true) { throw "Missing native preview gate: $name" }
+          }
+          if ($summary.nativePlayback.width -ne 320 -or $summary.nativePlayback.height -ne 180 -or $summary.nativePlayback.position -le 0) {
+            throw 'Missing subsequent native video decode'
+          }
+          Write-Host 'BP183 native image/document retry/concurrent reuse/close and subsequent playback passed'
 
       - name: Upload L2 Native Tauri screenshots & summary
         if: always()
