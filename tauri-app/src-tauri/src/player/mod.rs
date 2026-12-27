@@ -280,6 +280,15 @@ impl Default for Snapshot {
 }
 
 impl Snapshot {
+    fn fail_load(&mut self, message: String) {
+        self.cached_ranges.clear();
+        self.video_ready = false;
+        self.buffering = false;
+        self.state = "error".into();
+        self.queue_recoverable = self.queue_length > 1;
+        self.error = Some(message);
+    }
+
     fn set_playback_target(&mut self, item: &PlayItem, source: PlaybackSource) {
         self.item_id = item.media.file_id.clone();
         self.source_id = item.media.source_id.clone();
@@ -954,7 +963,12 @@ impl Player {
                         };
                         Incident::worker_failure(&app, &current, url, diagnostic_code);
                         current.state = "error".into();
-                        current.error = Some(error.message);
+                        current.error = Some(match diagnostic_code {
+                            "MPV_LIBRARY_MISSING" => format!("缺少播放器运行库 {}，请使用官方安装包修复安装", ffi::RUNTIME_LIBRARY),
+                            "MPV_RENDERER_MISSING" => "缺少视频渲染组件，请使用官方安装包修复安装".into(),
+                            "MPV_RUNTIME_INACCESSIBLE" => "无法读取播放器运行库，请检查安装目录的访问权限".into(),
+                            _ => error.message,
+                        });
                     }
                     owner.publish(&app, current);
                 }
@@ -1395,7 +1409,6 @@ fn run_worker(
     let mut playback_defaults = preferences::current(app)?;
     let mut audio_monitor = dolby::Monitor::default();
     let mut first_load = true;
-    let mut load_failed = false;
     let mut load_cancel = cancel.child_token();
     let mut published = Instant::now();
     let mut persisted = Instant::now();
@@ -1476,7 +1489,6 @@ fn run_worker(
             state.state = "loading".into();
             state.error = None;
             loaded = false;
-            load_failed = false;
             hls_recoveries = 0;
             recovery_position = None;
             pending_seek = None;
@@ -1494,7 +1506,6 @@ fn run_worker(
             match result {
                 Ok(defaults) => playback_defaults = defaults,
                 Err(error) => {
-                    load_failed = true;
                     let _ = mpv.command(&["stop"]);
                     proxies.clear();
                     let ctx = crate::playback_diagnostics::FailureContext {
@@ -1505,9 +1516,7 @@ fn run_worker(
                     if let Some(report) = Incident::start_with_context(app, &state, &queue[index].media.url, "resolve_source", None, ctx) {
                         report.finish("failed", "resolve_source");
                     }
-                    state.state = "error".into();
-                    state.queue_recoverable = state.queue_length > 1;
-                    state.error = Some(error.message);
+                    state.fail_load(error.message);
                     owner.publish(app, state.clone());
                 }
             }
@@ -1942,7 +1951,7 @@ fn run_worker(
                     ffi::EVENT_COMMAND_REPLY => {
                         sidecars.complete(&mut mpv, (*event).userdata, (*event).error >= 0);
                     }
-                    ffi::EVENT_START_FILE if !load_failed => {
+                    ffi::EVENT_START_FILE if state.error.is_none() => {
                         sidecars.reset(&mut mpv);
                         state.video_ready = false;
                     }
@@ -1951,7 +1960,7 @@ fn run_worker(
                         mpv.update_renderer();
                         state.video_ready = true;
                     }
-                    ffi::EVENT_FILE_LOADED if !load_failed => {
+                    ffi::EVENT_FILE_LOADED if state.error.is_none() => {
                         if pending_quality.is_some() {
                             let position = recovery_position.unwrap_or(0.0);
                             if position > 0.0 && seek_exact(&mut mpv, &mut pending_seek, position).is_err() {
@@ -2094,7 +2103,7 @@ fn run_worker(
                         }
                         log::info!("Player file loaded into native view");
                     }
-                    ffi::EVENT_END_FILE if !load_failed => {
+                    ffi::EVENT_END_FILE if state.error.is_none() => {
                         if !(*event).data.is_null() {
                             let end = &*((*event).data as *const ffi::EndFile);
                             if pending_quality.is_some() {
@@ -2134,6 +2143,7 @@ fn run_worker(
                                         }
                                     }
                                 }
+                                let response_hint = invalid_media_hint(end.error, &ctx);
                                 refresh_diagnostic_format(&mpv, &mut state);
                                 Incident::record_failure_with_context(
                                     &mut diagnostic, app, &state, &queue[index].media.url,
@@ -2208,23 +2218,23 @@ fn run_worker(
                                             }
                                         }
                                     }
-                                    state.cached_ranges.clear();
-                                    loaded = false;
-                                    pending_seek = None;
-                                    state.video_ready = false;
-                                    state.state = "error".into();
-                                    state.queue_recoverable = state.queue_length > 1;
                                     if let Some(report) = diagnostic.take() { report.finish("failed", stage); }
                                     let upstream_reason = proxies.urls.first().and_then(|url| {
                                         tauri::async_runtime::block_on(gateway.last_failure_reason(url))
                                     });
                                     let display_error = format_playback_failure_error(
                                         end.error,
-                                        upstream_reason.as_deref(),
+                                        upstream_reason.as_deref().or(response_hint),
                                         refresh_failure.as_deref(),
                                     );
-                                    state.error = Some(display_error.clone());
                                     log::warn!("Media playback ended with mpv error {}: {}", end.error, display_error);
+                                    // Stop internal playlist retries after recovery is exhausted.
+                                    // A new selection clears error and accepts load events again.
+                                    state.fail_load(display_error);
+                                    loaded = false;
+                                    pending_seek = None;
+                                    let _ = mpv.command(&["stop"]);
+                                    proxies.clear();
                                     owner.publish(app, state.clone());
                                 }
                             } else if end.reason == 0 {
@@ -2572,22 +2582,36 @@ pub async fn player_coreaudio_dolby(app: tauri::AppHandle) -> Option<String> {
     }).await.ok().flatten()
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf) -> PathBuf {
+    if let Some(dir) = override_dir {
+        // A stale override must not hide the installed runtime. Never search PATH.
+        if dir.join(ffi::RUNTIME_LIBRARY).is_file() || !bundled.join(ffi::RUNTIME_LIBRARY).is_file() {
+            return dir;
+        }
+    }
+    bundled
+}
+
 pub fn runtime_directory(app: &tauri::AppHandle) -> PathBuf {
-    if let Some(path) = std::env::var_os("BOXPLAYER_MPV_RUNTIME") {
-        return path.into();
+    let override_dir = std::env::var_os("BOXPLAYER_MPV_RUNTIME").map(PathBuf::from);
+    #[cfg(not(target_os = "windows"))]
+    if let Some(path) = override_dir {
+        return path;
     }
     let bundled = app
         .path()
         .resource_dir()
         .unwrap_or_default()
         .join("runtime");
+    #[cfg(not(target_os = "windows"))]
     if bundled.join(ffi::RUNTIME_LIBRARY).is_file() {
         return bundled;
     }
     #[cfg(target_os = "macos")]
     return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos");
     #[cfg(target_os = "windows")]
-    return bundled;
+    return windows_runtime_directory(override_dir, bundled);
     #[cfg(target_os = "linux")]
     PathBuf::new()
 }
@@ -2943,6 +2967,52 @@ mod timeline_target_tests {
     }
 
     #[test]
+    fn failed_load_keeps_the_first_error_until_a_new_selection() {
+        let mut state = super::Snapshot {
+            buffering: true, video_ready: true, cached_ranges: vec![[0.0, 1.0]],
+            queue_length: 2, ..Default::default()
+        };
+        for index in 0..64 {
+            if state.error.is_none() {
+                state.fail_load(format!("HTTP 500 attempt {index}"));
+            }
+        }
+        assert_eq!(state.error.as_deref(), Some("HTTP 500 attempt 0"));
+        assert_eq!(state.state, "error");
+        assert!(state.queue_recoverable && state.cached_ranges.is_empty());
+        assert!(!state.buffering && !state.video_ready);
+        state.error = None;
+        state.queue_length = 1;
+        state.fail_load("new load".into());
+        assert!(!state.queue_recoverable);
+        assert_eq!(state.error.as_deref(), Some("new load"));
+    }
+
+    #[test]
+    fn missing_override_uses_only_the_bundled_runtime() {
+        let installed = tempfile::tempdir().unwrap();
+        let custom = tempfile::tempdir().unwrap();
+        let select = || super::windows_runtime_directory(Some(custom.path().into()), installed.path().into());
+        std::fs::write(installed.path().join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
+        assert_eq!(select(), installed.path());
+        std::fs::write(custom.path().join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
+        assert_eq!(select(), custom.path());
+    }
+
+    #[test]
+    fn invalid_media_hint_respects_media_bytes_and_network_failures() {
+        use super::{ffi, invalid_media_hint};
+        let mut ctx = crate::playback_diagnostics::FailureContext::default();
+        ctx.content_category = Some("html".into());
+        assert!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx).is_some());
+        ctx.opening_body = Some("playlist".into());
+        assert!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx).is_none());
+        ctx.opening_body = Some("json_object".into());
+        assert!(invalid_media_hint(ffi::ERROR_UNKNOWN_FORMAT, &ctx).unwrap().contains("JSON"));
+        assert!(invalid_media_hint(ffi::ERROR_LOADING_FAILED, &ctx).is_none());
+    }
+
+    #[test]
     fn formats_clear_playback_failure_reasons_from_upstream_and_mpv() {
         use super::{ffi, format_playback_failure_error};
         assert_eq!(
@@ -2970,6 +3040,17 @@ mod timeline_target_tests {
 
 /// Formats a user-facing playback error combining gateway upstream rejections,
 /// initial-link refresh failures, and known libmpv failure codes.
+fn invalid_media_hint(code: i32, ctx: &crate::playback_diagnostics::FailureContext) -> Option<&'static str> {
+    if code != ffi::ERROR_UNKNOWN_FORMAT { return None; }
+    match ctx.opening_body.as_deref() {
+        Some("html") => Some("播放地址返回了网页，请检查链接或登录状态"),
+        Some("json_object" | "json_array") => Some("播放地址返回了 JSON 数据，请检查媒体链接"),
+        None | Some("other") if ctx.content_category.as_deref() == Some("html") =>
+            Some("服务器将响应标记为网页，请检查播放地址"),
+        _ => None,
+    }
+}
+
 fn format_playback_failure_error(
     mpv_error: i32,
     upstream_reason: Option<&str>,
