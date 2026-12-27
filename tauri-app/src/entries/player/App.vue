@@ -30,7 +30,7 @@ import '@/vendor/soia/styles/app-theme.css'
 import '@/vendor/soia/styles/app-shell.css'
 import '@/vendor/soia/styles/player.css'
 const { t } = useI18n()
-import { playbackSampler, trackForeground, trackQuality, type PlaybackDiagnosticSettings } from '@/platform/usage'
+import { playbackSampler, trackForeground, trackQuality } from '@/platform/usage'
 const { snapshot, error, control, navigateQueue } = usePlayer()
 trackForeground()
 const sample = playbackSampler()
@@ -257,47 +257,6 @@ function showOsd(message: string) {
   osdMessage.value = message
   if (osdTimer) clearTimeout(osdTimer)
   osdTimer = setTimeout(() => { osdMessage.value = '' }, 1400)
-}
-// Never borrow the most recent ID from a different queue item or a recovered retry.
-const failureSession = computed(() => snapshot.value?.state === 'error' ? snapshot.value.sessionId : undefined)
-const diagnosticId = ref<string>()
-async function failureDiagnostic(session: string) {
-  try {
-    const state = await nativeCall<PlaybackDiagnosticSettings>('playback_diagnostics_settings')
-    if (state?.enabled && failureSession.value === session) {
-      return state.recentFailures?.find(item => item.playbackSessionId === session)?.diagnosticId
-    }
-  } catch {
-    // Diagnostics are optional. Keep the original playback error visible.
-  }
-}
-watch(failureSession, (session, _, onCleanup) => {
-  diagnosticId.value = undefined
-  if (!session || !isNative()) return
-  let current = true
-  const refresh = async () => {
-    const id = await failureDiagnostic(session)
-    if (current) diagnosticId.value = id
-  }
-  window.addEventListener('focus', refresh)
-  onCleanup(() => { current = false; window.removeEventListener('focus', refresh) })
-  void refresh()
-}, { immediate: true })
-async function copyFailureDiagnostic() {
-  const session = failureSession.value
-  if (!session) return
-  const id = await failureDiagnostic(session)
-  if (session !== failureSession.value) return
-  if (!id || id !== diagnosticId.value) {
-    diagnosticId.value = id
-    return
-  }
-  try {
-    await navigator.clipboard.writeText(id)
-    showOsd(t('playerDiagnosticCopied'))
-  } catch {
-    showOsd(t('playerDiagnosticCopyFailed'))
-  }
 }
 const castOpen = ref(false)
 const playbackPinned = ref(false)
@@ -740,7 +699,6 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
         <div class="soia-failure-actions">
           <button v-if="snapshot.queueRecoverable || snapshot.displayPath" class="soia-retry-btn" type="button" :disabled="retryingPlayback" @click="retryCurrentMedia">{{ retryingPlayback ? t('playerRetrying') : t('retry') }}</button>
           <button class="soia-open-another" type="button" @click="choose">{{ t('playerChooseAnother') }}</button>
-          <button v-if="diagnosticId" type="button" class="soia-open-another" data-testid="copy-playback-diagnostic" @click="copyFailureDiagnostic">{{ t('playerCopyDiagnostic') }}</button>
         </div>
         <PlaybackQueue v-if="snapshot.queueRecoverable && snapshot.queue?.length" :items="snapshot.queue"
           :current-index="snapshot.queueIndex" @select="navigateQueue('queue', $event, snapshot)" />

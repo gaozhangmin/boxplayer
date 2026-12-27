@@ -154,7 +154,7 @@ async fn loopback_playback_envelopes() {
 }
 
 #[test]
-fn retries_keep_session_history_is_bounded_and_opt_out_erases_it() {
+fn retries_keep_session_and_only_the_automatic_queue_is_saved() {
     let dir = tempfile::tempdir().unwrap();
     let diagnostics = Diagnostics::open(dir.path().join("events.json"), "6.0.15".into());
     diagnostics.inner.lock().unwrap().upload = Some(CancellationToken::new());
@@ -196,7 +196,7 @@ fn retries_keep_session_history_is_bounded_and_opt_out_erases_it() {
     assert_eq!(timeline.iter().map(|v| v["message"].as_str().unwrap()).collect::<Vec<_>>(),
         ["resolve_source", "open_input", "failure", "fallback_started", "failure", "failed"]);
     assert_eq!(timeline[3]["data"]["retry_kind"], "hls_session");
-    assert_eq!(diagnostics.settings().recent_failures[0].http_status, Some(403));
+    assert_eq!(root["http_status"], 403);
     diagnostics.append(0, rows.last().unwrap().clone());
     assert_eq!(diagnostics.inner.lock().unwrap().stored.events.len(), 4);
     for end in ["interrupted", "recovered"] {
@@ -204,24 +204,43 @@ fn retries_keep_session_history_is_bounded_and_opt_out_erases_it() {
         attempt.record("failure", "open_input", Some(-13), Some(&snap));
         attempt.finish(end, "open_input");
     }
-    assert_eq!(diagnostics.settings().recent_failures.len(), 1);
-    for _ in 0..11 {
-        snap.session_id = uuid::Uuid::new_v4().to_string();
-        let mut attempt = Incident::for_snapshot(diagnostics.clone(), &snap, "", None).unwrap();
-        attempt.record("failure", "open_input", Some(-13), Some(&snap));
-        attempt.finish("failed", "open_input");
-    }
-    let restored = Diagnostics::open(diagnostics.path.clone(), "6.0.15".into());
-    let settings = restored.settings();
-    assert_eq!(settings.recent_failures.len(), HISTORY_LIMIT);
-    assert_eq!(settings.recent_failures[0].playback_session_id.unwrap().to_string(), snap.session_id);
-    assert!(!serde_json::to_string(&settings).unwrap().contains("private"));
-    let disabled = diagnostics.enable(false).unwrap();
-    assert!(!disabled.enabled && disabled.recent_failures.is_empty() && disabled.last_id.is_none());
+    let read = || serde_json::from_slice::<Value>(&fs::read(&diagnostics.path).unwrap()).unwrap();
+    let queue = read();
+    assert_eq!(queue.as_object().unwrap().len(), 2);
+    assert_eq!(queue["enabled"], true);
+    assert_eq!(queue["events"].as_array().unwrap().len(), 8);
+    assert!(!queue.to_string().contains("private"));
+    assert_eq!(json!(diagnostics.settings()), json!({"enabled":true}));
+
+    let sender = diagnostics.inner.lock().unwrap().upload.clone().unwrap();
+    assert!(!diagnostics.enable(false).unwrap().enabled);
+    assert!(sender.is_cancelled());
+    assert_eq!(read(), json!({"enabled":false,"events":[]}));
+    assert!(diagnostics.enable(true).unwrap().enabled);
+    // A late callback from a pre-opt-out attempt must not repopulate the queue.
     diagnostics.append(0, rows[0].clone());
-    assert!(diagnostics.inner.lock().unwrap().stored.events.is_empty());
-    let stored: Stored = serde_json::from_slice(&fs::read(&diagnostics.path).unwrap()).unwrap();
-    assert!(stored.recent_failures.is_empty() && stored.events.is_empty() && stored.last_id.is_none());
+    assert_eq!(read(), json!({"enabled":true,"events":[]}));
+}
+
+#[test]
+fn opening_legacy_storage_removes_display_history_and_preserves_consent_and_pending_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("events.json");
+    let row = Event { diagnostic_id: uuid::Uuid::new_v4().to_string(), step: 1,
+        occurred_at_ms: now_ms(), event: "failure".into(), ..Default::default() };
+    for enabled in [true, false] {
+        let mut legacy = json!({"enabled":enabled, "events":[row], "last_id":"old-display-id",
+            "recent_failures":[{"diagnosticId":"obsolete-entry"}]});
+        fs::write(&path, legacy.to_string()).unwrap();
+        let diagnostics = Diagnostics::open(path.clone(), "6.0.15".into());
+        assert_eq!(json!(diagnostics.settings()), json!({"enabled":enabled}));
+        assert_eq!(diagnostics.inner.lock().unwrap().stored.events.len(), usize::from(enabled));
+        let cleaned: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("last_id");
+        legacy.as_object_mut().unwrap().remove("recent_failures");
+        if !enabled { legacy["events"] = json!([]); }
+        assert_eq!(cleaned, legacy);
+    }
 }
 
 #[test]
@@ -304,7 +323,6 @@ async fn recovered_after_link_refresh_envelope() {
     output.cache_duration_ms = Some(1250);
     incident.recovered(&snap, output);
     let mut saved: Stored = serde_json::from_slice(&fs::read(&diagnostics.path).unwrap()).unwrap();
-    assert!(saved.recent_failures.is_empty());
     for row in &mut saved.events { row.device = "tauri_windows".into(); }
     let data = envelope(&saved.events, true).unwrap();
     assert!(!data.contains("private") && !data.contains("127.0.0.1") && !data.contains("test-account"));

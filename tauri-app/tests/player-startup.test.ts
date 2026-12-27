@@ -119,33 +119,20 @@ it('uses late queue data without rolling back playback or borrowing another queu
   }
 })
 
-it('copies only the failed playback session and rechecks consent on click', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined)
-  vi.stubGlobal('navigator', { clipboard: { writeText } })
-  const id = '96f76bf0-31c4-4842-92e6-ca87b59ba00e'
-  let enabled = true
-  vi.mocked(native.nativeCall).mockImplementation(async command => {
-    if (command === 'playback_diagnostics_settings') return { enabled, lastId: 'unrelated', recentFailures: [
-      { diagnosticId: 'unrelated', playbackSessionId: 'previous' },
-      { diagnosticId: id, playbackSessionId: loading.sessionId },
-    ] }
-  })
-  vi.mocked(native.playerState).mockResolvedValue({ ...loading, state: 'error', error: 'failure' })
+it('keeps playback errors actionable without querying or offering diagnostic IDs', async () => {
+  vi.mocked(native.nativeCall).mockClear()
+  vi.mocked(native.playerState).mockResolvedValue({ ...loading, state: 'error', error: 'failure', queueRecoverable: true })
   const player = mount(Player, { global: { plugins: [createPinia()] } })
-  await flushPromises()
-  const copy = '[data-testid="copy-playback-diagnostic"]'
-  await player.get(copy).trigger('click')
-  await flushPromises()
-  expect(writeText).toHaveBeenCalledWith(id)
-  enabled = false
-  await player.get(copy).trigger('click')
-  await flushPromises()
-  expect(writeText).toHaveBeenCalledTimes(1)
-  expect(player.find(copy).exists()).toBe(false)
-  enabled = true
-  publish({ payload: { ...loading, sessionId: 'another', state: 'error', sequence: 2, error: 'failure' } })
-  await flushPromises()
-  expect(player.find(copy).exists()).toBe(false)
-  player.unmount()
-  vi.mocked(native.nativeCall).mockReset()
+  try {
+    await flushPromises()
+    const failure = player.get('.soia-playback-failure')
+    expect(failure.get('[role="alert"]').text()).toBe('failure')
+    expect(failure.findAll('button')).toHaveLength(2)
+    expect(failure.find('.soia-retry-btn').exists()).toBe(true)
+    expect(failure.find('.soia-open-another').exists()).toBe(true)
+    expect(failure.text()).not.toMatch(/诊断|上报|diagnostic|report/i)
+    expect(vi.mocked(native.nativeCall).mock.calls.map(([command]) => command)).not.toContain('playback_diagnostics_settings')
+  } finally {
+    player.unmount()
+  }
 })

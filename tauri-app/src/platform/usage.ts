@@ -3,15 +3,6 @@ import type { PlaybackSource, PlayerSnapshot } from './contracts'
 
 export interface PlaybackDiagnosticSettings {
   enabled: boolean
-  lastId: string | null
-  recentFailures?: {
-    diagnosticId: string
-    playbackSessionId: string | null
-    occurredAtMs: number
-    failureStep: string
-    httpStatus: number | null
-    mpvError: number | null
-  }[]
 }
 
 export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'limit' | 'tap' | 'progress' | 'feature_used' | 'success' | 'player_failed', params: { ms?: number; view?: string; source?: string } = {}) {

@@ -460,35 +460,16 @@ struct Event {
     engine_version: Option<String>,
 }
 
-// Retained after upload, separate from the delivery queue. Keep only the
-// diagnostic/session UUIDs, a timestamp, a fixed step and numeric codes.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FailureSummary {
-    diagnostic_id: uuid::Uuid,
-    playback_session_id: Option<uuid::Uuid>,
-    occurred_at_ms: u64,
-    failure_step: String,
-    http_status: Option<u16>,
-    mpv_error: Option<i32>,
-}
-
-const HISTORY_LIMIT: usize = 10;
-
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
 struct Stored {
-    recent_failures: Vec<FailureSummary>,
     enabled: bool,
-    last_id: Option<String>,
     events: Vec<Event>,
 }
 impl Default for Stored {
     fn default() -> Self {
         Self {
             enabled: true,
-            recent_failures: Vec::new(),
-            last_id: None,
             events: Vec::new(),
         }
     }
@@ -498,8 +479,6 @@ impl Default for Stored {
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticSettings {
     pub enabled: bool,
-    recent_failures: Vec<FailureSummary>,
-    last_id: Option<String>,
 }
 
 struct Inner {
@@ -518,11 +497,21 @@ pub struct Diagnostics {
 
 impl Diagnostics {
     pub fn open(path: PathBuf, version: String) -> Arc<Self> {
-        let stored = fs::read(&path)
+        let (stored, migrate) = fs::read(&path)
             .ok()
-            .and_then(|value| serde_json::from_slice::<Stored>(&value).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .and_then(|data| {
+                // Older clients kept display history even after upload. Drop it on
+                // open without waiting for another playback or touching pending events.
+                let legacy = data.get("recent_failures").is_some() || data.get("last_id").is_some();
+                if data["enabled"] == false {
+                    let pending = data["events"].as_array().is_some_and(|rows| !rows.is_empty());
+                    return Some((Stored { enabled: false, events: Vec::new() }, legacy || pending));
+                }
+                serde_json::from_value::<Stored>(data).ok().map(|stored| (stored, legacy))
+            })
             .unwrap_or_default();
-        Arc::new(Self {
+        let diagnostics = Arc::new(Self {
             path,
             version,
             http: reqwest::Client::builder()
@@ -536,7 +525,12 @@ impl Diagnostics {
                 last_sent: None,
                 generation: 0,
             }),
-        })
+        });
+        if migrate {
+            let state = diagnostics.inner.lock().unwrap();
+            let _ = diagnostics.persist(&state.stored);
+        }
+        diagnostics
     }
 
     fn persist(&self, data: &Stored) -> Result<(), AppError> {
@@ -566,8 +560,6 @@ impl Diagnostics {
         let state = self.inner.lock().unwrap();
         DiagnosticSettings {
             enabled: state.stored.enabled,
-            recent_failures: state.stored.recent_failures.clone(),
-            last_id: state.stored.last_id.clone(),
         }
     }
 
@@ -577,8 +569,6 @@ impl Diagnostics {
             if state.stored.enabled != enabled {
                 let updated = Stored {
                     enabled,
-                    recent_failures: Vec::new(),
-                    last_id: None,
                     events: Vec::new(),
                 };
                 self.persist(&updated)?;
@@ -608,26 +598,6 @@ impl Diagnostics {
                     .stored
                     .events
                     .retain(|event| event.diagnostic_id != oldest);
-            }
-            if row.step == 1 {
-                state.stored.last_id = Some(row.diagnostic_id.clone());
-            }
-            if row.event == "failed" {
-                let related = state.stored.events.iter().filter(|e| e.diagnostic_id == row.diagnostic_id);
-                if let (Some(root), Ok(id)) = (root_failure(related), uuid::Uuid::parse_str(&row.diagnostic_id)) {
-                    let summary = FailureSummary {
-                        diagnostic_id: id,
-                        playback_session_id: row.playback_session_id,
-                        occurred_at_ms: row.occurred_at_ms,
-                        failure_step: failure_step(root).into(),
-                        http_status: root.http_status,
-                        mpv_error: root.what,
-                    };
-                    let recent = &mut state.stored.recent_failures;
-                    recent.retain(|entry| entry.diagnostic_id != id);
-                    recent.insert(0, summary);
-                    recent.truncate(HISTORY_LIMIT);
-                }
             }
             state.stored.events.push(row);
             let _ = self.persist(&state.stored);

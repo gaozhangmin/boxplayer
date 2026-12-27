@@ -2,7 +2,6 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
 import { toast } from 'vue-sonner'
-import { Button } from '@/components/ui/button'
 import { asAppError, isNative, nativeCall } from '@/platform/native'
 import type { PlaybackDiagnosticSettings as DiagnosticSettings } from '@/platform/usage'
 
@@ -15,7 +14,6 @@ async function refresh() {
   if (!isNative()) return
   try {
     state.value = await nativeCall<DiagnosticSettings>('playback_diagnostics_settings')
-    return true
   } catch (error) {
     toast.error(asAppError(error).message)
   }
@@ -32,17 +30,6 @@ async function change(enabled: boolean) {
   }
 }
 
-async function copy(english: boolean, selected?: string) {
-  if (!(await refresh()) || !state.value?.enabled) return
-  const id = selected ? state.value.recentFailures?.find(item => item.diagnosticId === selected)?.diagnosticId : state.value.lastId
-  if (!id) return
-  try {
-    await navigator.clipboard.writeText(id)
-    toast.success(english ? 'Diagnostic ID copied' : '已复制诊断编号')
-  } catch (error) {
-    toast.error(asAppError(error).message)
-  }
-}
 function refreshOnFocus() {
   if (!busy.value) void refresh()
 }
@@ -71,23 +58,6 @@ onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
         {{ english
           ? 'On by default. Sends anonymous playback and network diagnostics and basic usage statistics. Reports exclude media titles, full playback URLs, and account credentials.'
           : '默认开启。匿名上报播放和网络诊断信息及基本使用统计，不包含片名、完整播放地址或账号凭据。' }}
-      </div>
-      <details v-if="state.enabled && state.recentFailures?.length">
-        <summary class="setting-row">{{ english ? 'Recent playback failures' : '最近的播放失败' }} ({{ state.recentFailures.length }}/10)</summary>
-        <div class="settings-card-note">
-          {{ english ? 'Kept on this device. Turning off reporting clears this list.' : '仅在本机保留最近 10 条失败记录，关闭上报后清空。' }}
-        </div>
-        <div v-for="entry in state.recentFailures" :key="entry.diagnosticId" class="setting-row">
-          <span>{{ new Date(entry.occurredAtMs).toLocaleString(english ? 'en' : 'zh-CN') }}
-            · {{ entry.httpStatus ? 'HTTP ' + entry.httpStatus : entry.mpvError ? 'mpv ' + entry.mpvError : entry.failureStep }}
-            · {{ entry.diagnosticId.slice(0, 8) }}
-          </span>
-          <Button variant="outline" @click="copy(english, entry.diagnosticId)">{{ english ? 'Copy ID' : '复制编号' }}</Button>
-        </div>
-      </details>
-      <div v-if="state.enabled && state.lastId" class="setting-row">
-        <span>{{ english ? 'Most recent diagnostic ID' : '最近的诊断编号' }}</span>
-        <Button variant="outline" @click="copy(english)">{{ english ? 'Copy' : '复制' }}</Button>
       </div>
     </div>
   </section>
