@@ -84,9 +84,10 @@ async function listDirTree(dir, prefix = '') {
   return out
 }
 
-async function wdReq(method, path, body) {
+async function wdReq(method, path, body, signal) {
   const res = await fetch(`${WD_URL}${path}`, {
     method,
+    signal,
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
@@ -97,7 +98,7 @@ async function wdReq(method, path, body) {
   return json.value
 }
 
-async function wdInvoke(sessionId, cmd, payload = {}) {
+async function wdInvoke(sessionId, cmd, payload = {}, signal) {
   const result = await wdReq('POST', `/session/${sessionId}/execute/async`, {
     script: `
       const done = arguments[arguments.length - 1];
@@ -106,7 +107,7 @@ async function wdInvoke(sessionId, cmd, payload = {}) {
         .catch(err => done({ ok: false, error: String((err && err.message) || err) }));
     `,
     args: [cmd, payload],
-  })
+  }, signal)
   if (!result || result.ok !== true) {
     throw new Error(`Tauri IPC ${cmd} failed: ${JSON.stringify(result)}`)
   }
@@ -429,6 +430,118 @@ async function verifyPaginatedSearch(sessionId, fixture) {
   return { firstPage, finalPage, newQuery, titleShift, ...requests }
 }
 
+
+// The real media_window_open IPC wrapper (not window_open) used to create
+// WebView2 from the UI thread. Exercise it before native video playback.
+async function verifyWindowsFilePreviews(sid, mainHandle, dataDir) {
+  const sourceId = 'qa-directory-list'
+  const dir = join(dataDir, sourceId, 'zz-Child')
+  const imageName = 'Preview QA.png'
+  const documentName = 'Preview QA.json'
+  const marker = 'BoxPlayer BP183 preview fixture'
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABgCAIAAAAip+O/AAAApklEQVR4nO3PUQkAIBTAwNfFjBYxsSH8OITBAtxm7fN1wwUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY0oAUNaEEDWtCAFjSgBQ1oQQNa0IAWNKAFDWhBA1rQgBY8dgEgEvGWiuTa+AAAAABJRU5ErkJggg==', 'base64')
+  await writeFile(join(dir, imageName), image, { flag: 'wx' })
+  const handlesPath = `/session/${sid}/window/handles`
+  const windowPath = `/session/${sid}/window`
+  const scriptPath = `/session/${sid}/execute/sync`
+  const bounded = () => AbortSignal.timeout(20000)
+  const select = handle => wdReq('POST', windowPath, { handle }, bounded())
+  const switchMain = () => select(mainHandle)
+  const call = (command, payload) => wdInvoke(sid, command, payload, bounded())
+  const until = async (read, description) => {
+    const deadline = Date.now() + 15000
+    do {
+      const result = await read()
+      if (result) return result
+      await new Promise(resolve => setTimeout(resolve, 150))
+    } while (Date.now() < deadline)
+    throw new Error(`Timed out waiting for ${description}`)
+  }
+  const evaluate = script => wdReq('POST', scriptPath, { script, args: [] }, bounded())
+  const request = (view, name, size) => ({
+    kind: 'preview', payload: { view, file: {sourceId, fileId: 'zz-Child/' + name, name, size} },
+  })
+  const open = (view, name, size) => call('media_window_open', request(view, name, size))
+  const openConcurrent = async (view, name, size) => {
+    const result = await wdReq('POST', `/session/${sid}/execute/async`, {
+      script: `
+        const done = arguments[arguments.length - 1];
+        const send = () => window.__TAURI_INTERNALS__.invoke('media_window_open', arguments[0]);
+        Promise.all([send(), send()]).then(() => done({ok:true})).catch(e => done({ok:false,error:String(e.message || e)}));
+      `,
+      args: [request(view, name, size)],
+    }, bounded())
+    if (!result.ok) throw new Error('Concurrent preview open failed: ' + JSON.stringify(result))
+  }
+  const imageReady = () => evaluate(`
+    return Array.from(document.querySelectorAll('.image-preview-page img'))
+      .some(img => img.naturalWidth === 64 && img.naturalHeight === 96)
+  `)
+  const create = async (view, name, size) => {
+    const before = await wdReq('GET', handlesPath, undefined, bounded())
+    await open(view, name, size)
+    console.log(`BP183 ${view}: media_window_open acknowledged; prior handle count=${before.length}`)
+    let handle
+    try {
+      handle = await until(async () => (await wdReq('GET', handlesPath, undefined, bounded()))
+        .find(h => !before.includes(h)), 'new native preview window')
+    } catch (error) {
+      // Distinguish a WebDriver enumeration issue from a nonresponsive app.
+      const handles = await wdReq('GET', handlesPath, undefined, bounded()).catch(() => [])
+      const responsive = await call('runtime_info').then(() => true, () => false)
+      const native = spawnSync('pwsh', ['-NoProfile', '-Command', 'Get-Process -Name boxplayer -ErrorAction SilentlyContinue | Select-Object Responding,MainWindowTitle | ConvertTo-Json -Compress'], {encoding:'utf8', timeout:5000})
+      console.error(`BP183 ${view}: observed handle count=${handles.length}; main IPC responsive=${responsive}; native process=${native.stdout?.trim() || "unavailable"}`)
+      throw error
+    }
+    const after = await wdReq('GET', handlesPath, undefined, bounded())
+    if (after.filter(h => !before.includes(h)).length !== 1) throw new Error('Duplicate preview windows')
+    await select(handle)
+    return handle
+  }
+  const close = async handle => {
+    // Use the actual WindowBar close action, not WebDriver DELETE /window:
+    // the previous native run lost its driver target after DELETE but could
+    // not enumerate the next preview. Exercise the product's own close path.
+    const requested = await evaluate(`
+      const close = document.querySelector('.window-bar .window-controls > button:last-child');
+      if (!(close instanceof HTMLButtonElement) || close.disabled) return false;
+      setTimeout(() => close.click(), 50);
+      return true;
+    `)
+    if (!requested) throw new Error('Native preview close control unavailable')
+    await switchMain()
+    await until(async () => !(await wdReq('GET', handlesPath, undefined, bounded())).includes(handle), 'preview close')
+    // A hung IPC/event loop would prevent this post-close native command.
+    await call('runtime_info')
+  }
+  // First prove creation without overlapping focus requests while the WebView mounts.
+  const first = await create('image', imageName, image.length)
+  await until(imageReady, 'decoded preview image')
+  console.log('BP183 image decoded; testing concurrent reuse of mounted preview')
+  await switchMain()
+  const beforeReuse = await wdReq('GET', handlesPath, undefined, bounded())
+  await openConcurrent('image', imageName, image.length)
+  const afterReuse = await wdReq('GET', handlesPath, undefined, bounded())
+  if (afterReuse.length !== beforeReuse.length || !afterReuse.includes(first) || !beforeReuse.every(h => afterReuse.includes(h))) {
+    throw new Error('Concurrent reuse created or replaced a native preview window')
+  }
+  await select(first)
+  await until(imageReady, 'decoded image after concurrent reuse')
+  await close(first)
+  const document = Buffer.from(JSON.stringify({ note: marker }), 'utf8')
+  const second = await create('code', documentName, document.length)
+  await until(() => evaluate("return Boolean(document.querySelector('.media-load-failure [role=alert]'))"), 'missing-file error')
+  await writeFile(join(dir, documentName), document, { flag: 'wx' })
+  await evaluate("document.querySelector('.media-load-failure button').click(); return true")
+  await until(() => evaluate("return document.querySelector('.code-preview-page .fullwidthcode')?.textContent.includes('BoxPlayer BP183 preview fixture')"), 'document after retry')
+  await switchMain()
+  await open('image', imageName, image.length)
+  await select(second)
+  await until(imageReady, 'image after replacing an open document preview')
+  await close(second)
+  return { imageDecoded: true, documentRendered: true, errorAndRetry: true, reuseAndClose: true, concurrentSingleWindow: true }
+}
+
 async function runNativeWebdriver(bin, dataDir, platform, directoryFixture, searchFixture) {
   const summary = { mode: `${platform}-webdriver`, dataDir, windows: [], screenshots: [] }
   await waitForHttp(`${WD_URL}/status`, 30000)
@@ -516,6 +629,11 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture, sear
       { kind: 'player', view: undefined, file: 'l2-native-player.png' },
     ]) {
       const checkPlayback = win.kind === 'player'
+      if (checkPlayback && platform === 'windows') {
+        summary.filePreviews = await verifyWindowsFilePreviews(sid, mainHandle, dataDir)
+        console.log('BP183 native preview sequence passed; continuing native video regression')
+        knownHandles = new Set(await wdReq('GET', `/session/${sid}/window/handles`))
+      }
       const fixture = join(outDir, 'l2-video.mp4')
       if (checkPlayback) {
         const ffmpeg = spawnSync(process.env.BOXPLAYER_FFMPEG || 'ffmpeg', [
@@ -574,7 +692,7 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture, sear
       }
     }
   } finally {
-    await wdReq('DELETE', `/session/${sid}`).catch(() => {})
+    await wdReq('DELETE', `/session/${sid}`, undefined, AbortSignal.timeout(20000)).catch(() => {})
   }
 
   await new Promise(r => setTimeout(r, 1200))
@@ -619,7 +737,7 @@ async function runNativeWebdriver(bin, dataDir, platform, directoryFixture, sear
   } finally {
     if (searchAccount) await wdInvoke(sid, 'account_remove', { accountId: searchAccount.id })
       .catch(error => console.warn('Could not remove the isolated QA account:', String(error)))
-    await wdReq('DELETE', `/session/${sid}`).catch(() => {})
+    await wdReq('DELETE', `/session/${sid}`, undefined, AbortSignal.timeout(20000)).catch(() => {})
   }
 
   return summary
