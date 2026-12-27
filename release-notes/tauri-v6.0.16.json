@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.16",
+  "base_tag": "v6.0.15",
+  "base_commit": "02c579bbb3c9c08a9d3fba497c9502a42ffbcf8b",
+  "diff_sha256": "1d06923c8bb80b7ee7d863ff45ba099dd133b9f9c251ee797390fb33d6fac80a",
+  "notes": {
+    "zh-Hans": "### 修复\n- 修复远程视频首次读取中断后被误判为格式错误的问题，支持重新获取媒体探测数据。\n- 改善阿里云盘播放被拒绝后的换链逻辑，在可用时采用新返回的原始直链。\n- 修复播放恢复耗尽后重复尝试的问题，允许切换播放队列项目；改善 Windows 自定义运行库不完整时向安装包自带运行库的回退逻辑。\n- 修复首页栏目编辑影响其他媒体服务器自动发现新栏目的问题。\n\n### 优化\n- 改善 HLS 子请求、无效媒体响应和播放器运行库相关错误的识别；播放诊断统一由匿名数据上报开关控制。",
+    "zh-Hant": "### 修正\n- 修正遠端影片首次讀取中斷後被誤判為格式錯誤的問題，支援重新取得媒體探測資料。\n- 改善阿里雲盤播放遭拒後的換連結邏輯，在可用時採用新回傳的原始直連。\n- 修正播放復原耗盡後重複嘗試的問題，允許切換播放佇列項目；改善 Windows 自訂執行階段程式庫不完整時回退至安裝套件內建程式庫的邏輯。\n- 修正首頁欄目編輯影響其他媒體伺服器自動探索新欄目的問題。\n\n### 最佳化\n- 改善 HLS 子請求、無效媒體回應及播放器執行階段程式庫相關錯誤的辨識；播放診斷統一由匿名資料回報開關控制。",
+    "en-US": "### Fixed\n- Retry the initial media probe when an interrupted remote video read was incorrectly classified as an unsupported format.\n- Improve Aliyun Drive link recovery after access denial by using a newly returned original direct URL when available.\n- Stop repeated playback attempts after recovery is exhausted and allow switching queue items; improve fallback to the bundled Windows playback runtime if a custom runtime is incomplete.\n- Prevent home section edits from affecting automatic discovery of new sections on unrelated media server accounts.\n\n### Improved\n- Better distinguish HLS child request failures, invalid media responses, and player runtime errors. Playback diagnostics are controlled by the anonymous reporting setting."
+  }
+}
