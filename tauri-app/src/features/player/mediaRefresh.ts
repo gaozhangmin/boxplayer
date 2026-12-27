@@ -22,7 +22,7 @@ export async function listenForMediaRefresh(sources: { accounts: Account[]; refr
     void resolve(payload)
   }).catch(error => { stopCancellation(); throw error })
 
-  async function resolve({ requestId, sourceId, accountId, fileId }: RefreshRequest) {
+  async function resolve({ requestId, sourceId, accountId, fileId, accessDenied }: RefreshRequest) {
     if (pending.has(requestId)) return
     const controller = mediaRefreshController(requestId)
     pending.set(requestId, controller)
@@ -43,7 +43,7 @@ export async function listenForMediaRefresh(sources: { accounts: Account[]; refr
       }
       if (account) media = await driver(account).resolve(account, {
         id: fileId, name: '', isDirectory: false, size: 0, playable: true,
-      }, signal)
+      }, signal, { accessDenied: accessDenied === true })
     } catch (cause) {
       if (!signal.aborted) {
         refreshError = refreshErrorMessage(cause)

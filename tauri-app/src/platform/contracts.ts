@@ -238,4 +238,4 @@ export interface AccountSyncRollbackResult {
   hasRollback: boolean
 }
 export interface MigrationReport { applied: boolean; sourceCount: number; positionCount: number; mediaCount?: number; backupId?: string|null; preferences?:Record<string,string> }
-export interface RefreshRequest { requestId: string; sourceId: string; accountId: string; fileId: string }
+export interface RefreshRequest { accessDenied?: boolean; requestId: string; sourceId: string; accountId: string; fileId: string }

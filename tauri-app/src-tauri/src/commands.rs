@@ -58,6 +58,7 @@ pub struct Backend {
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RefreshRequest {
+    access_denied: bool,
     request_id: String,
     source_id: String,
     account_id: String,
@@ -72,7 +73,7 @@ impl Backend {
         let library=Library::open(dir)?;
         crate::document_reading::recover(&library)?;
         let identity_library=library.clone();
-        let gateway = Gateway::with_identity(Arc::new(move |media| {
+        let gateway = Gateway::with_source_refresh(Arc::new(move |media, access_denied| {
             let app = app.clone();
             let pending = pending.clone();
             Box::pin(async move {
@@ -107,6 +108,7 @@ impl Backend {
                     cancel,
                 });
                 let request = RefreshRequest {
+                    access_denied,
                     request_id: request_id.clone(),
                     source_id: media.source_id,
                     account_id: media.account_id,

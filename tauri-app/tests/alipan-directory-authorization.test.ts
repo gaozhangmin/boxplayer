@@ -77,3 +77,26 @@ it('resolves a complete path by following the same account and drive through all
     { drive_id: 'drive', file_id: 'folder' },
   ])
 })
+
+it('replaces a denied CDN link with the fresh signed original for the same file', async () => {
+  const item = { id: JSON.stringify({ driveId: 'drive', fileId: 'video' }), name: '', isDirectory: false, size: 0, playable: true }
+  const original = 'https://origin.test/clip.mp4?sig=s%2B3+4%3D&part=2&part=1'
+  vi.mocked(json)
+    .mockResolvedValueOnce({ cdn_url: 'https://cdn.test/old', url: 'https://origin.test/stale' })
+    .mockResolvedValueOnce({ cdn_url: 'https://cdn.test/new', url: original })
+  expect((await alipan.resolve(account, item)).url).toBe('https://cdn.test/old')
+  const replacement = await alipan.resolve(account, item, undefined, { accessDenied: true })
+  expect(replacement).toMatchObject({ url: original, accountId: account.id, fileId: item.id })
+  expect(replacement.headers).toEqual({ Referer: 'https://www.aliyundrive.com/' })
+  expect(json).toHaveBeenCalledTimes(2)
+})
+
+it.each([undefined, '', 'bad', 'file:///private', 'https://user:pass@origin.test/clip', 'http://origin.test/clip'])(
+  'keeps a valid HTTPS CDN URL when no safe alternate is available (%s)', async url => {
+    vi.mocked(json).mockResolvedValueOnce({ cdn_url: 'https://cdn.test/new', url })
+    const item = { id: root, name: '', isDirectory: false, size: 0, playable: true }
+    const result = await alipan.resolve(account, item, undefined, { accessDenied: true })
+    expect(result.url).toBe('https://cdn.test/new')
+    expect(json).toHaveBeenCalledTimes(1)
+  },
+)

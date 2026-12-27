@@ -83,7 +83,7 @@ export const alipan:SourceDriver={
   if (cursor) return listOnChannel(account,parent,cursor,endpoint,signal)
   return withPairedAuthorization(() => listOnChannel(account,parent,undefined,endpoint,signal), listUsingOpenAuthorization)
  },
- async resolve(account,item,signal){
+ async resolve(account,item,signal,retry){
   const endpoint=channel(account)
   const {driveId,fileId}=location(item.id)
   const requestOptions: JsonRequestOptions = signal ? [JSON.parse, {}, signal] : []
@@ -97,7 +97,20 @@ export const alipan:SourceDriver={
   const data = endpoint.web
     ? await withPairedAuthorization(() => resolve(endpoint), () => resolve(openChannel))
     : await resolve(endpoint)
-  const url=new URL(data.cdn_url||data.url||'');if(!['http:','https:'].includes(url.protocol)||url.username||url.password)throw new Error('阿里云盘下载地址无效')
-  return{schemaVersion:1,sourceId:account.id,accountId:account.id,fileId:item.id,url:url.href,headers:{Referer:'https://www.aliyundrive.com/'}}
+  // Refreshing a denied CDN URL can return another signature for the same CDN.
+  // Use the original supplied in this response only. Never replay an old URL.
+  let selected = data.cdn_url || data.url
+  if (retry?.accessDenied && data.cdn_url && data.url) {
+    try {
+      const direct = new URL(data.url)
+      if (direct.protocol === 'https:' && !direct.username && !direct.password) selected = data.url
+    } catch {
+      // A malformed optional original must not discard a usable CDN link.
+    }
+  }
+  const url = new URL(selected || '')
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('阿里云盘下载地址无效')
+  return { schemaVersion: 1, sourceId: account.id, accountId: account.id, fileId: item.id,
+    url: url.href, headers: { Referer: 'https://www.aliyundrive.com/' } }
  }
 }

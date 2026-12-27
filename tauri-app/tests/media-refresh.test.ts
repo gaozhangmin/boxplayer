@@ -96,3 +96,14 @@ describe('playback media refresh', () => {
     stop()
   })
 })
+
+it('propagates a denied stream retry without exposing the old signed URL', async () => {
+  vi.mocked(nativeCall).mockResolvedValue(true)
+  resolve.mockReset().mockResolvedValue(media)
+  const stop = await listenForMediaRefresh({ accounts: [{ ...account, providerId: 'aliyun' }], refresh })
+  try {
+    emit('media:refresh-request', { ...request, accessDenied: true })
+    await vi.waitFor(() => expect(resolve).toHaveBeenCalledOnce())
+    expect(resolve.mock.calls[0]?.[3]).toEqual({ accessDenied: true })
+  } finally { stop() }
+})

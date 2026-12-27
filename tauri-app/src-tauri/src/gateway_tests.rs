@@ -545,6 +545,35 @@ async fn cancelling_before_registration_prevents_the_request_from_starting() {
 }
 
 #[tokio::test]
+async fn only_a_denied_stream_requests_an_alternate_link_and_preserves_range() {
+    let f = fixture().await;
+    let alternate = fixture().await;
+    for replacement in ["/media", "/expired"] {
+        let base = f.base.clone();
+        let second = alternate.base.clone();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let observed = calls.clone();
+        let gateway = Gateway::with_source_refresh(Arc::new(move |mut media, denied| {
+            observed.lock().unwrap().push(denied);
+            media.url = if denied { format!("{second}{replacement}") } else { format!("{base}/expired") };
+            Box::pin(async move { Ok(media) })
+        }), Arc::new(|media| Ok(media.clone()))).unwrap();
+        let initial = gateway.resolve_queue_item(media(&f.base, "/unused")).await.unwrap();
+        let stream = gateway.register(initial).await.unwrap();
+        let response = Client::new().get(&stream).header("range", "bytes=10-29").send().await.unwrap();
+        if replacement == "/media" {
+            assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(response.bytes().await.unwrap().as_ref(), &SAMPLE[10..30]);
+        } else {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        assert_eq!(*calls.lock().unwrap(), [false, true]);
+        assert_eq!(gateway.last_diagnostic_snapshot(&stream).await.unwrap().last_auth_refresh, Some("origin_changed"));
+        gateway.revoke(&stream).await;
+    }
+}
+
+#[tokio::test]
 async fn proxy_refreshes_expired_url_preserves_range_and_subtitle_identity() {
     let f = fixture().await;
     let g = gateway(&f);

@@ -145,6 +145,7 @@ pub struct HttpResponse {
 }
 pub type RefreshFuture = Pin<Box<dyn Future<Output = Result<ResolvedMedia, AppError>> + Send>>;
 pub type RefreshHook = Arc<dyn Fn(ResolvedMedia) -> RefreshFuture + Send + Sync>;
+type SourceRefreshHook = Arc<dyn Fn(ResolvedMedia, bool) -> RefreshFuture + Send + Sync>;
 pub type IdentityHook = Arc<dyn Fn(&ResolvedMedia) -> Result<ResolvedMedia, AppError> + Send + Sync>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProxyFailure {
@@ -334,7 +335,7 @@ pub struct Gateway {
     server_selections: Mutex<HashMap<String, (std::time::Instant, Arc<crate::server_playback::Selection>)>>,
     requests: Mutex<RequestRegistry>,
     resources: RwLock<HashMap<String, Arc<Resource>>>,
-    refresh: RefreshHook,
+    refresh: SourceRefreshHook,
     identity: IdentityHook,
     base: tokio::sync::OnceCell<String>,
     network_diagnostics: Mutex<Option<Arc<crate::network_diagnostics::NetworkDiagnostics>>>,
@@ -485,14 +486,18 @@ impl Gateway {
         &self,
         original: ResolvedMedia,
     ) -> Result<ResolvedMedia, AppError> {
-        self.resolve_media(original, &self.refresh).await
+        self.resolve_media(original, None, false).await
     }
-    async fn resolve_media(&self, original: ResolvedMedia, refresh: &RefreshHook) -> Result<ResolvedMedia, AppError> {
+    async fn resolve_media(&self, original: ResolvedMedia, variant: Option<&RefreshHook>, access_denied: bool) -> Result<ResolvedMedia, AppError> {
         let original=self.canonical_media(&original)?;
         // A configured share may try its primary and four alternate addresses.
         // The refresh hook applies the account-specific deadline.
+        let pending = match variant {
+            Some(resolve) => resolve(original.clone()),
+            None => (self.refresh)(original.clone(), access_denied),
+        };
         let resolved =
-            tokio::time::timeout(Duration::from_secs(35), refresh(original.clone()))
+            tokio::time::timeout(Duration::from_secs(35), pending)
                 .await
                 .map_err(|_| failure("REFRESH_TIMEOUT", "Queue resolver timed out"))??;
         if resolved.account_id != original.account_id
@@ -518,6 +523,9 @@ impl Gateway {
         Self::with_identity(refresh,Arc::new(|media|Ok(media.clone())))
     }
     pub fn with_identity(refresh:RefreshHook,identity:IdentityHook)->Result<Arc<Self>,AppError>{
+        Self::with_source_refresh(Arc::new(move |media, _| refresh(media)), identity)
+    }
+    pub(crate) fn with_source_refresh(refresh: SourceRefreshHook, identity: IdentityHook) -> Result<Arc<Self>, AppError> {
         crate::network_proxy::client()?;
         Ok(Arc::new(Self {
             subtitles: Default::default(),
@@ -680,7 +688,7 @@ impl Gateway {
         }
         let canonical=self.canonical_media(&media)?;
         let media=if canonical.file_id!=media.file_id||canonical.url=="boxplayer-queue:" {
-            self.resolve_media(canonical, variant_refresh.as_ref().unwrap_or(&self.refresh)).await?
+            self.resolve_media(canonical, variant_refresh.as_ref(), false).await?
         }else{media};
         parsed_url(&media.url)?;
         if media.schema_version != 1
@@ -800,8 +808,7 @@ impl Gateway {
             result = async {
                 let _guard = resource.refresh_lock.lock().await;
                 let original = resource.media.lock().await.clone();
-                let refresh = resource.variant_refresh.as_ref().unwrap_or(&self.refresh);
-                let resolved = self.resolve_media(original, refresh).await?;
+                let resolved = self.resolve_media(original, resource.variant_refresh.as_ref(), false).await?;
                 let mut current = resource.media.lock().await;
                 if resource.cancel.is_cancelled() {
                     return Ok(false);
@@ -1386,7 +1393,7 @@ impl Gateway {
             let _refresh = resource.refresh_lock.lock().await;
             let mut refreshed = resource.media.lock().await.clone();
             if refreshed.url == root_media.url && refreshed.headers == root_media.headers {
-                refreshed = self.resolve_media(root_media.clone(), resource.variant_refresh.as_ref().unwrap_or(&self.refresh))
+                refreshed = self.resolve_media(root_media.clone(), resource.variant_refresh.as_ref(), !child)
                     .await.inspect_err(|_| {
                         if !child {
                             *resource.last_auth_refresh.lock().unwrap() = Some("resolve_failed");
@@ -1401,7 +1408,9 @@ impl Gateway {
             }
             // Only classify the root retry. Never retain links, headers or account data.
             if !child {
-                let outcome = if refreshed.url != root_media.url {
+                let outcome = if !same_origin(&parsed_url(&root_media.url)?, &parsed_url(&refreshed.url)?) {
+                    "origin_changed"
+                } else if refreshed.url != root_media.url {
                     "url_changed"
                 } else if refreshed.headers != root_media.headers {
                     "headers_changed"
