@@ -5,6 +5,9 @@ use std::{
     sync::{Mutex, OnceLock, atomic::{AtomicBool, Ordering}},
 };
 use tauri::{Emitter, Manager};
+// Serialize media-window IPC requests now that they run on the command pool.
+// No UI callback, close handler or media_window_state acquires this lock.
+static MEDIA_OPEN: Mutex<()> = Mutex::new(());
 static MUSIC_DETACHED: AtomicBool = AtomicBool::new(false);
 pub fn music_is_detached() -> bool { MUSIC_DETACHED.load(Ordering::SeqCst) }
 pub fn music_closed(app: &tauri::AppHandle) -> bool {
@@ -39,7 +42,9 @@ pub fn media_window_state(window: tauri::WebviewWindow) -> Value {
         .and_then(|v| v.get(window.label()).cloned())
         .unwrap_or(Value::Null)
 }
-#[tauri::command]
+// Like window_open, this IPC entry point must dispatch off the UI thread on Windows.
+// A direct Rust call to window_open does not run its command wrapper.
+#[tauri::command(async)]
 pub fn media_window_open(
     app: tauri::AppHandle,
     window: tauri::WebviewWindow,
@@ -56,6 +61,10 @@ pub fn media_window_open(
     if payload.to_string().len() > 1024 * 1024 {
         return Err(AppError::new("MEDIA_WINDOW", "媒体窗口数据过大", false));
     }
+    // Keep payload publication, creation/reuse and event ordering together.
+    // emit() queues delivery; it does not await a frontend handler. Payload locks
+    // remain scoped to their individual statements, never the window builder.
+    let _open = MEDIA_OPEN.lock().map_err(|_| AppError::new("MEDIA_WINDOW", "媒体窗口锁定失败", true))?;
     if kind == "music" {
         let destination = music_destination(window.label(), &payload, MUSIC_DETACHED.load(Ordering::SeqCst))?;
         if destination == "recall" {
