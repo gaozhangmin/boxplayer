@@ -767,7 +767,7 @@ async fn changed_hls_session_invalidates_old_child_links() {
     let upstream = Url::parse(&format!("{}/hls/master.m3u8", f.base)).unwrap();
     let old = resource.hls.wrap(&local, &upstream, "key.bin").unwrap();
     let old_generation = resource.hls.generation();
-    let (old_target, _) = resource.hls.open(old.rsplit('/').next().unwrap()).unwrap();
+    let (old_target, old_role) = resource.hls.open(old.rsplit('/').next().unwrap()).unwrap();
     let client = Client::new();
     let rejected = client.get(&old).send().await.unwrap();
     assert_eq!(rejected.status(), StatusCode::BAD_GATEWAY);
@@ -780,7 +780,7 @@ async fn changed_hls_session_invalidates_old_child_links() {
             Method::GET,
             HeaderMap::new(),
             token,
-            Some((old_target, old_generation)),
+            Some((old_target, old_generation, old_role)),
         )
         .await
         .err()
