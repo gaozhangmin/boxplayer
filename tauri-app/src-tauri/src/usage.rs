@@ -10,6 +10,37 @@ use tauri::Manager;
 use uuid::Uuid;
 
 const DAY: u64 = 86_400_000;
+
+// A closed set of existing native error codes; never send a provider response,
+// error message, or arbitrary string. Older queued events can omit this field.
+fn media_server_source_add_failure_code(code: &str) -> &str {
+    match code {
+        "LOGIN_BUSY"
+        | "LOGIN_BAD_REQUEST"
+        | "LOGIN_AUTH_REQUIRED"
+        | "LOGIN_FORBIDDEN"
+        | "LOGIN_ENDPOINT"
+        | "LOGIN_RATE_LIMITED"
+        | "LOGIN_SERVER_ERROR"
+        | "LOGIN_RESPONSE_INVALID"
+        | "LOGIN_FAILED"
+        | "INVALID_USER_AGENT"
+        | "URL_INVALID"
+        | "HTTP_NETWORK"
+        | "HTTP_BODY"
+        | "BODY_LIMIT"
+        | "TIMEOUT"
+        | "PROXY_INVALID"
+        | "REDIRECT_INVALID"
+        | "REDIRECT_LIMIT"
+        | "REDIRECT_ORIGIN"
+        | "HEADER_INVALID"
+        | "ACCOUNT_INVALID"
+        | "ACCOUNT_STORAGE"
+        | "CREDENTIAL_STORE" => code,
+        _ => "UNKNOWN",
+    }
+}
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -115,6 +146,7 @@ impl Data {
         source: &str,
         view: Option<&str>,
         ms: Option<u64>,
+        failure_code: Option<&str>,
         at: u64,
     ) -> bool {
         if action == "feature_used" {
@@ -142,7 +174,13 @@ impl Data {
                 let Some(id) = view.and_then(|id| Uuid::parse_str(id).ok()) else {
                     return false;
                 };
-                self.emit(action, json!({"attempt_id":id,"source":provider}), at);
+                let mut props = json!({"attempt_id":id,"source":provider});
+                if action == "source_add_failed" && matches!(provider, "emby" | "jellyfin") {
+                    if let Some(code) = failure_code {
+                        props["failure_code"] = json!(media_server_source_add_failure_code(code));
+                    }
+                }
+                self.emit(action, props, at);
             }
             "success" | "player_failed" => {
                 let latency = match ms {
@@ -326,6 +364,11 @@ fn capture(row: &Value, verification: bool) -> Option<Value> {
         };
         props[target] = row[key].clone();
     }
+    if name == "source_add_failed" && matches!(row["source"].as_str(), Some("emby" | "jellyfin")) {
+        if let Some(code) = row["failure_code"].as_str() {
+            props["failure_code"] = json!(media_server_source_add_failure_code(code));
+        }
+    }
     let timestamp = chrono::DateTime::from_timestamp_millis(row["occurred_at_ms"].as_i64()?)?;
     Some(json!({"event":format!("bp_{name}"),"uuid":row["event_id"],
         "timestamp":timestamp.to_rfc3339(),"properties":props,
@@ -359,6 +402,7 @@ pub fn usage_event(
     ms: Option<u64>,
     view: Option<String>,
     source: Option<String>,
+    failure_code: Option<String>,
 ) -> Result<String, String> {
     if cfg!(debug_assertions) {
         return Ok(String::new());
@@ -442,6 +486,7 @@ pub fn usage_event(
                 source.as_deref().unwrap_or("unknown"),
                 view.as_deref(),
                 ms,
+                failure_code.as_deref(),
                 at,
             ) {
                 return Ok(result);
@@ -490,8 +535,8 @@ mod tests {
         let mut d = Data::default();
         d.install = Some(Uuid::new_v4());
         let id = Uuid::new_v4().to_string();
-        assert!(d.detail("player_failed", "cloud", Some(&id), None, 1));
-        assert!(d.detail("success", "web", Some("private"), Some(42), 2));
+        assert!(d.detail("player_failed", "cloud", Some(&id), None, None, 1));
+        assert!(d.detail("success", "web", Some("private"), Some(42), None, 2));
         assert_eq!(capture(&d.events[0], true).unwrap()["properties"]["attempt_id"], id);
         assert!(capture(&d.events[1], true).unwrap()["properties"].get("attempt_id").is_none());
     }
@@ -502,8 +547,8 @@ mod tests {
         d.install = Some(Uuid::new_v4());
         assert!(d.snapshot(Some("bp_private"), 1));
         assert!(!d.snapshot(Some("bp_private"), 2));
-        assert!(!d.detail("feature_used", "private", None, None, 1));
-        d.detail("success", "private", None, Some(500), 1);
+        assert!(!d.detail("feature_used", "private", None, None, None, 1));
+        d.detail("success", "private", None, Some(500), None, 1);
         assert!(!serde_json::to_string(&d.events)
             .unwrap()
             .contains("private"));
@@ -515,9 +560,9 @@ mod tests {
         let mut d = Data::default();
         d.install = Some(Uuid::new_v4());
         let attempt = Uuid::new_v4().to_string();
-        assert!(d.detail("source_add_start", "emby", Some(&attempt), None, 1));
-        assert!(d.detail("source_add_cancelled", "emby", Some(&attempt), None, 2));
-        assert!(!d.detail("source_add_cancelled", "emby", Some("not-a-uuid"), None, 3));
+        assert!(d.detail("source_add_start", "emby", Some(&attempt), None, None, 1));
+        assert!(d.detail("source_add_cancelled", "emby", Some(&attempt), None, None, 2));
+        assert!(!d.detail("source_add_cancelled", "emby", Some("not-a-uuid"), None, None, 3));
         assert_eq!(d.events.len(), 2);
         assert!(!requires_server(&d.events[1]));
         let direct = capture(&d.events[1], true).unwrap();
@@ -528,6 +573,35 @@ mod tests {
         assert!(direct["properties"]["url"].is_null());
         assert!(direct["properties"]["error"].is_null());
         assert!(direct["properties"]["credentials"].is_null());
+    }
+
+
+    #[test]
+    fn media_server_failure_code_is_closed_and_exclusive() {
+        let mut d = Data::default();
+        d.install = Some(Uuid::new_v4());
+        let id = Uuid::new_v4().to_string();
+        assert!(d.detail("source_add_start", "emby", Some(&id), None, Some("LOGIN_FORBIDDEN"), 1));
+        assert!(d.detail("source_add_success", "emby", Some(&id), None, Some("LOGIN_FORBIDDEN"), 2));
+        assert!(d.detail("source_add_cancelled", "emby", Some(&id), None, Some("LOGIN_FORBIDDEN"), 3));
+        assert!(d.detail("source_add_failed", "emby", Some(&id), None, Some("LOGIN_FORBIDDEN"), 4));
+        assert!(d.detail("source_add_failed", "jellyfin", Some(&id), None, Some("CREDENTIAL_STORE"), 5));
+        assert!(d.detail("source_add_failed", "emby", Some(&id), None, Some("https://synthetic.invalid/PRIVATE"), 6));
+        assert!(d.detail("source_add_failed", "webdav", Some(&id), None, Some("LOGIN_FORBIDDEN"), 7));
+        assert!(d.detail("source_add_failed", "emby", Some(&id), None, None, 8));
+        let values: Vec<_> = d.events.iter().map(|event| capture(event, true).unwrap()["properties"]["failure_code"].clone()).collect();
+        assert_eq!(values, vec![Value::Null, Value::Null, Value::Null, json!("LOGIN_FORBIDDEN"),
+            json!("CREDENTIAL_STORE"), json!("UNKNOWN"), Value::Null, Value::Null]);
+        assert!(!serde_json::to_string(&d.events).unwrap().contains("PRIVATE"));
+        assert_eq!(d.events[3]["attempt_id"], id);
+        // A malformed previously queued row still cannot leak an arbitrary code.
+        let mut row = d.events[3].clone();
+        row["failure_code"] = json!("SYNTHETIC_PRIVATE");
+        let event = capture(&row, true).unwrap();
+        assert_eq!(event["properties"]["failure_code"], "UNKNOWN");
+        assert!(!serde_json::to_string(&event).unwrap().contains("SYNTHETIC_PRIVATE"));
+        row["event_name"] = json!("source_add_success");
+        assert!(capture(&row, true).unwrap()["properties"].get("failure_code").is_none());
     }
 
     #[test]
@@ -541,6 +615,12 @@ mod tests {
             assert!(d.install.is_some());
             assert_eq!(d.events.len(), 1);
             assert_eq!(d.events[0]["event_name"], "first_open");
+        }
+        {
+            let mut d = usage.data.lock().unwrap();
+            let id = Uuid::new_v4().to_string();
+            assert!(d.detail("source_add_failed", "emby", Some(&id), None, Some("TIMEOUT"), 1));
+            assert_eq!(d.events.last().unwrap()["failure_code"], "TIMEOUT");
         }
         usage.set_enabled(false).unwrap();
         {
@@ -563,11 +643,11 @@ mod tests {
         d.snapshot(None, now());
         let id = Uuid::new_v4().to_string();
         for a in ["source_add_start", "source_add_success"] {
-            assert!(d.detail(a, "webdav", Some(&id), None, now()));
+            assert!(d.detail(a, "webdav", Some(&id), None, None, now()));
         }
-        assert!(d.detail("success", "nas", None, Some(1430), now()));
-        assert!(d.detail("feature_used", "playback_speed", None, None, now()));
-        assert!(!d.detail("feature_used", "playback_speed", None, None, now()));
+        assert!(d.detail("success", "nas", None, Some(1430), None, now()));
+        assert!(d.detail("feature_used", "playback_speed", None, None, None, now()));
+        assert!(!d.detail("feature_used", "playback_speed", None, None, None, now()));
         assert!(send(&reqwest::Client::new(), &d.events).await);
     }
     #[tokio::test]

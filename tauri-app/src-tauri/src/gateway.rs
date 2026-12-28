@@ -405,6 +405,26 @@ fn hls_url(url: &str) -> bool {
     lower.contains(".m3u8") || lower.contains("type=hls") || lower.contains("format=hls")
 }
 
+fn hls_playlist_path(url: &Url) -> bool {
+    url.path().to_ascii_lowercase().ends_with(".m3u8")
+}
+
+// A manifest must be fetched in full before its URLs can be rewritten. Only
+// known playlists use this rule; byte ranges remain valid for HLS resources.
+fn stream_range_headers(headers: &mut Headers, incoming: &HeaderMap, playlist: bool) {
+    if playlist {
+        headers.retain(|name, _| {
+            !name.eq_ignore_ascii_case("range") && !name.eq_ignore_ascii_case("if-range")
+        });
+    } else {
+        for name in ["range", "if-range"] {
+            if let Some(value) = incoming.get(name).and_then(|v| v.to_str().ok()) {
+                headers.insert(name.into(), value.into());
+            }
+        }
+    }
+}
+
 struct Resource {
     is_hls: AtomicBool,
     recovery_pending: AtomicBool,
@@ -1498,15 +1518,18 @@ impl Gateway {
         method: Method,
         incoming: HeaderMap,
         token: &str,
-        target: Option<(String, u64)>,
+        target: Option<(String, u64, &'static str)>,
     ) -> Result<Response, AppError> {
         let child = target.is_some();
+        // The role was authenticated with the sealed child URL and assigned by
+        // the HLS parser, not by the player or an extension/MIME heuristic.
+        let playlist_child = target.as_ref().is_some_and(|(_, _, role)| *role == "hls_playlist");
         let (root_media, mut generation) = {
             let media = resource.media.lock().await;
             (media.clone(), resource.hls.generation())
         };
         let mut original = root_media.clone();
-        if let Some((target, expected)) = target {
+        if let Some((target, expected, _)) = target {
             if expected != generation {
                 return Err(failure("HLS_SESSION_CHANGED", "HLS child session expired"));
             }
@@ -1518,14 +1541,9 @@ impl Gateway {
             original.url = target.into();
         }
         let mut headers = original.headers.clone();
-        for name in ["range", "if-range"] {
-            if parsed_url(&original.url)?.path().ends_with(".m3u8") {
-                continue;
-            }
-            if let Some(value) = incoming.get(name).and_then(|v| v.to_str().ok()) {
-                headers.insert(name.into(), value.into());
-            }
-        }
+        stream_range_headers(
+            &mut headers, &incoming, playlist_child || hls_playlist_path(&parsed_url(&original.url)?),
+        );
         let is_emby_stream = self.is_emby_account(&root_media.account_id)
             || headers
                 .keys()
@@ -1598,11 +1616,9 @@ impl Gateway {
             };
             generation = resource.hls.generation();
             headers = refreshed.headers;
-            for name in ["range", "if-range"] {
-                if let Some(value) = incoming.get(name).and_then(|v| v.to_str().ok()) {
-                    headers.insert(name.into(), value.into());
-                }
-            }
+            stream_range_headers(
+                &mut headers, &incoming, playlist_child || hls_playlist_path(&parsed_url(&request_url)?),
+            );
             let retry_at_ms = crate::playback_diagnostics::now_ms();
             let refresh = (!child).then(|| Url::parse(&request_url).ok().map(|url| LinkRefresh {
                 denied_at_ms,
@@ -1637,13 +1653,21 @@ impl Gateway {
         }
         let manifest = response.status().is_success()
             && method != Method::HEAD
-            && (response.url().path().to_ascii_lowercase().ends_with(".m3u8")
+            && (playlist_child || hls_playlist_path(response.url())
                 || response
                     .headers()
                     .get("content-type")
                     .and_then(|v| v.to_str().ok())
                     .is_some_and(|v| v.to_ascii_lowercase().contains("mpegurl")));
         if manifest {
+            // Even an unsolicited partial response must not become a 200
+            // response containing a truncated or re-based manifest.
+            if response.status() == StatusCode::PARTIAL_CONTENT
+                && !MediaByteRange::from_response(&response)
+                    .is_some_and(|range| range.start == 0 && range.end + 1 == range.total)
+            {
+                return Err(failure("HLS_MANIFEST", "Incomplete HLS manifest"));
+            }
             resource.is_hls.store(true, Ordering::Relaxed);
             let upstream = response.url().clone();
             let mut bytes = Vec::new();
@@ -1935,7 +1959,7 @@ async fn proxy_hls(
     let result = tokio::select! {
         biased;
         _ = cancelled.cancelled() => Err(failure("CANCELLED", "Media cancelled")),
-        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, Some((target, generation)))) =>
+        result = tokio::time::timeout(Duration::from_secs(45), gateway.stream(resource.clone(), method, headers, &token, Some((target, generation, role)))) =>
             result.map_err(|_| failure("TIMEOUT", "Media request timed out")).and_then(|value| value),
     };
     record_proxy_outcome(&resource, role, &result);

@@ -987,6 +987,144 @@ async fn hls_nested_manifests_keys_maps_and_segments_keep_auth_and_range_but_not
     assert_eq!(client.get(segments[0]).send().await.unwrap().status(), 404);
 }
 
+
+async fn opaque_hls_playlist_fixture() -> Fixture {
+    fn authorized(headers: &HeaderMap) -> bool {
+        headers.get("authorization").and_then(|value| value.to_str().ok()) == Some("Bearer test-account")
+    }
+    fn has_range(headers: &HeaderMap) -> bool {
+        headers.contains_key("range") || headers.contains_key("if-range")
+    }
+    async fn bytes(headers: HeaderMap) -> Response {
+        if !authorized(&headers) {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
+        if headers.get("range").and_then(|value| value.to_str().ok()) != Some("bytes=0-1")
+            || headers.get("if-range").and_then(|value| value.to_str().ok()) != Some("\"fixture\"")
+        {
+            return StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        }
+        (StatusCode::PARTIAL_CONTENT, [("content-range", "bytes 0-1/4")], "ab").into_response()
+    }
+    let router = Router::new()
+        .route("/master.m3u8", get(|| async {
+            ([("content-type", "application/vnd.apple.mpegurl")],
+             "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=128\nbranch?token=fixture\n#EXT-X-STREAM-INF:BANDWIDTH=256\nbad\n#EXT-X-STREAM-INF:BANDWIDTH=512\npartial\n#EXT-X-STREAM-INF:BANDWIDTH=1024\nlarge\n")
+        }))
+        .route("/branch", get(|headers: HeaderMap| async move {
+            if !authorized(&headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+            if has_range(&headers) { return StatusCode::RANGE_NOT_SATISFIABLE.into_response(); }
+            (StatusCode::FOUND, [("location", "/shifted/variant?token=fixture")]).into_response()
+        }))
+        .route("/shifted/variant", get(|headers: HeaderMap| async move {
+            if !authorized(&headers) { return StatusCode::UNAUTHORIZED.into_response(); }
+            if has_range(&headers) { return StatusCode::RANGE_NOT_SATISFIABLE.into_response(); }
+            ([("content-type", "application/octet-stream")],
+             "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXT-X-MAP:URI=\"init\"\n#EXTINF:2,\n#EXT-X-BYTERANGE:2@0\nsegment\n#EXT-X-ENDLIST\n").into_response()
+        }))
+        .route("/shifted/key", get(bytes))
+        .route("/shifted/init", get(bytes))
+        .route("/shifted/segment", get(bytes))
+        .route("/bad", get(|| async {
+            ([("content-type", "application/octet-stream")], "not a playlist")
+        }))
+        .route("/partial", get(|| async {
+            (StatusCode::PARTIAL_CONTENT,
+             [("content-type", "application/octet-stream"), ("content-range", "bytes 0-7/100")],
+             "#EXTM3U\n")
+        }))
+        .route("/large", get(|| async {
+            ([("content-type", "application/octet-stream")], vec![b'x'; 8 * 1024 * 1024 + 1])
+        }))
+        .route("/UPPER.M3U8", get(|headers: HeaderMap| async move {
+            if has_range(&headers) { return StatusCode::RANGE_NOT_SATISFIABLE.into_response(); }
+            ([("content-type", "application/octet-stream")], "#EXTM3U\n#EXTINF:2,\nsegment\n").into_response()
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Fixture { base, refreshes: Arc::new(AtomicUsize::new(0)), task }
+}
+
+async fn assert_opaque_hls_playlist_rewritten(with_range: bool) {
+    let fixture = opaque_hls_playlist_fixture().await;
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    let root = gateway.register_test(media(&fixture.base, "/master.m3u8")).await.unwrap();
+    let client = Client::new();
+    let master = client.get(&root).send().await.unwrap().text().await.unwrap();
+    let variant = master.lines().find(|line| line.starts_with("http:")).unwrap();
+    let mut request = client.get(variant);
+    if with_range {
+        request = request.header("range", "bytes=0-7").header("if-range", "\"fixture\"");
+    }
+    let response = request.send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/vnd.apple.mpegurl");
+    let manifest = response.text().await.unwrap();
+    assert!(manifest.starts_with("#EXTM3U"));
+    assert!(!manifest.contains("token=fixture"));
+    assert!(!manifest.contains("URI=\"key\""));
+    assert!(!manifest.contains("URI=\"init\""));
+    assert!(manifest.contains("#EXT-X-BYTERANGE:2@0"));
+    assert!(manifest.contains("#EXT-X-ENDLIST"));
+    let uri = regex::Regex::new(r#"URI="([^"]+)""#).unwrap();
+    let mut children: Vec<&str> = uri.captures_iter(&manifest)
+        .map(|capture| capture.get(1).unwrap().as_str()).collect();
+    children.extend(manifest.lines().filter(|line| line.starts_with("http:")));
+    assert_eq!(children.len(), 3);
+    for child in children {
+        // The child URIs must be resolved relative to the final redirected
+        // upstream path, not the intermediate URL or the localhost proxy.
+        assert!(child.starts_with(&format!("{root}/hls/")));
+        let response = client.get(child).header("range", "bytes=0-1")
+            .header("if-range", "\"fixture\"").send().await.unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"ab");
+    }
+    gateway.revoke(&root).await;
+}
+
+#[tokio::test]
+async fn extensionless_hls_playlist_role_rewrites_generic_mime_after_redirect() {
+    assert_opaque_hls_playlist_rewritten(false).await;
+}
+
+#[tokio::test]
+async fn extensionless_hls_playlist_role_ignores_ranges_but_children_keep_them() {
+    assert_opaque_hls_playlist_rewritten(true).await;
+}
+
+#[tokio::test]
+async fn known_hls_playlist_refuses_malformed_partial_or_oversized_bodies() {
+    let fixture = opaque_hls_playlist_fixture().await;
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    let root = gateway.register_test(media(&fixture.base, "/master.m3u8")).await.unwrap();
+    let client = Client::new();
+    let master = client.get(&root).send().await.unwrap().text().await.unwrap();
+    let children: Vec<_> = master.lines().filter(|line| line.starts_with("http:")).collect();
+    assert_eq!(children.len(), 4);
+    for (child, expected) in children[1..].iter().zip(["HLS_MANIFEST", "HLS_MANIFEST", "BODY_LIMIT"]) {
+        let response = client.get(*child).send().await.unwrap();
+        assert_eq!(response.status(), 502);
+        assert_eq!(response.text().await.unwrap(), expected);
+    }
+    gateway.revoke(&root).await;
+}
+
+#[tokio::test]
+async fn uppercase_hls_manifest_refuses_range_but_rewrites_full_body() {
+    let fixture = opaque_hls_playlist_fixture().await;
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    let root = gateway.register_test(media(&fixture.base, "/UPPER.M3U8")).await.unwrap();
+    let response = Client::new().get(&root)
+        .header("range", "bytes=0-7").header("if-range", "\"fixture\"")
+        .send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "application/vnd.apple.mpegurl");
+    assert!(response.text().await.unwrap().lines().last().unwrap().starts_with(&format!("{root}/hls/")));
+    gateway.revoke(&root).await;
+}
+
 #[tokio::test]
 async fn cross_origin_307_cannot_forward_private_request_bodies() {
     use axum::routing::post;
