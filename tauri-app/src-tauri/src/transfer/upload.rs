@@ -26,6 +26,7 @@ pub(crate) struct UploadFlow {
     pub global: Arc<Limiter>,
     pub task: Arc<Limiter>,
     pub cancel: CancellationToken,
+    pub reject_redirects: bool,
 }
 impl UploadFlow {
     pub async fn consume(&self, bytes: usize) -> bool {
@@ -1148,7 +1149,7 @@ impl Uploads {
             }
             "http" | "providerHttp" => {
                 self.validate_source(job)?;
-                let (url, method, headers, body) = if method == "providerHttp" {
+                let (url, method, mut headers, body) = if method == "providerHttp" {
                     let endpoint = args["endpoint"]
                         .as_str()
                         .filter(|v| v.starts_with('/') && !v.starts_with("//"))
@@ -1205,7 +1206,8 @@ impl Uploads {
                 };
                 let parsed =
                     url::Url::parse(&url).map_err(|_| failure("UPLOAD_URL", "上传地址无效"))?;
-                if !allowed_host(&job.provider_id, &parsed)
+                let signed_storage = aliyun_signed_storage(&job.provider_id, &method, &parsed);
+                if !(signed_storage || allowed_host(&job.provider_id, &parsed))
                     || !matches!(
                         method.as_str(),
                         "GET" | "POST" | "PUT" | "PATCH" | "OPTIONS" | "DELETE"
@@ -1213,6 +1215,9 @@ impl Uploads {
                 {
                     log::warn!("upload_url_rejected provider={} scheme={} host={:?}", job.provider_id, parsed.scheme(), parsed.host_str());
                     return Err(failure("UPLOAD_URL", "上传端点不属于此提供商"));
+                }
+                if signed_storage {
+                    sanitize_aliyun_signed_storage_headers(&mut headers);
                 }
                 let mut state = self.state(job)?;
                 let key = Self::request_key(&method, &url, &headers, body.as_deref());
@@ -1242,7 +1247,7 @@ impl Uploads {
                     state["journal"][&key] = json!({"phase":"pending"});
                     self.write_state(job, &state)?;
                 }
-                let api = account
+                let api = !signed_storage && account
                     .auth_origins
                     .iter()
                     .any(|origin| origin == &parsed.origin().ascii_serialization());
@@ -1270,6 +1275,7 @@ impl Uploads {
                     global: global.clone(),
                     task: task_limit.clone(),
                     cancel: cancel.clone(),
+                    reject_redirects: signed_storage,
                 });
                 let response = if api {
                     backend.request_controlled(request, flow).await
@@ -1483,6 +1489,43 @@ async fn read_host_frame<R: tokio::io::AsyncBufRead + Unpin>(
             return Ok(result);
         }
     }
+}
+// Aliyun's multipart create receipt can point to a public CCP data endpoint.
+fn aliyun_signed_storage(provider: &str, method: &str, url: &url::Url) -> bool {
+    if provider != "aliyun"
+        || method != "PUT"
+        || url.scheme() != "https"
+        || url.port_or_known_default() != Some(443)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+    {
+        return false;
+    }
+    let Some(prefix) = url.host_str().and_then(|host| host.strip_suffix(".data.alicloudccp.com")) else {
+        return false;
+    };
+    if !prefix.split('.').all(|label| {
+        let bytes = label.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= 63
+            && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+            && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+            && bytes.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+    }) {
+        return false;
+    }
+    // Only presigned multipart storage URLs, never an API or arbitrary host.
+    let query = url.query_pairs().collect::<Vec<_>>();
+    ["partNumber", "uploadId", "x-oss-signature"].iter().all(|key| {
+        query.iter().filter(|(name, _)| name.as_ref() == *key).count() == 1
+            && query.iter().any(|(name, value)| name.as_ref() == *key && !value.is_empty())
+    })
+}
+fn sanitize_aliyun_signed_storage_headers(headers: &mut Headers) {
+    // The signed URL supplies authorization. Never forward the account token,
+    // cookies or arbitrary sidecar headers to the storage service.
+    headers.retain(|name, _| matches!(name.to_ascii_lowercase().as_str(), "content-type" | "content-md5"));
 }
 fn allowed_host(provider: &str, url: &url::Url) -> bool {
     if url.scheme() != "https"
@@ -1735,6 +1778,47 @@ mod tests {
         ] {
             assert!(!allowed_host("google", &url::Url::parse(address).unwrap()))
         }
+    }
+    #[test]
+    fn aliyun_signed_storage_accepts_only_public_presigned_multipart_put() {
+        let signed = "https://bj29.cn-beijing.data.alicloudccp.com/object?partNumber=1&uploadId=synthetic&x-oss-signature=synthetic";
+        let url = url::Url::parse(signed).unwrap();
+        assert!(!allowed_host("aliyun", &url));
+        assert!(aliyun_signed_storage("aliyun", "PUT", &url));
+        assert!(!aliyun_signed_storage("aliyun", "POST", &url));
+        assert!(!aliyun_signed_storage("google", "PUT", &url));
+        for invalid in [
+            signed.replace("https://", "http://"),
+            signed.replace(".com/", ".com:444/"),
+            signed.replace("https://", "https://user:pw@"),
+            signed.replace(".com/", ".com.evil.test/"),
+            signed.replace("bj29.cn-beijing.", ""),
+            signed.replace("bj29.", "-bj29."),
+            signed.replace("bj29.", "."),
+            signed.replace("&x-oss-signature=synthetic", ""),
+            signed.replace("x-oss-signature=synthetic", "x-oss-signature="),
+            format!("{signed}&partNumber=2"),
+            format!("{signed}#fragment"),
+        ] {
+            let url = url::Url::parse(&invalid);
+            assert!(url.as_ref().map_or(true, |url| !aliyun_signed_storage("aliyun", "PUT", url)));
+        }
+        assert!(allowed_host("aliyun", &url::Url::parse("https://fixture.aliyuncs.com/object").unwrap()));
+        assert!(allowed_host("aliyun", &url::Url::parse("https://api.aliyundrive.com/v2/file/create").unwrap()));
+        let mut headers = Headers::from([
+            ("Authorization".into(), "synthetic".into()),
+            ("cookie".into(), "synthetic".into()),
+            ("Proxy-Authorization".into(), "synthetic".into()),
+            ("X-Api-Key".into(), "synthetic".into()),
+            ("Content-Type".into(), "application/octet-stream".into()),
+            ("content-md5".into(), "synthetic-md5".into())
+        ]);
+        sanitize_aliyun_signed_storage_headers(&mut headers);
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers["Content-Type"], "application/octet-stream");
+        assert_eq!(headers["content-md5"], "synthetic-md5");
+        // Validation never reconstructs the signed query used by the request.
+        assert_eq!(url.as_str(), signed);
     }
     #[test]
     fn journal_ignores_rotated_bearer_query_but_distinguishes_file_ranges() {

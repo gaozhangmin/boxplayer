@@ -1120,7 +1120,10 @@ impl Gateway {
                 .map_err(|_| failure("METHOD_INVALID", "Invalid HTTP method"))?;
             let mut headers = request.headers;
             provider_headers(&request.provider_id, &request.url, &mut headers);
-            let client = if let Some(proxy) = request.proxy {
+            let client = if flow.as_ref().is_some_and(|flow| flow.reject_redirects) {
+                // Signed data-storage upload uses the non-account client, with no cookie jar.
+                crate::network_proxy::client()?
+            } else if let Some(proxy) = request.proxy {
                 let parsed = Url::parse(&proxy)
                     .map_err(|_| failure("PROXY_INVALID", "Invalid proxy URL"))?;
                 if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
@@ -1467,6 +1470,11 @@ impl Gateway {
                 .send()
                 .await
                 .map_err(request_failure)?;
+            if flow.as_ref().is_some_and(|flow| flow.reject_redirects)
+                && matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            {
+                return Err(failure("REDIRECT_ORIGIN", "Cannot redirect a signed storage upload"));
+            }
             // Google resumable upload uses 308 as a range acknowledgement, without Location.
             if flow.is_some()&&response.status().as_u16()==308&&response.headers().get("location").is_none(){return Ok((response, hop as u8, None))}
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {

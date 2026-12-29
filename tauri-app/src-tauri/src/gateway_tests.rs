@@ -1224,7 +1224,7 @@ fn pending_subtitles_follow_committed_root_alias_and_keep_account_scope(){
 #[tokio::test]async fn native_upload_stream_throttles_actual_send_and_cancels_before_next_chunk(){
  use crate::transfer::{limits::Limiter,upload::UploadFlow};use std::time::{Instant,Duration};
  let received=Arc::new(Mutex::new(Vec::<(Instant,usize)>::new()));let observed=received.clone();let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();let url=format!("http://{}/upload",listener.local_addr().unwrap());let router=Router::new().route("/upload",axum::routing::put(move|body:axum::body::Body|{let observed=observed.clone();async move{let mut stream=body.into_data_stream();while let Some(chunk)=stream.next().await{if let Ok(chunk)=chunk{observed.lock().unwrap().push((Instant::now(),chunk.len()));}}"ok"}}));let server=tokio::spawn(async move{axum::serve(listener,router).await.unwrap()});
- let gateway=Gateway::new(Arc::new(|media|Box::pin(async move{Ok(media)}))).unwrap();let rate=Arc::new(Limiter::new(65536));let cancel=CancellationToken::new();let flow=UploadFlow{global:rate.clone(),task:Arc::new(Limiter::new(0)),cancel:cancel.clone()};let request=HttpRequest{request_id:"stream".into(),provider_id:String::new(),account_id:String::new(),method:"PUT".into(),url:url.clone(),headers:Default::default(),body:Some(vec![7;49152]),timeout_ms:Some(1000),proxy:None};let start=Instant::now();gateway.request_controlled(request.clone(),Some(flow.clone())).await.unwrap();assert!(start.elapsed()>=Duration::from_millis(600));let points=received.lock().unwrap().clone();assert_eq!(points.iter().map(|(_,length)|length).sum::<usize>(),49152);assert!(points.last().unwrap().0.duration_since(points[0].0)>=Duration::from_millis(200));
+ let gateway=Gateway::new(Arc::new(|media|Box::pin(async move{Ok(media)}))).unwrap();let rate=Arc::new(Limiter::new(65536));let cancel=CancellationToken::new();let flow=UploadFlow{global:rate.clone(),task:Arc::new(Limiter::new(0)),cancel:cancel.clone(),reject_redirects:false};let request=HttpRequest{request_id:"stream".into(),provider_id:String::new(),account_id:String::new(),method:"PUT".into(),url:url.clone(),headers:Default::default(),body:Some(vec![7;49152]),timeout_ms:Some(1000),proxy:None};let start=Instant::now();gateway.request_controlled(request.clone(),Some(flow.clone())).await.unwrap();assert!(start.elapsed()>=Duration::from_millis(600));let points=received.lock().unwrap().clone();assert_eq!(points.iter().map(|(_,length)|length).sum::<usize>(),49152);assert!(points.last().unwrap().0.duration_since(points[0].0)>=Duration::from_millis(200));
  received.lock().unwrap().clear();rate.set(1);let stop=cancel.clone();tokio::spawn(async move{tokio::time::sleep(Duration::from_millis(30)).await;stop.cancel();});let start=Instant::now();assert!(gateway.request_controlled(request,Some(flow)).await.is_err());assert!(start.elapsed()<Duration::from_secs(1));assert!(received.lock().unwrap().is_empty());server.abort();
 }
 
@@ -1848,4 +1848,45 @@ fn signed_expiry_is_a_hint_only_for_unambiguous_signed_epoch_seconds() {
         "Signature=a&Expires=1900000000&Expires=1900000070", "Signature=&Expires=1900000000"] {
         assert_eq!(hint(query), "unknown");
     }
+}
+
+#[tokio::test]
+async fn signed_storage_upload_never_follows_redirects() {
+    use crate::transfer::{limits::Limiter, upload::UploadFlow};
+    let hits = Arc::new(AtomicUsize::new(0));
+    let observed = hits.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new()
+        .route("/initial/{status}", axum::routing::put(|axum::extract::Path(status): axum::extract::Path<u16>| async move {
+            (axum::http::StatusCode::from_u16(status).unwrap(), [(axum::http::header::LOCATION, "/target")], "")
+        }))
+        .route("/target", axum::routing::any(move || {
+            let observed = observed.clone();
+            async move { observed.fetch_add(1, Ordering::SeqCst); "unexpected" }
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let gateway = Gateway::new(Arc::new(|media| Box::pin(async move { Ok(media) }))).unwrap();
+    for status in [301, 302, 303, 307, 308] {
+        let flow = UploadFlow {
+            global: Arc::new(Limiter::new(0)),
+            task: Arc::new(Limiter::new(0)),
+            cancel: CancellationToken::new(),
+            reject_redirects: true,
+        };
+        let request = HttpRequest {
+            request_id: format!("signed-{status}"),
+            provider_id: String::new(),
+            account_id: String::new(),
+            method: "PUT".into(),
+            url: format!("{base}/initial/{status}"),
+            headers: Default::default(),
+            body: Some(vec![1,2,3]),
+            timeout_ms: Some(1000),
+            proxy: None,
+        };
+        assert_eq!(gateway.request_controlled(request, Some(flow)).await.err().unwrap().code, "REDIRECT_ORIGIN");
+    }
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    server.abort();
 }
