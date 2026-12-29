@@ -492,6 +492,9 @@ pub struct AppError {
     // Internal diagnosis only. Preserve the public error and retry contract.
     #[serde(skip)]
     pub(crate) network_failure: Option<NetworkFailure>,
+    // Numeric upstream evidence for a failed source resolution across the WebView bridge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) source_http_status: Option<u16>,
 }
 impl AppError {
     pub fn new(code: &'static str, message: impl Into<String>, retryable: bool) -> Self {
@@ -500,7 +503,12 @@ impl AppError {
             message: message.into(),
             retryable,
             network_failure: None,
+            source_http_status: None,
         }
+    }
+    pub(crate) fn with_source_status(mut self, status: u16) -> Self {
+        self.source_http_status = (400..=599).contains(&status).then_some(status);
+        self
     }
     pub fn io(_: std::io::Error) -> Self {
         Self::new(

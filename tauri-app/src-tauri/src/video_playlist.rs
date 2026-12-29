@@ -51,10 +51,23 @@ pub(crate) async fn load_remote(address: &str) -> Result<Vec<RemoteEntry>, AppEr
     if !matches(Path::new(url.path())) {
         return Ok(single_video());
     }
-    Ok(read_remote_manifest(&url).await?.unwrap_or_else(single_video))
+    Ok(fetch_remote_manifest(&url, true).await?.unwrap_or_else(single_video))
+}
+
+// A filename or Content-Type cannot distinguish HLS from a direct media URL.
+// Require a binary ftyp box and a known MP4 brand even across HTTP chunks.
+pub(crate) fn mp4_prefix(prefix: &[u8]) -> bool {
+    let Some(header) = prefix.get(..12) else { return false };
+    let length = u32::from_be_bytes(header[..4].try_into().unwrap());
+    (16..=4096).contains(&length) && length % 4 == 0 && &header[4..8] == b"ftyp"
+        && matches!(&header[8..12], b"isom" | b"iso2" | b"iso5" | b"iso6" | b"mp41" | b"mp42" | b"avc1" | b"M4V ")
 }
 
 pub(crate) async fn read_remote_manifest(url: &Url) -> Result<Option<Vec<RemoteEntry>>, AppError> {
+    fetch_remote_manifest(url, false).await
+}
+
+async fn fetch_remote_manifest(url: &Url, playback: bool) -> Result<Option<Vec<RemoteEntry>>, AppError> {
     let unavailable = || AppError::new("VIDEO_PLAYLIST_NETWORK", "无法读取远程播放列表", true);
     let client = crate::network_proxy::builder()
         .timeout(Duration::from_secs(12))
@@ -73,12 +86,29 @@ pub(crate) async fn read_remote_manifest(url: &Url) -> Result<Option<Vec<RemoteE
         .await
         .map_err(|_| unavailable())?;
     if !response.status().is_success() {
-        return Err(unavailable());
+        return Err(unavailable().with_source_status(response.status().as_u16()));
     }
     let base = response.url().clone();
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        if playback && bytes.len() < 12 && bytes.len() + chunk.len() >= 12 {
+            let mut header = [0u8; 12];
+            header[..bytes.len()].copy_from_slice(&bytes);
+            header[bytes.len()..].copy_from_slice(&chunk[..12 - bytes.len()]);
+            if mp4_prefix(&header) { return Ok(None); }
+        }
         if bytes.len() + chunk.len() > MAX_BYTES as usize {
+            // A stream manifest belongs to the authenticated HLS rewriter,
+            // not the 1 MiB queue parser. Keep the original URL and never
+            // expand a partial queue or bypass the gateway's manifest limit.
+            bytes.extend_from_slice(&chunk[..MAX_BYTES as usize - bytes.len()]);
+            let prefix = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+            if playback && crate::gateway::hls_response(&response)
+                && prefix.starts_with(b"#EXTM3U") && prefix.split(|&b| b == b'\n')
+                .any(|line| line.trim_ascii_start().starts_with(b"#EXT-X-"))
+            {
+                return Ok(None);
+            }
             return Err(AppError::new(
                 "VIDEO_PLAYLIST_LIMIT",
                 "播放列表文件过大",
@@ -374,6 +404,89 @@ mod tests {
         assert!(parse_remote("#EXTM3U\n#EXT-X-VERSION:3\n1.ts", &base)
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn binary_mp4_requires_a_supported_box_length_and_video_brand() {
+        assert!(mp4_prefix(b"\0\0\0\x18ftypmp42"));
+        assert!(!mp4_prefix(b"\0\0\0\x18ftyp"));
+        assert!(!mp4_prefix(b"\0\0\0\x08ftypmp42"));
+        assert!(!mp4_prefix(b"\0\0\0\x18ftypavif"));
+        assert!(!mp4_prefix(b"testftypisom"));
+        assert!(!mp4_prefix(b"#EXTM3U\n#EXT-X-VERSION:3"));
+    }
+
+    #[tokio::test]
+    async fn public_mp4_with_playlist_suffix_keeps_all_bytes_and_range_seeks() {
+        use axum::{http::{HeaderMap, StatusCode}, routing::get, Router};
+        static MEDIA: &[u8] = b"\0\0\0\x18ftypisom\0\0\x02\0isommp42\0\0\0\x0cmdat\xff\xfe\xfd\xfc";
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new().route("/file.m3u8", get(|headers: HeaderMap| async move {
+            assert!(!headers.contains_key("authorization"));
+            if headers.contains_key("range") {
+                assert_eq!(headers["range"], "bytes=32-");
+                (StatusCode::PARTIAL_CONTENT, [("content-range", "bytes 32-35/36")], &MEDIA[32..])
+            } else {
+                (StatusCode::OK, [("content-type", "application/vnd.apple.mpegurl")], MEDIA)
+            }
+        }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let original = format!("{base}/file.m3u8");
+        assert_eq!(read_remote_manifest(&Url::parse(&original).unwrap()).await.unwrap_err().code, "VIDEO_PLAYLIST_FORMAT");
+        let entries = load_remote(&original).await.unwrap();
+        assert_eq!(entries[0].url.as_str(), original);
+        let gateway = crate::gateway::Gateway::new(std::sync::Arc::new(|_| panic!("no refresh"))).unwrap();
+        let mut media = crate::gateway::tests::media(&base, "/file.m3u8");
+        media.account_id = "public".into();
+        media.source_id = "public".into();
+        media.headers.clear();
+        let proxy = gateway.register_public(media).await.unwrap();
+        let initial = reqwest::get(&proxy).await.unwrap().error_for_status().unwrap();
+        assert_eq!(initial.headers()["content-type"], "video/mp4");
+        assert_eq!(initial.bytes().await.unwrap().as_ref(), MEDIA);
+        let next = reqwest::Client::new().get(&proxy).header("range", "bytes=32-").send().await.unwrap();
+        assert_eq!(next.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(next.bytes().await.unwrap().as_ref(), &MEDIA[32..]);
+        let diag = gateway.last_diagnostic_snapshot(&proxy).await.unwrap();
+        assert_eq!(diag.opening_body, Some("mp4"));
+        assert!(!diag.response.unwrap().is_hls);
+        gateway.revoke(&proxy).await;
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn long_hls_reaches_the_rewriting_gateway_but_large_queues_stay_bounded() {
+        use axum::{routing::get, Router};
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = Router::new()
+            .route("/movie.m3u8", get(|| async {
+                format!("#EXTM3U\n#EXT-X-VERSION:3\n#{}\n#EXTINF:2,\nsegment.ts\n#EXT-X-ENDLIST\n",
+                    "a".repeat(MAX_BYTES as usize))
+            }))
+            .route("/list.m3u8", get(|| async {
+                format!("#EXTM3U\n#{}\npart.mp4", "a".repeat(MAX_BYTES as usize))
+            }));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let queue = load_remote(&format!("{base}/list.m3u8")).await.unwrap_err();
+        assert_eq!(queue.code, "VIDEO_PLAYLIST_LIMIT");
+        let original = format!("{base}/movie.m3u8?keep=1");
+        assert_eq!(read_remote_manifest(&Url::parse(&original).unwrap()).await.unwrap_err().code, "VIDEO_PLAYLIST_LIMIT");
+        let entries = load_remote(&original).await.unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].url.as_str(), original);
+        let gateway = crate::gateway::Gateway::new(std::sync::Arc::new(|_| panic!("no refresh"))).unwrap();
+        let mut media = crate::gateway::tests::media(&base, "/movie.m3u8?keep=1");
+        media.account_id = "public".into();
+        media.source_id = "public".into();
+        media.headers.clear();
+        let proxy = gateway.register_public(media).await.unwrap();
+        let rewritten = reqwest::get(&proxy).await.unwrap().error_for_status().unwrap().text().await.unwrap();
+        assert!(rewritten.starts_with("#EXTM3U") && !rewritten.contains("segment.ts"));
+        assert!(rewritten.contains("/media/"));
+        gateway.revoke(&proxy).await;
+        server.abort();
     }
 
     #[tokio::test]

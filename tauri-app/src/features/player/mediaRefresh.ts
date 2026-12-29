@@ -3,7 +3,20 @@ import { nativeCall } from '@/platform/native'
 import type { RefreshRequest } from '@/platform/contracts'
 import type { Account } from '@/features/sources/contracts'
 import { driver } from '@/features/sources/drivers'
-import { mediaRefreshController } from '@/features/sources/transport'
+import { mediaRefreshController, SourceHttpError } from '@/features/sources/transport'
+
+// Preserve bounded native/API evidence. Display text is never parsed as a status.
+function refreshFailure(cause: unknown) {
+  const native = cause && typeof cause === 'object' ? cause as { code?: string; sourceHttpStatus?: number } : {}
+  const httpStatus = cause instanceof SourceHttpError ? cause.status : native.sourceHttpStatus
+  if (typeof httpStatus === 'number' && Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599) {
+    return { httpStatus }
+  }
+  if (native.code && ['AUTH_EXPIRED', 'ALIYUN_OPEN_AUTH', 'HTTP_NETWORK', 'TIMEOUT', 'REFRESH_TIMEOUT',
+    'SMB_ACCESS_DENIED', 'NFS_ACCESS_DENIED', 'SHARE_NETWORK', 'SHARE_MISSING', 'CANCELLED'].includes(native.code)) {
+    return { code: native.code }
+  }
+}
 
 function refreshErrorMessage(cause: unknown): string {
   if (cause instanceof Error && cause.message.trim()) return cause.message.trim()
@@ -29,6 +42,7 @@ export async function listenForMediaRefresh(sources: { accounts: Account[]; refr
     const { signal } = controller
     let media = null
     let refreshError: string | null = null
+    let failure: ReturnType<typeof refreshFailure>
     let active = false
     try {
       active = await nativeCall<boolean>('media_refresh_pending', { requestId })
@@ -47,11 +61,12 @@ export async function listenForMediaRefresh(sources: { accounts: Account[]; refr
     } catch (cause) {
       if (!signal.aborted) {
         refreshError = refreshErrorMessage(cause)
+        failure = refreshFailure(cause)
       }
     } finally {
       pending.delete(requestId)
       if (active && !signal.aborted) {
-        await nativeCall('media_refresh_complete', refreshError ? { requestId, media, error: refreshError } : { requestId, media }).catch(() => {})
+        await nativeCall('media_refresh_complete', refreshError ? { requestId, media, error: refreshError, ...(failure && { failure }) } : { requestId, media }).catch(() => {})
       }
     }
   }

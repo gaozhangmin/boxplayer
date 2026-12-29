@@ -155,6 +155,7 @@ export interface PlayerSnapshot {
   schemaVersion: 1; sessionId: string; itemId: string; sourceId: string; title: string; displayPath?: string
   // Optional for old native snapshots and preview fixtures; never infer from a title/path.
   playbackSource?: PlaybackSource
+  nativeFailureHandled?: boolean
   state: 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'error'
   position: number; duration: number; bufferedPosition?: number; cachedRanges?: [number, number][]; buffering?: boolean; volume: number; audioOutputFormat?: string | null; speed: number; tracks: PlayerTrack[]
   videoReady?: boolean; videoWidth: number; videoHeight: number; queueIndex: number; queueLength: number; queue?: {itemId: string; title: string}[]

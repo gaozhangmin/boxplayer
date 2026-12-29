@@ -1264,6 +1264,51 @@ fn root_failure<'a>(rows: impl Iterator<Item = &'a Event>) -> Option<&'a Event> 
         .min_by_key(|row| std::cmp::Reverse(failure_priority(row)))
 }
 
+// Only direct observations can assign responsibility. A log hint, body MIME
+// or generic demux/decoder error is never sufficient to blame the client.
+fn failure_scope<'a>(rows: impl Iterator<Item = &'a Event>) -> &'static str {
+    let mut local = false;
+    for row in rows.filter(|row| row.event == "failure") {
+        let direct = matches!(row.http_status_source.as_deref(),
+            Some("gateway_root" | "hls_playlist" | "hls_key" | "hls_segment" | "hls_init" | "hls_child" | "source_api"));
+        // SMB/NFS/FTP are served by a local adapter. Its HTTP status alone
+        // does not tell us what the remote share returned.
+        let adapter = row.provider.as_deref().is_some_and(crate::network_share::supported);
+        if adapter {
+            use crate::network_share::ShareFailure;
+            match row.root_request.as_ref().and_then(|request| request.share_failure) {
+                Some(ShareFailure::Auth) => return "auth",
+                Some(ShareFailure::Resource) => return "resource",
+                Some(ShareFailure::Network) => return "network",
+                None => {}
+            }
+        }
+        let status = row.http_status.filter(|_| direct).or(row.first_upstream_status).filter(|_| !adapter);
+        match status {
+            Some(401) => return "auth",
+            Some(404 | 410) => return "resource",
+            Some(408) => return "network",
+            Some(403 | 418 | 429 | 451 | 500..=599) => return "upstream",
+            _ => {}
+        }
+        if matches!(row.opening_body.as_deref(), Some("html" | "json_array" | "json_object" | "empty")) {
+            return "resource";
+        }
+        if row.network_failure.is_some() { return "network"; }
+        match row.gateway_error.as_deref() {
+            Some("AUTH_EXPIRED" | "auth_expired"
+                | "SMB_ACCESS_DENIED" | "NFS_ACCESS_DENIED" | "smb_access_denied" | "nfs_access_denied") => return "auth",
+            Some("share_missing" | "video_missing" | "video_empty") => return "resource",
+            Some("HTTP_NETWORK" | "TIMEOUT" | "REFRESH_TIMEOUT"
+                | "http_network" | "timeout" | "refresh_timeout") => return "network",
+            _ => {}
+        }
+        local |= matches!(row.worker_error.as_deref(),
+            Some("mpv_library_missing" | "mpv_renderer_missing" | "mpv_runtime_load_failed" | "player_identity"));
+    }
+    if local { "client" } else { "unknown" }
+}
+
 fn envelope(rows: &[Event], verification: bool) -> Option<String> {
     use serde_json::json;
     let end = rows.last()?;
@@ -1279,6 +1324,7 @@ fn envelope(rows: &[Event], verification: bool) -> Option<String> {
     let id = id.simple().to_string();
     let mut tags = json!({"engine":root.engine,"device":root.device,"stage":root.stage,"source":root.source,
         "result":end.event,"cause":cause,"playback_schema":"2","failure_step":step});
+    tags["failure_scope"] = json!(if end.event == "recovered" { "none" } else { failure_scope(rows.iter()) });
     let mut failures = rows.iter().filter(|row| row.event == "failure");
     tags["failure_count"] = json!(failures.clone().count().to_string());
     tags["fallback_used"] = json!(rows.iter().any(|row| row.event == "fallback_started").to_string());
@@ -1480,6 +1526,17 @@ pub struct FailureContext {
 }
 
 impl FailureContext {
+    pub fn from_resolution(error: &AppError, elapsed_ms: u64) -> Self {
+        Self {
+            http_status: error.source_http_status,
+            http_status_source: error.source_http_status.map(|_| "source_api"),
+            gateway_error: Some(resolve_error_code(error.code)),
+            network_failure: error.network_failure,
+            elapsed_ms: Some(elapsed_ms.min(u32::MAX as u64) as u32),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn capture_output(&mut self, mpv: &crate::player::ffi::Mpv) {
         self.output_dropped_frames = mpv.json("frame-drop-count").and_then(|n| n.as_u64());
         self.decoder_dropped_frames = mpv.json("decoder-frame-drop-count").and_then(|n| n.as_u64());
@@ -1556,6 +1613,14 @@ fn worker_cause(code: &str) -> &'static str {
 }
 
 impl Incident {
+    pub fn source_failure(app: &AppHandle, snapshot: &Snapshot, media_url: &str, error: &AppError) {
+        if matches!(error.code, "CANCELLED" | "PLAYER_STOPPED" | "APP_CLOSING" | "PLAYBACK_LIMIT") { return; }
+        let ctx = FailureContext::from_resolution(error, now_ms().saturating_sub(snapshot.timing.resolve_at_ms));
+        if let Some(report) = Self::start_with_context(app, snapshot, media_url, "resolve_source", None, ctx) {
+            report.finish_failure(app, "resolve_source");
+        }
+    }
+
     pub fn worker_failure(app: &AppHandle, snapshot: &Snapshot, media_url: &str, code: &str) {
         let stage = if snapshot.video_ready { "during_playback" } else { "open_input" };
         if let Some(report) = Self::start_detailed(
@@ -1567,7 +1632,7 @@ impl Incident {
             FailureContext::default(),
             Some(worker_cause(code)),
         ) {
-            report.finish("failed", stage);
+            report.finish_failure(app, stage);
         }
     }
 
@@ -1835,6 +1900,23 @@ impl Incident {
         self.record_detailed("recovered", "during_playback", None, Some(snapshot), ctx);
     }
 
+    // Preflight can fail before a player window exists. Use the same pending
+    // evidence and native session as the diagnostic, without a second attempt.
+    pub fn finish_failure(self, app: &AppHandle, stage: &str) {
+        if let Some(session) = self.session {
+            let scope = {
+                let inner = self.diagnostics.inner.lock().unwrap();
+                if inner.generation != self.generation || !inner.stored.enabled { return; }
+                failure_scope(inner.stored.events.iter().filter(|row| row.diagnostic_id == self.id))
+            };
+            let outcome = if stage == "resolve_source" { "source_failed" } else { "player_failed" };
+            let _ = crate::usage::usage_event(
+                app.clone(), outcome.into(), None, Some(session.to_string()), Some(self.source.into()), Some(scope.into()),
+            );
+        }
+        self.finish("failed", stage);
+    }
+
     pub fn finish(mut self, event: &str, stage: &str) {
         self.terminal = true;
         self.record(event, stage, None, None);
@@ -1901,6 +1983,37 @@ mod verification;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scope_needs_direct_evidence_and_prefers_external_errors() {
+        let row = Event { event: "failure".into(), ..Default::default() };
+        let classify = |e: Event| failure_scope([&e].into_iter());
+        for (status, expected) in [(401, "auth"), (403, "upstream"), (404, "resource"),
+            (410, "resource"), (408, "network"), (418, "upstream"), (429, "upstream"), (451, "upstream"), (500, "upstream")] {
+            assert_eq!(classify(Event { http_status: Some(status),
+                http_status_source: Some("gateway_root".into()), ..row.clone() }), expected);
+        }
+        for shape in ["html", "json_object", "json_array", "empty"] {
+            assert_eq!(classify(Event { opening_body: Some(shape.into()), ..row.clone() }), "resource");
+        }
+        let mut share = Event { provider: Some("smb".into()), http_status: Some(502),
+            http_status_source: Some("gateway_root".into()), ..row.clone() };
+        assert_eq!(classify(share.clone()), "unknown");
+        share.root_request = Some(crate::gateway::RootRequestTrace { share_failure: Some(crate::network_share::ShareFailure::Auth),
+            ..Default::default() });
+        assert_eq!(classify(share), "auth");
+        let local = Event { worker_error: Some("mpv_library_missing".into()), ..row.clone() };
+        assert_eq!(classify(local.clone()), "client");
+        let upstream = Event { http_status: Some(503), http_status_source: Some("hls_key".into()), ..row.clone() };
+        assert_eq!(failure_scope([&local, &upstream].into_iter()), "upstream");
+        for code in ["mpv_error", "mpv_input", "video_decode", "mpv_runtime", "worker_failed"] {
+            assert_eq!(classify(Event { worker_error: Some(code.into()), what: Some(-17), ..row.clone() }), "unknown");
+        }
+        assert_eq!(classify(Event { http_status: Some(401), http_status_source: Some("mpv_log".into()),
+            content_category: Some("html".into()), ..row.clone() }), "unknown");
+        assert_eq!(classify(Event { network_failure: Some(crate::settings::NetworkFailure::ConnectTimeout),
+            ..row.clone() }), "network");
+    }
 
     #[test]
     fn engine_version_keeps_only_nonempty_numeric_components() {

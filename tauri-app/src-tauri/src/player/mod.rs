@@ -218,6 +218,8 @@ pub struct Snapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     queue: Option<Arc<Vec<QueueEntry>>>,
     pub error: Option<String>,
+    /// The worker owns failure reporting, including the decision to skip a cancellation.
+    pub native_failure_handled: bool,
     pub runtime: String,
     pub engine_version: String,
     pub embedded: bool,
@@ -271,6 +273,7 @@ impl Default for Snapshot {
             queue_revision: String::new(),
             queue: Some(Arc::default()),
             error: None,
+            native_failure_handled: false,
             runtime: String::new(),
             engine_version: String::new(),
             embedded: false,
@@ -296,12 +299,14 @@ impl Snapshot {
         self.video_ready = false;
         self.buffering = false;
         self.state = "error".into();
+        self.native_failure_handled = true;
         self.queue_recoverable = self.queue_length > 1;
         self.error = Some(message);
     }
 
     pub(crate) fn begin_item(&mut self, app: &tauri::AppHandle, item: &PlayItem, started_ms: u64) {
         self.session_id = uuid::Uuid::new_v4().to_string();
+        self.native_failure_handled = false;
         self.timing = crate::playback_diagnostics::PlaybackTiming::started(started_ms);
         self.diagnostic_provider = PlaybackSource::provider(app, &item.media);
         self.set_playback_target(item, PlaybackSource::classify(&item.media, self.diagnostic_provider.as_deref()));
@@ -981,6 +986,7 @@ impl Player {
                         };
                         Incident::worker_failure(&app, &current, url, diagnostic_code);
                         current.state = "error".into();
+                        current.native_failure_handled = true;
                         current.error = Some(match diagnostic_code {
                             "MPV_LIBRARY_MISSING" => format!("缺少播放器运行库 {}，请使用官方安装包修复安装", ffi::RUNTIME_LIBRARY),
                             "MPV_RENDERER_MISSING" => "缺少视频渲染组件，请使用官方安装包修复安装".into(),
@@ -1038,6 +1044,14 @@ fn is_remote_disc(item: &PlayItem) -> bool {
         || url::Url::parse(&item.media.url).is_ok_and(|url| is_iso(url.path()))
 }
 
+fn canonical_load_item(item: &PlayItem, gateway: &Gateway) -> Result<PlayItem, AppError> {
+    // Optional sidecars resolve independently via register_scoped after FILE_LOADED.
+    // Never let an unavailable subtitle prevent the main media from opening.
+    let mut current = item.clone();
+    current.media = gateway.canonical_media(&current.media)?;
+    Ok(current)
+}
+
 fn load(
     mpv: &mut ffi::Mpv,
     item: &PlayItem,
@@ -1049,9 +1063,7 @@ fn load(
     cancel: &CancellationToken,
 ) -> Result<crate::settings::PlaybackPreferences, AppError> {
     let preferences=preferences::current(app)?;
-    let mut current=item.clone();
-    current.media=gateway.canonical_media(&current.media)?;
-    for subtitle in &mut current.subtitles {subtitle.media=gateway.canonical_media(&subtitle.media)?;}
+    let current = canonical_load_item(item, gateway)?;
     let original_media = &item.media;
     let item=&current;
     proxies.clear();
@@ -1534,15 +1546,15 @@ fn run_worker(
                 Err(error) => {
                     let _ = mpv.command(&["stop"]);
                     proxies.clear();
-                    let ctx = crate::playback_diagnostics::FailureContext {
-                        gateway_error: Some(crate::playback_diagnostics::resolve_error_code(&error.code)),
-                        network_failure: error.network_failure,
-                        elapsed_ms: Some(load_started.elapsed().as_millis().min(u32::MAX as u128) as u32),
-                        ..Default::default()
-                    };
-                    let stage = if state.timing.open_at_ms.is_some() { "open_input" } else { "resolve_source" };
-                    if let Some(report) = Incident::start_with_context(app, &state, &queue[index].media.url, stage, None, ctx) {
-                        report.finish("failed", stage);
+                    if state.timing.open_at_ms.is_none() {
+                        Incident::source_failure(app, &state, &queue[index].media.url, &error);
+                    } else if !matches!(error.code, "CANCELLED" | "PLAYER_STOPPED" | "APP_CLOSING" | "PLAYBACK_LIMIT") {
+                        let ctx = crate::playback_diagnostics::FailureContext::from_resolution(
+                            &error, load_started.elapsed().as_millis() as u64,
+                        );
+                        if let Some(report) = Incident::start_with_context(
+                            app, &state, &queue[index].media.url, "open_input", None, ctx,
+                        ) { report.finish_failure(app, "open_input"); }
                     }
                     state.fail_load(error.message);
                     owner.publish(app, state.clone());
@@ -2235,7 +2247,7 @@ fn run_worker(
                                             }
                                         }
                                     }
-                                    if let Some(report) = diagnostic.take() { report.finish("failed", stage); }
+                                    if let Some(report) = diagnostic.take() { report.finish_failure(app, stage); }
                                     let upstream_reason = proxies.urls.first().and_then(|url| {
                                         tauri::async_runtime::block_on(gateway.last_failure_reason(url))
                                     });
@@ -2818,6 +2830,20 @@ mod identity_tests {
     fn media(source:&str,id:&str)->ResolvedMedia {ResolvedMedia{schema_version:1,source_id:source.into(),account_id:source.into(),file_id:id.into(),url:"https://example.invalid/old".into(),headers:Default::default(),expires_at:Some(1)}}
     fn item(source:&str,id:&str)->PlayItem {PlayItem{direct_file:false,media:media(source,id),title:format!("Title {id}"),tracks:None,server_resume:None,subtitle_discovery:None,subtitles:vec![Subtitle{title:"Custom subtitle".into(),media:media(source,"sub")}]}}
     fn resolve(value:&ResolvedMedia)->Result<ResolvedMedia,AppError>{let mut next=value.clone();if next.source_id=="ali" {next.file_id=format!("mapped-{}",next.file_id);next.url="boxplayer-queue:".into();next.headers.clear();next.expires_at=None;}Ok(next)}
+    #[test]
+    fn optional_subtitle_identity_failure_does_not_block_the_primary_media() {
+        let gateway = Gateway::with_identity(
+            Arc::new(|m| Box::pin(async move { Ok(m) })),
+            Arc::new(|m| if m.file_id == "sub" {
+                Err(AppError::new("REMOTE_IDENTITY", "unavailable sidecar", false))
+            } else { resolve(m) }),
+        ).unwrap();
+        let video = item("ali", "video");
+        let result = canonical_load_item(&video, &gateway).expect("the video remains playable");
+        assert_eq!(result.media.file_id, "mapped-video");
+        assert_eq!(result.media.url, "boxplayer-queue:");
+        assert!(canonical_load_item(&item("ali", "sub"), &gateway).is_err());
+    }
     #[test]
     fn remaps_active_queue_and_subtitles_without_restarting_or_losing_controls(){
         let mut queue=vec![item("ali","first"),item("other","foreign"),item("ali","last")];let mut subtitles=vec![Subtitle{title:"Loaded subtitle".into(),media:media("ali","external")}];

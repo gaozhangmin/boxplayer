@@ -63,6 +63,10 @@ struct Data {
     features: std::collections::HashSet<String>,
     #[serde(skip)]
     profile: Option<(u64, Option<String>)>,
+    // Native failures can precede the player WebView, or race its final snapshot.
+    // Keep only process-local UUIDs, independent of the upload queue draining.
+    #[serde(skip)]
+    terminal_sessions: std::collections::VecDeque<Uuid>,
 }
 impl Data {
     fn emit(&mut self, name: &str, mut event: Value, at: u64) {
@@ -182,7 +186,7 @@ impl Data {
                 }
                 self.emit(action, props, at);
             }
-            "success" | "player_failed" => {
+            "success" | "player_failed" | "source_failed" => {
                 let latency = match ms {
                     None => "unknown",
                     Some(0..=999) => "under_1s",
@@ -191,8 +195,12 @@ impl Data {
                     Some(5000..=9999) => "5_10s",
                     _ => "over_10s",
                 };
-                let mut props = json!({"source":provider,"cohort":latency,"outcome":action});
+                let mut props = json!({"source":provider,"cohort":latency,"outcome":action,
+                    "failure_scope": quality_scope(action, failure_code)});
                 if let Some(id) = view.and_then(|id| Uuid::parse_str(id).ok()).filter(|id| id.get_version_num() == 4) {
+                    if self.terminal_sessions.contains(&id) { return false; }
+                    if self.terminal_sessions.len() >= 256 { self.terminal_sessions.pop_front(); }
+                    self.terminal_sessions.push_back(id);
                     props["attempt_id"] = json!(id);
                 }
                 self.emit("play_quality", props, at);
@@ -331,6 +339,18 @@ fn requires_server(row: &Value) -> bool {
     )
 }
 
+fn quality_scope(outcome: &str, scope: Option<&str>) -> &'static str {
+    if matches!(outcome, "success" | "recovered") { return "none"; }
+    match scope {
+        Some("client") => "client",
+        Some("auth") => "auth",
+        Some("upstream") => "upstream",
+        Some("resource") => "resource",
+        Some("network") => "network",
+        _ => "unknown",
+    }
+}
+
 fn capture(row: &Value, verification: bool) -> Option<Value> {
     if requires_server(row) || row["event_name"] == "purchase_link" {
         return None;
@@ -363,6 +383,17 @@ fn capture(row: &Value, verification: bool) -> Option<Value> {
             _ => key,
         };
         props[target] = row[key].clone();
+    }
+    if name == "play_quality" {
+        // Historical queued events predate attribution. Do not relabel them
+        // as classified observations or mix them into the new denominator.
+        if let (Some(outcome), Some(scope)) = (row["outcome"].as_str(), row["failure_scope"].as_str()) {
+            if matches!(outcome, "success" | "recovered" | "player_failed" | "source_failed")
+                && scope == quality_scope(outcome, Some(scope))
+            {
+                props["failure_scope"] = json!(scope);
+            }
+        }
     }
     if name == "source_add_failed" && matches!(row["source"].as_str(), Some("emby" | "jellyfin")) {
         if let Some(code) = row["failure_code"].as_str() {
@@ -530,6 +561,39 @@ mod tests {
         d.activity(DAY - 28800000, None);
         assert_eq!(d.events.len(), 4);
     }
+    #[test]
+    fn source_failure_uses_one_session_and_single_terminal() {
+        let mut d = Data::default();
+        d.install = Some(Uuid::new_v4());
+        let session = Uuid::new_v4().to_string();
+        assert!(d.detail("source_failed", "nas", Some(&session), None, Some("auth"), 1));
+        assert!(!d.detail("player_failed", "nas", Some(&session), None, Some("unknown"), 2));
+        let event = capture(&d.events[0], true).unwrap();
+        assert_eq!(event["event"], "bp_play_quality");
+        assert_eq!(event["properties"]["attempt_id"], session);
+        assert_eq!(event["properties"]["failure_scope"], "auth");
+        assert_eq!(event["properties"]["outcome"], "source_failed");
+        assert_eq!(d.events.len(), 1);
+    }
+
+    #[test]
+    fn quality_success_wins_after_queue_drain_and_legacy_errors_are_bounded() {
+        let mut d = Data::default();
+        d.install = Some(Uuid::new_v4());
+        let id = Uuid::new_v4().to_string();
+        assert!(d.detail("success", "cloud", Some(&id), Some(800), Some("client"), 1));
+        assert_eq!(capture(&d.events.remove(0), true).unwrap()["properties"]["failure_scope"], "none");
+        assert!(!d.detail("player_failed", "cloud", Some(&id), None, Some("client"), 2));
+        let next = Uuid::new_v4().to_string();
+        assert!(d.detail("player_failed", "cloud", Some(&next), None, Some("private"), 3));
+        let mut event = d.events.remove(0);
+        event["failure_scope"] = json!("private");
+        assert!(capture(&event, true).unwrap()["properties"].get("failure_scope").is_none());
+        event.as_object_mut().unwrap().remove("failure_scope");
+        assert!(capture(&event, true).unwrap()["properties"].get("failure_scope").is_none());
+        assert!(!serde_json::to_string(&d).unwrap().contains(&id));
+    }
+
     #[test]
     fn quality_attempt_is_the_native_session_or_absent() {
         let mut d = Data::default();

@@ -62,13 +62,13 @@ fn require_api_success(account: &Account, response: HttpResponse) -> Result<Http
             return Err(error(&format!(
                 "Emby 服务器拒绝访问（可能触发风控、UA 受限或账号无播放权限，HTTP {}）",
                 response.status
-            )));
+            )).with_source_status(response.status));
         }
         return Err(error(if matches!(response.status, 401 | 403) {
             "服务器拒绝访问，请检查账号与播放权限"
         } else {
             "服务器播放请求失败"
-        }));
+        }).with_source_status(response.status));
     }
     Ok(response)
 }
@@ -1677,6 +1677,15 @@ mod protocol_tests {
             let account = fixture.account(case, provider);
             let err = fixture.resolve(&account, None, false, true, fixture_profile()).await.err()
                 .unwrap_or_else(|| panic!("{case} must fail"));
+            match case {
+                "unauthorized" => assert_eq!(err.source_http_status, Some(401)),
+                "forbidden" => assert_eq!(err.source_http_status, Some(403)),
+                "teapot" => assert_eq!(err.source_http_status, Some(418)),
+                "legal" => assert_eq!(err.source_http_status, Some(451)),
+                "rate" => assert_eq!(err.source_http_status, Some(429)),
+                "html" | "json" | "empty" | "oversized" => assert_eq!(err.source_http_status, None),
+                _ => {}
+            }
             match case {
                 "unauthorized" | "forbidden" => assert!(err.message.contains("服务器拒绝访问")),
                 "teapot" => assert!(err.message.contains("HTTP 418")),

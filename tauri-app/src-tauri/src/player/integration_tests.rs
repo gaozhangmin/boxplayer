@@ -868,6 +868,43 @@ fn libmpv_hdr_options_restore_when_switching_back_to_sdr() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "Requires prepared libmpv runtime"]
+async fn libmpv_decodes_public_mp4_despite_playlist_extension_and_mime() {
+    use axum::{routing::get, Router};
+    configure_vulkan();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let path = "/movie.m3u8";
+    let app = Router::new().route(path, get(|| async {
+        ([("content-type", "application/vnd.apple.mpegurl")], crate::gateway::tests::SAMPLE)
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let entries = crate::video_playlist::load_remote(&format!("{base}{path}")).await.unwrap();
+    assert_eq!(entries.len(), 1);
+    let mut item = media(&base, path);
+    item.url = entries[0].url.to_string();
+    item.account_id = "public".into();
+    item.source_id = "public".into();
+    item.headers.clear();
+    let gateway = Gateway::new(Arc::new(|_| panic!("public streams cannot refresh"))).unwrap();
+    let url = gateway.register_public(item).await.unwrap();
+    let mut mpv = ffi::Mpv::new(&test_mpv_runtime(), None).unwrap();
+    mpv.command(&["loadfile", &url]).unwrap();
+    mpv.set("pause", "no").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while mpv.number("width").unwrap_or_default() <= 0.0
+        || mpv.number("time-pos").unwrap_or_default() < 0.2
+    {
+        assert!(Instant::now() < deadline, "libmpv did not decode the public MP4");
+        mpv.wait(0.02);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(mpv);
+    gateway.revoke(&url).await;
+    server.abort();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "Requires prepared libmpv runtime; exercises authenticated nested HLS proxy playback"]
 async fn libmpv_decodes_authenticated_nested_hls_without_exposing_segment_credentials() {

@@ -16,7 +16,31 @@ use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tokio_util::sync::CancellationToken;
 
-type MediaRefreshResult = (Option<ResolvedMedia>, Option<String>);
+type MediaRefreshResult = Result<ResolvedMedia, AppError>;
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshFailure {
+    code: Option<String>,
+    http_status: Option<u16>,
+}
+
+impl RefreshFailure {
+    fn into_error(self, detail: Option<String>) -> AppError {
+        let code = match self.code.as_deref() {
+            Some("AUTH_EXPIRED" | "ALIYUN_OPEN_AUTH") => "AUTH_EXPIRED",
+            Some("SMB_ACCESS_DENIED") => "SMB_ACCESS_DENIED",
+            Some("NFS_ACCESS_DENIED") => "NFS_ACCESS_DENIED",
+            Some("SHARE_MISSING") => "SHARE_MISSING",
+            Some("SHARE_NETWORK" | "HTTP_NETWORK") => "HTTP_NETWORK",
+            Some("TIMEOUT" | "REFRESH_TIMEOUT") => "REFRESH_TIMEOUT",
+            Some("CANCELLED") => "CANCELLED",
+            _ => "PROVIDER_PENDING",
+        };
+        AppError::new(code, detail.unwrap_or_else(|| "The source provider could not refresh this media".into()), false)
+            .with_source_status(self.http_status.unwrap_or_default())
+    }
+}
 
 struct PendingMediaRefresh {
     sender: tokio::sync::oneshot::Sender<MediaRefreshResult>,
@@ -129,12 +153,7 @@ impl Backend {
                 });
                 let seconds = if has_backups { 33 } else { 12 };
                 let mut media = match tokio::time::timeout(std::time::Duration::from_secs(seconds), receive).await {
-                    Ok(Ok((Some(media), _))) => media,
-                    Ok(Ok((None, detail))) => return Err(AppError::new(
-                        "PROVIDER_PENDING",
-                        &detail.unwrap_or_else(|| "The source provider could not refresh this media".into()),
-                        false,
-                    )),
+                    Ok(Ok(result)) => result?,
                     _ => return Err(AppError::new(
                         "REFRESH_TIMEOUT",
                         "Source resolver did not respond",
@@ -747,21 +766,9 @@ async fn start(
     };
     let started_ms = crate::playback_diagnostics::now_ms();
     preflight_target_item(&gateway_for_preflight, &mut queue[index]).await.map_err(|err| {
-        if !matches!(err.code, "CANCELLED" | "PLAYER_STOPPED" | "APP_CLOSING") {
-            let mut attempt = player::Snapshot::default();
-            attempt.begin_item(&app, &queue[index], started_ms);
-            let ctx = crate::playback_diagnostics::FailureContext {
-                gateway_error: Some(crate::playback_diagnostics::resolve_error_code(err.code)),
-                network_failure: err.network_failure,
-                elapsed_ms: Some(crate::playback_diagnostics::now_ms().saturating_sub(started_ms).min(u32::MAX as u64) as u32),
-                ..Default::default()
-            };
-            if let Some(report) = crate::playback_diagnostics::Incident::start_with_context(
-                &app, &attempt, &queue[index].media.url, "resolve_source", None, ctx,
-            ) {
-                report.finish("failed", "resolve_source");
-            }
-        }
+        let mut attempt = player::Snapshot::default();
+        attempt.begin_item(&app, &queue[index], started_ms);
+        crate::playback_diagnostics::Incident::source_failure(&app, &attempt, &queue[index].media.url, &err);
         log::warn!("Playback preflight failed: code={}", err.code);
         err
     })?;
@@ -894,7 +901,15 @@ pub async fn player_open_file(app: tauri::AppHandle, path: String) -> Result<(),
 
 #[tauri::command]
 pub async fn player_open_video_url(app: tauri::AppHandle, address: String) -> Result<(), AppError> {
-    let entries = crate::video_playlist::load_remote(address.trim()).await?;
+    let started_ms = crate::playback_diagnostics::now_ms();
+    let entries = crate::video_playlist::load_remote(address.trim()).await.inspect_err(|error| {
+        if error.code == "VIDEO_URL" { return; } // Input validation, no playback attempt.
+        let mut attempt = player::Snapshot::default();
+        attempt.session_id = uuid::Uuid::new_v4().to_string();
+        attempt.timing = crate::playback_diagnostics::PlaybackTiming::started(started_ms);
+        attempt.playback_source = player::PlaybackSource::Web;
+        crate::playback_diagnostics::Incident::source_failure(&app, &attempt, address.trim(), error);
+    })?;
     start(app, public_video_queue(entries), 0, false).await
 }
 
@@ -1479,8 +1494,9 @@ pub fn media_refresh_complete(
     request_id: String,
     media: Option<ResolvedMedia>,
     error: Option<String>,
+    failure: Option<RefreshFailure>,
 ) {
-    deliver_media_refresh(&state.refresh, &request_id, media, error);
+    deliver_media_refresh(&state.refresh, &request_id, media, error, failure);
 }
 
 #[tauri::command]
@@ -1509,6 +1525,7 @@ fn deliver_media_refresh(
     request_id: &str,
     media: Option<ResolvedMedia>,
     error: Option<String>,
+    failure: Option<RefreshFailure>,
 ) {
     let entry = pending.lock().unwrap().remove(request_id);
     if let Some(entry) = entry {
@@ -1524,7 +1541,7 @@ fn deliver_media_refresh(
         }
         // The requester owns the timeout and prepares credentials after receiving
         // the reply. Late or duplicate completions can be acknowledged silently.
-        let _ = entry.sender.send((media, detail));
+        let _ = entry.sender.send(media.ok_or_else(|| failure.unwrap_or_default().into_error(detail)));
     }
 }
 
@@ -1557,17 +1574,29 @@ mod media_refresh_tests {
             headers: Default::default(),
             expires_at: None,
         };
-        deliver_media_refresh(&pending, "timed-out", Some(media("old")), None);
-        deliver_media_refresh(&pending, "cancelled", Some(media("old")), None);
+        deliver_media_refresh(&pending, "timed-out", Some(media("old")), None, None);
+        deliver_media_refresh(&pending, "cancelled", Some(media("old")), None, None);
         assert!(matches!(
             waiting.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
 
-        deliver_media_refresh(&pending, "current", Some(media("selected")), None);
-        deliver_media_refresh(&pending, "current", Some(media("duplicate")), None);
-        assert_eq!(waiting.try_recv().unwrap().0.unwrap().file_id, "selected");
+        deliver_media_refresh(&pending, "current", Some(media("selected")), None, None);
+        deliver_media_refresh(&pending, "current", Some(media("duplicate")), None, None);
+        assert_eq!(waiting.try_recv().unwrap().unwrap().file_id, "selected");
         assert!(pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn refresh_evidence_rejects_arbitrary_codes_and_ignores_display_text() {
+        let failure = RefreshFailure { code: Some("private".into()), http_status: Some(200) };
+        let error = failure.into_error(Some("HTTP 401".into()));
+        assert_eq!(error.code, "PROVIDER_PENDING");
+        assert_eq!(error.source_http_status, None);
+        let failure = RefreshFailure { code: None, http_status: Some(403) };
+        assert_eq!(failure.into_error(None).source_http_status, Some(403));
+        let failure = RefreshFailure { code: Some("AUTH_EXPIRED".into()), http_status: None };
+        assert_eq!(failure.into_error(None).code, "AUTH_EXPIRED");
     }
 
     #[test]
@@ -1576,10 +1605,10 @@ mod media_refresh_tests {
         let pending = Mutex::new(HashMap::from([("active".into(), request(send))]));
         let token = media_refresh_token(&pending, Some("active"), "test").unwrap().unwrap();
         assert!(media_refresh_token(&pending, Some("active"), "another-account").is_err());
-        deliver_media_refresh(&pending, "active", None, Some("123 下载地址请求失败（5113）".into()));
-        let (media, err) = waiting.try_recv().unwrap();
-        assert!(media.is_none());
-        assert_eq!(err.as_deref(), Some("123 下载地址请求失败（5113）"));
+        deliver_media_refresh(&pending, "active", None, Some("123 下载地址请求失败（5113）".into()), None);
+        let err = waiting.try_recv().unwrap().err().unwrap();
+        assert_eq!(err.code, "PROVIDER_PENDING");
+        assert_eq!(err.message, "123 下载地址请求失败（5113）");
         assert!(token.is_cancelled());
         assert!(media_refresh_token(&pending, Some("active"), "test").is_err());
         assert!(media_refresh_token(&pending, None, "test").unwrap().is_none());

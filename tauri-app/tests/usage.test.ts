@@ -19,6 +19,24 @@ it('rejects seeks and pauses while measuring continuous playback', () => {
   expect(vi.mocked(nativeCall).mock.calls.map(([, args]) => args?.ms)).toEqual([550, 0, 0])
 })
 
+it('does not count a restored position as success before the engine starts', async () => {
+  const { trackQuality } = await import('../src/platform/usage')
+  vi.mocked(nativeCall).mockClear()
+  const track = trackQuality()
+  const item = { itemId: 'fixture', position: 85, speed: 1, playbackSource: 'web', videoReady: false }
+  track({ ...item, state: 'playing' } as Parameters<typeof track>[0])
+  track({ ...item, state: 'error' } as Parameters<typeof track>[0])
+  expect(vi.mocked(nativeCall).mock.calls.map(([, args]) => args?.action)).toEqual(['player_failed'])
+})
+
+it('does not resend a native failure even after a player WebView remount', async () => {
+  const { trackQuality } = await import('../src/platform/usage')
+  vi.mocked(nativeCall).mockClear()
+  const item = { itemId: 'fixture', state: 'error', nativeFailureHandled: true }
+  for (const track of [trackQuality(), trackQuality()]) track(item as Parameters<typeof track>[0])
+  expect(nativeCall).not.toHaveBeenCalled()
+})
+
 it('reports once per media item without sending paths or identifiers', async () => {
   const { trackQuality } = await import('../src/platform/usage')
   vi.mocked(nativeCall).mockClear()

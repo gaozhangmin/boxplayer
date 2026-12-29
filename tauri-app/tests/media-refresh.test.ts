@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { listenForMediaRefresh } from '@/features/player/mediaRefresh'
+import { SourceHttpError } from '@/features/sources/transport'
 import { nativeCall } from '@/platform/native'
 import type { Account, ResolvedMedia } from '@/features/sources/contracts'
 import { driver } from '@/features/sources/drivers'
@@ -82,6 +83,22 @@ describe('playback media refresh', () => {
     expect(vi.mocked(nativeCall).mock.calls.filter(([command]) => command === 'media_refresh_complete')).toEqual([
       ['media_refresh_complete', { requestId: request.requestId, media: null }],
     ])
+  })
+
+  it.each([
+    [new SourceHttpError(404, 'missing'), { httpStatus: 404 }],
+    [{ code: 'SERVER_PLAYBACK', sourceHttpStatus: 401, message: 'denied' }, { httpStatus: 401 }],
+    [{ code: 'AUTH_EXPIRED', message: 'expired' }, { code: 'AUTH_EXPIRED' }],
+    [{ code: 'HTTP_NETWORK', message: 'offline' }, { code: 'HTTP_NETWORK' }],
+  ] as const)('preserves bounded source evidence for %j', async (error, failure) => {
+    resolve.mockRejectedValueOnce(error)
+    const stop = await listenForMediaRefresh({ accounts: [account], refresh })
+    try {
+      emit('media:refresh-request', request)
+      await vi.waitFor(() => expect(nativeCall).toHaveBeenCalledWith('media_refresh_complete', {
+        requestId: request.requestId, media: null, error: error.message, failure,
+      }))
+    } finally { stop() }
   })
 
   it('forwards provider failure message when resolution throws before cancellation', async () => {

@@ -67,8 +67,9 @@ export function trackQuality() {
       reported = false
       used.clear()
     }
-    const playing = media.state === 'playing' && !media.buffering && media.position > 0
-    if (!reported && (playing || media.state === 'error')) {
+    // A restored position can be positive before libmpv signals PLAYBACK_RESTART.
+    const playing = media.state === 'playing' && media.videoReady !== false && !media.buffering && media.position > 0
+    if (!reported && (playing || (media.state === 'error' && !media.nativeFailureHandled))) {
       const source = usagePlaybackSource(media)
       const ms = playing && started !== undefined ? Math.round(performance.now() - started) : undefined
       const view = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(media.sessionId)

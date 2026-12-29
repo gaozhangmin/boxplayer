@@ -1633,6 +1633,7 @@ async fn concurrent_range_body_reassembles_in_parallel_and_records_etag_mismatch
     let gateway = Gateway::new(Arc::new(|m| Box::pin(async move { Ok(m) }))).unwrap();
     let resource = Arc::new(Resource {
         is_hls: AtomicBool::new(false),
+        public_mp4: AtomicBool::new(false),
         recovery_pending: AtomicBool::new(false),
         startup_retryable: AtomicBool::new(false),
         startup_retried: AtomicBool::new(false),

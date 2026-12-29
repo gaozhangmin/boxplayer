@@ -51,6 +51,9 @@ fn serialized(
     assert_ne!(row["diagnostic_id"], snap.session_id);
     assert_eq!(event["tags"]["playback_schema"], "2");
     assert_eq!(event["tags"]["failure_step"], step);
+    assert_eq!(event["tags"]["failure_scope"], match cause {
+        "http_401" => "auth", "unknown_format" => "resource", _ => "upstream",
+    });
     assert_eq!(event["environment"], "verification");
     let expected = json!(["playback-verification", "v2", platform, "failed",
         snap.playback_source, provider, "mpv", "open_input", step, cause]);
@@ -276,6 +279,34 @@ fn legacy_access_labels_only_accept_known_classes() {
     }
 }
 
+#[test]
+fn runtime_missing_envelope() {
+    let dir = tempfile::tempdir().unwrap();
+    let diagnostics = Diagnostics::open(dir.path().join("events.json"), env!("CARGO_PKG_VERSION").into());
+    diagnostics.inner.lock().unwrap().upload = Some(CancellationToken::new());
+    let mut snap = Snapshot::default();
+    snap.session_id = uuid::Uuid::new_v4().to_string();
+    snap.playback_source = PlaybackSource::Local;
+    snap.timing = PlaybackTiming::started(now_ms());
+    let mut incident = Incident::for_snapshot(
+        diagnostics.clone(), &snap, "file:///fixture/private.mp4", Some(worker_cause("MPV_LIBRARY_MISSING")),
+    ).unwrap();
+    incident.record_detailed("failure", "open_input", None, Some(&snap), Default::default());
+    incident.finish("failed", "open_input");
+    let mut saved: Stored = serde_json::from_slice(&fs::read(&diagnostics.path).unwrap()).unwrap();
+    for row in &mut saved.events { row.device = "tauri_windows".into(); }
+    let data = envelope(&saved.events, true).unwrap();
+    assert!(!data.contains("private") && !data.contains("fixture"));
+    let event: Value = serde_json::from_str(data.lines().nth(2).unwrap()).unwrap();
+    assert_eq!(event["tags"]["failure_scope"], "client");
+    assert_eq!(event["tags"]["failure_step"], "load_runtime");
+    assert_eq!(event["contexts"]["playback"]["worker_error"], "mpv_library_missing");
+    assert_eq!(event["contexts"]["playback"]["playback_session_id"], snap.session_id);
+    if let Some(dir) = std::env::var_os("BOXPLAYER_VERIFICATION_DIR") {
+        fs::write(PathBuf::from(dir).join("runtime_missing.envelope"), data).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn recovered_after_link_refresh_envelope() {
     let f = crate::gateway::tests::fixture().await;
@@ -330,6 +361,7 @@ async fn recovered_after_link_refresh_envelope() {
     assert_eq!(event["fingerprint"], json!(["playback-verification","v2","tauri_windows","recovered",
         "cloud","aliyun","mpv","open_input","root_stream","http_503"]));
     assert_eq!(event["tags"]["fallback_used"], "true");
+    assert_eq!(event["tags"]["failure_scope"], "none");
     let crumbs = event["breadcrumbs"]["values"].as_array().unwrap();
     assert_eq!(crumbs.iter().map(|c| c["message"].as_str().unwrap()).collect::<Vec<_>>(),
         ["resolve_source", "open_input", "failure", "fallback_started", "playback_restart", "recovered"]);

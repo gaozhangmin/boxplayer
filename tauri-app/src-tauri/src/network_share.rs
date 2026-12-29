@@ -35,6 +35,20 @@ fn fail() -> AppError {
         true,
     )
 }
+fn share_error(code: &'static str) -> AppError {
+    AppError { code, ..fail() }
+}
+
+fn smb_error(error: smb2::Error) -> AppError {
+    use smb2::ErrorKind::*;
+    match error.kind() {
+        AuthRequired | AccessDenied | SessionExpired => share_error("SMB_ACCESS_DENIED"),
+        NotFound => share_error("SHARE_MISSING"),
+        ConnectionLost | TimedOut => share_error("SHARE_NETWORK"),
+        _ => fail(),
+    }
+}
+
 fn invalid() -> AppError {
     AppError::new("NETWORK_PATH", "网络共享路径无效", false)
 }
@@ -316,7 +330,7 @@ async fn smb(c: &Config) -> Result<smb2::SmbClient, AppError> {
         ..Default::default()
     })
     .await
-    .map_err(|_| fail())
+    .map_err(smb_error)
 }
 async fn ftp(c: &Config) -> Result<suppaftp::tokio::AsyncFtpStream, AppError> {
     let mut client = suppaftp::tokio::AsyncFtpStream::connect(c.addr())
@@ -343,6 +357,9 @@ type Nfs = Nfs3Connection<TokioIo<tokio::net::TcpStream>>;
 fn nfs_ok<T, E>(value: n::Nfs3Result<T, E>) -> Result<T, AppError> {
     match value {
         n::Nfs3Result::Ok(v) => Ok(v),
+        n::Nfs3Result::Err((n::nfsstat3::NFS3ERR_PERM | n::nfsstat3::NFS3ERR_ACCES, _)) =>
+            Err(share_error("NFS_ACCESS_DENIED")),
+        n::Nfs3Result::Err((n::nfsstat3::NFS3ERR_NOENT, _)) => Err(share_error("SHARE_MISSING")),
         _ => Err(fail()),
     }
 }
@@ -752,11 +769,11 @@ impl Reader {
                 let mut client = smb(c).await?;
                 let full = c.full(file)?;
                 let (share, rest) = full.split_once('/').ok_or_else(invalid)?;
-                let tree = client.connect_share(share).await.map_err(|_| fail())?;
+                let tree = client.connect_share(share).await.map_err(smb_error)?;
                 let reader = client
                     .open_file_reader(&tree, rest)
                     .await
-                    .map_err(|_| fail())?;
+                    .map_err(smb_error)?;
                 let size = reader.size();
                 Ok((Self::Smb(reader), size))
             }
@@ -833,7 +850,7 @@ async fn open_with_routes(config: &Config, file: &str) -> Result<(Config, Reader
     let timeout = if routes.len() == 1 { TIMEOUT } else { ROUTE_TIMEOUT };
     let mut first = None;
     for route in routes {
-        match tokio::time::timeout(timeout, Reader::open(&route, file, 0)).await.unwrap_or_else(|_| Err(fail())) {
+        match tokio::time::timeout(timeout, Reader::open(&route, file, 0)).await.unwrap_or_else(|_| Err(share_error("SHARE_NETWORK"))) {
             Ok((reader, size)) => return Ok((route, reader, size)),
             Err(error) if error.code == "NETWORK_PATH" => return Err(error),
             Err(error) => { first.get_or_insert(error); }
@@ -949,11 +966,43 @@ async fn serve(
     } else { c };
     serve_file(route, &grant.file, method, headers).await
 }
+// This is a local adapter. Preserve the existing 502 and retry behavior, but
+// keep the typed cause available to the gateway without relaying server text.
+const SHARE_FAILURE: &str = "x-boxplayer-share-failure";
+fn share_failure_response(code: &str) -> Response {
+    let label = match code {
+        "SMB_ACCESS_DENIED" | "NFS_ACCESS_DENIED" => "auth",
+        "SHARE_MISSING" => "resource",
+        "SHARE_NETWORK" => "network",
+        _ => return StatusCode::BAD_GATEWAY.into_response(),
+    };
+    (StatusCode::BAD_GATEWAY, [(SHARE_FAILURE, label)]).into_response()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ShareFailure { Auth, Resource, Network }
+
+pub(crate) fn observed_share_failure(response: &reqwest::Response) -> Option<ShareFailure> {
+    let url = response.url();
+    if response.status() != StatusCode::BAD_GATEWAY || url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1") || !url.path().starts_with("/share/") {
+        return None;
+    }
+    match response.headers().get(SHARE_FAILURE)?.to_str().ok()? {
+        "auth" => Some(ShareFailure::Auth),
+        "resource" => Some(ShareFailure::Resource),
+        "network" => Some(ShareFailure::Network),
+        _ => None,
+    }
+}
+
 async fn serve_file(c: Config, file: &str, method: Method, headers: HeaderMap) -> Response {
     // Probe size, then reopen FTP at the requested offset (SMB/NFS use positioned reads).
-    let Ok(Ok((mut reader, size))) = tokio::time::timeout(TIMEOUT, Reader::open(&c, file, 0)).await
-    else {
-        return StatusCode::BAD_GATEWAY.into_response();
+    let (mut reader, size) = match tokio::time::timeout(TIMEOUT, Reader::open(&c, file, 0)).await {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(error)) => return share_failure_response(error.code),
+        Err(_) => return share_failure_response("SHARE_NETWORK"),
     };
     let Ok((start, end, partial)) = range(headers.get("range").and_then(|v| v.to_str().ok()), size)
     else {
@@ -1017,6 +1066,18 @@ async fn serve_file(c: Config, file: &str, method: Method, headers: HeaderMap) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_share_failures_survive_the_local_adapter_without_exposing_details() {
+        use n::nfsstat3::*;
+        for (status, label) in [(NFS3ERR_ACCES, "auth"), (NFS3ERR_PERM, "auth"), (NFS3ERR_NOENT, "resource")] {
+            let error = nfs_ok::<(), _>(n::Nfs3Result::Err((status, ()))).unwrap_err();
+            let response = share_failure_response(error.code);
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            assert_eq!(response.headers()[SHARE_FAILURE], label);
+        }
+        assert_eq!(share_failure_response("SMB_ACCESS_DENIED").headers()[SHARE_FAILURE], "auth");
+        assert!(!share_failure_response("unknown").headers().contains_key(SHARE_FAILURE));
+    }
     #[test]
     fn paths_and_credentials_are_scoped() {
         for p in ["../secret", "a/../secret", "a\\b", "a\n"] {
