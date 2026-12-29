@@ -705,19 +705,21 @@ it.each(['playlist/Mix', 'custom-series/Saga'])('opens %s detail with the comple
 
 it('manages Music and Books sidebar entries independently of Favorites and preserves the Music shelf', async () => {
  const { default: useMusicLibraryStore } = await import('@/features/media/electron/store/musiclibrary')
- const musicStore = useMusicLibraryStore()
+ const originalPinia = getActivePinia()!
+ const musicStore = useMusicLibraryStore(originalPinia)
  const loadSpy = vi.spyOn(musicStore, 'loadHomePreview').mockResolvedValue(undefined)
  const target = document.createElement('div')
  target.id = 'music-home-toolbar'
  document.body.append(target)
  const wrapper = mount(Workspace, { props: { route: 'home', toolbarTarget: '#music-home-toolbar' }, attachTo: document.body, global: {
+  plugins: [originalPinia],
   stubs: { HomeShelfViewport: { template: '<div><slot /></div>' } }
  } })
  wrappers.push(wrapper)
  await flushPromises()
 
  try {
-  const sidebar = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] } })
+  const sidebar = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] }, global: { plugins: [originalPinia] } })
   wrappers.push(sidebar)
   const musicNav = '[data-testid="unified-nav-music"]'
   const bookNav = '[data-testid="unified-nav-book"]'
@@ -745,16 +747,9 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
   expect(hasMusicHeading()).toBe(false)
   expect(sidebar.find(musicNav).exists()).toBe(false)
   expect(sidebar.find(bookNav).exists()).toBe(false)
-  expect(usePlacement().favoriteRoutes).toEqual(expect.arrayContaining(['music','books']))
-  const originalPinia = getActivePinia()!
-  const restartPinia = createPinia()
-  usePlacement(restartPinia).ensureLoaded()
-  const restarted = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] }, global: { plugins: [restartPinia] } })
-  wrappers.push(restarted)
-  expect(restarted.find(musicNav).exists()).toBe(false)
-  expect(restarted.find(bookNav).exists()).toBe(false)
-  // Explicit store lookup for the original mounted workspace after using another Pinia.
-  setActivePinia(originalPinia)
+  expect(usePlacement(originalPinia).favoriteRoutes).toEqual(expect.arrayContaining(['music','books']))
+  expect(usePlacement(originalPinia).state('music').home).toBe(false)
+  expect(usePlacement(originalPinia).state('books').home).toBe(false)
 
   musicStore.homePreview = [{
    id: 'local|local|song-1.flac',
@@ -791,6 +786,8 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
   await hiddenBook.trigger('click')
   await managementAgain.get('.confirm').trigger('click')
   await flushPromises()
+  expect(usePlacement(originalPinia).state('music').home).toBe(true)
+  expect(usePlacement(originalPinia).state('books').home).toBe(true)
   expect(hasMusicHeading()).toBe(true)
   expect(sidebar.get(musicNav).text()).toBe('音乐')
   await sidebar.get(bookNav).trigger('click')
@@ -802,6 +799,39 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
   expect(trackCard!.find('img').exists()).toBe(true)
   await trackCard!.trigger('click')
   expect(wrapper.emitted('media')?.at(-1)?.[0]).toMatchObject({ view: 'music', track: { title: 'Midnight Song' } })
+
+  // Persist another hide from the actual management UI, then simulate a full
+  // app restart. Never keep two Pinia apps alive while the original saves.
+  await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click')
+  await flushPromises()
+  const finalManagement = body.get('[data-testid="unified-home-management"]')
+  await finalManagement.findAll('button').find(row => row.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  for (const label of ['音乐','图书']) {
+   const control = finalManagement.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes(label))!
+   expect(control.classes()).not.toContain('hidden')
+   await control.trigger('click')
+  }
+  await finalManagement.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(sidebar.find(musicNav).exists()).toBe(false)
+  expect(sidebar.find(bookNav).exists()).toBe(false)
+  expect(hasMusicHeading()).toBe(false)
+  expect(usePlacement(originalPinia).state('music').home).toBe(false)
+  expect(usePlacement(originalPinia).state('books').home).toBe(false)
+  sidebar.unmount()
+  wrapper.unmount()
+  wrappers = wrappers.filter(item => item !== sidebar && item !== wrapper)
+  const restartPinia = createPinia()
+  const restartedPlacement = usePlacement(restartPinia)
+  restartedPlacement.ensureLoaded()
+  expect(restartedPlacement.state('music').home).toBe(false)
+  expect(restartedPlacement.state('books').home).toBe(false)
+  expect(restartedPlacement.favoriteRoutes).toEqual(expect.arrayContaining(['music','books']))
+  const restarted = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] }, global: { plugins: [restartPinia] } })
+  wrappers.push(restarted)
+  expect(restarted.find(musicNav).exists()).toBe(false)
+  expect(restarted.find(bookNav).exists()).toBe(false)
  } finally {
   loadSpy.mockRestore()
  }
