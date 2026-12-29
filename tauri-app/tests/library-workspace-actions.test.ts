@@ -711,16 +711,26 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
  const target = document.createElement('div')
  target.id = 'music-home-toolbar'
  document.body.append(target)
- const wrapper = mount(Workspace, { props: { route: 'home', toolbarTarget: '#music-home-toolbar' }, attachTo: document.body, global: {
+ // Keep both real components under one application root. Vue Test Utils
+ // installs mount-specific vnode stubs; a second live mount can replace
+ // the first mount's viewport stub and leave shelves awaiting intersection.
+ const host = mount({
+  render: () => h('div', [
+   h(Workspace, { route: 'home', toolbarTarget: '#music-home-toolbar' }),
+   h(MainSidebarNav, { collapsed: false, selectedKey: 'home', entries: [] }),
+  ]),
+ }, { attachTo: document.body, global: {
   plugins: [originalPinia],
-  stubs: { HomeShelfViewport: { template: '<div><slot /></div>' } }
+  // This test treats all shelves as visible; real UnifiedMediaRow/Card,
+  // manager and sidebar are still mounted and receive production props.
+  stubs: { HomeShelfViewport: { template: '<div data-testid="fixture-visible-home-shelf"><slot /></div>' } }
  } })
- wrappers.push(wrapper)
+ wrappers.push(host)
+ const wrapper = host.getComponent(Workspace)
+ const sidebar = host.getComponent(MainSidebarNav)
  await flushPromises()
 
  try {
-  const sidebar = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] }, global: { plugins: [originalPinia] } })
-  wrappers.push(sidebar)
   const musicNav = '[data-testid="unified-nav-music"]'
   const bookNav = '[data-testid="unified-nav-book"]'
   expect(sidebar.get(musicNav).text()).toBe('音乐')
@@ -789,6 +799,7 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
   expect(usePlacement(originalPinia).state('music').home).toBe(true)
   expect(usePlacement(originalPinia).state('books').home).toBe(true)
   expect(hasMusicHeading()).toBe(true)
+  expect(wrapper.findAll('[data-testid="fixture-visible-home-shelf"]').some(shelf => shelf.find('.row-heading h2').exists() && shelf.get('.row-heading h2').text() === '音乐')).toBe(true)
   expect(sidebar.get(musicNav).text()).toBe('音乐')
   await sidebar.get(bookNav).trigger('click')
   expect(sidebar.emitted('catalog')?.at(-1)).toEqual(['books','home'])
@@ -819,9 +830,8 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
   expect(hasMusicHeading()).toBe(false)
   expect(usePlacement(originalPinia).state('music').home).toBe(false)
   expect(usePlacement(originalPinia).state('books').home).toBe(false)
-  sidebar.unmount()
-  wrapper.unmount()
-  wrappers = wrappers.filter(item => item !== sidebar && item !== wrapper)
+  host.unmount()
+  wrappers = wrappers.filter(item => item !== host)
   const restartPinia = createPinia()
   const restartedPlacement = usePlacement(restartPinia)
   restartedPlacement.ensureLoaded()
