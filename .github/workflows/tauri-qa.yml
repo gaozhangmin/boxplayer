@@ -444,6 +444,7 @@ jobs:
           fi
           pnpm test
           pnpm test:boxplayer
+          bun test --test-name-pattern 'Aliyun original upload entry preserves presigned CCP data-storage URL and bytes' native/transfers/tests/protocols.test.ts
 
       - name: Run Rust unit tests
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
