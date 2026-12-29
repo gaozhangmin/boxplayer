@@ -788,7 +788,35 @@ it('manages Music and Books sidebar entries independently of Favorites and prese
   await flushPromises()
   expect(usePlacement(originalPinia).state('music').home).toBe(true)
   expect(usePlacement(originalPinia).state('books').home).toBe(true)
-  expect(hasMusicHeading()).toBe(true)
+  // Focused diagnostic: only the synthetic fixture's visibility, row keys,
+  // titles, and counts, never media paths or unrelated account data.
+  const setup = (wrapper.vm as any).$?.setupState ?? {}
+  const unwrap = (value: any) => value?.__v_isRef ? value.value : value
+  const rowInfo = (row: any) => ({ key: row?.key, title: row?.title, count: row?.count, cards: row?.cards?.length })
+  const projection = (name: string, map: (value: any) => unknown) => {
+   const values = unwrap(setup[name])
+   return Array.isArray(values) ? values.map(map) : null
+  }
+  const homeProjection = unwrap(setup.home)
+  const componentMusic = unwrap(setup.musicLibrary)
+  const details = {
+   availableSetupKeys: ['home','musicLibrary','shelves','routes','musicHomeRow','homeRows','homeLayout','section'].filter(key => key in setup),
+   section: unwrap(setup.section),
+   fixturePreviewCount: musicStore.homePreview.length,
+   componentSameMusicStore: componentMusic === musicStore,
+   componentPreviewCount: componentMusic?.homePreview?.length,
+   componentHomeMusicHidden: homeProjection?.hidden?.includes('music'),
+   componentHomeMusicTitle: homeProjection?.titles?.music,
+   route: projection('routes', item => ({ id: item.id, title: item.title, route: item.route }))?.filter((item: any) => item.id === 'music' || item.id === 'books'),
+   shelves: projection('shelves', item => ({ route: item.route, title: item.title })),
+   musicRow: rowInfo(unwrap(setup.musicHomeRow)),
+   rows: projection('homeRows', rowInfo),
+   layout: projection('homeLayout', entry => ({ id: entry.item?.id, title: entry.item?.title, row: rowInfo(entry.row) })),
+   headingTexts: wrapper.findAll('.row-heading h2').map(node => node.text()),
+   musicNavExists: sidebar.find(musicNav).exists(),
+   bookNavExists: sidebar.find(bookNav).exists(),
+  }
+  expect(hasMusicHeading(), JSON.stringify(details)).toBe(true)
   expect(sidebar.get(musicNav).text()).toBe('音乐')
   await sidebar.get(bookNav).trigger('click')
   expect(sidebar.emitted('catalog')?.at(-1)).toEqual(['books','home'])
