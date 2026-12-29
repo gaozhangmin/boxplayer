@@ -70,7 +70,7 @@ import { scrollVerticallyOnWebKitGtk } from '@/platform/webkitGtkScroll'
 import {fileThumbnail} from '@/features/files/thumbnails'
 import {Button} from '@/components/ui/button'
 import {useVideoCatalog,applyMetadata,type VideoItem} from './catalog'
-import {libraryTitle,videoLibraryRoutes,homeRouteTitle} from './navigation'
+import {libraryTitle,videoLibraryRoutes,homeRouteTitle,homeMediaRoutes} from './navigation'
 import {sortMediaBrowseItems,type MediaBrowseSort} from './mediaBrowseSort'
 import {videoGroups} from './presentation'
 import {categoryItems,categoryGroups} from './categories'
@@ -283,11 +283,11 @@ watch(()=>!!current.value,active=>{
 },{immediate:true})
 onUnmounted(()=>emit('detailActive',false))
 const routes=computed(()=>{
- const base=[...[...videoLibraryRoutes].sort(([a],[b])=>a==='series'?-1:b==='series'?1:0).map(([route])=>({route:route as string,title:homeRouteTitle(route),id:libraryHomeId(route),sourceId:'local',available:true,optIn:libraryHomeId(route).startsWith('catalog:')})),{route:'music',title:homeRouteTitle('music'),id:'music',sourceId:'local',available:true,optIn:false}]
+ const base=[...[...videoLibraryRoutes].sort(([a],[b])=>a==='series'?-1:b==='series'?1:0),...homeMediaRoutes].map(([route])=>({route:route as string,title:homeRouteTitle(route),id:libraryHomeId(route),sourceId:'local',available:true,optIn:libraryHomeId(route).startsWith('catalog:')}))
  const children=['movies/genres','tv/genres','tv/networks','movies/ratings','tv/ratings','movies/years','tv/years','movies/certification','tv/certification','movies/resolution','tv/resolution'].flatMap(route=>categoryGroups(catalog.items,route)).map(group=>({...group,id:libraryHomeId(group.route),sourceId:'local',available:true,child:true,optIn:true}))
  const collections=[...(seriesPreferences.useTMDB?movieCollections(catalog.items):[]).map(group=>({route:'series/'+group.id,title:group.title})),...Object.keys(catalog.data.playlists).map(title=>({route:'playlist/'+encodeURIComponent(title),title})),...Object.keys(catalog.data.series).map(title=>({route:'custom-series/'+encodeURIComponent(title),title}))].map(group=>({...group,id:libraryHomeId(group.route),sourceId:'local',available:true,child:true,optIn:true}))
  const roots=[...rootCategories('movies'),...rootCategories('tv')].filter(entry=>!base.some(b=>b.route===entry.route)).map(entry=>({...entry,id:libraryHomeId(entry.route),sourceId:'local',available:true,optIn:true}))
- const available=[...base,...roots,...children,...collections];const known=new Set(available.map(item=>item.id));return [...available,...home.order.filter(id=>!known.has(id)&&id!=='sources'&&!id.startsWith('source:')&&!['books','catalog:movies','catalog:tv'].includes(id)).map(id=>({id,route:categoryRouteForHomeId(id),title:home.titles[id]||libraryTitle(categoryRouteForHomeId(id)),sourceId:'local',available:true,child:id.includes(':group:')||id.startsWith('custom-series:'),optIn:true}))]
+ const available=[...base,...roots,...children,...collections];const known=new Set(available.map(item=>item.id));return [...available,...home.order.filter(id=>!known.has(id)&&id!=='sources'&&!id.startsWith('source:')&&!['catalog:movies','catalog:tv'].includes(id)).map(id=>({id,route:categoryRouteForHomeId(id),title:home.titles[id]||libraryTitle(categoryRouteForHomeId(id)),sourceId:'local',available:true,child:id.includes(':group:')||id.startsWith('custom-series:'),optIn:true}))]
 })
 watch(routes,value=>{placement.setCatalog(value);navigation.setItems(value)},{immediate:true});placement.ensureLoaded()
 const title=computed(()=>activePerson.value?.name||current.value?.name||home.titles[libraryHomeId(props.route)]||(props.route.startsWith('series/')?movieCollections(catalog.items).find(g=>g.id===props.route.slice(7))?.title:undefined)||(props.origin==='home'?homeRouteTitle(props.route):routeLabel(props.route)))
@@ -463,7 +463,7 @@ const managementGroups=computed<HomeManagementGroup[]>(()=>{
  const nodes=(ids:string[])=>ids.flatMap(id=>node(id)||[])
  const localNodes:HomeManagementNode[]=nodes(['sources','local:playlist','custom-series','recent','local:unwatched','local:daily'])
  for(const root of ['movies','tv'])localNodes.push({id:'management:'+root,title:root==='movies'?'电影':'电视剧',children:rootCategories(root).flatMap(entry=>{const value=node(libraryHomeId(entry.route));return value?[{...value,expandable:['genres','ratings','years','certification','resolution','networks'].includes(entry.route.split('/')[1]!)}]:[]})})
- localNodes.push(...nodes(['local:unmatched', 'music']))
+ localNodes.push(...nodes(['local:unmatched', 'music', 'books']))
  return [{id:'local',title:'媒体库',nodes:localNodes},...sources.accounts.filter(account=>['emby','jellyfin','plex'].includes(account.providerId)).map(account=>({id:account.id,title:account.name,nodes:serverManagementItems.value.filter(item=>item.sourceId===account.id).map(item=>({id:item.id,title:item.title,item}))}))]
 })
 const managementSettings=computed(()=>{void serverPreferenceRevision.value;const serverIDs=new Set(serverManagementItems.value.map(item=>item.id));const selected=serverManagementItems.value.filter(item=>!item.optIn).map(item=>item.id);return {...home.$state,order:[...new Set([...home.order,...selected])],hidden:[...home.hidden,...[...serverIDs].filter(id=>!selected.includes(id))]}})
@@ -506,6 +506,8 @@ function saveHomeSettings(value:UnifiedHomeSettings, serverEdit:ServerHomeEdit, 
 }
 const shelves=computed(()=>visibleHomeItems(withFixedHomeMenus(routes.value),home.$state).flatMap(item=>{
  const route = categoryRouteForHomeId(item.id)
+ // Books are a navigation-only entry; never generate a video shelf for the book library.
+ if (route === 'books') return []
  if (route === 'music') return [{ route, title: home.titles[item.id] || item.title, grouped: false, groups: [] }]
  const grouped = isGroupIndex(route)
  const groups = grouped ? homeGroups(route).filter(group => !home.hidden.includes(libraryHomeId(group.route))) : []

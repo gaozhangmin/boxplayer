@@ -31,7 +31,7 @@ export interface UnifiedHomeSettings {
 
 export const defaultHomeSettings = (): UnifiedHomeSettings => ({ order: [], hidden: [], titles: {} })
 
-export const FIXED_HOME_MENU_IDS = ['recent', 'local:unwatched', 'local:daily', 'local:movies', 'local:genres', 'local:tv', 'local:unmatched', 'music']
+export const FIXED_HOME_MENU_IDS = ['recent', 'local:unwatched', 'local:daily', 'local:movies', 'local:genres', 'local:tv', 'local:unmatched', 'music', 'books']
 
 export function withFixedHomeMenus(items: HomeManagementItem[]) {
   // A fixed entry and its content row can describe the same destination.

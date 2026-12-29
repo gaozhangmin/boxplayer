@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { BookOpen, Music2, ChevronDown, NotebookPen, Folder, LockKeyhole, Film, Link2, Tv, Cloud } from 'lucide-vue-next'
+import { ChevronDown, NotebookPen, Folder, LockKeyhole, Film, Link2, Tv, Cloud } from 'lucide-vue-next'
 import {sidebarRootIcons,sidebarHomeIcon} from './sidebarIcons'
 import './sidebarIconStyle.css'
 import type {BrowseRoute} from '@/features/servers/workspace'
@@ -25,7 +25,7 @@ const serverMenus=computed(()=>navigation.serverMenus.filter(item=>props.entries
 const expanded = ref<Record<string, boolean>>({ home: true, files: true })
 const section=computed<string>(()=>props.selectedKey==='home'&&(!props.selectedRoute||props.selectedRoute==='home')?'home':props.selectedKey==='files'?'files':'collection')
 const isCatalogPage=computed(()=>props.selectedKey==='library')
-const visibleHomeMenu=computed(()=>[...homeMenus.value.filter(item=>!['music','books'].includes(item.route)).map(item=>({...item,action:()=>emit('catalog',item.route,'home')})),...serverMenus.value.map(item=>({...item,action:()=>emit('server',item.accountId,item.route)}))])
+const visibleHomeMenu=computed(()=>[...homeMenus.value.map(item=>({...item,action:()=>emit('catalog',item.route,'home')})),...serverMenus.value.map(item=>({...item,action:()=>emit('server',item.accountId,item.route)}))])
 let stopPrefs: (() => void) | undefined
 onMounted(() => { stopPrefs = onResourceModulePrefsChanged(() => {}) })
 onUnmounted(() => { stopPrefs?.() })
@@ -84,9 +84,8 @@ function isHomeMenuSelected(id:string){return props.selectedKey==='home'&&props.
   <section data-sidebar-root="home">
     <div class="group-header"><button class="group-heading" :class="{ selected: section === 'home' }" :aria-current="(section === 'home') ? 'page' : undefined" :aria-label="electronT('unified.home')" :title="collapsed ? electronT('unified.home') : undefined" @click="showHome"><component :is="sidebarRootIcons.home" :size="18" /><span>{{ electronT('unified.home') }}</span></button><button class="group-toggle" :aria-expanded="expanded.home" :aria-label="electronT('unified.expandGroup', { name: electronT('unified.home') })" @click="expanded.home = !expanded.home"><ChevronDown :size="14" /></button></div>
     <div v-show="expanded.home" class="nav-children">
-      <button v-for="item in visibleHomeMenu" :key="item.id" :class="{ selected: isHomeMenuSelected(item.id) }" :aria-current="(isHomeMenuSelected(item.id)) ? 'page' : undefined" @click="openHomeMenu(item.id)"><component :is="sidebarHomeIcon(item.id)" :size="18" /><span :title="item.title">{{ item.title }}</span></button>
-      <button :class="{selected:selectedKey==='home'&&selectedRoute==='music'}" :aria-current="(selectedKey==='home'&&selectedRoute==='music') ? 'page' : undefined" data-testid="unified-nav-music" @click="emit('catalog','music','home')"><Music2 :size="18"/><span>音乐</span></button>
-      <button :class="{selected:selectedKey==='home'&&selectedRoute==='books'}" :aria-current="(selectedKey==='home'&&selectedRoute==='books') ? 'page' : undefined" data-testid="unified-nav-book" @click="emit('catalog','books','home')"><BookOpen :size="18"/><span>图书</span></button>
+      <button v-for="item in visibleHomeMenu" :key="item.id" :data-testid="item.id === 'music' ? 'unified-nav-music' : item.id === 'books' ? 'unified-nav-book' : undefined" :class="{ selected: isHomeMenuSelected(item.id) }" :aria-current="(isHomeMenuSelected(item.id)) ? 'page' : undefined" @click="openHomeMenu(item.id)"><component :is="sidebarHomeIcon(item.id)" :size="18" /><span :title="item.title">{{ item.title }}</span></button>
+
     </div>
   </section>
   <section data-sidebar-root="files" data-testid="files-sidebar">

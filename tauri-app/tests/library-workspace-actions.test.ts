@@ -8,13 +8,14 @@ import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
 import {h,KeepAlive,reactive,ref} from 'vue'
-import {createPinia,setActivePinia} from 'pinia'
+import {createPinia,setActivePinia,getActivePinia} from 'pinia'
 import {serverLibraryStatistics,reorderSourceSlots} from '@/features/library/workspaceIntegration'
 import {visibleHomeItems,visibleHomeSections,defaultHomeSettings} from '@/features/library/unifiedHomeManagement'
 import {libraryHomeId} from '@/features/library/categoryPlacement'
 import usePlacement from '@/stores/categoryPlacement'
 import {writePreferences,readPreferences,preferenceKey,effectiveServerHomeKeys} from '@/features/servers/preferences'
 import Workspace from '@/features/library/LibraryWorkspace.vue'
+import MainSidebarNav from '@/features/files/MainSidebarNav.vue'
 import {appendMembers,renameCollection,moveMember,objectMenu,posterMenu,playbackItems} from '@/features/library/workspaceMenus'
 import {generalPreferences,seriesPreferences,setDisplayPreference} from '@/features/library/displayPreferences'
 import type {VideoItem} from '@/features/library/catalog'
@@ -702,7 +703,7 @@ it.each(['playlist/Mix', 'custom-series/Saga'])('opens %s detail with the comple
  ])
 })
 
-it('exposes Music in Home management, toggles it independently of Favorites, and renders the Music shelf on Home', async () => {
+it('manages Music and Books sidebar entries independently of Favorites and preserves the Music shelf', async () => {
  const { default: useMusicLibraryStore } = await import('@/features/media/electron/store/musiclibrary')
  const musicStore = useMusicLibraryStore()
  const loadSpy = vi.spyOn(musicStore, 'loadHomePreview').mockResolvedValue(undefined)
@@ -716,6 +717,12 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
  await flushPromises()
 
  try {
+  const sidebar = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] } })
+  wrappers.push(sidebar)
+  const musicNav = '[data-testid="unified-nav-music"]'
+  const bookNav = '[data-testid="unified-nav-book"]'
+  expect(sidebar.get(musicNav).text()).toBe('音乐')
+  expect(sidebar.get(bookNav).text()).toBe('图书')
   const hasMusicHeading = () => wrapper.findAll('.row-heading h2').some(node => node.text() === '音乐')
   expect(hasMusicHeading()).toBe(false)
   expect(wrapper.findAll('.media-card').some(card => card.text().includes('打开音乐库'))).toBe(false)
@@ -729,10 +736,25 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   const musicToggle = () => management.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('音乐'))
   expect(musicToggle()).toBeTruthy()
   expect(musicToggle()!.classes()).not.toContain('hidden')
+  const bookToggle = management.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('图书'))!
+  expect(bookToggle.classes()).not.toContain('hidden')
   await musicToggle()!.trigger('click')
+  await bookToggle.trigger('click')
   await management.get('.confirm').trigger('click')
   await flushPromises()
   expect(hasMusicHeading()).toBe(false)
+  expect(sidebar.find(musicNav).exists()).toBe(false)
+  expect(sidebar.find(bookNav).exists()).toBe(false)
+  expect(usePlacement().favoriteRoutes).toEqual(expect.arrayContaining(['music','books']))
+  const originalPinia = getActivePinia()!
+  const restartPinia = createPinia()
+  usePlacement(restartPinia).ensureLoaded()
+  const restarted = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] }, global: { plugins: [restartPinia] } })
+  wrappers.push(restarted)
+  expect(restarted.find(musicNav).exists()).toBe(false)
+  expect(restarted.find(bookNav).exists()).toBe(false)
+  // Explicit store lookup for the original mounted workspace after using another Pinia.
+  setActivePinia(originalPinia)
 
   musicStore.homePreview = [{
    id: 'local|local|song-1.flac',
@@ -763,10 +785,17 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   await flushPromises()
   const hiddenToggle = managementAgain.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('音乐'))!
   expect(hiddenToggle.classes()).toContain('hidden')
+  const hiddenBook = managementAgain.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('图书'))!
+  expect(hiddenBook.classes()).toContain('hidden')
   await hiddenToggle.trigger('click')
+  await hiddenBook.trigger('click')
   await managementAgain.get('.confirm').trigger('click')
   await flushPromises()
   expect(hasMusicHeading()).toBe(true)
+  expect(sidebar.get(musicNav).text()).toBe('音乐')
+  await sidebar.get(bookNav).trigger('click')
+  expect(sidebar.emitted('catalog')?.at(-1)).toEqual(['books','home'])
+  expect(wrapper.findAll('.row-heading h2').map(row=>row.text())).not.toContain('图书')
 
   const trackCard = wrapper.findAll('.media-card').find(card => card.text().includes('Midnight Song'))
   expect(trackCard).toBeTruthy()
