@@ -59,8 +59,10 @@ jobs:
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm typecheck
           node scripts/check-soia-upstream.mjs
+          pnpm exec vitest run tests/library-workspace-actions.test.ts -t 'manages Music and Books sidebar entries independently of Favorites and preserves the Music shelf'
 
   tauri-qa:
+    needs: tauri-typecheck
     name: Tauri QA & package (${{ matrix.os_id }})
     strategy:
       fail-fast: false
@@ -444,6 +446,7 @@ jobs:
           fi
           pnpm test
           pnpm test:boxplayer
+          bun test --test-name-pattern 'Aliyun original upload entry preserves presigned CCP data-storage URL and bytes' native/transfers/tests/protocols.test.ts
 
       - name: Run Rust unit tests
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
