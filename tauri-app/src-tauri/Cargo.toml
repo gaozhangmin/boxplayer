@@ -54,6 +54,9 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 tokio = { version = "1", features = ["net", "time", "sync", "rt", "rt-multi-thread", "macros", "process", "io-util"] }
 tokio-util = "0.7"
 axum = "0.8"
+mime = "0.3"
+# Later releases require Rust 1.88, above this crate’s 1.85 minimum.
+encoding_rs = "=0.8.35"
 futures-util = "0.3"
 futures = "0.3"
 async-stream = "0.3"

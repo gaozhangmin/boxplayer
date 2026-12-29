@@ -67,6 +67,28 @@ pub(crate) async fn read_remote_manifest(url: &Url) -> Result<Option<Vec<RemoteE
     fetch_remote_manifest(url, false).await
 }
 
+fn has_hls_tags(bytes: &[u8]) -> bool {
+    bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)
+        .split(|&b| b == b'\n' || b == b'\r')
+        .any(|line| line.trim_ascii_start().starts_with(b"#EXT-X-"))
+}
+
+fn declared_chinese_m3u(url: &Url, response: &reqwest::Response, bytes: &[u8]) -> bool {
+    if !url.path().to_ascii_lowercase().ends_with(".m3u")
+        || response.url().path().to_ascii_lowercase().ends_with(".m3u8")
+        || bytes.starts_with(b"\xef\xbb\xbf") || has_hls_tags(bytes)
+    {
+        return false;
+    }
+    let Some(mime) = response.headers().get("content-type")
+        .and_then(|header| header.to_str().ok())
+        .and_then(|value| value.parse::<mime::Mime>().ok()) else { return false };
+    mime.get_param(mime::CHARSET).is_some_and(|charset| {
+        ["gbk", "gb18030", "gb2312", "cp936"].iter()
+            .any(|label| charset.as_str().eq_ignore_ascii_case(label))
+    })
+}
+
 async fn fetch_remote_manifest(url: &Url, playback: bool) -> Result<Option<Vec<RemoteEntry>>, AppError> {
     let unavailable = || AppError::new("VIDEO_PLAYLIST_NETWORK", "无法读取远程播放列表", true);
     let client = crate::network_proxy::builder()
@@ -104,8 +126,7 @@ async fn fetch_remote_manifest(url: &Url, playback: bool) -> Result<Option<Vec<R
             bytes.extend_from_slice(&chunk[..MAX_BYTES as usize - bytes.len()]);
             let prefix = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
             if playback && crate::gateway::hls_response(&response)
-                && prefix.starts_with(b"#EXTM3U") && prefix.split(|&b| b == b'\n')
-                .any(|line| line.trim_ascii_start().starts_with(b"#EXT-X-"))
+                && prefix.starts_with(b"#EXTM3U") && has_hls_tags(prefix)
             {
                 return Ok(None);
             }
@@ -116,6 +137,13 @@ async fn fetch_remote_manifest(url: &Url, playback: bool) -> Result<Option<Vec<R
             ));
         }
         bytes.extend_from_slice(&chunk);
+    }
+    // Some GBK byte pairs are valid UTF-8 for unrelated characters. Honor an
+    // explicit legacy declaration first, without guessing or lossy decoding.
+    if declared_chinese_m3u(url, &response, &bytes) {
+        let decoded = encoding_rs::GB18030.decode_without_bom_handling_and_without_replacement(&bytes)
+            .ok_or_else(|| AppError::new("VIDEO_PLAYLIST_FORMAT", "播放列表内容与声明的编码不符", false))?;
+        return parse_remote(&decoded, &base);
     }
     let text = std::str::from_utf8(&bytes).map_err(|_| {
         AppError::new(
@@ -404,6 +432,43 @@ mod tests {
         assert!(parse_remote("#EXTM3U\n#EXT-X-VERSION:3\n1.ts", &base)
             .unwrap()
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn ordinary_m3u_honors_declared_chinese_charset_but_hls_stays_utf8() {
+        use axum::{response::Redirect, routing::get, Router};
+        const GBK: &str = "audio/x-mpegurl; charset=\"GBK\"";
+        const LEGACY: &[u8] = b"#EXTM3U\n#EXTINF:1,\xd6\xd0\xce\xc4\nvideo.mp4";
+        let app = Router::new()
+            .route("/legacy.m3u", get(|| async { ([("content-type", GBK)], LEGACY) }))
+            .route("/ambiguous.m3u", get(|| async {
+                ([("content-type", "audio/x-mpegurl; charset=gb18030")],
+                 &b"#EXTM3U\n#EXTINF:1,\xd3\xb0\xc6\xac\nvideo.mp4"[..])
+            }))
+            .route("/bom.m3u", get(|| async {
+                ([("content-type", GBK)], "\u{feff}#EXTM3U\n#EXTINF:1,中文\nvideo.mp4")
+            }))
+            .route("/gb2312.m3u", get(|| async { ([("content-type", "audio/mpegurl; charset=gb2312")], LEGACY) }))
+            .route("/cp936.m3u", get(|| async { ([("content-type", "audio/mpegurl; charset=cp936")], LEGACY) }))
+            .route("/malformed.m3u", get(|| async { ([("content-type", GBK)], &b"#EXTM3U\nvideo.mp4\n#\xd6"[..]) }))
+            .route("/undeclared.m3u", get(|| async { LEGACY }))
+            .route("/hls.m3u", get(|| async {
+                ([("content-type", GBK)], &b"#EXTM3U\n#EXT-X-VERSION:3\n#\xd6\xd0\xce\xc4\nchunk.ts"[..])
+            }))
+            .route("/redirect.m3u", get(|| async { Redirect::temporary("/strict.m3u8") }))
+            .route("/strict.m3u8", get(|| async { ([("content-type", GBK)], LEGACY) }));
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for (name, title) in [("legacy", "中文"), ("ambiguous", "影片"), ("bom", "中文"),
+            ("gb2312", "中文"), ("cp936", "中文")] {
+            let entries = load_remote(&format!("{base}/{name}.m3u")).await.unwrap();
+            assert_eq!(entries[0].title, title);
+        }
+        for file in ["malformed.m3u", "undeclared.m3u", "hls.m3u", "redirect.m3u", "strict.m3u8"] {
+            assert_eq!(load_remote(&format!("{base}/{file}")).await.unwrap_err().code, "VIDEO_PLAYLIST_FORMAT");
+        }
+        task.abort();
     }
 
     #[test]

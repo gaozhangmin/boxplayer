@@ -2226,6 +2226,7 @@ fn run_worker(
                                         && state.cloud_quality.is_none()
                                     {
                                         if let Some(url) = proxies.urls.first() {
+                                            let refresh_started = Instant::now();
                                             match tauri::async_runtime::block_on(source_or_stop(
                                                 &load_cancel, retry_initial_load(
                                                     &mut mpv, gateway, url, state.position,
@@ -2242,6 +2243,9 @@ fn run_worker(
                                                 Err(_) if load_cancel.is_cancelled() => continue 'playback,
                                                 Err(error) => {
                                                     log::warn!("Initial media refresh failed: {}", error.code);
+                                                    if let Some(report) = &mut diagnostic {
+                                                        report.refresh_rejected(&state, &error, refresh_started.elapsed());
+                                                    }
                                                     refresh_failure = Some(error.message);
                                                 }
                                             }

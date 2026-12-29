@@ -1380,6 +1380,26 @@ async fn gateway_resumes_range_and_marks_startup_retryable_after_429_rate_limit(
 }
 
 #[tokio::test]
+async fn rejected_link_refresh_keeps_only_a_typed_api_status() {
+    let f = fixture().await;
+    for status in [Some(401), None] {
+        let g = Gateway::new(Arc::new(move |_| Box::pin(async move {
+            Err(failure("PROVIDER_PENDING", "private text 401")
+                .with_source_status(status.unwrap_or_default()))
+        }))).unwrap();
+        let url = g.register(media(&f.base, "/expired")).await.unwrap();
+        assert_eq!(Client::new().get(&url).send().await.unwrap().status(), StatusCode::BAD_GATEWAY);
+        let diag = g.last_diagnostic_snapshot(&url).await.unwrap();
+        assert_eq!(diag.last_auth_refresh, Some("resolve_failed"));
+        assert_eq!(diag.http_status, status);
+        assert_eq!(diag.http_status_source, status.map(|_| "source_api"));
+        assert_eq!(diag.gateway_error.as_deref(), Some("PROVIDER_PENDING"));
+        assert!(!format!("{diag:?}").contains("private text"));
+        g.revoke(&url).await;
+    }
+}
+
+#[tokio::test]
 async fn gateway_records_terminal_403_reason_for_player_errors() {
     let app = Router::new().route(
         "/forbidden",

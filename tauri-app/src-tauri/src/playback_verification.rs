@@ -280,6 +280,33 @@ fn legacy_access_labels_only_accept_known_classes() {
 }
 
 #[test]
+fn startup_refresh_requires_typed_status_and_excludes_error_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let diagnostics = Diagnostics::open(dir.path().join("events.json"), env!("CARGO_PKG_VERSION").into());
+    diagnostics.inner.lock().unwrap().upload = Some(CancellationToken::new());
+    let mut snap = Snapshot::default();
+    snap.session_id = uuid::Uuid::new_v4().to_string();
+    let mut report = Incident::for_snapshot(diagnostics.clone(), &snap, "https://private.invalid/", None).unwrap();
+    report.record_detailed("failure", "open_input", Some(-13), Some(&snap), Default::default());
+    let error = AppError::new("PROVIDER_PENDING", "private text 401", false);
+    report.refresh_rejected(&snap, &error, Duration::from_millis(10));
+    assert_eq!(diagnostics.inner.lock().unwrap().stored.events.len(), 1);
+    report.refresh_rejected(&snap, &error.with_source_status(401), Duration::from_millis(22));
+    report.finish("failed", "open_input");
+    let state = diagnostics.inner.lock().unwrap();
+    let events = &state.stored.events;
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0].what, Some(-13));
+    assert_eq!(events[1].event, "fallback_started");
+    let data = envelope(events, true).unwrap();
+    assert!(!data.contains("private"));
+    let event: Value = serde_json::from_str(data.lines().nth(2).unwrap()).unwrap();
+    assert_eq!(event["tags"]["failure_scope"], "auth");
+    assert_eq!(event["tags"]["http_status_source"], "source_api");
+    assert_eq!(event["tags"]["failure_step"], "resolve_source");
+}
+
+#[test]
 fn runtime_missing_envelope() {
     let dir = tempfile::tempdir().unwrap();
     let diagnostics = Diagnostics::open(dir.path().join("events.json"), env!("CARGO_PKG_VERSION").into());

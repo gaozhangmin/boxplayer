@@ -150,7 +150,12 @@ pub type IdentityHook = Arc<dyn Fn(&ResolvedMedia) -> Result<ResolvedMedia, AppE
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ProxyFailure {
     HttpStatus(u16, &'static str),
-    Error { code: &'static str, message: String, network_failure: Option<NetworkFailure> },
+    Error {
+        code: &'static str,
+        message: String,
+        network_failure: Option<NetworkFailure>,
+        source_http_status: Option<u16>,
+    },
 }
 
 impl ProxyFailure {
@@ -948,7 +953,9 @@ impl Gateway {
         let failure = resource.last_failure.lock().unwrap().clone();
         let (http_status, http_status_source, gateway_error, network_failure) = match failure {
             Some(ProxyFailure::HttpStatus(status, role)) => (Some(status), Some(role), None, None),
-            Some(ProxyFailure::Error { code, network_failure, .. }) => (None, None, Some(code.to_owned()), network_failure),
+            Some(ProxyFailure::Error { code, network_failure, source_http_status, .. }) => (
+                source_http_status, source_http_status.map(|_| "source_api"), Some(code.to_owned()), network_failure,
+            ),
             None => (None, None, None, None),
         };
         let mut response = resource.last_response.lock().unwrap().clone();
@@ -2106,6 +2113,7 @@ fn record_proxy_outcome(resource: &Resource, role: &'static str, result: &Result
                 code: error.code,
                 message: error.message.clone(),
                 network_failure: error.network_failure,
+                source_http_status: error.source_http_status,
             })
         }
     }
@@ -2417,6 +2425,7 @@ fn record_body_failure(resource: &Resource, code: &'static str, message: &'stati
         code,
         message: message.into(),
         network_failure: None,
+        source_http_status: None,
     });
 }
 

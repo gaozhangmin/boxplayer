@@ -1202,6 +1202,7 @@ fn failure_step(row: &Event) -> &'static str {
             Some("gateway_root") if row.root_request.as_ref().and_then(|r| r.link_refresh.as_ref())
                 .is_some_and(|r| Some(r.retry_status) == row.http_status) => "refreshed_stream",
             Some("gateway_root") => "root_stream",
+            Some("source_api") => "resolve_source",
             Some("mpv_log") => "mpv_http",
             _ => "unknown",
         };
@@ -1895,6 +1896,13 @@ impl Incident {
         });
     }
 
+    pub fn refresh_rejected(&mut self, snapshot: &Snapshot, error: &AppError, elapsed: Duration) {
+        if error.source_http_status.is_none() { return; }
+        self.retry("refresh_link");
+        let ctx = FailureContext::from_resolution(error, elapsed.as_millis() as u64);
+        self.record_detailed("failure", "resolve_source", None, Some(snapshot), ctx);
+    }
+
     pub fn recovered(mut self, snapshot: &Snapshot, ctx: FailureContext) {
         self.terminal = true;
         self.record_detailed("recovered", "during_playback", None, Some(snapshot), ctx);
@@ -2002,6 +2010,10 @@ mod tests {
         share.root_request = Some(crate::gateway::RootRequestTrace { share_failure: Some(crate::network_share::ShareFailure::Auth),
             ..Default::default() });
         assert_eq!(classify(share), "auth");
+        let api = Event { http_status: Some(401), http_status_source: Some("source_api".into()),
+            stage: "open_input".into(), ..row.clone() };
+        assert_eq!(failure_step(&api), "resolve_source");
+        assert_eq!(classify(api), "auth");
         let local = Event { worker_error: Some("mpv_library_missing".into()), ..row.clone() };
         assert_eq!(classify(local.clone()), "client");
         let upstream = Event { http_status: Some(503), http_status_source: Some("hls_key".into()), ..row.clone() };
