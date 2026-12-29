@@ -8,13 +8,14 @@ import MediaDetailPage from '@/components/media-detail/MediaDetailPage.vue'
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
 import {mount,flushPromises,DOMWrapper} from '@vue/test-utils'
 import {h,KeepAlive,reactive,ref} from 'vue'
-import {createPinia,setActivePinia} from 'pinia'
+import {createPinia,setActivePinia,getActivePinia} from 'pinia'
 import {serverLibraryStatistics,reorderSourceSlots} from '@/features/library/workspaceIntegration'
 import {visibleHomeItems,visibleHomeSections,defaultHomeSettings} from '@/features/library/unifiedHomeManagement'
 import {libraryHomeId} from '@/features/library/categoryPlacement'
 import usePlacement from '@/stores/categoryPlacement'
 import {writePreferences,readPreferences,preferenceKey,effectiveServerHomeKeys} from '@/features/servers/preferences'
 import Workspace from '@/features/library/LibraryWorkspace.vue'
+import MainSidebarNav from '@/features/files/MainSidebarNav.vue'
 import {appendMembers,renameCollection,moveMember,objectMenu,posterMenu,playbackItems} from '@/features/library/workspaceMenus'
 import {generalPreferences,seriesPreferences,setDisplayPreference} from '@/features/library/displayPreferences'
 import type {VideoItem} from '@/features/library/catalog'
@@ -702,20 +703,38 @@ it.each(['playlist/Mix', 'custom-series/Saga'])('opens %s detail with the comple
  ])
 })
 
-it('exposes Music in Home management, toggles it independently of Favorites, and renders the Music shelf on Home', async () => {
+it('manages Music and Books sidebar entries independently of Favorites and preserves the Music shelf', async () => {
  const { default: useMusicLibraryStore } = await import('@/features/media/electron/store/musiclibrary')
- const musicStore = useMusicLibraryStore()
+ const originalPinia = getActivePinia()!
+ const musicStore = useMusicLibraryStore(originalPinia)
  const loadSpy = vi.spyOn(musicStore, 'loadHomePreview').mockResolvedValue(undefined)
  const target = document.createElement('div')
  target.id = 'music-home-toolbar'
  document.body.append(target)
- const wrapper = mount(Workspace, { props: { route: 'home', toolbarTarget: '#music-home-toolbar' }, attachTo: document.body, global: {
-  stubs: { HomeShelfViewport: { template: '<div><slot /></div>' } }
+ // Keep both real components under one application root. Vue Test Utils
+ // installs mount-specific vnode stubs; a second live mount can replace
+ // the first mount's viewport stub and leave shelves awaiting intersection.
+ const host = mount({
+  render: () => h('div', [
+   h(Workspace, { route: 'home', toolbarTarget: '#music-home-toolbar' }),
+   h(MainSidebarNav, { collapsed: false, selectedKey: 'home', entries: [] }),
+  ]),
+ }, { attachTo: document.body, global: {
+  plugins: [originalPinia],
+  // This test treats all shelves as visible; real UnifiedMediaRow/Card,
+  // manager and sidebar are still mounted and receive production props.
+  stubs: { HomeShelfViewport: { template: '<div data-testid="fixture-visible-home-shelf"><slot /></div>' } }
  } })
- wrappers.push(wrapper)
+ wrappers.push(host)
+ const wrapper = host.getComponent(Workspace)
+ const sidebar = host.getComponent(MainSidebarNav)
  await flushPromises()
 
  try {
+  const musicNav = '[data-testid="unified-nav-music"]'
+  const bookNav = '[data-testid="unified-nav-book"]'
+  expect(sidebar.get(musicNav).text()).toBe('音乐')
+  expect(sidebar.get(bookNav).text()).toBe('图书')
   const hasMusicHeading = () => wrapper.findAll('.row-heading h2').some(node => node.text() === '音乐')
   expect(hasMusicHeading()).toBe(false)
   expect(wrapper.findAll('.media-card').some(card => card.text().includes('打开音乐库'))).toBe(false)
@@ -729,10 +748,18 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   const musicToggle = () => management.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('音乐'))
   expect(musicToggle()).toBeTruthy()
   expect(musicToggle()!.classes()).not.toContain('hidden')
+  const bookToggle = management.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('图书'))!
+  expect(bookToggle.classes()).not.toContain('hidden')
   await musicToggle()!.trigger('click')
+  await bookToggle.trigger('click')
   await management.get('.confirm').trigger('click')
   await flushPromises()
   expect(hasMusicHeading()).toBe(false)
+  expect(sidebar.find(musicNav).exists()).toBe(false)
+  expect(sidebar.find(bookNav).exists()).toBe(false)
+  expect(usePlacement(originalPinia).favoriteRoutes).toEqual(expect.arrayContaining(['music','books']))
+  expect(usePlacement(originalPinia).state('music').home).toBe(false)
+  expect(usePlacement(originalPinia).state('books').home).toBe(false)
 
   musicStore.homePreview = [{
    id: 'local|local|song-1.flac',
@@ -763,16 +790,58 @@ it('exposes Music in Home management, toggles it independently of Favorites, and
   await flushPromises()
   const hiddenToggle = managementAgain.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('音乐'))!
   expect(hiddenToggle.classes()).toContain('hidden')
+  const hiddenBook = managementAgain.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes('图书'))!
+  expect(hiddenBook.classes()).toContain('hidden')
   await hiddenToggle.trigger('click')
+  await hiddenBook.trigger('click')
   await managementAgain.get('.confirm').trigger('click')
   await flushPromises()
+  expect(usePlacement(originalPinia).state('music').home).toBe(true)
+  expect(usePlacement(originalPinia).state('books').home).toBe(true)
   expect(hasMusicHeading()).toBe(true)
+  expect(wrapper.findAll('[data-testid="fixture-visible-home-shelf"]').some(shelf => shelf.find('.row-heading h2').exists() && shelf.get('.row-heading h2').text() === '音乐')).toBe(true)
+  expect(sidebar.get(musicNav).text()).toBe('音乐')
+  await sidebar.get(bookNav).trigger('click')
+  expect(sidebar.emitted('catalog')?.at(-1)).toEqual(['books','home'])
+  expect(wrapper.findAll('.row-heading h2').map(row=>row.text())).not.toContain('图书')
 
   const trackCard = wrapper.findAll('.media-card').find(card => card.text().includes('Midnight Song'))
   expect(trackCard).toBeTruthy()
   expect(trackCard!.find('img').exists()).toBe(true)
   await trackCard!.trigger('click')
   expect(wrapper.emitted('media')?.at(-1)?.[0]).toMatchObject({ view: 'music', track: { title: 'Midnight Song' } })
+
+  // Persist another hide from the actual management UI, then simulate a full
+  // app restart. Never keep two Pinia apps alive while the original saves.
+  await new DOMWrapper(target.querySelector('[aria-label="媒体管理"]')!).trigger('click')
+  await flushPromises()
+  const finalManagement = body.get('[data-testid="unified-home-management"]')
+  await finalManagement.findAll('button').find(row => row.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  for (const label of ['音乐','图书']) {
+   const control = finalManagement.findAll('button.visibility').find(btn => btn.attributes('aria-label')?.includes(label))!
+   expect(control.classes()).not.toContain('hidden')
+   await control.trigger('click')
+  }
+  await finalManagement.get('.confirm').trigger('click')
+  await flushPromises()
+  expect(sidebar.find(musicNav).exists()).toBe(false)
+  expect(sidebar.find(bookNav).exists()).toBe(false)
+  expect(hasMusicHeading()).toBe(false)
+  expect(usePlacement(originalPinia).state('music').home).toBe(false)
+  expect(usePlacement(originalPinia).state('books').home).toBe(false)
+  host.unmount()
+  wrappers = wrappers.filter(item => item !== host)
+  const restartPinia = createPinia()
+  const restartedPlacement = usePlacement(restartPinia)
+  restartedPlacement.ensureLoaded()
+  expect(restartedPlacement.state('music').home).toBe(false)
+  expect(restartedPlacement.state('books').home).toBe(false)
+  expect(restartedPlacement.favoriteRoutes).toEqual(expect.arrayContaining(['music','books']))
+  const restarted = mount(MainSidebarNav, { props: { collapsed: false, selectedKey: 'home', entries: [] }, global: { plugins: [restartPinia] } })
+  wrappers.push(restarted)
+  expect(restarted.find(musicNav).exists()).toBe(false)
+  expect(restarted.find(bookNav).exists()).toBe(false)
  } finally {
   loadSpy.mockRestore()
  }
