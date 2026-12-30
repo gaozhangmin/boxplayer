@@ -59,8 +59,11 @@ jobs:
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm typecheck
           node scripts/check-soia-upstream.mjs
+          pnpm exec vitest run tests/mineradio/queue-order.test.ts
+          pnpm exec vitest run tests/mineradio/resident-player-load.test.ts -t 'restores the actual player shuffle queue after insert/remove'
 
   tauri-qa:
+    needs: tauri-typecheck
     name: Tauri QA & package (${{ matrix.os_id }})
     strategy:
       fail-fast: false
