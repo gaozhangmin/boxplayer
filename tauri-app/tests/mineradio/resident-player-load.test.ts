@@ -711,7 +711,15 @@ it('restores the actual player shuffle queue after insert/remove, without switch
   expect(queue()).toEqual(['a','b','c','e'])
   expect(panel().props('shuffled')).toBe(false)
   expect(panel().props('currentKey')).toBe('local|local|b')
-  expect(w.getComponent({name:'MusicMiniQueue'}).props('currentIndex')).toBe(1)
+  const snapshot=(w.vm as any).snapshotPlayback()
+  expect(snapshot.track.file_id).toBe('b')
+  expect(snapshot.playlist[1].file_id).toBe('b')
+  expect((w.emitted('state-change')!.at(-1)![0] as any).nextQueued).toMatchObject({index:2,key:'local|local|c'})
   expect(load).toHaveBeenCalledTimes(1)
+  // Verify that advancing actually uses the restored position, not a stale index.
+  store.sendCommand('next');await flushPromises()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(load).toHaveBeenLastCalledWith(expect.objectContaining({url:c.local_url}))
+  expect((w.vm as any).snapshotPlayback().track.file_id).toBe('c')
  } finally {w.unmount()}
 })
