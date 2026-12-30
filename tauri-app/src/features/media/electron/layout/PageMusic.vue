@@ -37,6 +37,7 @@ import { DEFAULT_FLOWING_COLORS, type FlowingColors } from '../utils/radio/Flowi
 import MusicBottomConsole from './music/MusicBottomConsole.vue'
 import MineradioBeatDialog from '@/features/music/mineradio/MineradioBeatDialog.vue'
 import MusicMiniQueue from './music/MusicMiniQueue.vue'
+import { restoreQueueOrder } from '@/features/music/queueOrder'
 import { fadeTo } from '../module/audioplayer/index'
 import MusicQueuePanel from './music/MusicQueuePanel.vue'
 import CustomLyricModal from '../components/radio/CustomLyricModal.vue'
@@ -354,12 +355,7 @@ function toggleQueueShuffle() {
   cancelMusicTransition()
   const selected = currentKey.value
   if (originalQueue) {
-    const remaining = [...playlist.value]
-    const restored = originalQueue.flatMap(track => {
-      const index = remaining.findIndex(candidate => musicTrackKey(candidate) === musicTrackKey(track))
-      return index < 0 ? [] : remaining.splice(index, 1)
-    })
-    playlist.value = [...restored, ...remaining]
+    playlist.value = restoreQueueOrder(originalQueue, playlist.value, musicTrackKey)
     originalQueue = null
     queueShuffled.value = false
   } else {

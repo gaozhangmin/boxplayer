@@ -683,3 +683,35 @@ it('does not activate a prepared track whose effects could not be applied',async
   expect((w.vm as any).snapshotPlayback().track.file_id).toBe(a.file_id)
  }finally{w.unmount();vi.useRealTimers()}
 })
+
+it('restores the actual player shuffle queue after insert/remove, without switching the selected song',async()=>{
+ vi.stubGlobal('localStorage',{getItem:()=>null,setItem:()=>{},removeItem:()=>{}})
+ vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{})
+ const load=vi.fn(async()=>({ok:true}))
+ window.WebMpvEmbeddedLoad=load;window.WebMpvEmbeddedControl=vi.fn(async()=>({ok:true}))
+ window.WebMusicAudioCapability=async()=>({available:false})
+ window.WebMpvEmbeddedStatus=async()=>({ok:true,status:{paused:true,position:0,duration:20}})
+ const pinia=createPinia();setActivePinia(pinia)
+ const store=usePlayer(),w=shallowMount(Player,{props:{embedded:true,fullPage:true,active:false},global:{plugins:[pinia]}})
+ const track=(id:string)=>({user_id:'local',drive_id:'local',file_id:id,file_name:id+'.wav',local_url:'mediafile://localhost/'+id+'.wav'}) as any
+ const a=track('a'),b=track('b'),c=track('c'),d=track('d'),e=track('e')
+ const panel=()=>w.getComponent({name:'MusicQueuePanel'})
+ const queue=()=>panel().props('playlist').map((row:any)=>row.file_id)
+ try {
+  await flushPromises();store.loadMusic({...b,playlist:[a,b,c,d]});await flushPromises()
+  expect(queue()).toEqual(['a','b','c','d'])
+  vi.spyOn(Math,'random').mockReturnValue(0)
+  panel().vm.$emit('shuffle');await flushPromises()
+  expect(queue()).toEqual(['b','c','d','a'])
+  expect(panel().props('shuffled')).toBe(true)
+  panel().vm.$emit('remove-queue',2);await flushPromises()
+  store.queueNext([e]);await flushPromises()
+  expect(queue()).toEqual(['b','e','c','a'])
+  panel().vm.$emit('shuffle');await flushPromises()
+  expect(queue()).toEqual(['a','b','c','e'])
+  expect(panel().props('shuffled')).toBe(false)
+  expect(panel().props('currentKey')).toBe('local|local|b')
+  expect(w.getComponent({name:'MusicMiniQueue'}).props('currentIndex')).toBe(1)
+  expect(load).toHaveBeenCalledTimes(1)
+ } finally {w.unmount()}
+})
