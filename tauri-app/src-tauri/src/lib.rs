@@ -75,6 +75,7 @@ mod usage;
 mod plex_auth;
 mod server_endpoints;
 mod prepared_media;
+mod pricing;
 mod provider_config;
 mod quark;
 mod server_playback;
@@ -528,24 +529,21 @@ async fn app_install_update(
 #[tauri::command]
 fn open_website(app: tauri::AppHandle, target: String, attempt: Option<String>) -> Result<(), AppError> {
     let attempt = attempt.and_then(|id| uuid::Uuid::parse_str(&id).ok());
-    let url = match target.as_str() {
-        "desktop-pro" | "pro" if attempt.is_some() => format!(
-            "{}/pricing/?source=boxplayer-desktop&funnel_attempt={}#{}",
-            provider_config::site_url()?, attempt.unwrap(), target
-        ),
-        "help" => format!("{}/guides/", provider_config::site_url()?),
-        "feedback" => format!("{}/support/", provider_config::site_url()?),
-        "download" => format!("{}/download/", provider_config::site_url()?),
-        "releases" => "https://github.com/gaozhangmin/boxplayer/releases/latest".to_string(),
-        "github" => "https://github.com/gaozhangmin/boxplayer".to_string(),
-        "website" => provider_config::site_url()?,
-        "changelog" => format!("{}/changelog/", provider_config::site_url()?),
-        "changelog-en" => format!("{}/en/changelog/", provider_config::site_url()?),
-        "desktop-pro" => format!("{}/pricing/#desktop-pro", provider_config::site_url()?),
-        "pro" => format!(
-            "{}/login?next=%2Fpricing%2F&source=boxplayer-desktop",
-            provider_config::site_url()?
-        ),
+    let url = match (target.as_str(), pricing::fragment(&target)) {
+        (_, Some(fragment)) => {
+            let query = attempt
+                .map(|id| format!("?source=boxplayer-desktop&funnel_attempt={id}"))
+                .unwrap_or_default();
+            format!("{}/pricing/{query}#{fragment}", provider_config::site_url()?)
+        }
+        ("help", _) => format!("{}/guides/", provider_config::site_url()?),
+        ("feedback", _) => format!("{}/support/", provider_config::site_url()?),
+        ("download", _) => format!("{}/download/", provider_config::site_url()?),
+        ("releases", _) => "https://github.com/gaozhangmin/boxplayer/releases/latest".to_string(),
+        ("github", _) => "https://github.com/gaozhangmin/boxplayer".to_string(),
+        ("website", _) => provider_config::site_url()?,
+        ("changelog", _) => format!("{}/changelog/", provider_config::site_url()?),
+        ("changelog-en", _) => format!("{}/en/changelog/", provider_config::site_url()?),
         _ => return Err(AppError::new("URL_INVALID", "Unknown website", false)),
     };
     app.opener()

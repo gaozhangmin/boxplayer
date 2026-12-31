@@ -521,15 +521,15 @@ pub fn usage_event(
                 return Ok(result);
             }
         }
-        "wall" | "limit" => {
+        "wall" | "hosted_ai" | "limit" => {
             let id = Uuid::new_v4();
             d.wall(
                 id,
                 at,
-                if action == "limit" {
-                    "playback_limit"
-                } else {
-                    "settings"
+                match action.as_str() {
+                    "limit" => "playback_limit",
+                    "hosted_ai" => "hosted_ai",
+                    _ => "settings",
                 },
             );
             result = id.to_string()

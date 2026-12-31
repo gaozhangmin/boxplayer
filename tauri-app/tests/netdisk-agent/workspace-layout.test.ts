@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
@@ -39,7 +40,7 @@ beforeEach(() => {
 
 it('shows only the active conversation document references as text', async () => {
   host.store.activeMessages = [{ parts: [{ type: 'document-references', references: [{ fileName: 'report.pdf', location: '第 2 页', sectionTitle: '结论', snippet: '<script>untrusted</script>' }] }] }]
-  const wrapper = mount(AgentWorkspace)
+  const wrapper = mount(AgentWorkspace, { global: { plugins: [createPinia()] } })
   await wrapper.get('[data-testid="ws-tab-references"]').trigger('click')
   const panel = wrapper.get('[data-testid="ws-document-references"]')
   expect(panel.text()).toContain('report.pdf')
@@ -54,7 +55,7 @@ it('shows only the active conversation document references as text', async () =>
 
 it('shows a media match and season episode mapping with a safe poster path', async () => {
   host.store.activeMessages = [{ parts: [{ type: 'media-references', references: [{ tmdbId: 123, mediaType: 'tv', title: '测试剧', year: '2024', posterPath: '/abc.jpg', beforeName: 'Test.S01E02.mkv', proposedName: '测试剧 - S01E02.mkv' }] }] }]
-  const wrapper = mount(AgentWorkspace)
+  const wrapper = mount(AgentWorkspace, { global: { plugins: [createPinia()] } })
   await wrapper.get('[data-testid="ws-tab-references"]').trigger('click')
   const panel = wrapper.get('[data-testid="ws-document-references"]')
   expect(panel.text()).toContain('TMDB tv #123')
@@ -67,7 +68,7 @@ it('shows a media match and season episode mapping with a safe poster path', asy
 })
 
 it('keeps complete approval controls, schedule alerts, Diff identifiers and composer in the real workspace markup', async () => {
-  const wrapper = mount(AgentWorkspace)
+  const wrapper = mount(AgentWorkspace, { global: { plugins: [createPinia()] } })
   await flushPromises()
   expect(wrapper.get('[data-testid="ws-new-session"]').text()).toBe('新会话')
   expect(wrapper.get('[data-testid="ws-toggle-right"]').text()).toBe('收起控制台')

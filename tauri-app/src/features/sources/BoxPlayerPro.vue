@@ -10,7 +10,8 @@ import { asAppError, nativeCall } from '@/platform/native'
 const emit = defineEmits<{ close: []; account: [] }>()
 const { language } = useI18n()
 const opening = ref(false)
-const wall = usage('wall')
+const props = defineProps<{ entry?: 'hosted_ai' }>()
+const wall = usage(props.entry ?? 'wall')
 const error = ref('')
 const copy = computed(() => language.value === 'en' ? {
   title: 'Upgrade to BoxPlayer Pro',
@@ -22,7 +23,7 @@ const copy = computed(() => language.value === 'en' ? {
   desktop: 'Desktop Pro', desktopDetail: 'Windows, macOS and Linux computers only', buyDesktop: 'Buy Desktop Pro',
   androidDetail: 'Android phones, tablets and Android TV only',
   benefits: [['Hosted AI', 'Use BoxPlayer’s fair-use AI allowance.'], ['Reading & discovery', 'Translate, search and identify your media with AI.'], ['Cross-platform access', 'Sign in with the same account on supported devices.'], ['Priority support', 'Get priority assistance with your Pro account.']],
-  website: 'Continue to BoxPlayer', note: 'Choose your plan and review payment and renewal terms on the website.',
+  website: 'View all-platform plans', note: 'Choose your plan and review payment and renewal terms on the website.',
 } : {
   title: '升级到 BoxPlayer Pro',
   allPlatforms: '全平台 Pro', description: '同一账号可在 Windows、macOS、Linux、iPhone、iPad、Apple TV 和 Android 设备上使用。',
@@ -33,7 +34,7 @@ const copy = computed(() => language.value === 'en' ? {
   desktop: '桌面 Pro', desktopDetail: '仅限 Windows、macOS 和 Linux 电脑', buyDesktop: '购买桌面 Pro',
   androidDetail: '仅限 Android 手机、平板和 Android TV',
   benefits: [['托管 AI 额度', '使用 BoxPlayer 提供的 AI 公平使用额度。'], ['阅读与影视发现', '用 AI 翻译、搜索资源和刮削影片信息。'], ['跨设备使用', '在支持的平台登录同一账号，即可使用会员权益。'], ['优先支持', '会员账号可获得优先支持。']],
-  website: '前往官网购买', note: '在官网选择方案，并在付款前确认结算价格和续费条款。',
+  website: '查看全平台方案', note: '在官网选择方案，并在付款前确认结算价格和续费条款。',
 })
 // Corresponds to boxplayer-site PricingSection. Dollar amounts are USD in both locales.
 const prices = [
@@ -44,6 +45,7 @@ const prices = [
 const benefitIcons = [Sparkles, BookOpen, MonitorSmartphone, Headphones]
 
 async function openPricing(target: 'pro' | 'desktop-pro' = 'pro') {
+  if (opening.value) return
   opening.value = true
   error.value = ''
   try {

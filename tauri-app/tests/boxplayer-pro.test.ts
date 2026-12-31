@@ -1,3 +1,5 @@
+import AgentComposer from '@/features/netdisk-agent/components/AgentComposer.vue'
+import type { ActiveModelDescriptor } from '@/features/netdisk-agent/types'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
@@ -24,7 +26,7 @@ it('shows the plans and only opens pricing on explicit action', async () => {
     await view.get('.desktop-offer button').trigger('click')
     expect(nativeCall).toHaveBeenCalledWith('open_website', { target: 'desktop-pro', attempt: null })
     await flushPromises()
-    await view.findAll('button').find(button => button.text() === '前往官网购买')!.trigger('click')
+    await view.findAll('button').find(button => button.text() === '查看全平台方案')!.trigger('click')
     expect(nativeCall).toHaveBeenCalledWith('open_website', { target: 'pro', attempt: null })
     await flushPromises()
     await view.findAll('button').find(button => button.text() === '账号与已购权益')!.trigger('click')
@@ -34,4 +36,37 @@ it('shows the plans and only opens pricing on explicit action', async () => {
   } finally {
     wrapper.unmount()
   }
+})
+
+vi.mock('@/features/netdisk-agent/runtime/modelResolver', () => ({ openAiModelSettings: vi.fn() }))
+
+it('offers optional hosted plans next to BYOK only when the active model needs Pro', async () => {
+  vi.clearAllMocks()
+  const activeModel = { configured: false, reason: 'pro_required' } as ActiveModelDescriptor
+  const wrapper = mount(AgentComposer, { props: { modelValue: '', running: false, activeModel }, global: { plugins: [createPinia()] } })
+  try {
+    expect(wrapper.get('[data-testid="agent-model-badge"]').text()).toContain('API')
+    await wrapper.findAll('.na-model-btn')[1].trigger('click')
+    expect(wrapper.findComponent(BoxPlayerPro).props('entry')).toBe('hosted_ai')
+    expect(nativeCall).not.toHaveBeenCalled()
+    wrapper.findComponent(BoxPlayerPro).vm.$emit('close')
+    await wrapper.setProps({ activeModel: { ...activeModel, configured:true, source:'byok' } })
+    expect(wrapper.findAll('.na-model-btn')).toHaveLength(1)
+    expect(wrapper.findComponent(BoxPlayerPro).exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+it('preserves each chosen plan on handoff even without analytics', async () => {
+  vi.clearAllMocks()
+  const { default: LimitReachedModal } = await import('@/features/media/electron/setting/LimitReachedModal.vue')
+  const wrapper = mount(LimitReachedModal, { props: { visible: true }, global: { plugins: [createPinia()] } })
+  try {
+    const buttons = new DOMWrapper(document.body).findAll('.lim-plan')
+    expect(buttons).toHaveLength(4)
+    for (const [index, target] of ['desktop-pro', 'monthly', 'yearly', 'lifetime'].entries()) {
+      await buttons[index].trigger('click')
+      await flushPromises()
+      expect(nativeCall).toHaveBeenLastCalledWith('open_website', { target, attempt: null })
+    }
+  } finally { wrapper.unmount() }
 })

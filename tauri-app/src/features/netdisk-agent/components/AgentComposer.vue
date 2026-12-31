@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { openWindow } from '@/platform/native'
+import BoxPlayerPro from '@/features/sources/BoxPlayerPro.vue'
+import { useI18n } from '@/lib/i18n'
 import { ArrowUp, Cpu, Square } from 'lucide-vue-next'
 import { openAiModelSettings } from '../runtime/modelResolver'
 import type { ActiveModelDescriptor, ByokProviderOption } from '../types'
@@ -21,12 +24,20 @@ const emit = defineEmits<{
   stop: []
 }>()
 
+const { language } = useI18n()
+const en = computed(() => language.value === 'en')
 const modelBadgeText = computed(() => {
   const m = props.activeModel
   if (!m) return '检测模型中...'
-  if (!m.configured) return m.reason === 'pro_required' ? '内置 AI 需 Pro（可用 BYOK）' : '未配置模型 · 点击设置'
+  if (!m.configured) return m.reason === 'pro_required' ? (en.value ? 'Use your own API key' : '使用自己的 API 密钥') : '未配置模型 · 点击设置'
   return m.source === 'byok' ? `BYOK · ${m.label} · ${m.modelId}` : `${m.label} · ${m.modelId}`
 })
+
+const plansOpen = ref(false)
+async function showAccount() {
+  await openWindow('settings', 'account')
+  plansOpen.value = false
+}
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -40,6 +51,7 @@ function handleKeydown(event: KeyboardEvent) {
 
 <template>
   <div class="na-composer">
+    <BoxPlayerPro v-if="plansOpen" entry="hosted_ai" @close="plansOpen = false" @account="showAccount" />
     <div class="na-composer-meta">
       <button
         type="button"
@@ -52,6 +64,14 @@ function handleKeydown(event: KeyboardEvent) {
         <Cpu :size="12" />
         <span>{{ modelBadgeText }}</span>
       </button>
+
+      <button
+        v-if="activeModel && !activeModel.configured && activeModel.reason === 'pro_required'"
+        type="button"
+        class="na-model-btn"
+        :title="en ? 'Use hosted models without an API key' : '使用托管模型，无需自行配置密钥'"
+        @click="plansOpen = true"
+      >{{ en ? 'Hosted AI · View Pro' : '内置 AI · 查看 Pro' }}</button>
 
       <select
         v-if="availableModels && availableModels.length > 1"

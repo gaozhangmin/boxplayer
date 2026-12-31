@@ -5,7 +5,7 @@ export interface PlaybackDiagnosticSettings {
   enabled: boolean
 }
 
-export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'limit' | 'tap' | 'progress' | 'feature_used' | 'success' | 'player_failed', params: { ms?: number; view?: string; source?: string } = {}) {
+export async function usage(action: 'open' | 'enable' | 'disable' | 'status' | 'wall' | 'hosted_ai' | 'limit' | 'tap' | 'progress' | 'feature_used' | 'success' | 'player_failed', params: { ms?: number; view?: string; source?: string } = {}) {
   if (!isNative()) return ''
   try {
     return await nativeCall<string>('usage_event', { action, ...params })

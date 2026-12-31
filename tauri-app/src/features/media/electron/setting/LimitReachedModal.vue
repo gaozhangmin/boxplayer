@@ -13,10 +13,10 @@ const locale = useLocale()
 const en = computed(() => locale.value === 'en-US')
 const upgrading = ref(false)
 const plans = computed(() => [
-  { desktop: true, name: en.value ? 'Desktop Pro' : '桌面 Pro', price: '¥90', note: en.value ? 'Lifetime · Windows, macOS, Linux only' : '永久会员 · 仅限 Windows、macOS、Linux' },
-  { name: en.value ? 'Monthly' : '每月', price: '$1.4', note: en.value ? 'Billed monthly' : '按月订阅' },
-  { name: en.value ? 'Yearly' : '每年', price: '$13.3', note: en.value ? 'Billed yearly' : '按年订阅', popular: true },
-  { name: en.value ? 'Lifetime' : '终身', price: '$139', note: en.value ? 'Lifetime Pro access' : '全平台终身专业版' }
+  { target: 'desktop-pro', name: en.value ? 'Desktop Pro' : '桌面 Pro', price: '¥90', note: en.value ? 'Lifetime · Windows, macOS, Linux only' : '永久会员 · 仅限 Windows、macOS、Linux' },
+  { target: 'monthly', name: en.value ? 'Monthly' : '每月', price: '$1.4', note: en.value ? 'Billed monthly' : '按月订阅' },
+  { target: 'yearly', name: en.value ? 'Yearly' : '每年', price: '$13.3', note: en.value ? 'Billed yearly' : '按年订阅', popular: true },
+  { target: 'lifetime', name: en.value ? 'Lifetime' : '终身', price: '$139', note: en.value ? 'Lifetime Pro access' : '全平台终身专业版' }
 ])
 const features = computed(() => [
   { icon: Film, title: t('upgrade.videoMusicPlayback'), desc: en.value ? 'Enjoy your videos and music in one media library.' : '在统一媒体库中浏览与播放视频、音乐。' },
@@ -51,13 +51,13 @@ watch(() => props.visible, async visible => {
   }
 }, { immediate: true })
 onUnmounted(() => window.removeEventListener('keydown', onKey))
-async function handleUpgrade(desktop = false) {
+async function handleUpgrade(target: string) {
   if (upgrading.value) return
   upgrading.value = true
   try {
     const view = await wall
     const attempt = view ? await usage('tap', { view }) : ''
-    await nativeCall('open_website', { target: desktop ? 'desktop-pro' : 'pro', attempt: attempt || null })
+    await nativeCall('open_website', { target, attempt: attempt || null })
   }
   catch (error: any) { message.error(error?.message || t('settings.upgradeOpening')) }
   finally { upgrading.value = false }
@@ -75,7 +75,7 @@ async function handleUpgrade(desktop = false) {
         </header>
         <div class="lim-content">
           <div class="lim-plans">
-            <button v-for="plan in plans" :key="plan.name" class="lim-plan" :disabled="upgrading" @click="handleUpgrade(plan.desktop)">
+            <button v-for="plan in plans" :key="plan.name" class="lim-plan" :disabled="upgrading" @click="handleUpgrade(plan.target)">
               <span v-if="plan.popular" class="lim-popular">{{ en ? 'Most popular' : '最受欢迎' }}</span>
               <strong>{{ plan.name }}</strong><span class="lim-price">{{ plan.price }}</span><span class="lim-plan-note">{{ plan.note }}</span>
             </button>
