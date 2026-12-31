@@ -1,31 +1,16 @@
 name: Tauri Cross-OS UI & Playback QA
 
 on:
-  push:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
   workflow_dispatch:
     inputs:
       run_playback_tests:
-        description: Run headless libmpv playback integration tests
-        required: false
+        description: Run required headless libmpv playback integration tests
+        required: true
         default: true
         type: boolean
-  pull_request:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
+
+permissions:
+  contents: read
 
 jobs:
   tauri-typecheck:
@@ -36,6 +21,26 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify immutable QA source and approved test scope
+        shell: bash
+        env:
+          RUN_PLAYBACK_TESTS: ${{ inputs.run_playback_tests }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/qa/tauri-queue-restore-20261231
+          test "$RUN_PLAYBACK_TESTS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = cca8b996da65f13f2993bdc9dca62452d788047d
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/tauri-qa.yml
+          test "$(git rev-parse HEAD:tauri-app/src/features/media/electron/layout/PageMusic.vue)" = d1e2c6e522b11222890a076dece6d496072094d7
+          test "$(git rev-parse HEAD:tauri-app/src/features/music/queueOrder.ts)" = 108181dc7682c0e53b25093fc42d4cc29fc2e929
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/queue-order.test.ts)" = 3183b136552baa34add5fad890255611c94df060
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/resident-player-load.test.ts)" = ee6c04a01f1afcdd1358fe5accb85d6f0878ccd8
+          echo "QA product=cca8b996da65f13f2993bdc9dca62452d788047d wrapper=$GITHUB_SHA; all four exact blobs and workflow-only overlay verified"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -59,8 +64,11 @@ jobs:
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm typecheck
           node scripts/check-soia-upstream.mjs
+          pnpm exec vitest run tests/mineradio/queue-order.test.ts
+          pnpm exec vitest run tests/mineradio/resident-player-load.test.ts -t 'restores the actual player shuffle queue after insert/remove'
 
   tauri-qa:
+    needs: tauri-typecheck
     name: Tauri QA & package (${{ matrix.os_id }})
     strategy:
       fail-fast: false
@@ -81,6 +89,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: tauri-app
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify immutable QA source and approved test scope
+        shell: bash
+        env:
+          RUN_PLAYBACK_TESTS: ${{ inputs.run_playback_tests }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/qa/tauri-queue-restore-20261231
+          test "$RUN_PLAYBACK_TESTS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = cca8b996da65f13f2993bdc9dca62452d788047d
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/tauri-qa.yml
+          test "$(git rev-parse HEAD:tauri-app/src/features/media/electron/layout/PageMusic.vue)" = d1e2c6e522b11222890a076dece6d496072094d7
+          test "$(git rev-parse HEAD:tauri-app/src/features/music/queueOrder.ts)" = 108181dc7682c0e53b25093fc42d4cc29fc2e929
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/queue-order.test.ts)" = 3183b136552baa34add5fad890255611c94df060
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/resident-player-load.test.ts)" = ee6c04a01f1afcdd1358fe5accb85d6f0878ccd8
+          echo "QA product=cca8b996da65f13f2993bdc9dca62452d788047d wrapper=$GITHUB_SHA; all four exact blobs and workflow-only overlay verified"
 
       - uses: pnpm/action-setup@v3
         with:
