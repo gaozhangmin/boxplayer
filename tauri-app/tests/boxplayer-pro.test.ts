@@ -23,6 +23,11 @@ it('shows the plans and only opens pricing on explicit action', async () => {
     expect(view.get('.desktop-offer').text()).toContain('Windows、macOS 和 Linux')
     expect(view.get('.desktop-offer b').text()).toBe('¥90')
     expect(nativeCall).not.toHaveBeenCalled()
+    for (const [index, target] of ['monthly', 'yearly', 'lifetime'].entries()) {
+      await view.findAll('.pro-plans button')[index].trigger('click')
+      await flushPromises()
+      expect(nativeCall).toHaveBeenLastCalledWith('open_website', { target, attempt: null })
+    }
     await view.get('.desktop-offer button').trigger('click')
     expect(nativeCall).toHaveBeenCalledWith('open_website', { target: 'desktop-pro', attempt: null })
     await flushPromises()
