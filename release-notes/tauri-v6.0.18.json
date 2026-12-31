@@ -1,0 +1,11 @@
+{
+  "tag": "v6.0.18",
+  "base_tag": "v6.0.17",
+  "base_commit": "bbd12418c76e75557f37ad6983354697d45e3260",
+  "diff_sha256": "466469b1cce0665dd6752fc5d78ceffe9858503dd1fed2e04da739a379cc8102",
+  "notes": {
+    "zh-Hans": "### 改进\n- 点击 Pro 月付、年付或终身方案卡片，官网会直接打开所选方案。\n- 在 AI 助手中，可查看托管 AI 的 Pro 方案，也可选择使用自己的 API 密钥。",
+    "zh-Hant": "### 改進\n- 點選 Pro 月繳、年繳或終身方案卡片，官網會直接開啟所選方案。\n- 在 AI 助理中，可查看託管 AI 的 Pro 方案，也可選擇使用自己的 API 金鑰。",
+    "en-US": "### Improved\n- Select a monthly, yearly, or lifetime Pro card to open that plan directly on the website.\n- In the AI assistant, explore Pro plans for hosted AI or choose to use your own API key."
+  }
+}
