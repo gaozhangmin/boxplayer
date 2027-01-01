@@ -7,6 +7,17 @@ use crate::{
 fn error(message: &str) -> AppError {
     AppError::new("BAIDU", message, false)
 }
+pub(crate) fn decode_metadata_response(status: u16, body: &[u8]) -> Result<serde_json::Value, AppError> {
+    if status != 200 {
+        return Err(error("百度取链请求失败").with_source_status(status));
+    }
+    let data: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| error("百度取链响应无效"))?;
+    if data["errno"].as_i64() != Some(0) {
+        return Err(error("百度取链返回错误，请重新登录或检查下载权限"));
+    }
+    Ok(data)
+}
 pub async fn resolve(
     state: &Backend,
     account_id: &str,
@@ -45,14 +56,7 @@ pub async fn resolve(
             proxy: None,
         })
         .await?;
-    if response.status != 200 {
-        return Err(error("百度取链请求失败"));
-    }
-    let data: serde_json::Value =
-        serde_json::from_slice(&response.body).map_err(|_| error("百度取链响应无效"))?;
-    if data["errno"].as_i64() != Some(0) {
-        return Err(error("百度取链返回错误，请重新登录或检查下载权限"));
-    }
+    let data = decode_metadata_response(response.status, &response.body)?;
     let info = data["list"]
         .as_array()
         .and_then(|rows| {
