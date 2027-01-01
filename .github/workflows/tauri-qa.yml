@@ -1,31 +1,20 @@
 name: Tauri Cross-OS UI & Playback QA
 
 on:
-  push:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
   workflow_dispatch:
     inputs:
+      expected_wrapper_sha:
+        description: Exact reviewed QA wrapper SHA
+        required: true
+        type: string
       run_playback_tests:
-        description: Run headless libmpv playback integration tests
-        required: false
+        description: Run required headless libmpv playback integration tests
+        required: true
         default: true
         type: boolean
-  pull_request:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
+
+permissions:
+  contents: read
 
 jobs:
   tauri-typecheck:
@@ -36,6 +25,32 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Verify immutable QA source and approved test scope
+        shell: bash
+        env:
+          RUN_PLAYBACK_TESTS: ${{ inputs.run_playback_tests }}
+          EXPECTED_WRAPPER_SHA: ${{ inputs.expected_wrapper_sha }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/qa/tauri-aliyun-555-queue-combined-macos26-20270101
+          test "$RUN_PLAYBACK_TESTS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED_WRAPPER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 98171c6151fecc3a9b929bf4a2f4545d79ca5101
+          test "$(git rev-parse HEAD^^)" = 980ce1ad15e3c6545123db9fa6b6bfd664b01e6d
+          test "$(git rev-parse HEAD^^^)" = f311c142d23fc65a406a5eb3d1690413a5607321
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/tauri-qa.yml
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/aliyun_web.rs)" = 47c5d3f95f28a05a2c9dea249143b46f4f705bb8
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/commands.rs)" = 53e3121bd38bf09a332e2bf383884694c3ee2c47
+          test "$(git rev-parse HEAD:tauri-app/src/features/media/electron/layout/PageMusic.vue)" = d1e2c6e522b11222890a076dece6d496072094d7
+          test "$(git rev-parse HEAD:tauri-app/src/features/music/queueOrder.ts)" = 108181dc7682c0e53b25093fc42d4cc29fc2e929
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/queue-order.test.ts)" = 3183b136552baa34add5fad890255611c94df060
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/resident-player-load.test.ts)" = ee6c04a01f1afcdd1358fe5accb85d6f0878ccd8
+          echo "QA product=98171c6151fecc3a9b929bf4a2f4545d79ca5101 wrapper=$GITHUB_SHA; all six exact blobs and workflow-only overlay verified"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -59,8 +74,11 @@ jobs:
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm typecheck
           node scripts/check-soia-upstream.mjs
+          pnpm exec vitest run tests/mineradio/queue-order.test.ts
+          pnpm exec vitest run tests/mineradio/resident-player-load.test.ts -t 'restores the actual player shuffle queue after insert/remove'
 
   tauri-qa:
+    needs: tauri-typecheck
     name: Tauri QA & package (${{ matrix.os_id }})
     strategy:
       fail-fast: false
@@ -71,7 +89,7 @@ jobs:
           - os_id: linux
             runner: ubuntu-24.04
           - os_id: macos
-            runner: macos-15
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -81,6 +99,31 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: tauri-app
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Verify immutable QA source and approved test scope
+        shell: bash
+        env:
+          RUN_PLAYBACK_TESTS: ${{ inputs.run_playback_tests }}
+          EXPECTED_WRAPPER_SHA: ${{ inputs.expected_wrapper_sha }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/qa/tauri-aliyun-555-queue-combined-macos26-20270101
+          test "$RUN_PLAYBACK_TESTS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED_WRAPPER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 98171c6151fecc3a9b929bf4a2f4545d79ca5101
+          test "$(git rev-parse HEAD^^)" = 980ce1ad15e3c6545123db9fa6b6bfd664b01e6d
+          test "$(git rev-parse HEAD^^^)" = f311c142d23fc65a406a5eb3d1690413a5607321
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/tauri-qa.yml
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/aliyun_web.rs)" = 47c5d3f95f28a05a2c9dea249143b46f4f705bb8
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/commands.rs)" = 53e3121bd38bf09a332e2bf383884694c3ee2c47
+          test "$(git rev-parse HEAD:tauri-app/src/features/media/electron/layout/PageMusic.vue)" = d1e2c6e522b11222890a076dece6d496072094d7
+          test "$(git rev-parse HEAD:tauri-app/src/features/music/queueOrder.ts)" = 108181dc7682c0e53b25093fc42d4cc29fc2e929
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/queue-order.test.ts)" = 3183b136552baa34add5fad890255611c94df060
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/resident-player-load.test.ts)" = ee6c04a01f1afcdd1358fe5accb85d6f0878ccd8
+          echo "QA product=98171c6151fecc3a9b929bf4a2f4545d79ca5101 wrapper=$GITHUB_SHA; all six exact blobs and workflow-only overlay verified"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -155,6 +198,17 @@ jobs:
         shell: bash
         working-directory: tauri-app
         run: bash scripts/stage-linux-mpv.sh
+
+      - name: Verify standard macOS 26 ARM64 runner
+        if: matrix.os_id == 'macos'
+        shell: bash
+        run: |
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
 
       - name: Build the same macOS playback runtime as Release
         if: matrix.os_id == 'macos'
@@ -290,6 +344,21 @@ jobs:
           $executable = Join-Path $installed 'boxplayer.exe'
           if (-not (Test-Path $executable)) { throw "The installer did not package the BoxPlayer executable" }
           "BOXPLAYER_L2_BINARY=$executable" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run exact Aliyun Web session and signed-upload Rust regressions
+        shell: bash
+        working-directory: tauri-app
+        run: |
+          set -euo pipefail
+          for test_name in \
+            aliyun_web::tests::successful_web_response_with_null_error_fields_is_not_a_failure \
+            aliyun_web::tests::web_session_only_publishes_valid_response_on_initial_and_retry_paths \
+            transfer::upload::tests::aliyun_signed_storage_accepts_only_public_presigned_multipart_put
+          do
+            cargo test --locked --manifest-path src-tauri/Cargo.toml "$test_name" -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/aliyun-focused.log"
+            grep -F "test $test_name ... ok" "$RUNNER_TEMP/aliyun-focused.log"
+            grep -F "test result: ok. 1 passed; 0 failed; 0 ignored" "$RUNNER_TEMP/aliyun-focused.log"
+          done
 
       - name: Upload QA package
         uses: actions/upload-artifact@v4
