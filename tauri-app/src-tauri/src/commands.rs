@@ -2137,21 +2137,29 @@ impl Backend {
         accounts: &crate::accounts::Accounts,
         gateway: &Arc<Gateway>,
         token_refresh: &tokio::sync::Mutex<()>,
+        request: HttpRequest,
+        flow: Option<crate::transfer::upload::UploadFlow>,
+        active: &crate::gateway::ActiveRequest<'_>,
+    ) -> Result<HttpResponse, AppError> {
+        crate::aliyun_web::with_required_session(
+            request,
+            |account_id| async move {
+                let _lock = wait_for_provider_credentials(token_refresh, active).await?;
+                crate::aliyun_web::ensure_session(accounts, gateway, &account_id, false).await?;
+                active.check_cancelled()
+            },
+            |request| Self::send_provider_request_after_session(accounts, gateway, token_refresh, request, flow, active),
+        ).await
+    }
+
+    async fn send_provider_request_after_session(
+        accounts: &crate::accounts::Accounts,
+        gateway: &Arc<Gateway>,
+        token_refresh: &tokio::sync::Mutex<()>,
         mut request: HttpRequest,
         flow: Option<crate::transfer::upload::UploadFlow>,
         active: &crate::gateway::ActiveRequest<'_>,
     ) -> Result<HttpResponse, AppError> {
-        if request.provider_id == "aliyun" && !request.account_id.is_empty() && !crate::alipan::paired_open_request(&request) {
-            let _lock = wait_for_provider_credentials(token_refresh, active).await?;
-            crate::aliyun_web::ensure_session(
-                accounts,
-                gateway,
-                &request.account_id,
-                false,
-            )
-            .await?;
-            active.check_cancelled()?;
-        }
         if let Err(error) = accounts.authorize(&mut request) {
             if error.code != "AUTH_EXPIRED" {
                 return Err(error);

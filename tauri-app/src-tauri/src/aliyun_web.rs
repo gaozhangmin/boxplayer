@@ -98,7 +98,8 @@ fn parse_response(response: HttpResponse) -> Result<serde_json::Value, AppError>
     ) {
         return Err(AppError::new("AUTH_EXPIRED", "阿里访问令牌已失效", false));
     }
-    if response.status != 200 || value.get("code").is_some() || value.get("error").is_some() {
+    let has_error = |key: &str| value.get(key).is_some_and(|v| !v.is_null());
+    if response.status != 200 || has_error("code") || has_error("error") {
         return Err(error("阿里网页认证失败，请重新登录或稍后重试"));
     }
     Ok(value)
@@ -336,12 +337,71 @@ fn restore_device(account: &mut Account, creds: &mut Credentials) -> Result<Devi
     Ok(Device { private_key: key.to_bytes().to_vec(), session_expires: 0, extra })
 }
 
+// Keep the initial web-session check and its downstream dispatch in one
+// boundary, so no provider request runs when session establishment fails.
+pub(crate) async fn with_required_session<T, E, EF, S, SF>(
+    request: HttpRequest,
+    ensure: E,
+    send: S,
+) -> Result<T, AppError>
+where
+    E: FnOnce(String) -> EF,
+    EF: std::future::Future<Output = Result<(), AppError>>,
+    S: FnOnce(HttpRequest) -> SF,
+    SF: std::future::Future<Output = Result<T, AppError>>,
+{
+    if request.provider_id == "aliyun"
+        && !request.account_id.is_empty()
+        && !crate::alipan::paired_open_request(&request)
+    {
+        ensure(request.account_id.clone()).await?;
+    }
+    send(request).await
+}
+
+fn validate_session_response(value: serde_json::Value) -> Result<(), AppError> {
+    if !value.is_object()
+        || value["success"].as_bool() == Some(false)
+        || value["result"].as_bool() == Some(false)
+    {
+        return Err(error("阿里网页认证失败，请重新登录或稍后重试"));
+    }
+    Ok(())
+}
+
 pub async fn ensure_session(
     accounts: &Accounts,
     gateway: &Arc<Gateway>,
     account_id: &str,
     force: bool,
 ) -> Result<(), AppError> {
+    ensure_session_with(
+        accounts,
+        account_id,
+        force,
+        |endpoint, payload, headers| async move {
+            post(gateway, &endpoint, payload, headers).await
+        },
+        |id| async move { refresh(accounts, gateway, &id).await },
+    )
+    .await
+}
+
+// The private transport seam allows the real account/cache path to be exercised
+// with synthetic responses without contacting Aliyun or using live credentials.
+async fn ensure_session_with<P, PF, R, RF>(
+    accounts: &Accounts,
+    account_id: &str,
+    force: bool,
+    post_request: P,
+    refresh_credentials: R,
+) -> Result<(), AppError>
+where
+    P: Fn(String, serde_json::Value, Headers) -> PF,
+    PF: std::future::Future<Output = Result<serde_json::Value, AppError>>,
+    R: Fn(String) -> RF,
+    RF: std::future::Future<Output = Result<(), AppError>>,
+{
     let mut account = accounts
         .list()?
         .into_iter()
@@ -351,7 +411,7 @@ pub async fn ensure_session(
     if creds.expires_at.is_some_and(|n| n <= now())
         || account.user_id.is_empty() || !creds.headers.contains_key("Authorization")
     {
-        refresh(accounts, gateway, account_id).await?;
+        refresh_credentials(account_id.to_owned()).await?;
         creds = accounts.credentials(account_id)?;
         account = accounts.list()?.into_iter().find(|a| a.id == account_id && a.provider_id == "aliyun")
             .ok_or_else(|| error("阿里网页账号不存在"))?;
@@ -370,18 +430,19 @@ pub async fn ensure_session(
     sign(&mut creds);
     let endpoint = format!("{API}/users/v1/users/device/create_session");
     let payload = serde_json::json!({"deviceName":"BoxPlayer Desktop","modelName":"桌面网页版","pubKey":public});
-    let created = post(gateway, &endpoint, payload.clone(), creds.headers.clone()).await;
-    match created {
+    let created = post_request(endpoint.clone(), payload.clone(), creds.headers.clone()).await;
+    let session = match created {
         Err(ref failure) if failure.code == "AUTH_EXPIRED" => {
-            refresh(accounts, gateway, account_id).await?;
+            refresh_credentials(account_id.to_owned()).await?;
             creds = accounts.credentials(account_id)?;
             sign(&mut creds);
-            post(gateway, &endpoint, payload, creds.headers.clone()).await?;
+            post_request(endpoint, payload, creds.headers.clone()).await?
         }
         other => {
-            other?;
+            other?
         }
-    }
+    };
+    validate_session_response(session)?;
     device.session_expires = now() + 29 * 60;
     creds.provider_data = serde_json::to_value(device).unwrap();
     accounts.save(account, creds)?;
@@ -501,6 +562,172 @@ mod tests {
             Some("123")
         );
     }
+    fn fixture_response(status: u16, body: &str) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: Headers::new(),
+            body: body.as_bytes().to_vec(),
+            final_url: String::new(),
+        }
+    }
+
+    #[test]
+    fn successful_web_response_with_null_error_fields_is_not_a_failure() {
+        for body in [
+            r#"{"result":true,"success":true,"code":null,"message":null}"#,
+            r#"{"code":null,"error":null}"#,
+            r#"{"tokenInfo":{"accessToken":"synthetic"},"code":null,"error":null}"#,
+            r#"{"token_info":{"access_token":"synthetic"}}"#,
+        ] {
+            assert!(parse_response(fixture_response(200, body)).is_ok(), "{body}");
+        }
+        for (status, body) in [
+            (500, r#"{"result":true,"success":true,"code":null}"#),
+            (200, r#"{"code":"Failure","error":null}"#),
+            (200, r#"{"code":0}"#),
+            (200, r#"{"error":false}"#),
+            (200, r#"{"error":{"message":"bad"}}"#),
+            (200, "not-json"),
+        ] {
+            assert_eq!(parse_response(fixture_response(status, body)).unwrap_err().code, "ALIYUN_WEB");
+        }
+        for code in ["AccessTokenExpired", "InvalidAccessToken", "AccessTokenInvalid"] {
+            assert_eq!(parse_response(fixture_response(200, &format!(r#"{{"code":"{code}"}}"#))).unwrap_err().code, "AUTH_EXPIRED");
+        }
+        assert_eq!(parse_response(fixture_response(401, "not-json")).unwrap_err().code, "AUTH_EXPIRED");
+    }
+
+    #[tokio::test]
+    async fn web_session_only_publishes_valid_response_on_initial_and_retry_paths() {
+        use crate::accounts::tests::MemoryVault;
+        use std::{cell::Cell, future::ready};
+        let cases = [
+            (false, r#"{"success":true,"result":true,"code":null,"message":null}"#, true),
+            (false, r#"{"code":null,"error":null}"#, true),
+            (false, r#"{"success":false,"result":true,"code":null}"#, false),
+            (false, r#"{"result":false,"success":true,"error":null}"#, false),
+            (false, r#"{"success":true,"code":"Rejected"}"#, false),
+            (false, "null", false),
+            (true, r#"{"success":true,"result":true,"code":null,"error":null}"#, true),
+            (true, r#"{"success":false,"code":null,"error":null}"#, false),
+            (true, r#"{"result":false,"code":null}"#, false),
+            (true, r#"{"code":"AccessTokenExpired"}"#, false),
+        ];
+        for (retry, body, accepted) in cases {
+            for file_type in ["folder", "file"] {
+                let dir = tempfile::tempdir().unwrap();
+                let accounts = Accounts::with_vault(dir.path(), Box::<MemoryVault>::default()).unwrap();
+                let mut credentials = Credentials {
+                    refresh_token: Some("synthetic-refresh".into()),
+                    provider_data: serde_json::json!({"driveId":"synthetic-drive", "openApi": Credentials { headers: Headers::from([("Authorization".into(), "Bearer synthetic-open".into())]), ..Default::default() }}),
+                    ..Default::default()
+                };
+                credentials.headers.insert("Authorization".into(), "Bearer synthetic-web".into());
+                let account = accounts.save(Account {
+                    id: String::new(), name: "synthetic".into(), provider_id: "aliyun".into(),
+                    base_url: API.into(), auth_origins: vec![API.into(), "https://openapi.alipan.com".into()],
+                    user_id: "synthetic-user".into(), device_id: String::new(),
+                }, credentials).unwrap();
+                let posts = Cell::new(0);
+                let refreshes = Cell::new(0);
+                let writes = Cell::new(0);
+                let post = |endpoint: String, payload: serde_json::Value, headers: Headers| {
+                    assert_eq!(endpoint, format!("{API}/users/v1/users/device/create_session"));
+                    assert_eq!(payload["pubKey"].as_str().unwrap().len(), 130);
+                    assert!(!headers["x-device-id"].is_empty());
+                    assert_eq!(headers["x-signature"].len(), 130);
+                    posts.set(posts.get() + 1);
+                    let response = if retry && posts.get() == 1 {
+                        fixture_response(401, "not-json")
+                    } else {
+                        assert_eq!(headers["Authorization"], if retry { "Bearer synthetic-refreshed" } else { "Bearer synthetic-web" });
+                        fixture_response(200, body)
+                    };
+                    ready(parse_response(response))
+                };
+                let refresh = |id: String| {
+                    assert_eq!(id, account.id);
+                    refreshes.set(refreshes.get() + 1);
+                    let mut creds = accounts.credentials(&id).unwrap();
+                    creds.headers.insert("Authorization".into(), "Bearer synthetic-refreshed".into());
+                    accounts.save(account.clone(), creds).unwrap();
+                    ready(Ok(()))
+                };
+                let request = HttpRequest {
+                    request_id: "synthetic-write".into(), provider_id: "aliyun".into(),
+                    account_id: account.id.clone(), method: "POST".into(),
+                    url: format!("{API}/adrive/v2/file/createWithFolders"),
+                    headers: Headers::new(),
+                    body: Some(serde_json::to_vec(&serde_json::json!({"type":file_type})).unwrap()),
+                    timeout_ms: None, proxy: None,
+                };
+                // Both real callers use createWithFolders; only the synthetic downstream
+                // send is substituted here. The actual provider-session gate is shared
+                // with Backend::send_provider_request.
+                let result = with_required_session(
+                    request,
+                    |id| {
+                        let accounts = &accounts;
+                        async move { ensure_session_with(accounts, &id, false, post, refresh).await }
+                    },
+                    |mut request| {
+                        let creds = accounts.credentials(&account.id).unwrap();
+                        accounts.authorize(&mut request).unwrap();
+                        assert_eq!(request.headers["x-signature"], creds.headers["x-signature"]);
+                        assert_eq!(request.method, "POST");
+                        assert_eq!(request.url, format!("{API}/adrive/v2/file/createWithFolders"));
+                        let body: serde_json::Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                        assert_eq!(body["type"], file_type);
+                        writes.set(writes.get() + 1);
+                        ready(Ok(()))
+                    },
+                ).await;
+                assert_eq!(result.is_ok(), accepted, "{body}");
+                assert_eq!(posts.get(), if retry { 2 } else { 1 });
+                assert_eq!(refreshes.get(), if retry { 1 } else { 0 });
+                let creds = accounts.credentials(&account.id).unwrap();
+                assert_eq!(creds.provider_data["driveId"], "synthetic-drive");
+                if accepted {
+                    assert!(creds.provider_data["session_expires"].as_u64().unwrap() > now());
+                    assert!(creds.headers.contains_key("x-signature"));
+                    assert!(creds.headers.contains_key("x-device-id"));
+                    ensure_session_with(&accounts, &account.id, false,
+                        |_, _, _| ready(Err(error("cached session must not be recreated"))),
+                        |_| ready(Err(error("cached session must not be refreshed"))),
+                    ).await.unwrap();
+                    let rejected = ensure_session_with(&accounts, &account.id, true,
+                        |_, _, _| ready(parse_response(fixture_response(200, r#"{"success":false,"code":null}"#))),
+                        |_| ready(Err(error("forced invalid session must not refresh"))),
+                    ).await;
+                    assert!(rejected.is_err());
+                    assert!(accounts.credentials(&account.id).unwrap() == creds);
+                } else {
+                    assert!(creds.provider_data.get("session_expires").is_none());
+                    assert!(!creds.headers.contains_key("x-device-id"));
+                    assert!(!creds.headers.contains_key("x-signature"));
+                }
+                assert_eq!(writes.get(), if accepted { 1 } else { 0 });
+                let read = HttpRequest {
+                    request_id: "synthetic-open-read".into(), provider_id: "aliyun".into(),
+                    account_id: account.id.clone(), method: "POST".into(),
+                    url: "https://openapi.alipan.com/adrive/v1.0/openFile/list".into(),
+                    headers: Headers::new(), body: None, timeout_ms: None, proxy: None,
+                };
+                assert!(crate::alipan::paired_open_request(&read));
+                with_required_session(
+                    read,
+                    |_| ready(Err(error("paired OpenAPI must not require a web session"))),
+                    |mut read| {
+                        accounts.authorize(&mut read).unwrap();
+                        assert_eq!(read.headers["Authorization"], "Bearer synthetic-open");
+                        assert!(!read.headers.contains_key("x-signature"));
+                        ready(Ok(()))
+                    },
+                ).await.unwrap();
+            }
+        }
+    }
+
     #[test]
     fn token_expiration_is_distinct_from_device_session_expiration() {
         let response = |status, body: &str| HttpResponse {
