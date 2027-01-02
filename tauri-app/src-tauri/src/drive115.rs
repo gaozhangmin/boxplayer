@@ -18,13 +18,41 @@ const REFRESH: &str = "https://passportapi.115.com/open/refreshToken";
 // The 115 Open driver in OpenList defaults to one API request per second.
 // Share the start-time gate between metadata and download-link requests so a
 // batch of small files does not issue the two calls back-to-back.
-async fn wait_open_api_turn() {
-    static NEXT: std::sync::OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = std::sync::OnceLock::new();
-    let mut next = NEXT.get_or_init(|| tokio::sync::Mutex::new(None)).lock().await;
-    if let Some(deadline) = *next {
-        tokio::time::sleep_until(deadline).await;
+type OpenApiNext = tokio::sync::Mutex<Option<tokio::time::Instant>>;
+
+async fn wait_open_api_turn_for(
+    next: &OpenApiNext,
+    cancel: Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), AppError> {
+    let reserve = async {
+        let mut next = next.lock().await;
+        if let Some(deadline) = *next {
+            tokio::time::sleep_until(deadline).await;
+        }
+        // Check again at slot issuance: cancellation can race with readiness.
+        if cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
+            return Err(crate::commands::media_refresh_cancelled());
+        }
+        *next = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+        Ok(())
+    };
+    match cancel.as_ref() {
+        Some(cancel) => tokio::select! {
+            // Prefer cancellation when both the deadline and cancellation are ready.
+            biased;
+            _ = cancel.cancelled() => Err(crate::commands::media_refresh_cancelled()),
+            result = reserve => result,
+        },
+        None => reserve.await,
     }
-    *next = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+}
+
+async fn wait_open_api_turn() -> Result<(), AppError> {
+    static NEXT: std::sync::OnceLock<OpenApiNext> = std::sync::OnceLock::new();
+    wait_open_api_turn_for(
+        NEXT.get_or_init(|| tokio::sync::Mutex::new(None)),
+        crate::commands::current_media_refresh_cancellation(),
+    ).await
 }
 pub const DOWN_AGENT:&str="Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) aDrive/4.12.0 Chrome/108.0.5359.215 Electron/22.3.24 Safari/537.36";
 fn error(message: &str) -> AppError {
@@ -38,7 +66,7 @@ fn numeric_failure_code(data: &serde_json::Value) -> Option<i64> {
 }
 #[cfg(test)]
 mod diagnostic_tests {
-    use super::{numeric_failure_code, wait_open_api_turn};
+    use super::{numeric_failure_code, wait_open_api_turn, wait_open_api_turn_for, OpenApiNext};
     #[test]
     fn diagnostics_only_extract_nonzero_numeric_codes() {
         assert_eq!(numeric_failure_code(&serde_json::json!({"code":0,"errno":"42","message":"private"})), Some(42));
@@ -46,10 +74,61 @@ mod diagnostic_tests {
         assert_eq!(numeric_failure_code(&serde_json::json!({"code":0})), None);
     }
     #[tokio::test]
+    async fn cancelled_refresh_does_not_reserve_immediately_available_turn() {
+        let next = OpenApiNext::new(None);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        assert_eq!(wait_open_api_turn_for(&next, Some(cancel)).await.unwrap_err().code, "CANCELLED");
+        assert!(next.lock().await.is_none());
+        wait_open_api_turn_for(&next, None).await.unwrap();
+        assert!(next.lock().await.is_some());
+    }
+
+    #[tokio::test]
+    async fn cancelled_refresh_leaves_queued_and_sleeping_turns_without_advancing_deadline() {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        let next = OpenApiNext::new(Some(deadline));
+        let held = next.lock().await;
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let mut queued = Box::pin(wait_open_api_turn_for(&next, Some(cancel.clone())));
+        tokio::select! {
+            biased;
+            _ = &mut queued => panic!("queued turn completed before release"),
+            _ = std::future::ready(()) => {},
+        }
+        cancel.cancel();
+        assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(1), queued).await.unwrap().unwrap_err().code, "CANCELLED");
+        assert_eq!(*held, Some(deadline));
+        drop(held);
+
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let mut sleeping = Box::pin(wait_open_api_turn_for(&next, Some(cancel.clone())));
+        tokio::select! {
+            biased;
+            _ = &mut sleeping => panic!("future deadline unexpectedly elapsed"),
+            _ = std::future::ready(()) => {},
+        }
+        assert!(next.try_lock().is_err(), "sleeping reservation must hold its turn");
+        cancel.cancel();
+        assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(1), sleeping).await.unwrap().unwrap_err().code, "CANCELLED");
+        assert_eq!(*next.lock().await, Some(deadline));
+    }
+
+
+    #[tokio::test]
+    async fn scoped_cancelled_media_refresh_reaches_production_rate_gate() {
+        let cancel = tokio_util::sync::CancellationToken::new();
+        cancel.cancel();
+        let result = crate::commands::scope_media_refresh_for_test(cancel, wait_open_api_turn()).await;
+        assert_eq!(result.unwrap_err().code, "CANCELLED");
+        assert!(crate::commands::current_media_refresh_cancellation().is_none());
+    }
+
+    #[tokio::test]
     async fn concurrent_open_requests_are_spaced() {
         let (first, second) = tokio::join!(
-            async { wait_open_api_turn().await; tokio::time::Instant::now() },
-            async { wait_open_api_turn().await; tokio::time::Instant::now() },
+            async { wait_open_api_turn().await.unwrap(); tokio::time::Instant::now() },
+            async { wait_open_api_turn().await.unwrap(); tokio::time::Instant::now() },
         );
         let gap = if first > second { first - second } else { second - first };
         assert!(gap >= std::time::Duration::from_millis(950), "requests were only {gap:?} apart");
@@ -158,7 +237,7 @@ async fn api_with_headers(
     body: Option<String>,
     mut headers: Headers,
 ) -> Result<serde_json::Value, AppError> {
-    wait_open_api_turn().await;
+    wait_open_api_turn().await?;
     if body.is_some() {
         headers.insert(
             "Content-Type".into(),
@@ -484,7 +563,7 @@ pub async fn resolve(
         timeout_ms: Some(30000),
         proxy: None,
     };
-    wait_open_api_turn().await;
+    wait_open_api_turn().await?;
     let response = state.request(request.clone()).await?;
     if response.status != 200 {
         log::warn!("115 downurl failed: http_status={}", response.status);

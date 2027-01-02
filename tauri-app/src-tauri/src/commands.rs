@@ -1504,7 +1504,19 @@ pub fn media_refresh_pending(window: tauri::WebviewWindow, state: State<'_, Back
     window.label() == "main" && state.refresh.lock().unwrap().contains_key(&request_id)
 }
 
-fn media_refresh_cancelled() -> AppError {
+pub(crate) fn current_media_refresh_cancellation() -> Option<CancellationToken> {
+    MEDIA_REFRESH_CANCEL.try_with(Clone::clone).ok()
+}
+
+#[cfg(test)]
+pub(crate) async fn scope_media_refresh_for_test<T>(
+    cancel: CancellationToken,
+    future: impl std::future::Future<Output = T>,
+) -> T {
+    MEDIA_REFRESH_CANCEL.scope(cancel, future).await
+}
+
+pub(crate) fn media_refresh_cancelled() -> AppError {
     AppError::new("CANCELLED", "Media resolution cancelled", false)
 }
 
@@ -2161,7 +2173,7 @@ impl Backend {
         request: HttpRequest,
         flow: Option<crate::transfer::upload::UploadFlow>,
     ) -> Result<HttpResponse, AppError> {
-        let parent = MEDIA_REFRESH_CANCEL.try_with(Clone::clone).ok();
+        let parent = current_media_refresh_cancellation();
         let active = gateway.start_child_request(&request, parent.as_ref())?;
         active.check_cancelled()?;
         let result =
