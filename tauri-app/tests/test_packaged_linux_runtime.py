@@ -37,6 +37,26 @@ class PackagedLinuxRuntimeTest(unittest.TestCase):
                 (self.directory / "config.data").write_text("settings")
                 PLAYBACK.verify_linux_libraries(self.directory, arch)
 
+    def test_legacy_renderer_is_rejected_even_if_libmpv_is_present(self):
+        self.write_elf("libmpv.so.2", 62)
+        self.write_elf("libbluray.so.2", 62)
+        self.write_elf("libsoia_utils.so", 62)
+        with patch.object(PLAYBACK.sys, "platform", "linux"), \
+             patch.object(PLAYBACK.platform, "machine", return_value="x86_64"), \
+             patch.object(PLAYBACK, "load") as load:
+            with self.assertRaisesRegex(RuntimeError, "Unexpected legacy player"):
+                PLAYBACK.verify(self.directory, "x64")
+            load.assert_not_called()
+
+    def test_unsupported_client_abi_is_rejected_before_creating_a_player(self):
+        self.write_elf("libmpv.so.2", 62)
+        self.write_elf("libbluray.so.2", 62)
+        with patch.object(PLAYBACK.sys, "platform", "linux"), \
+             patch.object(PLAYBACK.platform, "machine", return_value="x86_64"), \
+             patch.object(PLAYBACK, "load"), patch.object(PLAYBACK, "bind", return_value=lambda: 1 << 16):
+            with self.assertRaisesRegex(RuntimeError, "Unsupported libmpv client ABI"):
+                PLAYBACK.verify(self.directory, "x64")
+
     def test_wrong_architecture_is_rejected_before_any_library_load(self):
         self.write_elf("libmpv.so.2", 183)
         for name in ("libmpv.so", "libz.so.1"):

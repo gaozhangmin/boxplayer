@@ -59,24 +59,24 @@ it('shows a buffering overlay over the current frame and preserves the pause con
   const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
   try {
     await flushPromises()
-    expect(wrapper.find('.soia-loading').exists()).toBe(false)
+    expect(wrapper.find('.bp-video-loading').exists()).toBe(false)
 
     listener({ payload: { ...ready, buffering: true, sequence: 2 } })
     await flushPromises()
-    expect(wrapper.find('.soia-loading').exists()).toBe(true)
-    expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
-    expect(wrapper.get('.soia-container').classes()).not.toContain('video-background')
+    expect(wrapper.find('.bp-video-loading').exists()).toBe(true)
+    expect(wrapper.get('.bp-video-container').classes()).toContain('video-mode')
+    expect(wrapper.get('.bp-video-container').classes()).not.toContain('video-background')
     await wrapper.get('button[aria-label="暂停"]').trigger('click')
     expect(native.playerControl).toHaveBeenCalledWith(ready.sessionId, 'pause', 1, undefined)
 
     listener({ payload: { ...ready, state: 'paused', buffering: true, sequence: 3 } })
     await flushPromises()
-    expect(wrapper.find('.soia-loading').exists()).toBe(false)
+    expect(wrapper.find('.bp-video-loading').exists()).toBe(false)
     listener({ payload: { ...ready, buffering: false, sequence: 4 } })
     listener({ payload: { ...ready, buffering: true, sequence: 2 } })
     await flushPromises()
-    expect(wrapper.find('.soia-loading').exists()).toBe(false)
-    expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
+    expect(wrapper.find('.bp-video-loading').exists()).toBe(false)
+    expect(wrapper.get('.bp-video-container').classes()).toContain('video-mode')
   } finally {
     wrapper.unmount()
   }
@@ -92,7 +92,7 @@ it('keeps episode selection available after a recoverable queue error', async ()
       error: 'The source is unavailable', state: 'error', sessionId: 'failed-item', sequence: 2 }
     listener({ payload: { ...failure, queueRecoverable: true } })
     await flushPromises()
-    expect(wrapper.get('.soia-playback-error[role="alert"]').text()).toBe(failure.error)
+    expect(wrapper.get('.bp-video-playback-error[role="alert"]').text()).toBe(failure.error)
     await wrapper.get('[role="option"][title="First"]').trigger('click')
     expect(native.playerControl).toHaveBeenCalledWith('failed-item', 'queue', 0, undefined)
 
@@ -221,7 +221,7 @@ it.each([true, false])('keeps mixed episode inputs in order across session chang
     await flushPromises()
     expect(accepted).toEqual([['queue', 1], ['next', 2], ['next', 3], ['previous', 2]])
     expect(wrapper.get('[role="option"][aria-current="true"]').text()).toBe('Episode 2')
-    expect(wrapper.find('.soia-notice').exists()).toBe(false)
+    expect(wrapper.find('.bp-video-notice').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
@@ -263,7 +263,7 @@ it.each([false, true])('discards pending episode inputs when replacing the queue
     await flushPromises()
     expect(vi.mocked(native.playerControl).mock.calls.map(([session, action]) => [session, action]))
       .toEqual([[old.sessionId, 'next'], [replacement.sessionId, 'next']])
-    expect(wrapper.find('.soia-notice').exists()).toBe(false)
+    expect(wrapper.find('.bp-video-notice').exists()).toBe(false)
   } finally {
     wrapper.unmount()
   }
@@ -315,7 +315,7 @@ it.each([500, 5000])('keeps navigation stable in a %i-item playback queue', asyn
     listener({ payload: { ...playing, state: 'error', error: 'Late error from the previous episode' } })
     await flushPromises()
     expect(active().attributes('aria-selected')).toBe('true')
-    expect(wrapper.find('.soia-playback-error').exists()).toBe(false)
+    expect(wrapper.find('.bp-video-playback-error').exists()).toBe(false)
     await list.trigger('keydown', { key: 'Escape', code: 'Escape' })
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
     expect(document.activeElement).toBe(toggle.element)
@@ -351,20 +351,20 @@ it('keeps the same playback controls when opening a catalog item after a direct 
   listener({ payload: catalogItem })
   await flushPromises()
   expect(wrapper.get('.electron-playback').element).toBe(controls.element)
-  expect(wrapper.get('.soia-container').classes()).toContain('video-background')
-  expect(wrapper.get('.soia-container').classes()).not.toContain('video-mode')
+  expect(wrapper.get('.bp-video-container').classes()).toContain('video-background')
+  expect(wrapper.get('.bp-video-container').classes()).not.toContain('video-mode')
   listener({ payload: { ...catalogItem, state: 'paused', videoWidth: 0, videoHeight: 0, sequence: 3 } })
   await flushPromises()
-  expect(wrapper.get('.soia-container').classes()).toContain('video-background')
+  expect(wrapper.get('.bp-video-container').classes()).toContain('video-background')
   listener({ payload: { ...catalogItem, state: 'playing', sequence: 4 } })
   await flushPromises()
-  expect(wrapper.get('.soia-container').classes()).toContain('video-background')
-  expect(wrapper.find('.soia-loading').exists()).toBe(true)
+  expect(wrapper.get('.bp-video-container').classes()).toContain('video-background')
+  expect(wrapper.find('.bp-video-loading').exists()).toBe(true)
   listener({ payload: { ...catalogItem, state: 'paused', videoReady: true, sequence: 5 } })
   await flushPromises()
-  expect(wrapper.find('.soia-loading').exists()).toBe(false)
-  expect(wrapper.get('.soia-container').classes()).toContain('video-mode')
-  expect(wrapper.get('.soia-container').classes()).not.toContain('video-background')
+  expect(wrapper.find('.bp-video-loading').exists()).toBe(false)
+  expect(wrapper.get('.bp-video-container').classes()).toContain('video-mode')
+  expect(wrapper.get('.bp-video-container').classes()).not.toContain('video-background')
   await wrapper.get('button[aria-label="播放选项"]').trigger('click')
   expect(wrapper.get('.electron-options-menu').text()).toContain('播放设置')
   expect(wrapper.get('.electron-options-menu').text()).not.toContain('更多 BoxPlayer 控制')
@@ -549,9 +549,9 @@ it('submits the edited player address rather than opening a file picker and keep
   await view.get('.top-bar__row').trigger('submit');await flushPromises()
   expect(native.nativeCall).toHaveBeenCalledWith('player_open_video_url',{address:'https://fixture.invalid/demo.mkv'})
   expect(input.element.value).toBe('https://fixture.invalid/demo.mkv')
-  expect(view.get('.soia-notice').text()).toContain('离线测试')
+  expect(view.get('.bp-video-notice').text()).toContain('离线测试')
   await view.get('.top-bar__row').trigger('submit');await flushPromises()
-  expect(view.find('.soia-notice').exists()).toBe(false)
+  expect(view.find('.bp-video-notice').exists()).toBe(false)
  }finally{view.unmount()}
 })
 it('does not let a focused modal transmit seek commands to the video beneath it',async()=>{
@@ -562,4 +562,33 @@ it('does not let a focused modal transmit seek commands to the video beneath it'
   await view.get('dialog button').trigger('keydown',{key:'ArrowRight',code:'ArrowRight'});await flushPromises()
   expect(vi.mocked(native.playerControl).mock.calls.some(c=>c[1]==='seekForward')).toBe(false)
  }finally{view.unmount()}
+})
+
+it('keeps the previous mini state on native failure and retries the same action', async () => {
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const controls = wrapper.getComponent({ name: 'ElectronPlayback' })
+    vi.mocked(native.nativeCall).mockRejectedValueOnce(new Error('window unavailable'))
+    controls.vm.$emit('mini')
+    await flushPromises()
+    expect(controls.props('mini')).toBe(false)
+    controls.vm.$emit('mini')
+    await flushPromises()
+    expect(controls.props('mini')).toBe(true)
+    expect(vi.mocked(native.nativeCall).mock.calls.filter(([name]) => name === 'player_mini'))
+      .toEqual([['player_mini', {enabled: true}], ['player_mini', {enabled: true}]])
+  } finally { wrapper.unmount() }
+})
+
+it('closes the cast panel on escape without connecting to a device', async () => {
+  const wrapper = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await wrapper.get('.cast-popover__trigger').trigger('click')
+    expect(wrapper.get('.cast-popover__panel').text()).toContain('不会搜索或连接设备')
+    window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))
+    await flushPromises()
+    expect(wrapper.find('.cast-popover__panel').exists()).toBe(false)
+  } finally { wrapper.unmount() }
 })

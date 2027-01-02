@@ -1,5 +1,3 @@
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-mod soia;
 #[cfg(target_os = "linux")]
 mod software_linux;
 mod disc;
@@ -441,7 +439,7 @@ enum Message {
     CaptureNoteFrame {
         reply: tokio::sync::oneshot::Sender<Option<CapturedNoteImage>>,
     },
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     Resize(u32, u32),
     Reconcile(mpsc::Sender<Result<(), AppError>>),
     SubtitleFile { target: PlaybackTarget, title: String, path: PathBuf, reply: mpsc::Sender<Result<(), AppError>> },
@@ -541,7 +539,7 @@ impl Player {
         drop(current);
         let _ = app.emit("player:state", event);
     }
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     pub(crate) fn resize(&self, width: u32, height: u32) {
         if let Ok(worker) = self.worker.try_lock() {
             if let Some(worker) = worker.as_ref() {
@@ -949,12 +947,6 @@ impl Player {
             .name("boxplayer-mpv".into())
             .spawn(move || {
                 let mut queue = queue;
-                let required_renderer = match &host {
-                    #[cfg(any(target_os = "linux", target_os = "windows"))]
-                    VideoOutput::Soia(_) => Some(soia::LIBRARY_NAME),
-                    #[cfg(not(target_os = "windows"))]
-                    _ => None,
-                };
                 let result = run_worker(
                     &owner,
                     &app,
@@ -980,7 +972,7 @@ impl Player {
                     } else {
                         let url = queue.get(current.queue_index).map(|item| item.media.url.as_str()).unwrap_or_default();
                         let diagnostic_code = if error.code == "MPV_RUNTIME" {
-                            ffi::runtime_failure_code(&runtime, required_renderer)
+                            ffi::runtime_failure_code(&runtime)
                         } else {
                             error.code
                         };
@@ -1424,10 +1416,8 @@ fn run_worker(
     selection: &queue_load::QueueLoads,
 ) -> Result<(), AppError> {
     let mut mpv = match host {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         VideoOutput::Embedded(host) => ffi::Mpv::new(runtime, Some(host))?,
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        VideoOutput::Soia(target) => ffi::Mpv::soia(runtime, target)?,
         #[cfg(target_os = "linux")]
         VideoOutput::Software(target) => ffi::Mpv::software(runtime, target)?,
         #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -1592,7 +1582,7 @@ fn run_worker(
                     if result.is_ok(){owner.publish(app,state.clone());}
                     let _=reply.send(result);
                 }
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
+                #[cfg(target_os = "linux")]
                 Message::Resize(width, height) => mpv.resize_renderer(width, height),
                 Message::Stop => {
                     stopping = true;
@@ -1953,7 +1943,7 @@ fn run_worker(
         if loaded {
             sidecars.poll(&mut mpv);
         }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         mpv.update_renderer();
         if pending_quality.as_ref().is_some_and(|change| change.started.elapsed() >= Duration::from_secs(35)) {
             let change = pending_quality.take().unwrap();
@@ -1993,7 +1983,7 @@ fn run_worker(
                         state.timing.observe_wait(false, Instant::now());
                     }
                     ffi::EVENT_PLAYBACK_RESTART if loaded => {
-                        #[cfg(any(target_os = "linux", target_os = "windows"))]
+                        #[cfg(target_os = "linux")]
                         mpv.update_renderer();
                         state.video_ready = true;
                         state.timing.restart_at_ms.get_or_insert_with(crate::playback_diagnostics::now_ms);
@@ -2625,10 +2615,9 @@ pub async fn player_coreaudio_dolby(app: tauri::AppHandle) -> Option<String> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf, renderer: Option<&str>) -> PathBuf {
+fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf) -> PathBuf {
     let complete = |dir: &std::path::Path| {
         dir.join(ffi::RUNTIME_LIBRARY).is_file()
-            && renderer.is_none_or(|name| dir.join(name).is_file())
     };
     if let Some(dir) = override_dir {
         // Select one complete runtime. Never mix DLLs or search PATH.
@@ -2640,17 +2629,6 @@ fn windows_runtime_directory(override_dir: Option<PathBuf>, bundled: PathBuf, re
 }
 
 pub fn runtime_directory(app: &tauri::AppHandle) -> PathBuf {
-    runtime_directory_for(app, None)
-}
-
-pub fn video_runtime_directory(app: &tauri::AppHandle) -> PathBuf {
-    #[cfg(target_os = "windows")]
-    return runtime_directory_for(app, Some(soia::LIBRARY_NAME));
-    #[cfg(not(target_os = "windows"))]
-    runtime_directory(app)
-}
-
-fn runtime_directory_for(app: &tauri::AppHandle, _renderer: Option<&str>) -> PathBuf {
     let override_dir = std::env::var_os("BOXPLAYER_MPV_RUNTIME").map(PathBuf::from);
     #[cfg(not(target_os = "windows"))]
     if let Some(path) = override_dir {
@@ -2668,7 +2646,7 @@ fn runtime_directory_for(app: &tauri::AppHandle, _renderer: Option<&str>) -> Pat
     #[cfg(target_os = "macos")]
     return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos");
     #[cfg(target_os = "windows")]
-    return windows_runtime_directory(override_dir, bundled, _renderer);
+    return windows_runtime_directory(override_dir, bundled);
     #[cfg(target_os = "linux")]
     PathBuf::new()
 }
@@ -2696,12 +2674,10 @@ pub fn configure_vulkan() {
     }
 }
 pub(crate) enum VideoOutput {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Embedded(usize),
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     Unsupported,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    Soia(soia::Target),
     #[cfg(target_os = "linux")]
     Software(software_linux::Target),
 }
@@ -2742,7 +2718,12 @@ pub async fn render_host(window: tauri::WebviewWindow) -> Result<VideoOutput, Ap
         let target_window = window.clone();
         window.run_on_main_thread(move || {
             #[cfg(target_os = "windows")]
-            let target = soia::target(&target_window).map(VideoOutput::Soia);
+            // libmpv wid takes an unsigned 32-bit HWND even on 64-bit Windows.
+            let target = target_window.hwnd().ok()
+                .map(|handle| handle.0 as usize as u32)
+                .filter(|id| *id != 0)
+                .map(|id| VideoOutput::Embedded(id as usize))
+                .ok_or_else(|| AppError::new("RENDER_HOST", "Invalid playback HWND", true));
             #[cfg(target_os = "linux")]
             let target = software_linux::target(&target_window);
             let _ = send.send(target);
@@ -3090,29 +3071,10 @@ mod timeline_target_tests {
     }
 
     #[test]
-    fn windows_video_prefers_a_complete_bundled_pair_over_a_partial_override() {
-        let installed = tempfile::tempdir().unwrap();
-        let custom = tempfile::tempdir().unwrap();
-        for dir in [installed.path(), custom.path()] {
-            std::fs::write(dir.join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
-        }
-        std::fs::write(installed.path().join("libsoia_utils.dll"), []).unwrap();
-        let select = || super::windows_runtime_directory(
-            Some(custom.path().into()), installed.path().into(), Some("libsoia_utils.dll"),
-        );
-        assert_eq!(select(), installed.path());
-        assert_eq!(super::windows_runtime_directory(
-            Some(custom.path().into()), installed.path().into(), None,
-        ), custom.path());
-        std::fs::write(custom.path().join("libsoia_utils.dll"), []).unwrap();
-        assert_eq!(select(), custom.path());
-    }
-
-    #[test]
     fn missing_override_uses_only_the_bundled_runtime() {
         let installed = tempfile::tempdir().unwrap();
         let custom = tempfile::tempdir().unwrap();
-        let select = || super::windows_runtime_directory(Some(custom.path().into()), installed.path().into(), None);
+        let select = || super::windows_runtime_directory(Some(custom.path().into()), installed.path().into());
         std::fs::write(installed.path().join(super::ffi::RUNTIME_LIBRARY), []).unwrap();
         assert_eq!(select(), installed.path());
         std::fs::write(custom.path().join(super::ffi::RUNTIME_LIBRARY), []).unwrap();

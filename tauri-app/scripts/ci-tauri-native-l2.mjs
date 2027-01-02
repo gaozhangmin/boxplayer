@@ -126,7 +126,7 @@ async function verifyPlayerWindowDrag(sessionId, platform) {
   const point = await wdReq('POST', `/session/${sessionId}/execute/async`, {
     script: `
       const done = arguments[arguments.length - 1]
-      document.querySelector('.soia-container').dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
+      document.querySelector('.bp-video-container').dispatchEvent(new MouseEvent('mousemove', { bubbles: true }))
       requestAnimationFrame(() => {
         const rect = document.querySelector('.top-bar__input').getBoundingClientRect()
         done(rect.width ? { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } : null)

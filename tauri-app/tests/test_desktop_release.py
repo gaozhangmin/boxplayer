@@ -93,13 +93,15 @@ class DesktopRelease(unittest.TestCase):
         self.assertIn('get_current()?', setup)
         self.assertIn('accept_open(app.handle(), std::env::args().skip(1));', setup)
 
-    def test_pinned_targets(self):
-        pins = json.loads((APP / "scripts/playback-runtimes.json").read_text())
-        for os in ("win32", "linux"):
-            for arch in ("x64", "arm64"):
-                target, digest = pins[f"{os}-{arch}"]
-                self.assertIn("arm64" if arch == "arm64" else "x86_64", target)
-                self.assertRegex(digest, "^[a-f0-9]{64}$")
+    def test_package_loads_libmpv_without_a_renderer_sidecar(self):
+        verifier = runpy.run_path(str(APP / 'scripts/verify-packaged-playback.py'))
+        self.assertEqual(verifier['RUNTIMES']['win32'], 'libmpv-2.dll')
+        self.assertEqual(verifier['RUNTIMES']['linux'], 'libmpv.so.2')
+        for workflow in ('tauri-qa', 'tauri-release'):
+            source = (APP.parent / '.github/workflows' / (workflow + '.yml')).read_text()
+            self.assertIn('node scripts/stage-windows-mpv.mjs $bin $runtime', source)
+            self.assertIn('bash scripts/stage-linux-mpv.sh', source)
+            self.assertIn('libmpv2 libbluray2 libudfread0', source)
 
 
 if __name__ == "__main__":

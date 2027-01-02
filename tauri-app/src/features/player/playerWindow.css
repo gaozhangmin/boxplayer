@@ -1,0 +1,56 @@
+@import '@/styles/tokens.css';
+
+.app-frame { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+.preview-banner, .error-banner { padding: 7px 18px; font-size: var(--bp-type-supporting-size); text-align: center; }
+.preview-banner { background: var(--bp-status-warning-bg); color: var(--bp-status-warning); }
+.error-banner { background: var(--bp-status-danger-bg); color: var(--bp-status-danger); }
+.bp-video-empty { --primary: var(--bp-brand-primary); --primary-foreground: var(--bp-brand-on-primary); }
+
+html.player-window, .player-window body, .player-window #app {
+  height:100%; margin:0; overflow:hidden; background:transparent;
+  font-family:var(--bp-font-sans,system-ui,sans-serif);
+}
+.bp-video-container {position:relative; display:flex; flex-direction:column; width:100vw; height:100vh; color:white; user-select:none}
+.video-mode {background:transparent!important}
+.cursor-hidden,.cursor-hidden * {cursor:none!important}
+.top-bar {position:fixed; inset:0 0 auto; padding:0 12px 8px 0; z-index:100; color:white; background:transparent}
+.top-bar:before {content:''; position:absolute; inset:0 0 -40px; z-index:-1; pointer-events:none; background:linear-gradient(rgb(0 0 0 / 67%),transparent)}
+.top-bar__row,.top-bar__content,.top-bar__window-controls {display:flex; height:32px; align-items:center}
+.top-bar__content {flex:1; padding-left:8px; gap:6px; min-width:0}
+.traffic .top-bar__content {padding-left:82px}
+.top-bar button {color:inherit; background:none; border:0; padding:0; border-radius:6px; height:32px; min-width:32px; display:grid; place-items:center; cursor:pointer}
+.top-bar button:hover {background:#ffffff21}
+.top-bar button:disabled {cursor:default}
+.top-bar__input {flex:1; min-width:0; background:none; border:0; color:white; padding:6px 4px; font-size:16px; line-height:19px; outline:none; border-radius:0; text-overflow:ellipsis}
+.top-bar__input[readonly] {cursor:default}
+.top-bar__input.concealed {visibility:hidden}
+.top-bar__input:focus:not([readonly]) {background:#ffffff19}
+.top-bar__info[aria-pressed=true] {color:#ff9100}
+.top-bar__window-controls {margin-left:2px; background:rgba(22,25,31,.36); border-radius:6px}
+.top-bar__window-controls button {width:34px}
+.top-bar__window-controls button:last-child:hover {background:#cf2937}
+.cast-popover {position:relative}
+.cast-popover__panel,.address-actions {background:#121215; border:1px solid #ffffff24; border-radius:12px; overflow:hidden; box-shadow:0 6px 20px #0004}
+.cast-popover__panel {position:absolute; top:37px; right:0; width:min(380px,calc(100vw - 16px)); font-size:12px}
+.cast-popover__panel header,.cast-warning {display:flex; align-items:center; justify-content:space-between}
+.cast-popover__panel header {padding:0 16px; height:63px; background:#141518; border-bottom:1px solid #ffffff18}
+.cast-popover__panel strong {font-size:14px}
+.cast-popover__panel p {font-size:11px; color:#bbb; margin:4px 0 0}
+.cast-popover__panel button {background:#ffffff1a; height:26px; padding:0 9px; font-size:11px}
+.cast-warning {padding:0 14px; color:#ffc2b9; background:#29191a; height:46px; border-bottom:1px solid #ffffff18}
+.cast-popover__empty {padding:27px 12px; text-align:center; color:#aaa}
+.cast-popover__hint {padding:0 14px 11px}
+.address-actions {position:fixed; width:168px; padding:5px}
+.address-actions button {display:block; text-align:left; padding-left:12px; width:100%}
+.address-actions button:disabled {opacity:.45}
+@media(max-width:560px) {.cast-popover__panel {position:fixed; right:6px}}
+.electron-playing .top-bar {text-shadow:0 1px 4px #0008}
+.electron-playing .top-bar .top-bar__info {margin:0}
+.top-bar:not(.compact) .top-bar__row,.top-bar:not(.compact) .top-bar__content {height:34px; gap:8px}
+.top-bar:not(.compact) .top-bar__input {line-height:18px}
+.electron-playing .compact .top-bar__input {font-size:14.08px; line-height:1.2; padding:3px 4px}
+.top-bar .top-bar__action {padding:4px; border-radius:8px}
+.electron-playing .top-bar.compact .top-bar__action {padding:3px}
+.electron-playing .top-bar__action:not(.cast-popover__trigger) svg {width:26px; height:26px}
+.electron-playing .top-bar__window-control--maximize svg {width:14px; height:14px}
+.top-bar .cast-popover__trigger:hover {background:none}

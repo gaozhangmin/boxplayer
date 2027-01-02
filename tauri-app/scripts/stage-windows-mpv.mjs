@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 const [source, destination, readobj, system32] = process.argv.slice(2)
 if (!source || !destination || !readobj || !system32) {
-  throw new Error('Usage: stage-windows-mpv.mjs <Soia runtime bin> <destination> <llvm-readobj> <System32>')
+  throw new Error('Usage: stage-windows-mpv.mjs <MSYS2 bin> <destination> <llvm-readobj> <System32>')
 }
 
 const files = new Map(
@@ -13,16 +13,13 @@ const files = new Map(
     .map(entry => [entry.name.toLowerCase(), entry.name]),
 )
 const mpv = 'libmpv-2.dll'
-const renderer = 'libsoia_utils.dll'
 const bluray = [...files.keys()].find(name => /^libbluray-\d+\.dll$/.test(name))
 if (!bluray) throw new Error(`Missing libbluray in ${source}`)
-for (const required of [mpv, renderer]) {
-  if (!files.has(required)) throw new Error(`Missing ${required} in ${source}`)
-}
+if (!files.has(mpv)) throw new Error(`Missing ${mpv} in ${source}`)
 
 // mpv can load the Vulkan loader and VapourSynth at runtime.
 const dynamic = ['vulkan-1.dll', 'libvapoursynth-script-0.dll'].filter(name => files.has(name))
-const pending = [mpv, renderer, bluray, ...dynamic]
+const pending = [mpv, bluray, ...dynamic]
 const staged = new Set()
 while (pending.length > 0) {
   const name = pending.pop()

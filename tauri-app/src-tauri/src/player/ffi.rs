@@ -1,5 +1,5 @@
-// libmpv C ABI and ownership adapted from FengZeng/soia baec808 mpv/{ffi,handle}.rs.
-// GPL-3.0-only. No soia_utils, private protocol callback, or authentication service.
+// BoxPlayer bindings for mpv/client.h (client API 2.x).
+// https://github.com/mpv-player/mpv/blob/v0.41.0/include/mpv/client.h
 use crate::settings::AppError;
 use libloading::Library;
 use std::{
@@ -75,37 +75,61 @@ pub(crate) struct RawScreenshot {
     pub height: u32,
     pub rgb: Vec<u8>,
 }
-type Create = unsafe extern "C" fn() -> *mut c_void;
-type Init = unsafe extern "C" fn(*mut c_void) -> c_int;
-type Set = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int;
-type Command = unsafe extern "C" fn(*mut c_void, *const *const c_char) -> c_int;
-type CommandRet = unsafe extern "C" fn(*mut c_void, *const *const c_char, *mut Node) -> c_int;
-type CommandAsync = unsafe extern "C" fn(*mut c_void, u64, *const *const c_char) -> c_int;
-type AbortAsync = unsafe extern "C" fn(*mut c_void, u64);
-type Get = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_void) -> c_int;
-type GetString = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
-type Wait = unsafe extern "C" fn(*mut c_void, f64) -> *mut Event;
-type Destroy = unsafe extern "C" fn(*mut c_void);
-type Free = unsafe extern "C" fn(*mut c_void);
-type FreeNode = unsafe extern "C" fn(*mut Node);
+type Handle = *mut c_void;
+type Args = *const *const c_char;
+
+// Each session owns a pinned library. Resolve the complete ABI before mpv_create,
+// including the command-return API used for queue ownership and raw frames.
+macro_rules! client_api {
+    ($($symbol:ident : ($($arg:ty),*) $(-> $ret:ty)?;)+) => {
+        struct ClientApi {
+            $($symbol: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)+
+            library: Library,
+        }
+        impl ClientApi {
+            fn open(path: &Path) -> Result<Self, AppError> {
+                let library = load_library(path)?;
+                unsafe {
+                    let version = library.get::<unsafe extern "C" fn() -> std::ffi::c_ulong>(
+                        b"mpv_client_api_version\0"
+                    ).map_err(|_| error())?;
+                    if version() >> 16 != 2 {
+                        return Err(AppError::new("MPV_RUNTIME", "Expected libmpv client API 2.x", false));
+                    }
+                    Ok(Self {
+                        $($symbol: *library.get(concat!(stringify!($symbol), "\0").as_bytes())
+                            .map_err(|_| error())?,)+
+                        library,
+                    })
+                }
+            }
+        }
+    }
+}
+
+client_api! {
+    mpv_create: () -> Handle;
+    mpv_initialize: (Handle) -> c_int;
+    mpv_set_option_string: (Handle, *const c_char, *const c_char) -> c_int;
+    mpv_set_property_string: (Handle, *const c_char, *const c_char) -> c_int;
+    mpv_get_property: (Handle, *const c_char, c_int, *mut c_void) -> c_int;
+    mpv_get_property_string: (Handle, *const c_char) -> *mut c_char;
+    mpv_command: (Handle, Args) -> c_int;
+    mpv_command_ret: (Handle, Args, *mut Node) -> c_int;
+    mpv_command_async: (Handle, u64, Args) -> c_int;
+    mpv_abort_async_command: (Handle, u64);
+    mpv_wait_event: (Handle, f64) -> *mut Event;
+    mpv_free: (*mut c_void);
+    mpv_free_node_contents: (*mut Node);
+    mpv_terminate_destroy: (Handle);
+}
+
 pub struct Mpv {
-    ctx: *mut c_void,
-    set: Set,
-    command: Command,
-    command_async: CommandAsync,
-    abort_async: AbortAsync,
-    get: Get,
-    get_string: GetString,
-    wait: Wait,
-    destroy: Destroy,
-    free: Free,
-    free_node: FreeNode,
-    _library: Library,
+    api: ClientApi,
+    handle: std::ptr::NonNull<c_void>,
     playback_events: PlaybackEvents,
     last_log_error: Option<&'static str>,
     iso_fallback: Option<(i64, String)>,
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    renderer: Option<super::soia::Renderer>,
     #[cfg(target_os = "linux")]
     software: Option<super::software_linux::Renderer>,
     disc: Option<Box<super::disc::DiscProtocol>>,
@@ -176,17 +200,13 @@ pub(super) const RUNTIME_LIBRARY: &str = "libmpv.so.2";
 
 // Only called after MPV_RUNTIME. Keep paths and loader messages out of reports.
 // A file present at inspection time does not prove its dependencies are loadable.
-pub(super) fn runtime_failure_code(runtime: &Path, renderer: Option<&str>) -> &'static str {
-    for (name, missing) in [(Some(RUNTIME_LIBRARY), "MPV_LIBRARY_MISSING"), (renderer, "MPV_RENDERER_MISSING")] {
-        let Some(name) = name else { continue };
-        match runtime.join(name).metadata() {
-            Ok(meta) if meta.is_file() => {}
-            Ok(_) => return missing,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return missing,
-            Err(_) => return "MPV_RUNTIME_INACCESSIBLE",
-        }
+pub(super) fn runtime_failure_code(runtime: &Path) -> &'static str {
+    match runtime.join(RUNTIME_LIBRARY).metadata() {
+        Ok(meta) if meta.is_file() => "MPV_RUNTIME_LOAD_FAILED",
+        Ok(_) => "MPV_LIBRARY_MISSING",
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "MPV_LIBRARY_MISSING",
+        Err(_) => "MPV_RUNTIME_INACCESSIBLE",
     }
-    "MPV_RUNTIME_LOAD_FAILED"
 }
 
 fn load_library(runtime: &Path) -> Result<Library, AppError> {
@@ -222,88 +242,50 @@ pub(super) fn load_runtime_library(path: std::path::PathBuf) -> Result<Library, 
 impl Mpv {
     pub fn new(runtime: &Path, host: Option<usize>) -> Result<Self, AppError> { Self::initialize(runtime, host, false, false) }
     pub(crate) fn audio(runtime:&Path)->Result<Self,AppError>{Self::initialize(runtime, None, true, false)}
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    pub(super) fn soia(runtime: &Path, target: super::soia::Target) -> Result<Self, AppError> {
-        if !runtime.join(RUNTIME_LIBRARY).is_file() || !runtime.join(super::soia::LIBRARY_NAME).is_file() {
-            return Err(AppError::new("MPV_RUNTIME", "安装包缺少配套播放器运行库", false));
-        }
-        let mut mpv = Self::initialize(runtime, None, false, true)?;
-        mpv.renderer = Some(unsafe { super::soia::Renderer::attach(runtime, mpv.ctx, target)? });
-        Ok(mpv)
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     pub(super) fn update_renderer(&mut self) {
-        if let Some(renderer) = &self.renderer { renderer.update(); }
-        #[cfg(target_os = "linux")]
         if let Some(renderer) = &mut self.software { renderer.update(); }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(target_os = "linux")]
     pub(super) fn resize_renderer(&mut self, width: u32, height: u32) {
-        if let Some(renderer) = &self.renderer { renderer.resize(width, height); }
-        #[cfg(target_os = "linux")]
         if let Some(renderer) = &mut self.software { renderer.resize(width, height); }
     }
 
     #[cfg(target_os = "linux")]
     pub(super) fn software(runtime: &Path, target: super::software_linux::Target) -> Result<Self, AppError> {
         let mut mpv = Self::initialize(runtime, None, false, true)?;
-        mpv.set("vo", "libmpv")?;
-        mpv.set("hwdec", "no")?;
-        mpv.software = Some(super::software_linux::Renderer::new(&mpv._library, mpv.ctx, target)?);
+        // GTK consumes CPU frames. Let libmpv try copy-back decoding on Wayland,
+        // with software fallback on hosts without a compatible decoder.
+        if target.wayland {
+            mpv.set("hwdec", "auto-copy")?;
+        }
+        mpv.software = Some(super::software_linux::Renderer::new(
+            &mpv.api.library, mpv.handle.as_ptr(), target,
+        )?);
         Ok(mpv)
+    }
+
+    fn allocate(runtime: &Path) -> Result<Self, AppError> {
+        let api = ClientApi::open(runtime)?;
+        let handle = std::ptr::NonNull::new(unsafe { (api.mpv_create)() }).ok_or_else(error)?;
+        Ok(Self {
+            api, handle, runtime: runtime.to_owned(),
+            playback_events: PlaybackEvents::default(),
+            last_log_error: None, iso_fallback: None, disc: None,
+            #[cfg(target_os = "linux")]
+            software: None,
+        })
     }
 
     fn initialize(runtime: &Path, host: Option<usize>, audio: bool, renderer_managed: bool) -> Result<Self, AppError> {
         unsafe {
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
-            let library = load_library(runtime)?;
-            let create: Create = *library.get(b"mpv_create\0").map_err(|_| error())?;
-            let init: Init = *library.get(b"mpv_initialize\0").map_err(|_| error())?;
-            // Resolve all symbols before creating a handle so a missing symbol cannot leak it.
-            let ctx = std::ptr::null_mut();
-            let mut mpv = Self {
-                ctx,
-                set: *library
-                    .get(b"mpv_set_property_string\0")
-                    .map_err(|_| error())?,
-                command: *library.get(b"mpv_command\0").map_err(|_| error())?,
-                command_async: *library.get(b"mpv_command_async\0").map_err(|_| error())?,
-                abort_async: *library.get(b"mpv_abort_async_command\0").map_err(|_| error())?,
-                get: *library.get(b"mpv_get_property\0").map_err(|_| error())?,
-                get_string: *library
-                    .get(b"mpv_get_property_string\0")
-                    .map_err(|_| error())?,
-                wait: *library.get(b"mpv_wait_event\0").map_err(|_| error())?,
-                destroy: *library
-                    .get(b"mpv_terminate_destroy\0")
-                    .map_err(|_| error())?,
-                free: *library.get(b"mpv_free\0").map_err(|_| error())?,
-                free_node: *library
-                    .get(b"mpv_free_node_contents\0")
-                    .map_err(|_| error())?,
-                _library: library,
-                playback_events: PlaybackEvents::default(),
-                last_log_error: None,
-                iso_fallback: None,
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
-                renderer: None,
-                #[cfg(target_os = "linux")]
-                software: None,
-                disc: None,
-                runtime: runtime.to_owned(),
-            };
-            mpv.ctx = create();
-            if mpv.ctx.is_null() {
-                return Err(error());
-            }
-            let ctx = mpv.ctx;
-            let set_option: Set = *mpv
-                ._library
-                .get(b"mpv_set_option_string\0")
-                .map_err(|_| error())?;
+            let mut mpv = Self::allocate(runtime)?;
+            let ctx = mpv.handle.as_ptr();
+            let set_option = mpv.api.mpv_set_option_string;
+            let init = mpv.api.mpv_initialize;
             let mut options = vec![
                 ("config", "no".to_string()),
                 ("load-scripts", "no".into()),
@@ -324,7 +306,9 @@ impl Mpv {
                     ("vo", "gpu-next".into()),
                     ("force-window", "yes".into()),
                 ]);
-            } else if !renderer_managed {
+            } else if renderer_managed {
+                options.extend([("vo", "libmpv".into()), ("hwdec", "no".into())]);
+            } else {
                 options.push(("vo", "null".into()));
                 if !audio { options.push(("ao", "null".into())); }
             }
@@ -344,14 +328,14 @@ impl Mpv {
         let url = c(url)?;
         let args = [c"loadfile".as_ptr(), url.as_ptr(), c"replace".as_ptr(), std::ptr::null()];
         let entry = unsafe {
-            let command: CommandRet = *self._library.get(b"mpv_command_ret\0").map_err(|_| error())?;
+            let command = self.api.mpv_command_ret;
             let mut result = Node { value: Value { int64: 0 }, format: 0 };
-            if command(self.ctx, args.as_ptr(), &mut result) < 0 {
+            if command(self.handle.as_ptr(), args.as_ptr(), &mut result) < 0 {
                 return Err(error());
             }
             let entry = node_value(&result, 0).get("playlist_entry_id")
                 .and_then(|id| id.as_i64());
-            (self.free_node)(&mut result);
+            (self.api.mpv_free_node_contents)(&mut result);
             entry
         };
         let entry = entry.or_else(|| self.json("playlist/0/id").and_then(|id| id.as_i64()))
@@ -397,7 +381,7 @@ impl Mpv {
 
     fn disc_uri(&mut self, image: super::disc::DiscImage) -> Result<String, AppError> {
         if self.disc.is_none() {
-            self.disc = Some(super::disc::DiscProtocol::register(&self._library, self.ctx, &self.runtime)?);
+            self.disc = Some(super::disc::DiscProtocol::register(&self.api.library, self.handle.as_ptr(), &self.runtime)?);
         }
         Ok(self.disc.as_ref().unwrap().replace(image))
     }
@@ -426,51 +410,10 @@ impl Mpv {
     }
     fn thumbnail_config(runtime: &Path, gateway: bool) -> Result<Self, AppError> {
         unsafe {
-            let library = load_library(runtime)?;
-            let create: Create = *library.get(b"mpv_create\0").map_err(|_| error())?;
-            let init: Init = *library.get(b"mpv_initialize\0").map_err(|_| error())?;
-            // Resolve all symbols before creating a handle so a missing symbol cannot leak it.
-            let ctx = std::ptr::null_mut();
-            let mut mpv = Self {
-                ctx,
-                set: *library
-                    .get(b"mpv_set_property_string\0")
-                    .map_err(|_| error())?,
-                command: *library.get(b"mpv_command\0").map_err(|_| error())?,
-                command_async: *library.get(b"mpv_command_async\0").map_err(|_| error())?,
-                abort_async: *library.get(b"mpv_abort_async_command\0").map_err(|_| error())?,
-                get: *library.get(b"mpv_get_property\0").map_err(|_| error())?,
-                get_string: *library
-                    .get(b"mpv_get_property_string\0")
-                    .map_err(|_| error())?,
-                wait: *library.get(b"mpv_wait_event\0").map_err(|_| error())?,
-                destroy: *library
-                    .get(b"mpv_terminate_destroy\0")
-                    .map_err(|_| error())?,
-                free: *library.get(b"mpv_free\0").map_err(|_| error())?,
-                free_node: *library
-                    .get(b"mpv_free_node_contents\0")
-                    .map_err(|_| error())?,
-                _library: library,
-                playback_events: PlaybackEvents::default(),
-                last_log_error: None,
-                iso_fallback: None,
-                #[cfg(any(target_os = "linux", target_os = "windows"))]
-                renderer: None,
-                #[cfg(target_os = "linux")]
-                software: None,
-                disc: None,
-                runtime: runtime.to_owned(),
-            };
-            mpv.ctx = create();
-            if mpv.ctx.is_null() {
-                return Err(error());
-            }
-            let ctx = mpv.ctx;
-            let set_option: Set = *mpv
-                ._library
-                .get(b"mpv_set_option_string\0")
-                .map_err(|_| error())?;
+            let mut mpv = Self::allocate(runtime)?;
+            let ctx = mpv.handle.as_ptr();
+            let set_option = mpv.api.mpv_set_option_string;
+            let init = mpv.api.mpv_initialize;
             let options = [
                 ("config", "no"),
                 ("load-scripts", "no"),
@@ -516,7 +459,7 @@ impl Mpv {
         }
     }
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), AppError> {
-        let status = unsafe { (self.set)(self.ctx, c(key)?.as_ptr(), c(value)?.as_ptr()) };
+        let status = unsafe { (self.api.mpv_set_property_string)(self.handle.as_ptr(), c(key)?.as_ptr(), c(value)?.as_ptr()) };
         if status < 0 {
             Err(error())
         } else {
@@ -527,7 +470,7 @@ impl Mpv {
         let args = args.iter().map(|v| c(v)).collect::<Result<Vec<_>, _>>()?;
         let mut ptrs = args.iter().map(|v| v.as_ptr()).collect::<Vec<_>>();
         ptrs.push(std::ptr::null());
-        if unsafe { (self.command)(self.ctx, ptrs.as_ptr()) } < 0 {
+        if unsafe { (self.api.mpv_command)(self.handle.as_ptr(), ptrs.as_ptr()) } < 0 {
             Err(error())
         } else {
             Ok(())
@@ -537,7 +480,7 @@ impl Mpv {
         let args = args.iter().map(|value| c(value)).collect::<Result<Vec<_>, _>>()?;
         let mut pointers: Vec<_> = args.iter().map(|value| value.as_ptr()).collect();
         pointers.push(std::ptr::null());
-        if unsafe { (self.command_async)(self.ctx, id, pointers.as_ptr()) } < 0 {
+        if unsafe { (self.api.mpv_command_async)(self.handle.as_ptr(), id, pointers.as_ptr()) } < 0 {
             Err(error())
         } else {
             Ok(())
@@ -545,13 +488,13 @@ impl Mpv {
     }
 
     pub(super) fn abort_async(&mut self, id: u64) {
-        unsafe { (self.abort_async)(self.ctx, id) }
+        unsafe { (self.api.mpv_abort_async_command)(self.handle.as_ptr(), id) }
     }
 
     pub fn number(&self, key: &str) -> Option<f64> {
         let mut value: f64 = 0.0;
         let key = c(key).ok()?;
-        if unsafe { (self.get)(self.ctx, key.as_ptr(), 5, (&mut value as *mut f64).cast()) } >= 0
+        if unsafe { (self.api.mpv_get_property)(self.handle.as_ptr(), key.as_ptr(), 5, (&mut value as *mut f64).cast()) } >= 0
             && value.is_finite()
         {
             Some(value)
@@ -562,7 +505,7 @@ impl Mpv {
     pub fn flag(&self, key: &str) -> Option<bool> {
         let mut value = 0;
         let key = c(key).ok()?;
-        if unsafe { (self.get)(self.ctx, key.as_ptr(), 3, (&mut value as *mut c_int).cast()) } >= 0
+        if unsafe { (self.api.mpv_get_property)(self.handle.as_ptr(), key.as_ptr(), 3, (&mut value as *mut c_int).cast()) } >= 0
         {
             Some(value != 0)
         } else {
@@ -571,12 +514,12 @@ impl Mpv {
     }
     pub fn string(&self, key: &str) -> Option<String> {
         unsafe {
-            let value = (self.get_string)(self.ctx, c(key).ok()?.as_ptr());
+            let value = (self.api.mpv_get_property_string)(self.handle.as_ptr(), c(key).ok()?.as_ptr());
             if value.is_null() {
                 return None;
             }
             let result = CStr::from_ptr(value).to_string_lossy().into_owned();
-            (self.free)(value.cast());
+            (self.api.mpv_free)(value.cast());
             Some(result)
         }
     }
@@ -586,8 +529,8 @@ impl Mpv {
                 value: Value { int64: 0 },
                 format: 0,
             };
-            if (self.get)(
-                self.ctx,
+            if (self.api.mpv_get_property)(
+                self.handle.as_ptr(),
                 c(key).ok()?.as_ptr(),
                 6,
                 (&mut node as *mut Node).cast(),
@@ -596,7 +539,7 @@ impl Mpv {
                 return None;
             }
             let value = node_value(&node, 0);
-            (self.free_node)(&mut node);
+            (self.api.mpv_free_node_contents)(&mut node);
             Some(value)
         }
     }
@@ -604,22 +547,22 @@ impl Mpv {
         type Observe = unsafe extern "C" fn(*mut c_void, u64, *const c_char, c_int) -> c_int;
         let Ok(key) = c(key) else { return false };
         unsafe {
-            let Ok(observe) = self._library.get::<Observe>(b"mpv_observe_property\0") else {
+            let Ok(observe) = self.api.library.get::<Observe>(b"mpv_observe_property\0") else {
                 return false;
             };
             // MPV_FORMAT_NONE supplies a change notification without copying the property.
-            observe(self.ctx, observer, key.as_ptr(), 0) >= 0
+            observe(self.handle.as_ptr(), observer, key.as_ptr(), 0) >= 0
         }
     }
     // The returned pointer is only valid until the next wait_event on this client.
     pub fn wait(&mut self, timeout: f64) -> *mut Event {
-        unsafe { (self.wait)(self.ctx, timeout) }
+        unsafe { (self.api.mpv_wait_event)(self.handle.as_ptr(), timeout) }
     }
     pub(super) fn enable_error_log_classifier(&mut self) {
         type RequestLogMessages = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
         unsafe {
-            if let Ok(req) = self._library.get::<RequestLogMessages>(b"mpv_request_log_messages\0") {
-                let _ = req(self.ctx, c"error".as_ptr());
+            if let Ok(req) = self.api.library.get::<RequestLogMessages>(b"mpv_request_log_messages\0") {
+                let _ = req(self.handle.as_ptr(), c"error".as_ptr());
             }
         }
     }
@@ -665,14 +608,14 @@ impl Mpv {
     /// Bounded in-memory FFT/RMS sample of the private 3x1024 live video branch.
     pub(crate) fn audio_analysis(&self) -> Option<(Vec<u8>,Option<f64>)> {
         unsafe {
-            let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
+            let command = self.api.mpv_command_ret;
             let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), c"rgba".as_ptr(), std::ptr::null()];
             let mut result = Node { value: Value { int64: 0 }, format: 0 };
-            let code = command(self.ctx, args.as_ptr(), &mut result);
+            let code = command(self.handle.as_ptr(), args.as_ptr(), &mut result);
             if code < 0 { #[cfg(test)] eprintln!("spectrum capture error code {code}"); return None }
             let pixels = spectrum_node(&result);
             #[cfg(test)] if pixels.is_none() { eprintln!("spectrum frame shape {:?}", node_value(&result, 0)); }
-            (self.free_node)(&mut result);
+            (self.api.mpv_free_node_contents)(&mut result);
             pixels
         }
     }
@@ -684,16 +627,16 @@ impl Mpv {
     pub(crate) fn screenshot_raw_max_side(&self, max_side: usize) -> Option<RawScreenshot> {
         let max_side = max_side.clamp(1, RAW_SCREENSHOT_MAX_SIDE);
         unsafe {
-            let command: CommandRet = *self._library.get(b"mpv_command_ret\0").ok()?;
+            let command = self.api.mpv_command_ret;
             let args = [c"screenshot-raw".as_ptr(), c"video".as_ptr(), std::ptr::null()];
             let mut result = Node { value: Value { int64: 0 }, format: 0 };
-            let code = command(self.ctx, args.as_ptr(), &mut result);
+            let code = command(self.handle.as_ptr(), args.as_ptr(), &mut result);
             let frame = if code >= 0 {
                 raw_screenshot_node(&result, max_side)
             } else {
                 None
             };
-            (self.free_node)(&mut result);
+            (self.api.mpv_free_node_contents)(&mut result);
             frame
         }
     }
@@ -1061,12 +1004,9 @@ mod raw_screenshot_tests {
     fn distinguishes_missing_runtime_components_from_loader_failure() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert_eq!(runtime_failure_code(root, None), "MPV_LIBRARY_MISSING");
+        assert_eq!(runtime_failure_code(root), "MPV_LIBRARY_MISSING");
         std::fs::write(root.join(RUNTIME_LIBRARY), b"fixture").unwrap();
-        assert_eq!(runtime_failure_code(root, None), "MPV_RUNTIME_LOAD_FAILED");
-        assert_eq!(runtime_failure_code(root, Some("renderer")), "MPV_RENDERER_MISSING");
-        std::fs::write(root.join("renderer"), b"fixture").unwrap();
-        assert_eq!(runtime_failure_code(root, Some("renderer")), "MPV_RUNTIME_LOAD_FAILED");
+        assert_eq!(runtime_failure_code(root), "MPV_RUNTIME_LOAD_FAILED");
     }
 
     #[test]
@@ -1104,13 +1044,7 @@ impl Drop for Mpv {
         }
         #[cfg(target_os = "linux")]
         drop(self.software.take());
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if self.renderer.as_ref().is_some_and(|renderer| renderer.uses_context) {
-            drop(self.renderer.take());
-        }
-        if !self.ctx.is_null() { unsafe { (self.destroy)(self.ctx) } }
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        drop(self.renderer.take());
+        unsafe { (self.api.mpv_terminate_destroy)(self.handle.as_ptr()) }
     }
 }
 unsafe fn node_value(node: &Node, depth: usize) -> serde_json::Value {

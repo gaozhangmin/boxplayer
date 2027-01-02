@@ -11,7 +11,7 @@ import {nativeCall} from '@/platform/native'
 import { computed,watch, onMounted, onUnmounted, onErrorCaptured, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AppFrame from '@/components/AppFrame.vue'
-import PlayerHeader from '@/vendor/soia/components/PlayerHeader.vue'
+import PlayerHeader from '@/features/player/PlayerHeader.vue'
 import ElectronPlayback from '@/features/player/ElectronPlayback.vue'
 import PlaybackQueue from '@/features/player/PlaybackQueue.vue'
 import { defaultDanmakuPresentation, type DanmakuPresentation } from '@/features/player/electronPlaybackModel'
@@ -24,11 +24,6 @@ import { useI18n } from '@/lib/i18n'
 import { useSettingsStore } from '@/stores/settings'
 import { asAppError, isNative, openFile, playFile } from '@/platform/native'
 import type { PlaybackStats } from '@/platform/contracts'
-import type { BoxPlayer } from '@/vendor/soia/types/media'
-import type { MediaInfo } from '@/vendor/soia/mock/mediaInfo'
-import '@/vendor/soia/styles/app-theme.css'
-import '@/vendor/soia/styles/app-shell.css'
-import '@/vendor/soia/styles/player.css'
 const { t } = useI18n()
 import { playbackSampler, trackForeground, trackQuality } from '@/platform/usage'
 const { snapshot, error, control, navigateQueue } = usePlayer()
@@ -187,14 +182,13 @@ const buffering = computed(() => snapshot.value?.state === 'playing' && snapshot
 const waitingForVideo = computed(() => snapshot.value?.state === 'loading' || buffering.value ||
   Boolean(active.value && snapshot.value?.embedded && snapshot.value.videoWidth > 0 && !videoReady.value && snapshot.value.state !== 'ended'))
 const paused = computed(() => snapshot.value?.state !== 'playing')
-const tracks = computed<BoxPlayer[]>(() => snapshot.value?.tracks.map(track => ({ ...track, track_type: track.kind, lang: track.language })) ?? [])
+const tracks = computed(() => snapshot.value?.tracks.map(track => ({ ...track, track_type: track.kind, lang: track.language })) ?? [])
 const audio = computed(() => tracks.value.filter(track => track.track_type === 'audio'))
 const primaryShortcutSubtitles = computed(() => {
   const secondaryId = snapshot.value?.captions?.secondaryId
   const available = tracks.value.filter(track => track.track_type === 'sub' && track.id !== secondaryId)
   return [{ id: 0, title: 'Off', lang: '', selected: !available.some(track => track.selected) }, ...available]
 })
-const subtitles = computed(() => [{ id: 0, track_type: 'sub', title: 'Off', selected: !tracks.value.some(track => track.track_type === 'sub' && track.selected) }, ...tracks.value.filter(track => track.track_type === 'sub')])
 const infoOpen = ref(false)
 const playbackStats = ref<PlaybackStats | null>(null)
 watch(
@@ -212,7 +206,7 @@ watch(
     const refresh = async () => {
       const result = await nativeCall<PlaybackStats | null>('player_panel_stats', { sessionId, sourceId, itemId }).catch(() => null)
       if (cancelled) return
-      playbackStats.value = result
+      playbackStats.value = result ?? null
       timer = setTimeout(refresh, 1000)
     }
     void refresh()
@@ -227,19 +221,13 @@ const statsRows = computed(() => {
     { label: t('playerAvSync'), value: value.avSyncSeconds == null ? null : `${Math.round(value.avSyncSeconds * 1000)} ms` },
   ].filter(row => row.value != null)
 })
-const video = computed<BoxPlayer[]>(() => (snapshot.value?.tracks || [])
-  .filter(track => track.kind === 'video' && !track.albumart)
-  .map(track => ({ ...track, track_type: 'video', lang: track.language,
-    w: track.width || snapshot.value?.videoWidth, h: track.height || snapshot.value?.videoHeight,
-    fps: track.selected ? playbackStats.value?.videoFps ?? undefined : undefined })))
-const info = computed<MediaInfo | null>(() => snapshot.value ? { title: snapshot.value.title, path: snapshot.value.title, container: '', size: '', duration: formatTime(snapshot.value.duration), badges: [], video: { codec: '', resolution: `${snapshot.value.videoWidth} × ${snapshot.value.videoHeight}`, fps: '', bitRate: '', color: '', aspect: '' }, audio: { codec: '', channels: '', sampleRate: '', language: '' }, subtitles: subtitles.value.map(track => track.title) } : null)
 const isMac = /mac|darwin/i.test(navigator.userAgent)
 const hasLinuxSystemControls = /Linux/i.test(navigator.platform)
 const fullscreen = ref(false)
 async function dragPlayerHeader(event: MouseEvent) {
   if (!isNative() || fullscreen.value || event.button !== 0 || event.ctrlKey) return
   if (!(event.target instanceof Element)) return
-  if (event.target.closest('button, a, label, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"]), [data-window-no-drag], .top-bar__info-panel, .player-notes-drawer, .soia-notes-toggle')) return
+  if (event.target.closest('button, a, label, select, textarea, [role="button"], [role="menu"], [role="menuitem"], [contenteditable]:not([contenteditable="false"]), [data-window-no-drag], .top-bar__info-panel, .player-notes-drawer, .bp-video-notes-toggle')) return
   if (event.target instanceof HTMLInputElement && !event.target.readOnly) return
   event.preventDefault()
   try {
@@ -433,7 +421,7 @@ let unresize: (() => void) | undefined
 let keyboardNavigation = false
 function focusedPlayerControl() {
   return keyboardNavigation && document.activeElement instanceof HTMLElement &&
-    !!document.activeElement.closest('.electron-playback-controls, .top-bar, .soia-skip-segment')
+    !!document.activeElement.closest('.electron-playback-controls, .top-bar, .bp-video-skip-segment')
 }
 function wake() { controlsVisible.value = true; if (hideTimer) clearTimeout(hideTimer); if (playbackPreferences.value.autoHideSeconds === 0) return; hideTimer = setTimeout(() => { if (!paused.value && !infoOpen.value && !castOpen.value && !subtitleTools.value && !playbackPinned.value && !focusedPlayerControl()) controlsVisible.value = false }, playbackPreferences.value.autoHideSeconds * 1000) }
 watch(() => playbackPreferences.value.autoHideSeconds, wake)
@@ -689,47 +677,47 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 </script>
 <template>
   <AppFrame>
-    <div class="soia-container bp-player-surface" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'electron-playing': active, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @focusin="wake" @focusout="wake" @pointerdown.capture="keyboardNavigation = false" @click.self="wake">
+    <div class="bp-video-container bp-player-surface" :class="{ 'video-mode': videoReady, 'video-background': !videoReady, 'electron-playing': active, 'cursor-hidden': !controlsVisible, 'system-window-controls': hasLinuxSystemControls }" @mousemove="wake" @mouseleave="wake" @focusin="wake" @focusout="wake" @pointerdown.capture="keyboardNavigation = false" @click.self="wake">
       <DanmakuOverlay :comments="danmaku" :position="snapshot?.position||0" :playing="!paused && !buffering" :speed="snapshot?.speed||1" :enabled="danmakuEnabled" :filter="danmakuFilter" :presentation="danmakuPresentation"/>
       <SubtitleTools v-if="subtitleTools&&snapshot?.sessionId" :session-id="snapshot.sessionId" :timeline-revision="snapshot.timelineRevision" :title="snapshot.title" :initial-tab="searchTab" :filter="danmakuFilter" :enabled="danmakuEnabled" @enabled="setDanmakuEnabled" @filter="setDanmakuFilter" @close="subtitleTools=false" @comments="danmaku=$event"/>
-      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url ?? (snapshot?.displayPath || snapshot?.title || '')" :media-title="snapshot?.title || ''" :is-url-modified="!!url?.trim()" :is-file-loaded="!!active" :is-info-open="infoOpen" hide-playlist :is-playlist-open="false" :is-loading="openingAddress || snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :info="info" :current-time="snapshot?.position || 0" :duration="snapshot?.duration || 0" :is-playing="!paused" :video-bitrate="playbackStats?.videoBitrate ?? 0" :hwdec-current="playbackStats?.hardwareDecoder ?? ''" :stats-rows="statsRows" :playback-speed="snapshot?.speed || 1" :video-tracks="video" :audio-tracks="audio" :sub-tracks="subtitles" @update:url="url = $event" @open-file-picker="choose" @load-file="submitAddress" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" @window-error="error = asAppError($event).message" @mousedown.capture="dragPlayerHeader" />
-      <ContentLoading v-if="waitingForVideo" class="soia-loading" :label="t('loadingVideo')" />
-      <div v-else-if="snapshot?.state === 'error' && snapshot.error" class="soia-playback-failure">
-        <p class="soia-playback-error" role="alert">{{ snapshot.error }}</p>
-        <div class="soia-failure-actions">
-          <button v-if="snapshot.queueRecoverable || snapshot.displayPath" class="soia-retry-btn" type="button" :disabled="retryingPlayback" @click="retryCurrentMedia">{{ retryingPlayback ? t('playerRetrying') : t('retry') }}</button>
-          <button class="soia-open-another" type="button" @click="choose">{{ t('playerChooseAnother') }}</button>
+      <PlayerHeader v-show="controlsVisible" :is-mac-os="isMac" :url="url ?? (snapshot?.displayPath || snapshot?.title || '')" :is-url-modified="!!url?.trim()" :is-file-loaded="!!active" :is-info-open="infoOpen" :is-loading="openingAddress || snapshot?.state === 'loading'" :playback-title-mode="playbackPreferences.playbackTitleMode" :compact-mode-enabled="playbackPreferences.compactModeEnabled" :is-fullscreen="fullscreen" :snapshot="snapshot ?? null" :stats="playbackStats" :stats-rows="statsRows" @update:url="url = $event" @open-file-picker="choose" @load-file="submitAddress" @toggle-info="infoOpen = !infoOpen" @cast-popover-toggle="toggleCast" @window-error="error = asAppError($event).message" @mousedown.capture="dragPlayerHeader" />
+      <ContentLoading v-if="waitingForVideo" class="bp-video-loading" :label="t('loadingVideo')" />
+      <div v-else-if="snapshot?.state === 'error' && snapshot.error" class="bp-video-playback-failure">
+        <p class="bp-video-playback-error" role="alert">{{ snapshot.error }}</p>
+        <div class="bp-video-failure-actions">
+          <button v-if="snapshot.queueRecoverable || snapshot.displayPath" class="bp-video-retry-btn" type="button" :disabled="retryingPlayback" @click="retryCurrentMedia">{{ retryingPlayback ? t('playerRetrying') : t('retry') }}</button>
+          <button class="bp-video-open-another" type="button" @click="choose">{{ t('playerChooseAnother') }}</button>
         </div>
         <PlaybackQueue v-if="snapshot.queueRecoverable && snapshot.queue?.length" :items="snapshot.queue"
           :current-index="snapshot.queueIndex" @select="navigateQueue('queue', $event, snapshot)" />
       </div>
-      <p v-if="osdMessage" class="soia-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
-      <p v-if="error || danmakuPreferencesError" class="soia-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
-      <div v-if="resumeBannerSeconds != null && !miniMode" class="soia-resume-banner" data-testid="resume-banner">
+      <p v-if="osdMessage" class="bp-video-osd" data-testid="player-osd" role="status">{{ osdMessage }}</p>
+      <p v-if="error || danmakuPreferencesError" class="bp-video-notice" role="alert" @click="error = ''">{{ error || danmakuPreferencesError }}</p>
+      <div v-if="resumeBannerSeconds != null && !miniMode" class="bp-video-resume-banner" data-testid="resume-banner">
         <span>{{ t('resumeLocated') }} {{ formatTime(resumeBannerSeconds) }}</span>
-        <span class="soia-resume-divider" />
-        <button type="button" class="soia-resume-action" @click.stop="restartFromBeginning">{{ t('resumeStartOver') }}</button>
+        <span class="bp-video-resume-divider" />
+        <button type="button" class="bp-video-resume-action" @click.stop="restartFromBeginning">{{ t('resumeStartOver') }}</button>
       </div>
-      <div v-if="pendingResumeAskSeconds != null && !miniMode" class="soia-resume-ask" data-testid="resume-ask">
-        <div class="soia-resume-ask-title">{{ t('resumeAskTitle') }}</div>
-        <div class="soia-resume-ask-msg">{{ t('resumeAskMessage') }} {{ formatTime(pendingResumeAskSeconds) }}</div>
-        <div class="soia-resume-ask-actions">
-          <button type="button" class="soia-open-another" @click.stop="restartFromBeginning">{{ t('resumeStartOver') }}</button>
-          <button type="button" class="soia-retry-btn" @click.stop="continueFromResumeAsk">{{ t('resumeContinue') }}</button>
+      <div v-if="pendingResumeAskSeconds != null && !miniMode" class="bp-video-resume-ask" data-testid="resume-ask">
+        <div class="bp-video-resume-ask-title">{{ t('resumeAskTitle') }}</div>
+        <div class="bp-video-resume-ask-msg">{{ t('resumeAskMessage') }} {{ formatTime(pendingResumeAskSeconds) }}</div>
+        <div class="bp-video-resume-ask-actions">
+          <button type="button" class="bp-video-open-another" @click.stop="restartFromBeginning">{{ t('resumeStartOver') }}</button>
+          <button type="button" class="bp-video-retry-btn" @click.stop="continueFromResumeAsk">{{ t('resumeContinue') }}</button>
         </div>
       </div>
-      <div v-if="active && snapshot?.sessionId && !miniMode && (controlsVisible || notesOpen)" class="soia-notes-bar" :class="{ 'is-open': notesOpen }">
-        <button type="button" class="soia-notes-toggle" :disabled="quickCapturing" data-testid="player-quick-screenshot" title="截屏并收藏到视频记录 (Cmd/Ctrl+Shift+S)" @click.stop="void quickScreenshotToNotes()">
+      <div v-if="active && snapshot?.sessionId && !miniMode && (controlsVisible || notesOpen)" class="bp-video-notes-bar" :class="{ 'is-open': notesOpen }">
+        <button type="button" class="bp-video-notes-toggle" :disabled="quickCapturing" data-testid="player-quick-screenshot" title="截屏并收藏到视频记录 (Cmd/Ctrl+Shift+S)" @click.stop="void quickScreenshotToNotes()">
           <Camera :size="15" />
           <span>{{ quickCapturing ? '截图中...' : '截图' }}</span>
         </button>
-        <button type="button" class="soia-notes-toggle" :class="{ 'is-open': notesOpen }" data-testid="player-notes-toggle" title="视频笔记 (Cmd/Ctrl+Shift+N)" @click.stop="notesOpen = !notesOpen; wake()">
+        <button type="button" class="bp-video-notes-toggle" :class="{ 'is-open': notesOpen }" data-testid="player-notes-toggle" title="视频笔记 (Cmd/Ctrl+Shift+N)" @click.stop="notesOpen = !notesOpen; wake()">
           <NotebookPen :size="15" />
           <span>笔记</span>
         </button>
       </div>
       <PlayerNotesDrawer :snapshot="snapshot" :open="notesOpen" @close="notesOpen = false" @seek="seekFromNote" />
-      <button v-if="skipSegment && !miniMode" class="soia-skip-segment" :class="{ 'is-panel-open': playbackPanelOpen }" :disabled="skipPending" @click.stop="skipCurrentServerSegment">
+      <button v-if="skipSegment && !miniMode" class="bp-video-skip-segment" :class="{ 'is-panel-open': playbackPanelOpen }" :disabled="skipPending" @click.stop="skipCurrentServerSegment">
         {{ t(skipSegmentLabel[skipSegment.kind]) }}
       </button>
       <ElectronPlayback v-if="active && snapshot?.sessionId" ref="electronPlaybackRef" :snapshot="snapshot" :visible="controlsVisible"
@@ -750,34 +738,34 @@ onUnmounted(() => { window.removeEventListener('keydown', key, true); if (hideTi
 </template>
 <style scoped>
 .system-window-controls :deep(.top-bar__window-controls) { display: none; }
-.soia-container.video-mode { transition: none; }
-.soia-container.video-background { background: #000; transition: none; }
-.soia-skip-segment{position:absolute;right:32px;bottom:112px;z-index:2040;border-radius:999px;padding:8px 18px;background:rgba(20,22,26,.88);color:#fff;border:1px solid rgba(255,255,255,.25);cursor:pointer;transition:right .2s ease}
-.soia-skip-segment.is-panel-open{right:min(372px, calc(44vw + 32px))}
-.soia-notes-bar{position:absolute;top:58px;right:22px;z-index:2140;display:inline-flex;align-items:center;gap:8px;transition:right .2s ease}
-.soia-notes-bar.is-open{right:min(380px, calc(42vw + 20px))}
-.soia-notes-toggle{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(20,22,26,.82);color:#fff;font-size:13px;font-weight:500;cursor:pointer;backdrop-filter:blur(10px);transition:background .15s ease}
-.soia-notes-toggle:hover,.soia-notes-toggle.is-open{background:var(--bp-brand-primary,#8b5cf6);border-color:transparent}
-.soia-notes-toggle:disabled{opacity:.6;cursor:default}
-.soia-resume-banner{position:absolute;left:32px;bottom:112px;z-index:2040;display:flex;align-items:center;gap:10px;border-radius:999px;padding:8px 16px;background:rgba(20,22,26,.86);color:#fff;border:1px solid rgba(255,255,255,.24);font-size:13px;backdrop-filter:blur(8px)}
-.soia-resume-divider{width:1px;height:14px;background:rgba(255,255,255,.32)}
-.soia-resume-action{background:none;border:none;color:#4ade80;font-weight:600;cursor:pointer;padding:0;font-size:13px}
-.soia-resume-ask{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2060;min-width:260px;padding:18px 22px;border-radius:16px;background:rgba(20,22,26,.92);color:#fff;border:1px solid rgba(255,255,255,.22);text-align:center;backdrop-filter:blur(10px)}
-.soia-resume-ask-title{font-size:16px;font-weight:600;margin-bottom:6px}
-.soia-resume-ask-msg{font-size:13px;color:rgba(255,255,255,.8);margin-bottom:14px}
-.soia-resume-ask-actions{display:flex;justify-content:center;gap:10px}
-@media (max-width: 700px){.soia-skip-segment.is-panel-open{right:32px}}
-.soia-loading{position:absolute;inset:0;pointer-events:none}
-.soia-playback-failure { margin: auto; padding: 0 24px; text-align: center; color: #fff; }
-.soia-playback-error { max-width: min(460px, calc(100vw - 48px)); margin: 0 auto 14px; font-size: 14px; line-height: 1.55; }
-.soia-failure-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-bottom: 8px; }
-.soia-retry-btn { color: var(--bp-brand-on-primary, #1a0d02); background: var(--primary, #f3903f); border: 1px solid transparent; border-radius: var(--bp-radius-sm); padding: 8px 16px; font: inherit; font-weight: 500; cursor: pointer; transition: opacity .15s; }
-.soia-retry-btn:hover:not(:disabled) { opacity: .9; }
-.soia-retry-btn:disabled { opacity: .55; cursor: default; }
-.soia-retry-btn:focus-visible { outline: 2px solid var(--bp-border-focus, #f3903f); outline-offset: 2px; }
-.soia-open-another { color: #fff; background: rgb(255 255 255 / 12%); border: 1px solid rgb(255 255 255 / 28%); border-radius: var(--bp-radius-sm); padding: 8px 16px; font: inherit; cursor: pointer; }
-.soia-open-another:focus-visible { outline: 2px solid var(--bp-border-focus, #f3903f); outline-offset: 2px; }
-.soia-playback-failure :deep(.electron-queue-popover) { position: static; margin: 12px auto 0; text-align: left; }
-.soia-osd { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--bp-radius-pill); background: rgba(20, 22, 26, .82); color: #fff; font-size: 13px; font-weight: 500; pointer-events: none; z-index: 2050; backdrop-filter: blur(8px); }
-.soia-notice { position: absolute; bottom: 100px; left: 15%; right: 15%; padding: 16px; background: #161b22e8; color: white; border-radius: var(--bp-radius-md); z-index: 2100; text-align: center; }
+.bp-video-container.video-mode { transition: none; }
+.bp-video-container.video-background { background: #000; transition: none; }
+.bp-video-skip-segment{position:absolute;right:32px;bottom:112px;z-index:2040;border-radius:999px;padding:8px 18px;background:rgba(20,22,26,.88);color:#fff;border:1px solid rgba(255,255,255,.25);cursor:pointer;transition:right .2s ease}
+.bp-video-skip-segment.is-panel-open{right:min(372px, calc(44vw + 32px))}
+.bp-video-notes-bar{position:absolute;top:58px;right:22px;z-index:2140;display:inline-flex;align-items:center;gap:8px;transition:right .2s ease}
+.bp-video-notes-bar.is-open{right:min(380px, calc(42vw + 20px))}
+.bp-video-notes-toggle{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(20,22,26,.82);color:#fff;font-size:13px;font-weight:500;cursor:pointer;backdrop-filter:blur(10px);transition:background .15s ease}
+.bp-video-notes-toggle:hover,.bp-video-notes-toggle.is-open{background:var(--bp-brand-primary,#8b5cf6);border-color:transparent}
+.bp-video-notes-toggle:disabled{opacity:.6;cursor:default}
+.bp-video-resume-banner{position:absolute;left:32px;bottom:112px;z-index:2040;display:flex;align-items:center;gap:10px;border-radius:999px;padding:8px 16px;background:rgba(20,22,26,.86);color:#fff;border:1px solid rgba(255,255,255,.24);font-size:13px;backdrop-filter:blur(8px)}
+.bp-video-resume-divider{width:1px;height:14px;background:rgba(255,255,255,.32)}
+.bp-video-resume-action{background:none;border:none;color:#4ade80;font-weight:600;cursor:pointer;padding:0;font-size:13px}
+.bp-video-resume-ask{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2060;min-width:260px;padding:18px 22px;border-radius:16px;background:rgba(20,22,26,.92);color:#fff;border:1px solid rgba(255,255,255,.22);text-align:center;backdrop-filter:blur(10px)}
+.bp-video-resume-ask-title{font-size:16px;font-weight:600;margin-bottom:6px}
+.bp-video-resume-ask-msg{font-size:13px;color:rgba(255,255,255,.8);margin-bottom:14px}
+.bp-video-resume-ask-actions{display:flex;justify-content:center;gap:10px}
+@media (max-width: 700px){.bp-video-skip-segment.is-panel-open{right:32px}}
+.bp-video-loading{position:absolute;inset:0;pointer-events:none}
+.bp-video-playback-failure { margin: auto; padding: 0 24px; text-align: center; color: #fff; }
+.bp-video-playback-error { max-width: min(460px, calc(100vw - 48px)); margin: 0 auto 14px; font-size: 14px; line-height: 1.55; }
+.bp-video-failure-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin-bottom: 8px; }
+.bp-video-retry-btn { color: var(--bp-brand-on-primary, #1a0d02); background: var(--primary, #f3903f); border: 1px solid transparent; border-radius: var(--bp-radius-sm); padding: 8px 16px; font: inherit; font-weight: 500; cursor: pointer; transition: opacity .15s; }
+.bp-video-retry-btn:hover:not(:disabled) { opacity: .9; }
+.bp-video-retry-btn:disabled { opacity: .55; cursor: default; }
+.bp-video-retry-btn:focus-visible { outline: 2px solid var(--bp-border-focus, #f3903f); outline-offset: 2px; }
+.bp-video-open-another { color: #fff; background: rgb(255 255 255 / 12%); border: 1px solid rgb(255 255 255 / 28%); border-radius: var(--bp-radius-sm); padding: 8px 16px; font: inherit; cursor: pointer; }
+.bp-video-open-another:focus-visible { outline: 2px solid var(--bp-border-focus, #f3903f); outline-offset: 2px; }
+.bp-video-playback-failure :deep(.electron-queue-popover) { position: static; margin: 12px auto 0; text-align: left; }
+.bp-video-osd { position: absolute; top: 68px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--bp-radius-pill); background: rgba(20, 22, 26, .82); color: #fff; font-size: 13px; font-weight: 500; pointer-events: none; z-index: 2050; backdrop-filter: blur(8px); }
+.bp-video-notice { position: absolute; bottom: 100px; left: 15%; right: 15%; padding: 16px; background: #161b22e8; color: white; border-radius: var(--bp-radius-md); z-index: 2100; text-align: center; }
 </style>

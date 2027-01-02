@@ -13,9 +13,17 @@ use std::{
     },
 };
 
-const SURFACE_DATA: &str = "boxplayer-x11-video-surface";
-const MAX_WIDTH: u32 = 1920;
-const MAX_HEIGHT: u32 = 1080;
+const SURFACE_DATA: &str = "boxplayer-gtk-video-surface";
+fn output_size((w, h): (u32, u32), wayland: bool) -> (u32, u32) {
+    let (max_w, max_h) = if wayland {
+        (3840., 2160.)
+    } else {
+        (1920., 1080.)
+    };
+    let scale = (max_w / f64::from(w)).min(max_h / f64::from(h)).min(1.);
+    let fit = |v| (f64::from(v) * scale).round().max(1.) as u32;
+    (fit(w), fit(h))
+}
 
 #[derive(Default)]
 struct Frame {
@@ -41,6 +49,7 @@ struct Surface {
 }
 
 pub(super) struct Target {
+    pub(super) wayland: bool,
     surface: Arc<Surface>,
     size: (u32, u32),
 }
@@ -48,10 +57,10 @@ pub(super) struct Target {
 pub(super) fn target(window: &tauri::WebviewWindow) -> Result<VideoOutput, AppError> {
     let handle = window.window_handle().map_err(|_| unavailable())?;
     match handle.as_raw() {
-        RawWindowHandle::Wayland(_) => super::soia::target(window).map(VideoOutput::Soia),
-        RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_) => {
+        RawWindowHandle::Wayland(_) | RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_) => {
             let size = window.inner_size().map_err(|_| unavailable())?;
             Ok(VideoOutput::Software(Target {
+                wayland: matches!(handle.as_raw(), RawWindowHandle::Wayland(_)),
                 surface: install_surface(window)?,
                 size: (size.width, size.height),
             }))
@@ -86,7 +95,7 @@ fn install_surface(window: &tauri::WebviewWindow) -> Result<Arc<Surface>, AppErr
     let image = RefCell::new(None);
     area.connect_draw(move |area, context| {
         if let Err(error) = draw_frame(&draw_surface, &image, area, context) {
-            log::debug!("Unable to paint the X11 video surface: {error}");
+            log::debug!("Unable to paint the GTK video surface: {error}");
         }
         glib::Propagation::Proceed
     });
@@ -240,13 +249,7 @@ impl Renderer {
             return;
         }
         // Cap the CPU conversion cost while retaining the viewport's aspect ratio.
-        let scale = (f64::from(MAX_WIDTH) / f64::from(width))
-            .min(f64::from(MAX_HEIGHT) / f64::from(height))
-            .min(1.0);
-        let size = (
-            (f64::from(width) * scale).round().max(1.0) as u32,
-            (f64::from(height) * scale).round().max(1.0) as u32,
-        );
+        let size = output_size(self.target.size, self.target.wayland);
         self.frame.prepare(size);
         let size = [size.0 as c_int, size.1 as c_int];
         #[cfg(target_endian = "little")]
@@ -277,5 +280,17 @@ impl Drop for Renderer {
         unsafe { (self.free)(self.context) };
         *self.target.surface.frame.lock().unwrap() = Frame::default();
         self.target.surface.changed.store(true, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn gtk_video_size_respects_backend_and_aspect_ratio() {
+        use super::output_size;
+        assert_eq!(output_size((3840, 2160), true), (3840, 2160));
+        assert_eq!(output_size((3840, 2160), false), (1920, 1080));
+        assert_eq!(output_size((7680, 3200), true), (3840, 1600));
+        assert_eq!(output_size((800, 600), true), (800, 600));
     }
 }

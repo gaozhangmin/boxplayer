@@ -69,7 +69,7 @@ node scripts/prepare-mpv-runtime.mjs
 pnpm tauri build --debug --bundles app --config '{"bundle":{"active":true}}'
 ```
 
-The preparation script defaults to the installed Frame Player runtime and accepts a Resources directory as its first argument. It creates an ignored, hashed copy, excluding `libmpv-wrapper` and `soia_utils`; see THIRD_PARTY_NOTICES.md. A fresh checkout has no binary runtime. Windows/Linux embedding and release runtime builds remain unverified.
+The development preparation script accepts a Frame Player Resources directory and copies the runtime without the wrapper. See THIRD_PARTY_NOTICES.md.
 
 Rust provides an HTTP gateway with media/account identity, explicit headers, redirect credential isolation, timeout/cancel, Range streaming and one 403 refresh. M2 tests use local authenticated fixtures; real provider SDK resolution is M3. Settings export/import operates only on the versioned local-source/progress prototype, with checksum validation, idempotence and transactional rollback. It does not import Electron databases or credentials.
 
@@ -83,9 +83,9 @@ See [M2 acceptance](../docs/tauri-migration/m2-validation.md). M3 development de
 
 See [implementation plan](../docs/tauri-migration/implementation-plan.md) and [progress](../docs/tauri-migration/progress.md) for acceptance status. Windows/Linux code and successful macOS compilation do not substitute for target-platform runtime validation.
 
-The player interface now directly imports vendored soia components, not a locally redesigned layout. Run `node scripts/check-soia-upstream.mjs` to verify the original templates/styles against the source manifest. Native API compatibility lives in `src/features/player/soia/`; the page adapts current session state/events to the original component props. Casting, PiP, online subtitles and advanced playlist management remain unconnected and report that status. Native playback checks use the workspace `testVideo/` directory.
+The player uses BoxPlayer components under src/features/player and the public libmpv API. Run `node scripts/check-player-runtime.mjs` to check the source and packaging boundary.
 
-HDR routing now adapts soia's public `hdr_output.rs`, detecting PQ/HLG from actual video parameters and restoring prior options for SDR. See [HDR/DV acceptance](../docs/tauri-migration/hdr-validation.md). Opt-in debug probes read `boxplayer-playback-audit.json` from the user temp directory, with `{ "output": "/absolute/report.jsonl", "titles": ["allowed sample title"] }`; release builds exclude the probe. Remove this config and stop the player to disable an active probe. `node scripts/report-hdr-audit.mjs /path/to/raw-directory` rebuilds the compact report and sample hashes. The current run has disabled the probe; real display output remains only partially validated.
+HDR routing uses libmpv properties, detecting PQ/HLG from actual video parameters and restoring prior options for SDR. See [HDR/DV acceptance](../docs/tauri-migration/hdr-validation.md). Opt-in debug probes read `boxplayer-playback-audit.json` from the user temp directory, with `{ "output": "/absolute/report.jsonl", "titles": ["allowed sample title"] }`; release builds exclude the probe. Remove this config and stop the player to disable an active probe. `node scripts/report-hdr-audit.mjs /path/to/raw-directory` rebuilds the compact report and sample hashes. The current run has disabled the probe; real display output remains only partially validated.
 
 ### 原生 HDR 图层诊断与测试图
 

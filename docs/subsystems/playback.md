@@ -75,7 +75,7 @@ HTTP 文件流传输中断时，对有强 ETag、明确字节长度和范围信�
 
 Range、重定向、凭据、取消及一次刷新需沿网关实际调用者核对。Windows/Linux 嵌入、HDR 显示输出和 macOS 编译属于不同证据，不能相互替代。
 
-Linux Wayland 使用 Soia 原生输出并传递 surface 和 display。X11 使用包内 libmpv 的软件渲染接口，将画面绘制在播放器控件下方的 GTK 图层。X11 输出分辨率最多为 1920×1080，保留视口宽高比。Linux 打包使用同一上游运行时的 libmpv 和 libsoia_utils。macOS 使用 NSView 输出。
+Linux Wayland 与 X11 通过 libmpv 软件渲染接口在 GTK 控件下方绘制画面，保持宽高比。X11 最高 1920×1080，Wayland 最高 3840×2160 并使用 hwdec=auto-copy 尝试硬解回读，不支持的设备回退软解。macOS 使用 NSView 输出。
 
 Windows、macOS 和 Linux 共用蓝光 ISO 播放路径。本地 ISO 优先用 libmpv 的原生蓝光读取器保留标题时长和章节。运行库只提供自定义流接口时，通过 libbluray 读取本地与远程镜像。无法打开蓝光标题或返回 `-13`（`ERROR_LOADING_FAILED`）/ `-17`（`ERROR_UNKNOWN_FORMAT`）的本地与远程 `.iso` 均取消蓝光流并沿用普通媒体读取器重试一次。
 
@@ -507,7 +507,7 @@ Tauri 设置页新增播放器、视频、音频、字幕、快捷键及弹幕�
 
 ### Windows 原生视频输出
 
-Windows 播放窗口读取 Win32 HWND，按 Soia baec808 的常规窗口模式（mode 1）初始化渲染器。播放器线程持有渲染器，沿用 Linux 的尺寸更新和关闭顺序。Windows QA 的 NSIS 包从同一 FengZeng/mpv v0.41.0-r20 归档打包 libmpv、libsoia_utils 及依赖。真实 GPU、出画和宿主窗口叠层需 Windows 桌面验收。
+Windows 将 Win32 HWND 作为 wid 交给 libmpv，由 gpu-next 负责绘制与窗口缩放。NSIS 从 MSYS2 CLANG64 收集 libmpv 与依赖。真实 GPU、出画和宿主窗口叠层需 Windows 桌面验收。
 
 Windows 播放窗口标题栏通过 Tauri 原生窗口切换最大化或还原，并按原生状态更新图标。最大化保留系统工作区，播放器全屏仍使用单独的控制。
 
@@ -604,7 +604,7 @@ SMB、NFS、FTP、WebDAV 和 AList 的文件页可打开 UTF-8 M3U/M3U8。原生
 
 根媒体流从零偏移开始时，网关在转发过程中跨数据块检查前 64 字节，识别拆开的文件签名和带前导注释的 HTML。诊断只保留固定分类，不记录正文或链接，不额外请求。格式错误时，提示区分响应头标注为网页与正文已识别为网页。
 
-Windows 内置视频播放器优先选择同时包含 `libmpv-2.dll` 和 `libsoia_utils.dll` 的自定义目录。自定义目录缺少组件且安装包运行库完整时，整套回退到安装目录。纯音频与缩略图仍只检查 libmpv。
+Windows 视频、音频和缩略图都使用 libmpv-2.dll。自定义目录缺少该文件时回退到安装目录。
 
 ## 2026-12-28 桌面播放诊断 v2
 

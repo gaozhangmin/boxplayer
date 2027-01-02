@@ -198,7 +198,7 @@ jobs:
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            patchelf \
+            libmpv2 libbluray2 libudfread0 patchelf \
             rpm \
             libarchive-tools \
             libfuse2t64 \
@@ -210,23 +210,7 @@ jobs:
             libpulse0 \
             ffmpeg
 
-      - name: Resolve native playback archive fingerprint
-        if: matrix.os_id != 'macos'
-        id: playback
-        shell: bash
-        working-directory: tauri-app
-        run: |
-          fingerprint=$(node scripts/fetch-playback-runtime.mjs --fingerprint)
-          echo "digest=$fingerprint" >> "$GITHUB_OUTPUT"
-
-      - name: Cache pinned upstream playback archive
-        if: matrix.os_id != 'macos'
-        uses: actions/cache@v4
-        with:
-          path: tauri-app/.local/mpv-archive
-          key: mpv-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playback.outputs.digest }}
-
-      - name: Stage the paired Linux playback and renderer runtime
+      - name: Stage Linux libmpv runtime
         if: matrix.os_id == 'linux'
         shell: bash
         working-directory: tauri-app
@@ -283,13 +267,7 @@ jobs:
             }
           }
           if (-not $readobj) { throw "llvm-readobj.exe not found" }
-          $source = Join-Path $env:RUNNER_TEMP "boxplayer-soia-windows"
-          New-Item -ItemType Directory -Path $source | Out-Null
-          node scripts/fetch-playback-runtime.mjs
-          if ($LASTEXITCODE -ne 0) { throw "Playback download or checksum failed" }
-          tar -xzf .local/mpv-archive/runtime.tar.gz -C $source
-          if ($LASTEXITCODE -ne 0) { throw "Could not extract libmpv runtime" }
-          node scripts/stage-windows-mpv.mjs (Join-Path $source 'bin') $runtime $readobj (Join-Path $env:SystemRoot 'System32')
+          node scripts/stage-windows-mpv.mjs $bin $runtime $readobj (Join-Path $env:SystemRoot 'System32')
           if ($LASTEXITCODE -ne 0) { throw "Could not stage libmpv runtime" }
 
       - name: Install dependencies & verify release checks
@@ -326,7 +304,7 @@ jobs:
             export BOXPLAYER_TEST_POSIX_SHELL="$(cygpath -w "$(command -v sh)")"
           fi
           pnpm typecheck
-          node scripts/check-soia-upstream.mjs
+          node scripts/check-player-runtime.mjs
           pnpm build:boxplayer
           pnpm build
           pnpm test

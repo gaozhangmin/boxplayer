@@ -14,18 +14,7 @@ import tempfile
 import time
 
 
-RUNTIMES = {
-    "linux": ("libmpv.so.2", "libsoia_utils.so"),
-    "win32": ("libmpv-2.dll", "libsoia_utils.dll"),
-    "darwin": ("libmpv.dylib", None),
-}
-RENDERER_SYMBOLS = (
-    "soia_utils_create",
-    "soia_utils_destroy",
-    "soia_utils_render_context_update",
-    "soia_utils_render_target_resize",
-    "soia_utils_uses_render_context",
-)
+RUNTIMES = {"linux": "libmpv.so.2", "win32": "libmpv-2.dll", "darwin": "libmpv.dylib"}
 ARCHITECTURES = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64", "arm64": "arm64"}
 ELF_MACHINES = {62: "x64", 183: "arm64"}
 BLURAY_FIXTURE = Path(__file__).parent.parent / "tests/fixtures/bluray-color-bars.iso.gz"
@@ -168,7 +157,7 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
             raise RuntimeError(f"{directory} omitted staged dependencies: {', '.join(missing)}")
     if sys.platform == "linux":
         verify_linux_libraries(directory, expected_architecture)
-    mpv_name, renderer_name = RUNTIMES[sys.platform]
+    mpv_name = RUNTIMES[sys.platform]
     patterns = {"linux": "libbluray.so.2", "win32": "libbluray-*.dll", "darwin": "libbluray.*.dylib"}
     candidates = sorted(directory.glob(patterns[sys.platform]))
     if sys.platform == "darwin":
@@ -182,7 +171,14 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
     bluray_path = next(iter(candidates), None)
     if bluray_path is None:
         raise RuntimeError(f"Packaged Blu-ray library missing from {directory}")
+    forbidden = [path.name for path in directory.rglob("*") if "soia" in path.name.lower()]
+    if forbidden:
+        raise RuntimeError(f"Unexpected legacy player files: {forbidden}")
     mpv = load(directory, mpv_name)
+    version = bind(mpv, "mpv_client_api_version", ctypes.c_ulong)()
+    if version >> 16 != 2:
+        raise RuntimeError(f"Unsupported libmpv client ABI: {version:#x}")
+    print(f"libmpv client API {version >> 16}.{version & 0xffff}")
     bluray = load(directory, bluray_path.name)
     if sys.platform == "linux":
         load(directory, "libudfread.so.0")
@@ -192,11 +188,6 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
     ):
         getattr(bluray, symbol)
     getattr(mpv, "mpv_stream_cb_add_ro")
-    if renderer_name:
-        renderer = load(directory, renderer_name)
-        for symbol in RENDERER_SYMBOLS:
-            getattr(renderer, symbol)
-
     handle = ctypes.c_void_p
     create = bind(mpv, "mpv_create", handle)
     destroy = bind(mpv, "mpv_terminate_destroy", None, handle)

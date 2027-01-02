@@ -1,7 +1,0 @@
-@import '@/styles/tokens.css';
-
-.app-frame { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-.preview-banner, .error-banner { padding: 7px 18px; font-size: var(--bp-type-supporting-size); text-align: center; }
-.preview-banner { background: var(--bp-status-warning-bg); color: var(--bp-status-warning); }
-.error-banner { background: var(--bp-status-danger-bg); color: var(--bp-status-danger); }
-.soia-empty { --primary: var(--bp-brand-primary); --primary-foreground: var(--bp-brand-on-primary); }

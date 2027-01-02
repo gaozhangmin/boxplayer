@@ -807,7 +807,7 @@ async fn start(
     let player = state.player.clone();
     let library = state.library.clone();
     let gateway = state.gateway.clone();
-    let runtime = player::video_runtime_directory(&app);
+    let runtime = player::runtime_directory(&app);
     drop(state);
     let playback_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {

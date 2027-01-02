@@ -8,11 +8,11 @@ The local `src/components/ui/button` composition follows the public shadcn-vue c
 
 Primary dependencies: Tauri and its official plugins (MIT OR Apache-2.0), Vue and Pinia (MIT), Reka UI and shadcn-vue (MIT), Tailwind CSS (MIT), lucide-vue-next (ISC), vue-sonner (MIT), class-variance-authority (Apache-2.0), clsx and tailwind-merge (MIT). Exact installed versions are recorded in pnpm-lock.yaml and Cargo.lock; consult each installed package/crate license for the authoritative text. M9 must collect distributable notices for the actual bundled dependency set.
 
-Implementation references: https://v2.tauri.app/ and https://www.shadcn-vue.com/docs/installation/vite . Local read-only architectural references: soia baec808, Frame 5a05260, and cc-switch (directory snapshot without Git metadata).
+Implementation references: https://v2.tauri.app/ and https://www.shadcn-vue.com/docs/installation/vite . Local read-only architectural references: Frame 5a05260, and cc-switch (directory snapshot without Git metadata).
 
 ## M2 player source and runtime
 
-The player UI is directly vendored from FengZeng/soia commit `baec8081dc1ae371f21ca79ddb4a30e1d9269b5c` under `src/vendor/soia/`, GPL-3.0-only. It includes PlayerHeader, PlayerControls, LeftControls, RightControls, SeekBar, ControlSlider, SideActionsNav, PlaylistDrawer, ContextMenu, CastDevicePopover and their styles/types/utilities. UI templates, SVG icons and styles remain upstream. The only edits in upstream files are native import redirection in PlayerHeader/RightControls and widening the discovery callback's event type in useCasting. The source hashes and verification script record these exceptions. Compatibility modules and `src/features/player/soia/` connect native calls to BoxPlayer; they do not import upstream mock business data or credential storage. The small formatTime helper and Rust libmpv C ABI/ownership definitions also derive from soia. License text: `licenses/soia-GPL-3.0.txt`. BoxPlayer owns the worker, NSView host, HTTP gateway and persistence. Linux and Windows video output load the matching libsoia_utils and libmpv from the pinned FengZeng/mpv v0.41.0-r20 runtime. Upstream publishes libsoia_utils as a binary in its vendor directory. Redistribution terms for this component have not been established. BoxPlayer uses its own protocols and authentication services.
+Earlier distributions included FengZeng/soia baec808 (GPL-3.0-only). Its license is retained in licenses/soia-GPL-3.0.txt for historical attribution. The current player uses BoxPlayer Vue components and the public mpv client and render APIs. Windows bundles the MSYS2 CLANG64 or CLANGARM64 build of mpv, Linux the Ubuntu distribution build, with their respective dependencies.
 
 The active playback controls and settings in `src/features/player/ElectronPlayback.vue` and the adjacent presentation files are adapted from this repository's GPL-3.0 Electron `MpvEmbeddedSurface.vue` at `e937981`. The subtitle text overlay uses the same `chinese-simple2traditional` 2.3.2 dependency as Electron. See the dependency's license and the pinned version in `pnpm-lock.yaml`.
 
@@ -20,7 +20,7 @@ The optional macOS development runtime is prepared from the installed Frame Play
 
 M2 adds rusqlite/SQLite, reqwest/rustls, Tokio, axum, libloading, SHA-256 and UUID dependencies. Authoritative versions and licenses are in Cargo.lock and installed crate metadata. This summary is not the final release dependency inventory.
 
-`src-tauri/src/player/hdr.rs` also adapts soia baec808 `mpv/hdr_output.rs` (GPL-3.0-only): property application/restoration is connected to BoxPlayer's direct libmpv worker, with no soia_utils or private brightness calls. The sample tests and debug audit do not establish physical HDR luminance or native Dolby Vision signalling.
+The macOS HDR policy uses libmpv video-params and output properties.
 
 ## M3 account and source infrastructure
 

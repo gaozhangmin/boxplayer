@@ -565,7 +565,7 @@ it.each(['pause', 'seek'])('does not claim to stop after the native %s phase is 
   })
   keyboard('KeyX'); await flushPromises()
   expect(vi.mocked(native.playerControl).mock.calls).toHaveLength(failedPhase === 'pause' ? 1 : 2)
-  expect(view.get('.soia-notice').text()).toContain('操作未被播放器接受')
+  expect(view.get('.bp-video-notice').text()).toContain('操作未被播放器接受')
   expect(view.find('[data-testid=player-osd]').exists()).toBe(false)
 })
 it('announces a volume shortcut only when the latest command is accepted, never next to a rejection', async () => {
@@ -581,7 +581,7 @@ it('announces a volume shortcut only when the latest command is accepted, never 
   vi.mocked(native.playerControl).mockRejectedValueOnce({code:'COMMAND_REJECTED',message:'音量不可调'})
   keyboard('ArrowUp'); await flushPromises()
   expect(view.find('[data-testid=player-osd]').exists()).toBe(false)
-  expect(view.get('.soia-notice').text()).toContain('音量不可调')
+  expect(view.get('.bp-video-notice').text()).toContain('音量不可调')
 })
 
 it('does not rewind the replacement stream when the stop shortcut is still waiting for pause', async () => {

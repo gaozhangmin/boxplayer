@@ -227,7 +227,7 @@ jobs:
           set -euo pipefail
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm typecheck
-          node scripts/check-soia-upstream.mjs
+          node scripts/check-player-runtime.mjs
           pnpm build:boxplayer
           pnpm build
           pnpm test
