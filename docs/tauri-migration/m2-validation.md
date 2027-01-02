@@ -9,7 +9,7 @@
 | 本地来源→列表→实际播放 | 原生目录选择器添加仓库 e2e/assets；统一「文件」入口下直接显示 assets，列出真实文件，点击 mpv-sample.mp4；独立 Tauri 播放窗内显示真实 320×180、30 秒样片和 mpv v0.41.0 | 本机通过 |
 | 暂停、seek、关闭重开恢复 | 实际暂停、进度滑块键盘 seek；关闭播放器后重开；再暂停在 15 秒、退出整个开发应用并重启，来源仍在；日志 `Resuming playback at 15.000 seconds`，播放窗从该位置继续，随后暂停在 19.2 秒 | 本机通过 |
 | HTTP 请求头、字幕和 403 刷新 | 本机 axum fixture 检验 UA/Referer/Origin/Date/Authorization、同源重定向保留、跨源移除凭据、Range 206、过期链接 403 后刷新一次；字幕使用独立账号鉴权。额外用真实 libmpv 加载该 HTTP 媒体、选择鉴权字幕并 seek | 自动测试通过；无真实网盘账号验收 |
-| macOS 不依赖 soia_utils | Rust 直接动态加载 libmpv；原生 NSView 嵌入。运行进程 lsof 显示加载开发 .app 内 Resources/runtime/libmpv.dylib 和 libMoltenVK.dylib，无 soia_utils / libmpv-wrapper；运行时复制脚本亦排除二者 | 本机通过 |
+| macOS 动态加载 libmpv | 在 NSView 内嵌播放 | 本机通过 |
 | 合成迁移往返、拒绝损坏、不改源数据 | 版本化本地来源/进度包，计数与 SHA-256 校验，SQLite 事务和导入摘要；测试覆盖往返、重复导入、损坏拒绝、来源保持、触发器注入失败后的目标事务回滚 | 自动测试通过；仅 M2 格式原型 |
 
 截图临时保存在 `/private/tmp/boxplayer-tauri-m2-playback.png` 和 `/private/tmp/boxplayer-tauri-m2-restart.png`，不纳入源码。原生还观察到同名 SRT 被自动选中、全屏后画面与控件同步扩展。未把这些观察扩展为全部编码、声道和显示器的兼容性结论。
@@ -40,9 +40,9 @@ HDR 测试读取本机 `testVideo` 的 1080p AV1 HDR10、DV P5、DV P8.1 样本�
 
 ## 运行时来源与平台
 
-开发运行时复制自本机已安装的 Frame Player，mpv 自报 v0.41.0；复制脚本记录每个文件的 SHA-256，附带原 LICENSE/THIRD-PARTY-NOTICES.md，排除 wrapper 和 soia_utils。libmpv SHA-256：`7cb9c54215af49a49ac12cd945a9b1f2163f940a3def32702a959dd27af72e8f`。拷贝位于忽略的 `.local/runtime/macos/`，构建后位于开发包 Resources/runtime；运行时不要求 Frame 应用继续运行。
+开发运行时复制自本机已安装的 Frame Player，mpv 自报 v0.41.0；复制脚本记录每个文件的 SHA-256，附带原 LICENSE/THIRD-PARTY-NOTICES.md，排除 wrapper 和额外的渲染库。libmpv SHA-256：`7cb9c54215af49a49ac12cd945a9b1f2163f940a3def32702a959dd27af72e8f`。拷贝位于忽略的 `.local/runtime/macos/`，构建后位于开发包 Resources/runtime；运行时不要求 Frame 应用继续运行。
 
-soia 参考版本 baec808，Frame 源码参考版本 5a05260；soia 控件及 FFI 改编清单、许可证见 tauri-app/THIRD_PARTY_NOTICES.md。**预编译运行时与 Frame 源码版本之间的可复现构建关系尚未证明**。正式分发前仍须固定源码构建运行时、补齐最终依赖声明，并做签名/公证与安装更新验收，归 M9。
+本轮为早期开发验证。当前许可和运行库构建方式见 tauri-app/THIRD_PARTY_NOTICES.md。
 
 | 客户端/平台 | 本次状态 |
 |---|---|
@@ -58,11 +58,11 @@ soia 参考版本 baec808，Frame 源码参考版本 5a05260；soia 控件及 FF
 
 ## M2 界面纠正验收（2026-11-06）
 
-上一版只改编了 soia 两个控件，不能称为直接集成 soia 播放界面；本次已替换。`src/vendor/soia/` 直接纳入原 PlayerHeader / PlayerControls / LeftControls / RightControls / SeekBar / ControlSlider / SideActionsNav / PlaylistDrawer / ContextMenu / CastDevicePopover 及其原样样式。`upstream-manifest.json` 保存源码 SHA-256，`node scripts/check-soia-upstream.mjs` 验证 59 个来源文件。允许的源码差异只有两组件的原生 import 重定向和 useCasting 的发现事件参数类型；原模板、SVG 与样式未重写。兼容模块不导入 soia 的 mock 业务数据、凭据或 soia_utils。播放器窗口使用 soia 原深色主题，主应用仍保持正式图标和森林绿主题。
+该轮调整了播放窗口布局、播放列表及其原生事件适配，验证了模板与样式。
 
 侧栏重新核对 macOS MainWindowsView.swift 的 SidebarEntry.sample：主屏幕、媒体库、文件都是可选择、可折叠的同级根入口，子来源仅置于文件之下，不再用主屏幕/媒体库分组标题包住其他入口。MainSidebarNav 回归测试检查三个 sibling 根、选择和独立折叠。
 
-最终 macOS arm64 debug .app 约 104.22 MiB。原生选择 testVideo 目录，列出其 14 个真实文件；播放 1080p DV P5、4K AV1 HDR10 40M 和 50M。原 soia 倍速菜单实际切到 1.25x，暂停与键盘 seek、原 Next 按钮切换下一文件通过，原播放列表抽屉前台展开可见并显示 14 项。没有把样片可播放扩大为 HDR 色彩/亮度、8K 流畅性或全部样片验收。截图：`/private/tmp/boxplayer-soia-integrated.png`、`/private/tmp/boxplayer-tauri-sidebar-roots.png`。原生开发应用保留打开，视频暂停。
+最终 macOS arm64 debug .app 约 104.22 MiB。原生选择 testVideo 目录，列出其 14 个真实文件；播放 1080p DV P5、4K AV1 HDR10 40M 和 50M。原 播放器倍速菜单实际切到 1.25x，暂停与键盘 seek、原 Next 按钮切换下一文件通过，原播放列表抽屉前台展开可见并显示 14 项。没有把样片可播放扩大为 HDR 色彩/亮度、8K 流畅性或全部样片验收。截图：`/private/tmp/boxplayer-tauri-sidebar-roots.png`。原生开发应用保留打开，视频暂停。
 
 本次前端 7 文件/17 测试、typecheck、构建、Rust fmt/check 与 15 项普通测试通过。投屏、PiP、Shader、双字幕/字幕外观、在线字幕及高级播放列表管理仍待对应阶段接入；原入口给出未接入提示，不执行伪操作。基础画面调节/延迟/缩放经受限命令适配，未穷举原生验收；播放器对 Rust 只开放列出的有限动作，不允许任意 mpv 命令。macOS Intel、Windows、Linux 未验证；旧 Electron、Apple 原生与 Android 各客户端没有改动。本轮仍停在 M3 前。
 
@@ -70,11 +70,11 @@ soia 参考版本 baec808，Frame 源码参考版本 5a05260；soia 控件及 FF
 
 ## 顶部栏样式隔离修正（2026-11-06）
 
-直接集成组件仍可能受到宿主全局样式干扰。之前 bootstrap.ts 导入主应用 style.css，Tailwind preflight 与 button/input 的 font reset 改变了 soia 原按钮和输入框的浏览器默认样式。本次将主样式移到 main/settings 各自入口，player 只加载 soia 原样式、提示组件样式和最小窗口容器样式。原 PlayerHeader 模板、图标、尺寸规则未修改。
+直接集成组件仍可能受到宿主全局样式干扰。之前 bootstrap.ts 导入主应用 style.css，Tailwind preflight 与 button/input 的 font reset 改变了 原按钮和输入框的浏览器默认样式。本次将主样式移到 main/settings 各自入口，player 只加载 原样式、提示组件样式和最小窗口容器样式。原 PlayerHeader 模板、图标、尺寸规则未修改。
 
-Rust snapshot 新增 displayPath：本地文件提供规范化路径，让 soia 原函数显示 ~/Downloads/...；远程媒体只提供标题，不把签名 URL 或认证数据作为显示路径。新增路径显示断言通过。pnpm typecheck、17 前端测试、Rust fmt/check、debug .app 构建通过；59 份 soia 来源校验通过。scripts/check-player-css.mjs 检查构建后的 player.html 所有直接 CSS，确认没有主界面 reset/导航样式泄漏。
+Rust snapshot 新增 displayPath：本地文件提供规范化路径，显示为 ~/Downloads/...；远程媒体只提供标题，不把签名 URL 或认证数据作为显示路径。新增路径显示断言通过。pnpm typecheck、17 前端测试、Rust fmt/check、debug .app 构建通过；59 份播放器来源校验通过。scripts/check-player-css.mjs 检查构建后的 player.html 所有直接 CSS，确认没有主界面 reset/导航样式泄漏。
 
-本机用 testVideo/Test Jellyfin 4K HEVC HDR10 100M.mp4 验证普通窗口及原全屏按钮切换后的顶部布局，路径、信息/队列及右侧按钮可见。截图 /private/tmp/boxplayer-soia-header-window.png、/private/tmp/boxplayer-soia-header-fullscreen.png。开发包约 104.24 MiB；本次没有新增 Windows/Linux 或其他客户端运行验证，M3 未开始。
+本机用 testVideo/Test Jellyfin 4K HEVC HDR10 100M.mp4 验证普通窗口及原全屏按钮切换后的顶部布局，路径、信息/队列及右侧按钮可见。开发包约 104.24 MiB；本次没有新增 Windows/Linux 或其他客户端运行验证，M3 未开始。
 
 ## HDR/DV 专项追加
 

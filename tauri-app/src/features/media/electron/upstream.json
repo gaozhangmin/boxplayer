@@ -945,8 +945,8 @@
       "source": "src/vendor/reader/readerkit.min.js",
       "target": "src/features/media/electron/vendor/reader/readerkit.min.js",
       "sourceSha256": "d059a8f8dbff2df17377b8ca27b920d6e620d712b19589270307599a9e29e704",
-      "targetSha256": "d059a8f8dbff2df17377b8ca27b920d6e620d712b19589270307599a9e29e704",
-      "changes": []
+      "targetSha256": "86b6802bd0e9986527dee5b63f3c78be3cb1ccc8f5a086fbc745e26c64f32d16",
+      "changes": ["Split the embedded WebAssembly base64 literal into three chunks without changing its bytes."]
     },
     {
       "source": "src/utils/radio/FlowingLyrics.ts",

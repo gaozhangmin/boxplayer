@@ -155,6 +155,14 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
         missing = sorted(name for name in dependencies if not (directory / name).is_file() or not (directory / name).stat().st_size)
         if missing:
             raise RuntimeError(f"{directory} omitted staged dependencies: {', '.join(missing)}")
+        # Universal macOS apps combine separate runtime slices. The other
+        # packages must contain only the native libraries staged for this build.
+        if sys.platform in ("win32", "linux"):
+            extra = sorted(str(path.relative_to(directory)) for path in directory.rglob("*")
+                           if path.is_file() and (path.suffix.lower() == ".dll" or ".so" in path.name)
+                           and str(path.relative_to(directory)) not in dependencies)
+            if extra:
+                raise RuntimeError(f"Unexpected packaged libraries: {extra}")
     if sys.platform == "linux":
         verify_linux_libraries(directory, expected_architecture)
     mpv_name = RUNTIMES[sys.platform]
@@ -171,9 +179,6 @@ def verify(directory, expected_architecture, staged=None, macos_headless=False):
     bluray_path = next(iter(candidates), None)
     if bluray_path is None:
         raise RuntimeError(f"Packaged Blu-ray library missing from {directory}")
-    forbidden = [path.name for path in directory.rglob("*") if "soia" in path.name.lower()]
-    if forbidden:
-        raise RuntimeError(f"Unexpected legacy player files: {forbidden}")
     mpv = load(directory, mpv_name)
     version = bind(mpv, "mpv_client_api_version", ctypes.c_ulong)()
     if version >> 16 != 2:

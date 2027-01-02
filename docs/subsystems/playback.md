@@ -507,7 +507,7 @@ Tauri 设置页新增播放器、视频、音频、字幕、快捷键及弹幕�
 
 ### Windows 原生视频输出
 
-Windows 将 Win32 HWND 作为 wid 交给 libmpv，由 gpu-next 负责绘制与窗口缩放。NSIS 从 MSYS2 CLANG64 收集 libmpv 与依赖。真实 GPU、出画和宿主窗口叠层需 Windows 桌面验收。
+Windows 在进程内复用动态库，避免重复注册 C++ 终止处理器。视频、音频和缩略图仍分别销毁自己的播放会话。Windows 将 Win32 HWND 作为 wid 交给 libmpv，由 gpu-next 负责绘制与窗口缩放。NSIS 从 MSYS2 CLANG64 收集 libmpv 与依赖。真实 GPU、出画和宿主窗口叠层需 Windows 桌面验收。
 
 Windows 播放窗口标题栏通过 Tauri 原生窗口切换最大化或还原，并按原生状态更新图标。最大化保留系统工作区，播放器全屏仍使用单独的控制。
 

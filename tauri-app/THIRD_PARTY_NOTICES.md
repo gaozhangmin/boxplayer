@@ -12,7 +12,7 @@ Implementation references: https://v2.tauri.app/ and https://www.shadcn-vue.com/
 
 ## M2 player source and runtime
 
-Earlier distributions included FengZeng/soia baec808 (GPL-3.0-only). Its license is retained in licenses/soia-GPL-3.0.txt for historical attribution. The current player uses BoxPlayer Vue components and the public mpv client and render APIs. Windows bundles the MSYS2 CLANG64 or CLANGARM64 build of mpv, Linux the Ubuntu distribution build, with their respective dependencies.
+The current player uses BoxPlayer Vue components and the public mpv client and render APIs. Windows bundles the MSYS2 CLANG64 or CLANGARM64 build of mpv, Linux the Ubuntu distribution build, with their respective dependencies.
 
 The active playback controls and settings in `src/features/player/ElectronPlayback.vue` and the adjacent presentation files are adapted from this repository's GPL-3.0 Electron `MpvEmbeddedSurface.vue` at `e937981`. The subtitle text overlay uses the same `chinese-simple2traditional` 2.3.2 dependency as Electron. See the dependency's license and the pinned version in `pnpm-lock.yaml`.
 

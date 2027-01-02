@@ -5,6 +5,7 @@ use libloading::Library;
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
     path::Path,
+    sync::Arc,
 };
 #[repr(C)]
 pub struct Event {
@@ -78,13 +79,13 @@ pub(crate) struct RawScreenshot {
 type Handle = *mut c_void;
 type Args = *const *const c_char;
 
-// Each session owns a pinned library. Resolve the complete ABI before mpv_create,
+// Resolve the complete ABI before mpv_create,
 // including the command-return API used for queue ownership and raw frames.
 macro_rules! client_api {
     ($($symbol:ident : ($($arg:ty),*) $(-> $ret:ty)?;)+) => {
         struct ClientApi {
             $($symbol: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)+
-            library: Library,
+            library: Arc<Library>,
         }
         impl ClientApi {
             fn open(path: &Path) -> Result<Self, AppError> {
@@ -209,7 +210,7 @@ pub(super) fn runtime_failure_code(runtime: &Path) -> &'static str {
     }
 }
 
-fn load_library(runtime: &Path) -> Result<Library, AppError> {
+fn load_library(runtime: &Path) -> Result<Arc<Library>, AppError> {
     let unavailable = |_| {
         AppError::new(
             "MPV_RUNTIME",
@@ -217,7 +218,24 @@ fn load_library(runtime: &Path) -> Result<Library, AppError> {
             false,
         )
     };
-    load_runtime_library(runtime.join(RUNTIME_LIBRARY)).map_err(unavailable)
+    let file = runtime.join(RUNTIME_LIBRARY);
+    #[cfg(target_os = "windows")]
+    {
+        // The FFmpeg dependency graph installs a process-wide C++ terminate
+        // handler (ggml). Unloading and reloading it between sessions can abort
+        // the process. Retain the DLL, never the player handle or its media.
+        static MODULES: std::sync::Mutex<Vec<(std::path::PathBuf, Arc<Library>)>> =
+            std::sync::Mutex::new(Vec::new());
+        let mut modules = MODULES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, module)) = modules.iter().find(|(path, _)| path == &file) {
+            return Ok(Arc::clone(module));
+        }
+        let module = Arc::new(load_runtime_library(file.clone()).map_err(unavailable)?);
+        modules.push((file, Arc::clone(&module)));
+        Ok(module)
+    }
+    #[cfg(not(target_os = "windows"))]
+    load_runtime_library(file).map(Arc::new).map_err(unavailable)
 }
 
 pub(super) fn load_runtime_library(path: std::path::PathBuf) -> Result<Library, Box<dyn std::error::Error>> {

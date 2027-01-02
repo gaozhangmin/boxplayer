@@ -37,15 +37,20 @@ class PackagedLinuxRuntimeTest(unittest.TestCase):
                 (self.directory / "config.data").write_text("settings")
                 PLAYBACK.verify_linux_libraries(self.directory, arch)
 
-    def test_legacy_renderer_is_rejected_even_if_libmpv_is_present(self):
+    def test_unstaged_library_is_rejected_before_loading(self):
         self.write_elf("libmpv.so.2", 62)
         self.write_elf("libbluray.so.2", 62)
-        self.write_elf("libsoia_utils.so", 62)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        staged = Path(scratch.name)
+        for name in ("libmpv.so.2", "libbluray.so.2"):
+            (staged / name).touch()
+        self.write_elf("libunexpected.so", 62)
         with patch.object(PLAYBACK.sys, "platform", "linux"), \
              patch.object(PLAYBACK.platform, "machine", return_value="x86_64"), \
              patch.object(PLAYBACK, "load") as load:
-            with self.assertRaisesRegex(RuntimeError, "Unexpected legacy player"):
-                PLAYBACK.verify(self.directory, "x64")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected packaged libraries"):
+                PLAYBACK.verify(self.directory, "x64", staged)
             load.assert_not_called()
 
     def test_unsupported_client_abi_is_rejected_before_creating_a_player(self):

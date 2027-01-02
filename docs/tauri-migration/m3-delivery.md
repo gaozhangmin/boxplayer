@@ -24,7 +24,7 @@
 | #12 多账号/自动签到 | accounts.rs、vault.rs、autoSign.ts、settings.rs | provider+主体+base稳定重登、串账号拒绝、退出/刷新隔离；签到默认关，仅阿里网页，成功日期重开/跨年和设备更新保留测试 |
 | #13 BoxPlayer账号/Pro/支付 | boxplayer_account.rs、BoxPlayerAccount.vue、membership.ts、open_website | 原生设备会话、官网网页登录确认、会员/刷新、平台范围徽章、官网定价入口、返回应用刷新；不接管正式回调协议、不把令牌拼到外链；真实付款后置 |
 | #51 三家媒体服务器 | mediaServer.ts、plex.ts、playlists.ts、server_playback.rs、reporting.ts | 三家目录/搜索/收藏/播放列表及成员/删除确认/码率测试/上报接线；JF/Emby自定义设备配置沿用原实现，Plex原实现不使用该配置，不伪造额外能力 |
-| 播放交接与界面要求 | player/mod.rs、gateway.rs、hls.rs、main/settings/source组件 | 当前已加载页队列、自动下一集、外置字幕私有交接、HLS恢复；文件与主屏幕/媒体库同级、统一来源、绿色/品牌图标；不迁React，不改写soia播放器UI |
+| 播放交接与界面要求 | player/mod.rs、gateway.rs、hls.rs、main/settings/source组件 | 当前已加载页队列、自动下一集、外置字幕私有交接、HLS恢复；文件与主屏幕/媒体库同级、统一来源、绿色/品牌图标；不迁React，不改写播放器 UI |
 
 审计核对了实际命令注册、来源驱动映射、账号表单、删除确认和设置入口；没有以目录里存在文件代替功能接线。更早检查点的实现过程见m3-validation.md，不将旧“未接入”描述当当前状态。
 
@@ -34,7 +34,7 @@
 - 完整普通原生：80通过、8 ignored；跳过不计通过。TS-HLS、fMP4-HLS两个真实libmpv恢复用例单独执行均通过，包含暂停、定位和字幕关闭；fMP4还统计初始化/媒体分片读取。
 - 原生.app本机合成Jellyfin闭环：虚构登录、两集列表、实际画面、鉴权字幕、两项队列、自然切集、分集上报/最终停止、退出清理通过。fixture服务已停止，真实账号未参与。
 - 类型检查、Vite、Rust格式、diff和播放器CSS隔离通过。Clippy组件未安装，未执行；不是本计划既定验收命令。
-- soia来源哈希当前失败：SeekBar.vue有本轮之外的样式改动；不回退、不更新manifest掩盖差异。该已知例外不作为本轮协议改动通过的证据。根Electron原生播放器等并发修改同样未触碰。
+- 播放器来源哈希当前失败：SeekBar.vue有本轮之外的样式改动；不回退、不更新manifest掩盖差异。该已知例外不作为本轮协议改动通过的证据。根Electron原生播放器等并发修改同样未触碰。
 
 最终macOS arm64 debug产物：`tauri-app/src-tauri/target/debug/bundle/macos/BoxPlayer Dev M3 Acceptance Candidate.app`，116.46MiB。可执行文件SHA256：`e089c1b0b466e51d0f9cd36153ff0a6784bff283c88cf5f52e55a6f81c70e4e2`。包含最新fMP4 start重置及HLS并发代数修正。此最终包尚未启动；当前打开的是上一集成候选包，其原生UI/合成播放已验。二者不混称。未安装正式版、未签名公证/公开发布，未创建PR或提交。
 

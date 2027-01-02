@@ -9,7 +9,7 @@
 - 网页入口从 `gaozhangmin/boxplayer` 的 `main` 手动启动 [Tauri Desktop Release](../../.github/workflows/tauri-release.yml)，填写与 `tauri.conf.json` 一致的版本标签。Windows 与 Linux 四个目标均在 GitHub 托管机编译、验包并生成 GitHub Release 草稿，正式发布仍需人工确认。
 - 本机入口可执行 `python3 tauri-app/scripts/release-desktop.py v6.0.6`（添加 `--verify-only` 仅验证，添加 `--prerelease` 创建预发布草稿），汇总四个目标产物及 `latest.json`、`SHA256SUMS.txt`。
 
-Windows 和 Linux 的 QA 与发布共用 `tauri-app/scripts/playback-runtimes.json`，恢复压缩包后重新核对 SHA-256。
+Windows 和 Linux 的 QA 与发行流程共用平台暂存脚本和 `verify-packaged-playback.py`。
 
 ## CI
 

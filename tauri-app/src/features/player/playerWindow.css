@@ -54,3 +54,8 @@ html.player-window, .player-window body, .player-window #app {
 .electron-playing .top-bar__action:not(.cast-popover__trigger) svg {width:26px; height:26px}
 .electron-playing .top-bar__window-control--maximize svg {width:14px; height:14px}
 .top-bar .cast-popover__trigger:hover {background:none}
+
+.top-bar__input.loading {animation:bp-address-pulse 1.4s ease-in-out infinite}
+@keyframes bp-address-pulse {50% {opacity:.55}}
+.top-bar__info:disabled,.top-bar__action:disabled {opacity:.45}
+@media(prefers-reduced-motion: reduce) {.top-bar__input.loading {animation:none}}

@@ -433,6 +433,9 @@ jobs:
         shell: bash
         working-directory: tauri-app
         run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_reopens_independent_windows_sessions -- --ignored
+          fi
           if [[ "$RUNNER_OS" == macOS ]]; then
             cargo test --locked --manifest-path src-tauri/Cargo.toml player::integration_tests::libmpv_dolby_coreaudio_capabilities -- --ignored
           fi

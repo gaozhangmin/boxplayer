@@ -16,7 +16,7 @@
 | D4 | 上传和下载移到「新增文件源」弹窗里已存储文件源的文件浏览器内 | 新增 #99；#21、#22 ✔ |
 | D5 | 下载和上传都自研，不再基于 aria2 | #23、#24 ✘；设计见第 7 节 |
 | D6 | 舍弃阿里相册、在线解压、文件加密、M3U8 下载 | #17、#18、#19、#29 ✘ |
-| D7 | 非播放器界面以 Infuse macOS 的实际界面统一样式；沿用 BoxPlayer 图标和绿色。主屏幕/媒体库/文件同级及来源平铺逻辑参考原 macOS/Electron。用户明确播放器保留现有 soia UI；先修改已有页面，不为凑 Infuse 页面提前添加后续功能（2026-11-06 追加） | 新增 #102；见第 3 节 |
+| D7 | 非播放器界面以 Infuse macOS 的实际界面统一样式；沿用 BoxPlayer 图标和绿色。主屏幕/媒体库/文件同级及来源平铺逻辑参考原 macOS/Electron。用户明确保留播放器 UI；先修改已有页面，不为凑 Infuse 页面提前添加后续功能（2026-11-06 追加） | 新增 #102；见第 3 节 |
 | D8 | AI 工作台第一版不迁移，在新架构下重新设计后再实现 | #69、#75 ⏸ |
 | D9 | 网盘标签页**右侧内容区的全部功能**，在「新增文件源」弹窗的文件源浏览器里实现。D6 已舍弃的项、你已确认舍弃的连带项除外 | #99 扩展；#14–#16、#103–#117 ✔；清单见 4.3 |
 | D10 | 第一版**不改写网盘 SDK**，继续用现有 TS 实现；按 8.7 留好接口，以后可以逐个网盘换成 Rust。上传因此采用 7.2 的做法 A | 8.7；7.2 |
@@ -25,8 +25,8 @@
 | D13 | 文件源浏览器保持现在的弹窗尺寸（840px 宽） | 3.5 |
 | D14 | 去掉好运瓶 | #113 ✘ |
 | D15 | Linux 发布 deb、rpm、AppImage 三种（x64、arm64），全部由 Tauri 直接生成；不再发布 pacman，第一版不做 Flatpak | 6.5；第 9 节第 7 项 |
-| D16 | 视频播放器：界面和播放逻辑用 [soia](https://github.com/FengZeng/soia)（Vue 3 + Rust，开源部分），把它依赖的闭源 `soia_utils` 换成参考 [Frame Player](https://github.com/risenxxx/frame-player) 自己实现的原生渲染层（mpv `--wid` 画进 WebView 下面的原生视图；macOS 用 Frame 的 libmpv 补丁）。画面在应用窗口里，播放界面是独立的播放窗口 | #95 改写；#43 🔁；#39 恢复可选；第 6 节 |
-| D17 | 原生渲染层按平台分：**Windows、Linux 直接用 soia 的 `soia_utils`**（这两个平台不需要作者授权）；**macOS 参照 Frame 自己实现**（`--wid` 补丁版 libmpv），不用 `soia_utils` | 6.2 |
+| D16 | 播放器沿用 BoxPlayer 现有布局与操作，Vue 组件连接 Rust 播放会话，直接使用 libmpv 客户端接口 | 见第 6 节 |
+| D17 | Windows 使用 HWND，Linux 使用 GTK 画面层，macOS 使用 NSView | 见第 6 节 |
 
 **连带舍弃（你已确认）**：#40 雪碧图预览、#45 DLNA 投屏、#25 URL 下载与种子下载、#26 123 和 115 离线下载（含 115 种子「云下载」和离线任务管理）。这几项虽然有的在网盘页右侧内容区，按你的确认不进入文件源浏览器。媒体获取（#73）会调用离线下载接口，这部分接口逻辑留着，只是没有界面。
 
@@ -38,9 +38,9 @@
 | 层 | 现在（Electron） | 目标（壳和后端同 cc-switch） |
 |---|---|---|
 | 壳 | Electron 40，三平台都是 Chromium | Tauri 2，用系统 WebView：macOS WKWebView、Windows WebView2、Linux WebKitGTK |
-| 前端 | Vue 3.4 + Pinia + Arco Design Vue：256 个 `.vue` 约 11.2 万行，593 个 TS 文件约 10 万行 | Vue 3.5 + Pinia + TypeScript + Vite，组件库换成 shadcn-vue（D12，见 1.1）；和 soia 播放界面同一个框架 |
+| 前端 | Vue 3.4 + Pinia + Arco Design Vue：256 个 `.vue` 约 11.2 万行，593 个 TS 文件约 10 万行 | Vue 3.5 + Pinia + TypeScript + Vite，组件库换成 shadcn-vue（D12，见 1.1）；和播放窗口共用 Vue |
 | 后端 | 主进程 TS 约 1.1 万行；渲染进程开了 `nodeIntegration`、关了 `webSecurity`，50 个文件直接用 fs/http/net/crypto | Rust（tokio、reqwest、axum、rusqlite），前端只通过 `invoke` 和事件通信 |
-| 视频内核 | N-API libmpv 纹理插件 + Electron `sharedTexture`；Artplayer 网页播放器；用户自选外部播放器 | soia 的 Rust 播放逻辑 + 参考 Frame Player 自研的原生渲染层（libmpv `--wid`），播放窗口用 soia 的 Vue 界面（D16） |
+| 视频内核 | N-API 纹理插件与网页播放器 | Rust 播放会话、libmpv 与独立 Vue 窗口（D16） |
 | 下载与上传 | aria2c（`static/engine`）+ 隐藏的上传、下载工作窗口 | Rust 自研传输引擎（第 7 节） |
 | 数据库 | 渲染进程 Dexie（IndexedDB）+ 主进程 5 个 better-sqlite3 库 | Rust rusqlite 为主；Dexie 可在 WebView 里继续用 |
 | 外部程序 | LibreOffice、Java + Python（OpenDataLoader） | 继续调用用户已安装的程序 |
@@ -60,14 +60,14 @@
 | 长列表 | TanStack Virtual | @tanstack/vue-virtual；文件列表、媒体墙要用 | Arco 虚拟列表 |
 | 其他 | framer-motion（动画）、dnd-kit（拖拽排序）、i18next（多语言）、cmdk（命令面板）、recharts（图表） | 动画用 Vue 自带的 Transition，复杂的再用 motion-v；拖拽排序用 vue-draggable-plus；多语言沿用自写 i18n（`src/i18n/index.ts`），播放窗口也接这一套；命令面板用 shadcn-vue 的 Command；图表按需再选 | 自写 i18n |
 
-shadcn-vue 的组件代码在项目里，可以直接改样式，做 XbyVideoHub 风格的侧边栏和玻璃效果比较方便。soia 的播放界面没有用组件库（只依赖 `vue` 和 Tauri 插件），以后可以按需把它的弹层、菜单换成同一套 shadcn-vue 组件。
+项目可以独立调整 shadcn-vue 组件的样式。播放窗口使用单独的样式入口，避免主窗口样式覆盖控件。
 
 ### 1.2 为什么前端保留 Vue（2026-11-06）
 
 原方案照 cc-switch 换成 React。重新评估后改为保留 Vue，原因：
 
 1. **cc-switch 值得照搬的是 Tauri 和 Rust 这一层**（命令、事件、插件、托盘、窗口配置、打包），和前端框架无关。它的业务界面和 BoxPlayer 无关，能直接借用的只有基础组件和设置页外壳，Vue 生态都有对应的库（1.1）。
-2. **播放器界面本来就是 Vue。** D16 采用的 soia 是 Vue 3.5。用 React 的话主窗口和播放窗口是两套框架，要做多页面混合构建，组件、样式、多语言各维护一份（原 6.4 第 6 条风险）。保留 Vue 后这条风险没有了。
+2. **播放器使用 Vue。** 播放窗口和主窗口复用同一套组件、构建和多语言工具。
 3. **业务代码改动少很多。** 36 个 Pinia store 和调用它们的 64 个 TS 文件不用动，也不用引入 zustand；83 个调用 Arco `message` 封装的文件只要把封装本身改接 vue-sonner（8.6）。
 4. **网盘内容区和各种弹窗可以移植，不必重写。** `PanRight.vue`（1732 行）、`RenameMultiModal`（1216 行）、`SelectPanDirModal`（1055 行）、`ShuXingModal`（908 行）等，模板和逻辑基本照搬，主要工作是把 Arco 组件换成 shadcn-vue、把 Node IO 换成 `invoke`。
 
@@ -247,17 +247,17 @@ shadcn-vue 的组件代码在项目里，可以直接改样式，做 XbyVideoHub
 
 | # | 功能 | 现在的实现 | Tauri 方案 | 判定 | 工作量 | 保留 |
 |---|---|---|---|---|---|---|
-| 95 | 内置播放器：soia 的播放逻辑和播放窗口 + 自研原生渲染层；BoxPlayer 把播放地址、请求头、起始进度、字幕、播放列表交给它，再接收进度回写 | 内嵌 libmpv（`MpvEmbeddedSurface.vue` + N-API 插件），只支持 macOS 稳定可用 | 见 6.2：soia 的 Rust 模块并入 `src-tauri`，macOS 上替换掉 `soia_utils` 的调用（D17）；Vue 播放界面作为单独的播放窗口页面；给 soia 补「带请求头的 HTTP 播放源」和「链接过期刷新」 | 🟡 | L（其中 macOS 渲染层约 M；Windows、Linux 沿用 soia） | ✔ D16 D17 |
-| 96 | 播放控件（清晰度、音轨、字幕、倍速、选集、播放列表、信息面板） | `MpvEmbeddedSurface.vue`（3223 行） | 直接用 soia 的控件（`PlayerControls`、`RightControls`、`PlaylistDrawer` 等）；清晰度切换和选集要按 BoxPlayer 的数据补上 | ✅ | M | ✔ D16 |
-| 97 | mpv 窗口界面皮肤（uosc） | - | soia 有自己的播放界面，不需要 | 🔁 | - | ✘ D16 |
-| 98 | 弹幕 | 弹幕只在网页播放器里有 | soia 没有弹幕。可在 soia 的播放窗口上叠一层 HTML 弹幕（画面在原生层、网页透明叠加，正好适合），弹幕源接口 `danmakuApi.ts` 复用 | 🟡 | M | ✔ |
-| 41 | 字幕搜索（assrt 等）、本地与云端字幕自动发现 | HTTP + 文件列表 | soia 自带 OpenSubtitles、SubSource 在线搜索和外挂字幕加载（`load_external_playback_track`）；assrt 和网盘里的字幕文件接到这个入口 | ✅ | S | ✔ |
+| 95 | 内置播放器 | 本地和远程视频 | Rust 会话管理播放地址、请求头、初始进度、字幕、播放列表和进度回写 | ✅ | L | ✔ D16 D17 |
+| 96 | 清晰度、音轨、字幕、倍速、选集、播放列表与信息面板 | 内嵌控件 | ElectronPlayback、PlaybackQueue 与 PlayerHeader | ✅ | M | ✔ D16 |
+| 97 | mpv 窗口界面皮肤（uosc） | - | 播放器有自己的播放界面，不需要 | 🔁 | - | ✘ D16 |
+| 98 | 弹幕 | 网页播放器 | 使用 DanmakuOverlay 同步叠加 | ✅ | M | ✔ |
+| 41 | 字幕搜索与自动发现 | HTTP 和文件列表 | 通过原生请求和播放器字幕工具接入 | ✅ | S | ✔ |
 | 44 | 本地播放代理（补请求头、跟随 302、m3u8 改写） | `proxyhelper.ts` 在渲染进程起 http 服务 | 舍弃网页播放器、文件加密和 DLNA 后，只在 m3u8 需要改写（分片地址也要带头）和 SOCKS 代理下播放时才用到；保留 #89 时 WebDAV 服务器也要用 | 🟡 | S（保留 #89 则 L） | ✔ |
-| 43 | 内嵌 libmpv（现有的 N-API 实现） | N-API 插件 + Electron `sharedTexture` | 由 soia 的实现取代，现有代码不迁移 | 🔁 | - | ✘ D16 |
+| 43 | N-API 内嵌播放 | Electron sharedTexture | 改用 Rust 直接调用 libmpv | 🔁 | - | ✘ D16 |
 | 36 | 网页播放器（Artplayer + hls.js + dash.js） | Chromium 解码 | - | 🟡 | - | ✘ D2 |
 | 37 | 网页播放器的 ASS 字幕（JASSUB） | wasm + Worker | mpv 自带 libass | 🟡 | - | ✘ D2 |
 | 38 | 网页播放器的弹幕 | Artplayer 插件 | mpv 下的弹幕见 #98；弹幕源接口（`danmakuApi.ts`）可以复用 | ✅ | - | ✘ D2 |
-| 39 | 画中画 / 小窗播放 | Chromium API | Windows 用 `soia_utils` 自带的原生画中画；macOS 第一版做置顶小窗口（参考 Frame 的 mini player，能浮在其他应用的全屏空间之上），系统原生画中画以后再做；Linux 没有 | ✅ | S | ✔ D17（可选） |
+| 39 | 小窗播放 | Chromium API | player_mini 管理置顶小窗和尺寸恢复 | ✅ | S | ✔ D17 |
 | 46 | 网页播放器的独立窗口 | `WebOpenWindow` | - | ✅ | - | ✘ D2 |
 | 42 | 用户自选外部播放器（IINA、PotPlayer、Infuse 等） | `uiVideoPlayer = 'other'` | - | ✅ | - | ✘ D2 |
 | 40 | 雪碧图预览（阿里云盘视频缩略图拼图页） | 入口在网盘页工具栏 | - | ✅ | - | ✘ 已确认 |
@@ -280,7 +280,7 @@ shadcn-vue 的组件代码在项目里，可以直接改样式，做 XbyVideoHub
 | # | 功能 | 现在的实现 | Tauri 方案 | 判定 | 工作量 | 保留 |
 |---|---|---|---|---|---|---|
 | 54 | 音乐库（歌曲、歌手、专辑、自建歌单、播放队列、封面裁剪） | Vue 组件 + 扫描 | 纯逻辑 | ✅ | M | ✔ |
-| 55 | 音乐播放：howler（WebView 解码）+ mpv 音频桥（处理 WebView 解不了的格式） | N-API libmpv；Linux 走子进程 | howler 照用；音频桥复用 soia 打包的 libmpv（开一个不出画面的 mpv 实例），整个应用只带一份 libmpv | 🟡 | S | ✔ |
+| 55 | 音乐播放：howler（WebView 解码）+ mpv 音频桥（处理 WebView 解不了的格式） | N-API libmpv；Linux 走子进程 | howler 照用；音频桥复用 随应用安装的 libmpv（开一个不出画面的 mpv 实例），整个应用只带一份 libmpv | 🟡 | S | ✔ |
 | 56 | 粒子播放器（three.js） | WebGL | 三个 WebView 都支持 WebGL | ✅ | S | ✔ |
 | 57 | 歌词（网易云、酷狗搜索；自定义歌词） | `musicsdk/kg` 用 Node crypto 和 zlib | 改用 Web Crypto + pako，或放 Rust | 🟡 | S | ✔ |
 | 58 | 桌面歌词（透明置顶窗口） | 独立 BrowserWindow | 透明窗口 + `set_ignore_cursor_events`；macOS 要开 `macOSPrivateApi`（cc-switch 已开） | ✅ | S | ✔ |
@@ -373,110 +373,14 @@ shadcn-vue 的组件代码在项目里，可以直接改样式，做 XbyVideoHub
   - 夸克：Rust cookie jar；
   - 123 和 115：离线下载接口（只有 #73 会用）。
 
-## 6. 播放器：soia 的界面和播放逻辑 + 参考 Frame Player 的原生渲染层（D16）
+## 6. 播放器（D16、D17）
 
-### 6.1 两个参考项目
+更新于 2027-01-02。实现与验证依据见[播放契约](../subsystems/playback.md)和[发行契约](../subsystems/releases.md)。
 
-| | [soia](https://github.com/FengZeng/soia)（`/Users/yunqi/Downloads/BoxPlayer/soia`） | [Frame Player](https://github.com/risenxxx/frame-player)（`/Users/yunqi/Downloads/BoxPlayer/frame-player`） |
-|---|---|---|
-| 版本、热度 | v0.2.13，210★，317 个提交 | v1.43.0，52★，275 个提交 |
-| 许可证 | GPL-3.0-only | GPL-3.0-or-later |
-| 技术栈 | Tauri 2 + Rust（约 3.8 万行）+ **Vue 3**（约 3.1 万行）+ libmpv | Tauri 2 + Rust + Svelte 5 + libmpv（通过 [`tauri-plugin-libmpv`](https://github.com/nini22P/tauri-plugin-libmpv)，MPL-2.0） |
-| 画面怎么嵌进窗口 | 全部交给闭源的 `soia_utils` 二进制（见 6.4） | **全部开源**：mpv 用 `--wid` 画进放在透明 WebView 下面的原生视图。Windows 是子 HWND；macOS 官方 mpv 不支持 `--wid`，它自己写了约 160 行的补丁（`patches/mpv-0.41.0-macos-wid-embedding.patch`），保留 gpu-next、Metal、VideoToolbox 硬解和 HDR 色调映射 |
-| 平台 | macOS 13+、Windows、Linux（仅 Wayland） | Windows、macOS；不支持 Linux |
-| 文档 | README | 非常详细：`docs/architecture.md`（嵌入模型和约束）、`docs/macos.md`（补丁说明和 macOS 的坑）、`docs/rules/` |
-
-### 6.2 组合方式
-
-**界面和播放逻辑用 soia；原生渲染层 Windows、Linux 用 soia 的 `soia_utils`，macOS 参照 Frame 自己实现（D17）。**
-
-soia 的 Vue 界面通过 59 个 Tauri 命令和一组事件，与 soia 自己的 Rust 播放逻辑通信。接口类型由 `src-tauri/protocol` crate 生成（`src/core-client/generated`）。这套 Rust 逻辑是开源的：mpv 事件循环、播放服务、播放列表、音轨与字幕选择、外挂字幕、在线字幕、历史与续播。所以不需要照 Frame 重写整个后端。
-
-**为什么按平台分**：`soia_utils` 只在 macOS 上需要作者服务器下发的授权（`mpv/handle.rs` 里非 macOS 平台传的是空授权），所以 Windows、Linux 直接用它最省事；macOS 上为了不依赖作者服务器，改为自己实现。
-
-macOS 上要替换 soia 调用 `soia_utils` 的这几处（Windows、Linux 保持 soia 原样，只去掉下表最后三行不需要的功能）：
-
-| soia 调用 `soia_utils` 的地方 | 作用 | 替换成 |
-|---|---|---|
-| `mpv/handle.rs`：`soia_utils_create`、`render_target_resize`、`set_render_target_visible`、`render_context_update`、`destroy` | 创建渲染视图，把 mpv 画面放到 WebView 下面，并跟随窗口尺寸 | 照 Frame 的做法，用打了 `--wid` 补丁的 libmpv，把宿主 NSView 传给 mpv，mpv 自己把视图插到最底层并跟踪尺寸（沿用 Frame 的补丁和 `scripts/build-macos-libs.sh`）。在 `mpv/handle.rs` 里按平台分支：macOS 走自研实现，其他平台照旧调 `soia_utils_create` |
-| `platform/macos.rs`：`soia_sync_layer_geometry`、`set_render_target_hdr` | 图层尺寸同步、HDR 开关 | 用了 `--wid` 补丁后由 mpv 自己处理，HDR 由 mpv 的 gpu-next 输出 |
-| `platform/macos.rs`：`now_playing` 一组函数、`register_media_remote` | 控制中心的「正在播放」和媒体键 | 参考 Frame 的 `now_playing.rs` |
-| `platform/macos.rs`：`pip` 一组函数 | macOS 原生画中画 | 第一版改成「置顶小窗口」（Frame 的 mini player 做法，macOS 上还能浮在其他应用的全屏空间之上，见 Frame `docs/macos.md`）；系统原生画中画以后再做 |
-| `mpv/stream_https.rs`：`register_stream_protocol` | 在线视频的并行分段下载 | 三个平台都不需要。BoxPlayer 的网盘链接直接交给 mpv，或经 soia 已有的本地回环网关 `media_gateway` |
-| `network/protocols/smb.rs`：`soia_smb_*` | SMB 浏览和读取 | 三个平台都不需要，BoxPlayer 没有 SMB 来源。连同 soia 的 SMB 功能一起去掉 |
-| `check_update.rs` 的授权请求、`mpv/handle.rs` 的 `auth_payload` | 向作者服务器取授权，交给 `soia_utils` | 三个平台都删掉，连同 soia 的每日统计上报。Windows、Linux 上 `soia_utils` 本来就只收空授权 |
-
-这样做以后：macOS 上没有闭源二进制，也不依赖第三方服务器；Windows、Linux 上带着 `soia_utils`，但不连作者的服务器。
-
-**libmpv 的来源也按平台分**：Windows、Linux 用 soia 的 `pnpm setup:libs` 从 [FengZeng/mpv](https://github.com/FengZeng/mpv/releases) 下载的运行时包（里面同时有 libmpv 和 `soia_utils`，两者版本配套）；macOS 用 Frame 的脚本自己编译带补丁的 libmpv。
-
-**怎么并入 BoxPlayer：**
-
-1. soia 的 Rust 播放模块和 `protocol` crate 作为 workspace crate（例如 `crates/player`）放进 BoxPlayer 的 `src-tauri`。它的 Tauri 命令注册进 BoxPlayer 的 `invoke_handler`，名字加 `player_` 前缀。
-2. 播放时新开一个 Tauri 窗口，加载 soia 的 Vue 播放界面。Vite 用多页面构建：主窗口和播放窗口是两个入口，同一个 Vue 3.5，可以共用组件、样式和多语言。
-3. BoxPlayer 通过一个 Rust 命令（例如 `player_open`）交给播放器：播放地址、请求头、起始进度、字幕列表、播放列表、标题和海报。播放器用事件回报进度、暂停、结束和换集，BoxPlayer 据此写观看记录、上报媒体服务器、同步 Trakt。
-4. 要给 soia 补两处：
-   - **带请求头的 HTTP 播放源**：soia 的播放源只有本地、WebDAV、DLNA、SMB（`playback_source/key.rs`）。新增一种「HTTP 地址 + 请求头」，在 `loadfile` 前设置 `http-header-fields`、`user-agent`、`referrer`。
-   - **链接过期刷新**：遇到 403 时回调 BoxPlayer 重新取链，再续播（同 8.7 的 `resolve_download_url`）。
-5. 第一版在播放窗口里隐藏和 BoxPlayer 重复的部分：soia 的网络面板、历史面板、设置里的重复项。投屏、浏览器遥控器、yt-dlp 先关掉，以后按需打开。
-
-**参考 Frame 的地方不只是渲染层。** 它的文档记录了很多已经踩过的坑，实现时要逐条对照：
-- 透明窗口在 mpv 出画面前会露出桌面，要先铺一层不透明背景；
-- 全屏切换时 WebView 和 mpv 视图不在同一帧完成布局，要用黑色遮挡窗口过渡；
-- macOS 的 CoreAudio 初始化崩溃，需要补丁 `patches/mpv-0.41.0-coreaudio-init-cleanup.patch`；
-- libmpv 在 `.app` 里的加载路径和签名。
-
-### 6.3 和现在相比
-
-- **保留**：格式支持、硬件解码、HDR、外挂和内封字幕、多音轨、播放列表、续播。
-- **更好**：画面在应用自己的窗口里，播放界面是网页控件；Windows arm64 也能用（现在的内嵌模式不支持）。
-- **按平台的差异**：Windows 直接用 `soia_utils`，原生画中画、HDR、杜比视界和 soia 一致。macOS 第一版没有系统原生画中画（先用置顶小窗口代替），杜比视界能否正确显示要实测。弹幕三个平台都要自己叠加（#98）。
-
-### 6.4 风险
-
-1. **Windows、Linux 依赖闭源的 `soia_utils`。** 这两个平台出了渲染问题（黑屏、全屏闪烁、新系统不兼容）只能等作者修；它和 FengZeng/mpv 的 libmpv 版本绑定，想升级 mpv 要等作者先更新。**这两个平台要尽早向作者确认能否随 BoxPlayer 分发 `soia_utils`**，这个库没有单独的许可证说明。万一不行，Windows 可以照 Frame 改成子 HWND + 官方 libmpv（Frame 已经验证过），Linux 退回 6.8。
-2. **Linux 只支持 Wayland。** soia 的 README 写明不支持纯 X11（代码里有一个 X11 模式，但没有测试过）。X11 用户退回 6.8 的独立 mpv 窗口。
-3. **macOS 要自己编译 libmpv。** 每次升级 mpv 都要重新应用 `--wid` 补丁。Frame 已经在 mpv 0.41.0 上维护这份补丁，可以跟着它更新；补丁只改 4 个文件，冲突概率不高。
-4. **macOS 上杜比视界和 HDR 效果要实测。** soia 的 `soia_utils` 里可能有专门的处理（导出符号里有 `ra_ctx_vulkan_soia`、`set_render_target_hdr`）。换成补丁版官方 mpv 后，HDR 有 gpu-next 的色调映射，杜比视界显示是否正确不确定。建议原型阶段用几段 HDR10 和杜比视界样片，和 Windows 上的 soia 对比。
-5. **两套渲染层要一起维护。** `mpv/handle.rs` 和 `platform/` 里要按平台分支，macOS 一套、其他平台一套。建议保留 soia 的直接 FFI，只借鉴 Frame 的嵌入方式和补丁，不引入 Frame 用的 `tauri-plugin-libmpv`。
-6. **soia 的界面代码风格和主窗口不同。** 主窗口和播放窗口都是 Vue（D1 已改为保留 Vue，原来的「两套框架」风险已消除），但 soia 没用组件库、有自己的样式和文案。第一版照原样用，只把文案接进 BoxPlayer 的多语言；以后按需换成 shadcn-vue 组件。
-7. **许可证**：soia 是 GPL-3.0-only，Frame 是 GPL-3.0-or-later，BoxPlayer 是 GPL-3.0，可以合并，但整体只能按 GPL-3.0 发布。要保留两边的版权声明，并照 Frame 的 `THIRD-PARTY-NOTICES.md` 列出 libmpv、FFmpeg 等第三方组件的许可证。`soia_utils` 的分发许可见第 1 条。
-
-### 6.5 平台支持
-
-| 平台 | 渲染方式 | 注意事项 |
-|---|---|---|
-| macOS 13+（arm64、x64） | 自研：打了 `--wid` 补丁的 libmpv，NSView 在 WebView 下面，Vulkan（MoltenVK）+ gpu-next | 自己编译 libmpv，签名公证；参考 Frame 的 `scripts/build-macos-libs.sh` 和 `docs/macos.md` |
-| Windows x64、arm64 | `soia_utils` + FengZeng/mpv 的 libmpv，和 soia 完全一样 | 支持原生画中画、HDR、杜比视界；不需要授权 |
-| Linux x64、arm64（D15：deb、rpm、AppImage） | `soia_utils` + FengZeng/mpv 的 libmpv，只在 **Wayland** 下可用 | X11 用户退回 6.8；soia 的 deb 自带 libmpv 运行时（`bundle_runtime_libs_linux.mjs`），不依赖系统 mpv |
-
-### 6.6 安装包体积估算（单架构，未实际打包）
-
-libmpv 运行时（含 FFmpeg 等依赖，压缩后）在 macOS 约 20–25MB，Windows 约 25–30MB，Linux 约 33–35MB，和之前的估算相近：
-
-| 平台 | 迁移后估算 | 现在（v5.0.38） |
-|---|---|---|
-| Windows | 约 55–75MB | exe 185MB |
-| macOS | 约 60–85MB | dmg 177–182MB |
-| Linux deb、rpm | 约 55–75MB（自带 libmpv） | deb 227–242MB |
-| Linux AppImage | 约 140–170MB | 226–241MB |
-
-### 6.7 可以整体删掉的现有代码
-
-- 内嵌 mpv：`native/boxplayer-mpv-texture`（其中的 mac 源码构建脚本可以和 Frame 的 `build-macos-libs.sh` 合并参考）、`electron/main/mpv/`、`src/components/MpvEmbeddedSurface.vue`、`e2e/embeddedMpv*`、`.github/workflows/embedded-mpv-*.yml`
-- 网页播放器：`src/layout/PageVideo.vue` 里的 Artplayer 部分、`src/module/video-plugins/`、Artplayer 系列插件、hls.js、dash.js、jassub 依赖，以及只给 JASSUB 用的 `NotoSansCJKsc-Regular.otf`
-- `src/module/node-mpv/`、`playerhelper.ts` 里启动外部播放器的部分
-
-### 6.8 备用方案：独立 mpv 窗口（原方案 A）
-
-下面几种情况退回这个方案：Linux X11 用户；`soia_utils` 拿不到分发许可时的 Linux；某个平台的嵌入出了短期解决不了的问题。
-
-- 随应用分发 mpv 可执行文件（Tauri sidecar）。Rust 启动 mpv 时用命令行参数传入地址、请求头（`--http-header-fields`、`--user-agent`、`--referrer`）、起始进度、字幕和播放列表，这部分从现在的 `playerhelper.ts`、`mpvPlayerPolicy.ts` 移植。
-- Rust 通过 `--input-ipc-server`（macOS/Linux 用 Unix socket，Windows 用 named pipe）收发 JSON IPC，回写进度、切换音轨字幕。
-- 画面在 mpv 自己的窗口里，界面用 [uosc](https://github.com/tomasklaen/uosc)，弹幕用 [uosc_danmaku](https://github.com/Tony15246/uosc_danmaku)。
-- Linux 的 deb、rpm 依赖系统 mpv，AppImage 自带。
-
-附录的调研表保留了其他方案的对比。
+- 播放界面由 BoxPlayer 维护，保留地址栏、信息面板、进度条、快捷键、队列、字幕与小窗交互。投屏入口仍仅提示未接入。
+- Windows 通过 wid 绑定播放窗口。Linux 通过 libmpv render API 将画面置于透明 WebView 下方，X11 和 Wayland 共享 GTK 画面层。macOS 使用 NSView。
+- 音频、视频和缩略图共用平台运行库。网盘、媒体服务器、HTTP 请求头、进度与换集由应用管理。
+- Windows 和 Linux 在目标架构上收集运行库，成品需要验证动态依赖、客户端 ABI、蓝光读取和播放进度。
 
 ## 7. 自研下载与上传
 
@@ -566,7 +470,7 @@ electron-updater 和 tauri-plugin-updater 的清单格式、签名方式都不�
 
 ## 9. 决策事项
 
-除第 8 项（AI 工作台，第一版之后再做）和第 9 项（`soia_utils` 分发许可）以外，全部已定（2026-11-05）。
+2026-11-05 的选项记录中，第 8 项 AI 工作台安排在第一版之后。
 
 1. （已定）「保留」列已经全部填完（共 117 项）。
 2. （已定，D11：四项都改回保留）你标成 ✘、但和已保留功能有关的几项，当时的说明如下：
@@ -592,20 +496,19 @@ electron-updater 和 tauri-plugin-updater 的清单格式、签名方式都不�
 
    **结论**：发 deb、rpm、AppImage 三种，和 cc-switch 一样，全部由 Tauri 直接生成。Arch 用户（pacman 那 1075 次下载）改用 AppImage；以后需要的话，可以在 AUR 上放一个把 deb 重新打包的脚本。Flatpak 第一版不做，因为要单独维护清单并通过 Flathub 审核。
 8. AI 工作台（#69、#75）的重新设计：第一版不做。等第一版主体确定后，单独出一份设计文档，内容包括它在新界面里的位置、执行方式（是否还经过 clouddrive-cli）、审批流程，以及和自研传输引擎、AI 搜索的关系。
-9. （待确认，D17）向 soia 作者确认 Windows、Linux 能否随 BoxPlayer 分发 `soia_utils`。macOS 改为自研后不再需要作者的授权服务。
 
 ## 10. 建议的推进顺序（取舍确定后再细化）
 
 1. Rust 基础设施：HTTP 网关与请求头规则、SQLite、设置存储、旧数据导入。
 2. 应用外壳：按第 3 节做主窗口框架（#102）和设置窗口，加上托盘、单实例、深链（OAuth 回调）、更新，参考 cc-switch。
-3. 最小可用版本：文件源（保留的网盘、本地、媒体服务器）、媒体库主界面、播放器（#95，D16）。播放器先在 Windows 上把 soia 整体接进来（`soia_utils` 现成可用），验证带请求头的网盘播放、进度回写、换集；同时在 macOS 上编译带 Frame 补丁的 libmpv，替换渲染层，用 HDR10 和杜比视界样片和 Windows 对比；最后是 Linux（Wayland）。开始前先向 soia 作者确认 `soia_utils` 的分发许可（6.4 第 1 条）。
+3. 最小可用版本覆盖文件源、媒体库、播放窗口和进度回写。按平台验收请求头、换集、字幕和画面显示。
 4. 文件源浏览器：先做浏览、选择、打开和常用文件操作（#14–#16、#103–#110），再接自研下载和上传（第 7 节），最后补网盘专属功能（#111–#117）。
 5. 音乐、阅读、全局搜索等其余保留项。
 6. 第一版发布后：AI 工作台的重新设计与实现（第 9 节第 8 项）。
 
 ## 附录：播放内核调研（2026-11-05）
 
-决定播放器方案之前看过的方案，星数和更新时间来自 GitHub API。最终选择见 D16、D17（soia 的界面和播放逻辑；渲染层 Windows、Linux 用 `soia_utils`，macOS 参照 Frame Player 自研），原方案 A 作为备用（6.8）。
+早期选型记录中的星数和更新时间来自当时的 GitHub API。当前实现见第 6 节。
 
 | 方案 | 代表项目 | 结论 |
 |---|---|---|
@@ -614,7 +517,7 @@ electron-updater 和 tauri-plugin-updater 的清单格式、签名方式都不�
 | WebView 播放 + 服务端转码 | [prayag17/Blink](https://github.com/prayag17/Blink)（1174★，Tauri 2 + React + react-player） | 只适合媒体服务器，不适合网盘直链 |
 | mpv 独立进程 + JSON IPC（**方案 A**） | [nini22P/tauri-plugin-mpv](https://github.com/nini22P/tauri-plugin-mpv)（30★） | 三个平台都可用，最稳 |
 | mpv 画面放在透明 WebView 下面，`--wid` 方式 | [Stremio/stremio-shell-ng](https://github.com/Stremio/stremio-shell-ng)（93★，只支持 Windows）、[nini22P/tauri-plugin-libmpv](https://github.com/nini22P/tauri-plugin-libmpv)（23★） | Windows 可行；Linux 嵌入不工作，macOS 未测 |
-| mpv 画面放在透明 WebView 下面，`--wid` 方式，macOS 打补丁 | [risenxxx/frame-player](https://github.com/risenxxx/frame-player)（52★，GPL-3.0，Windows + macOS，全部开源）；[FengZeng/soia](https://github.com/FengZeng/soia)（210★，渲染层是闭源 `soia_utils`） | **采用**（D16、D17）：soia 提供界面、播放逻辑和 Windows/Linux 渲染层，Frame 提供 macOS 渲染层的做法 |
+| macOS NSView 嵌入 | [Frame Player](https://github.com/risenxxx/frame-player) | 仅沿用 macOS 窗口嵌入补丁，直接调用 libmpv |
 | mpv 画面放在透明 WebView 下面，render API 方式 | [mtaylor45/tauri-plugin-mpv](https://github.com/mtaylor45/tauri-plugin-mpv)（2★） | 只有 Linux 实际跑过，Windows 和 macOS 未验证 |
 | 换成 CEF 内核 | Tauri 3.0 alpha 的 `tauri-runtime-cef`（[文档](https://v3.tauri.app/develop/cef/)）；[jellyfin/jellyfin-desktop](https://github.com/jellyfin/jellyfin-desktop)（5972★，Qt WebEngine + libmpv）；[andrewrabert/jellium-desktop](https://github.com/andrewrabert/jellium-desktop)（1875★，CEF + mpv） | 实验阶段，体积多几百 MB，背离迁移初衷 |
 | libVLC、GStreamer | 没找到活跃的 Tauri 项目 | 嵌入问题相同，分发更重 |

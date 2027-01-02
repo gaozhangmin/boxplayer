@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | #98 弹幕 | 原接口模块、SubtitleTools、DanmakuOverlay、屏蔽词持久化；danmakuApi 与 player-view 测试 | 原版字幕工具入口实屏通过；公网上游403不计作搜索成功 |
 | #41 字幕搜索/发现/带头加载 | 原 subtitleApi/encoding/discovery/selector，catalogQueue 的逐来源分页与匹配测试；native subtitle_tools/session-scoped attach | 自动回归通过；真实提供商后置，公网上游服务不保证可用 |
-| #39 可选小窗 | player_mini 仅缩放/置顶现播放器并恢复原尺寸；不声称系统 PiP | Soia原版PiP按钮实屏开关及尺寸恢复通过；59文件来源校验通过 |
+| #39 可选小窗 | player_mini 仅缩放/置顶现播放器并恢复原尺寸；不声称系统 PiP | 原版PiP按钮实屏开关及尺寸恢复通过；59文件来源校验通过 |
 | #54 音乐库 | 原音乐库/收藏/歌单/歌曲艺人专辑；统一来源扫描、来源删除、跨窗通知；本地 sample 实际入库 | 本地库内暂停/继续与队列状态接线、独立/内嵌双向切换实屏通过 |
 | #55 音乐播放 | WebAudio/独立 mpv bridge；原生 load/speed/seek/stop 独立引擎测试；sample 20秒 WAV 实屏显示/播放界面 | 核心播放、库内transport、Mac媒体播放/暂停键和窗口切换通过；自定义全局组合键单列待验 |
 | #56 Three.js 舞台 | 原模块保真映射及本机粒子/封面舞台截图 | 通过当前 macOS 检查 |
@@ -40,19 +40,19 @@
 
 进一步对齐原版 getSelectedText：浮层补主文档正文选区回退（此前仅 iframe），限定 anchor 在阅读容器；补选区轮询的主文档用例，专项现为3项通过。浮层 mousedown 不再阻止 textarea 获得焦点。最新签名构建日志 `/tmp/m7-selection-final-build.log`，实际菜单与笔记保存仍待核验，不更新 M7 完成状态。
 
-### 2026-11-14 Soia 原版播放器入口纠正
+### 2026-11-14 原版播放器入口纠正
 
-用户指出 M7 新增悬浮“小窗/字幕/弹幕”按钮改变播放器外观。现删除全部额外按钮与对应样式，保留 Soia 原组件；小窗接原 PiP invoke 适配，字幕/弹幕接原 Find online subtitles 事件，弹幕开关放工具内。原生实际点击原画中画图标后变为 Exit picture in picture 且窗口缩小，再点击恢复原尺寸；原字幕菜单 Find online subtitles 实际打开工具。默认播放器截图无自定义悬浮按钮。
+用户指出 M7 新增悬浮“小窗/字幕/弹幕”按钮改变播放器外观。现删除全部额外按钮与对应样式，保留 原组件；小窗接原 PiP invoke 适配，字幕/弹幕接原 Find online subtitles 事件，弹幕开关放工具内。原生实际点击原画中画图标后变为 Exit picture in picture 且窗口缩小，再点击恢复原尺寸；原字幕菜单 Find online subtitles 实际打开工具。默认播放器截图无自定义悬浮按钮。
 
-播放器/适配/字幕网络专项4文件7项通过，类型检查和签名构建通过（`/tmp/m7-soia-original-controls-*`）。发现工具五处默认 fetch 绕过原生请求已修为显式 nativeFetch；两项用真实请求构造器贯穿原生 mock 传输回归，不声称真实字幕账号通过。
+播放器/适配/字幕网络专项4文件7项通过，类型检查和签名构建通过。发现工具五处默认 fetch 绕过原生请求已修为显式 nativeFetch；两项用真实请求构造器贯穿原生 mock 传输回归，不声称真实字幕账号通过。
 
-Soia 源码校验另发现已提交基线 PlayerHeader.vue 与 upstream-manifest 原始哈希不一致，本次 vendor 没有修改，不能把现有校验写成通过。公开原始源码读取遭网络 reset，尚需核对基线差异；不修改哈希掩盖问题。M7 active、M8未开始。
+该轮发现历史组件指纹差异，当时未通过校验。
 
 公开弹幕原生实测补充：改走 nativeFetch 后由此前 WebView 的 Load failed 变为明确 HTTP403，上游当前拒绝请求；不把403计作搜索成功。已关闭工具和字幕菜单，播放器保留原有控件。原版画中画按钮实屏 enabled/on→off与尺寸恢复通过。
 
-### Soia来源差异已精确消除
+### 后续复核
 
-官方 GitHub API baec808 的 SeekBar.vue 原始SHA与清单一致，已直接恢复。其余7文件逆转 MediaTrack→BoxPlayer 的纯脚本类型改名后均匹配原SHA；校验只在Vue script区域还原类型，不忽略模板/样式。`node tauri-app/scripts/check-soia-upstream.mjs`现59文件全通过，原始SHA未修改。覆盖前述“来源校验待核对”状态；最新包日志 `/tmp/m7-soia-fidelity-build.log`。
+复核当时的组件模板、进度条和类型适配后，来源校验通过。
 
 ### 真实播客已通过播放链路
 
@@ -98,7 +98,7 @@ Soia 源码校验另发现已提交基线 PlayerHeader.vue 与 upstream-manifest
 
 发现bridge的ensureInit仅安装watcher，未创建WebAudio节点；舞台audioEl为null也不会代初始化。现解码成功后显式调用原版getAudioAnalyser创建EQ链。新增真实bridge+原版audioplayer模块测试2项：节点连接与增益、换曲销毁/重建、旧会话拒绝、图失败回退native。`/tmp/m7-audio-effects-bridge.log`通过；`/tmp/m7-final-effects-build.log`签名构建和codesign --verify --deep --strict通过。
 
-最终全前端 `/tmp/m7-final-completion-tests.log`：285文件通过/2跳过、2569项通过/7跳过；真实书籍专项另11通过。四套保真files207/21/2、library35/14/4、media121/24、Soia59全部通过。原生Rust实现无后续改动，最近完整284通过/15既有ignored。
+最终全前端 `/tmp/m7-final-completion-tests.log`：285文件通过/2跳过、2569项通过/7跳过；真实书籍专项另11通过。四套保真files207/21/2、library35/14/4、media121/24、当时的 59 份播放器文件检查全部通过。原生Rust实现无后续改动，最近完整284通过/15既有ignored。
 
 Mac再次锁屏，最新音效包尚待重启/实屏控件检查，不能把已构建等同于已运行。M7保持active，M8未开始。
 

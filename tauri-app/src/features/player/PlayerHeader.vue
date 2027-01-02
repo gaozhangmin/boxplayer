@@ -42,7 +42,7 @@ const value = computed(() => {
     const ext = path.split(/[?#]/)[0].match(/\.[a-z0-9]{1,8}$/i)?.[0]
     return ext && !/\.[a-z0-9]{1,8}$/i.test(title) ? title + ext : title
   }
-  return path.replace(/^(?:file:\/\/)?(?:\/(?:Users|home)\/[^/]+|[a-z]:\\Users\\[^\\]+)/i, '~')
+  return path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~')
 })
 const casting = ref(false)
 const menu = ref<{x: number; y: number; start: number; end: number}>()
@@ -73,7 +73,7 @@ function escape(event: KeyboardEvent) {
 onMounted(async () => {
   document.addEventListener('pointerdown', outside, true)
   window.addEventListener('keydown', escape, true)
-  if (!isNative() || !windowButtons.value) return
+  if (!isNative() || props.isMacOs) return
   try {
     const win = getCurrentWindow()
     const read = async () => { maximized.value = await win.isMaximized() }
@@ -103,22 +103,37 @@ function openMenu(e: MouseEvent) {
     y: Math.max(0, Math.min(e.clientY, innerHeight - 190)),
     start: input.selectionStart ?? 0, end: input.selectionEnd ?? 0 }
 }
-const commands = ['playerCut', 'playerCopy', 'playerPaste', 'playerDelete', 'playerSelectAll'] as const
-async function edit(command: typeof commands[number]) {
+const commands = computed(() => locked.value
+  ? ['playerCopy', 'playerSelectAll'] as const
+  : ['playerCopy', 'playerCut', 'playerPaste', 'playerDelete', 'playerSelectAll'] as const)
+async function edit(command: typeof commands.value[number]) {
   const el = address.value
   if (!el || !menu.value) return
   const { start, end } = menu.value
   menu.value = undefined
-  el.focus()
-  if (command === 'playerSelectAll') return el.select()
+  if (command === 'playerSelectAll') {
+    el.focus()
+    el.select()
+    return
+  }
   const original = el.value
   try {
     if (command === 'playerCopy' || command === 'playerCut') {
-      await navigator.clipboard.writeText(original.slice(start, end))
+      const selection = original.slice(start, end)
+      if (!selection && command === 'playerCut') return
+      if (!original) return
+      try {
+        await navigator.clipboard.writeText(selection || original)
+      } catch (error) {
+        el.setSelectionRange(selection ? start : 0, selection ? end : original.length)
+        if (!document.execCommand?.('copy')) throw error
+      }
     }
     if (command === 'playerCopy' || locked.value) return
     const text = command === 'playerPaste' ? await navigator.clipboard.readText() : ''
+    if (command === 'playerPaste' && !text) return
     if (disposed || locked.value || el.value !== original) return
+    el.focus()
     el.setRangeText(text, start, end, 'end')
     emit('update:url', el.value)
   } catch (error) { emit('window-error', error) }
@@ -127,10 +142,10 @@ async function edit(command: typeof commands[number]) {
 
 <template>
   <div class="top-bar" :class="{compact: compactModeEnabled, traffic: compactModeEnabled && isMacOs && !isFullscreen}">
-    <form class="top-bar__row" @submit.prevent="emit('load-file')">
+    <form class="top-bar__row" @submit.prevent="!isLoading && emit('load-file')">
       <div class="top-bar__content">
         <BpTooltip v-if="isFileLoaded || !compactModeEnabled" :title="t('playerInfo') + ' (I)'" placement="bottom" :delay="250">
-          <button type="button" class="top-bar__info" :aria-label="t('playerInfo')" :aria-pressed="isInfoOpen" @click="emit('toggle-info')">
+          <button type="button" class="top-bar__info" :disabled="!isFileLoaded" :aria-label="t('playerInfo')" :aria-pressed="isInfoOpen" @click="emit('toggle-info')">
             <Info :size="20" :stroke-width="1.75"/>
           </button>
         </BpTooltip>
@@ -139,7 +154,7 @@ async function edit(command: typeof commands[number]) {
           :placeholder="t('playerUrlPlaceholder')" spellcheck="false" autocomplete="off"
           @input="emit('update:url', ($event.target as HTMLInputElement).value)"
           @mousedown="($event.button === 2 || $event.ctrlKey || locked) && $event.preventDefault()"
-          @focus="focused = true" @blur="focused = false" @contextmenu.prevent="openMenu">
+          @touchstart="locked && $event.preventDefault()" @focus="focused = true" @blur="focused = false" @contextmenu.prevent="openMenu">
         <div class="cast-popover">
           <BpTooltip :title="t('playerCast')" placement="bottom" :delay="250">
             <button class="top-bar__action cast-popover__trigger" type="button" :aria-label="t('playerCast')" :aria-expanded="casting" @click="toggleCast(!casting)">
@@ -155,7 +170,7 @@ async function edit(command: typeof commands[number]) {
           </section>
         </div>
         <BpTooltip :title="t(isUrlModified ? 'playerPlayUrl' : 'playerOpenFile')" placement="bottom" :delay="250">
-          <button type="button" class="top-bar__action" :aria-label="t(isUrlModified ? 'playerPlayUrl' : 'playerOpenFile')"
+          <button type="button" class="top-bar__action" :disabled="isUrlModified && isLoading" :aria-label="t(isUrlModified ? 'playerPlayUrl' : 'playerOpenFile')"
             @click="isUrlModified ? emit('load-file') : emit('open-file-picker')">
             <component :is="isUrlModified ? Play : FolderOpen" :size="20" :stroke-width="1.75"/>
           </button>
@@ -169,7 +184,7 @@ async function edit(command: typeof commands[number]) {
     </form>
     <div v-if="menu" role="menu" class="address-actions" :style="{left: menu.x+'px', top: menu.y+'px'}" @mousedown.prevent>
       <button v-for="command in commands" :key="command" type="button" role="menuitem"
-        :disabled="(locked && command !== 'playerCopy' && command !== 'playerSelectAll') || (menu.start === menu.end && command !== 'playerPaste' && command !== 'playerSelectAll')"
+        :disabled="menu.start === menu.end && (command === 'playerCut' || command === 'playerDelete')"
         @click="edit(command)">{{ t(command) }}</button>
     </div>
     <PlayerDetails v-if="snapshot && isInfoOpen" :snapshot="snapshot" :stats="stats" :rows="statsRows"/>

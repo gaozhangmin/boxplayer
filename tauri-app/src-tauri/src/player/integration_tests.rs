@@ -88,6 +88,18 @@ fn test_mpv_runtime() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.local/runtime/macos")
 }
 
+#[cfg(target_os = "windows")]
+#[test]
+#[ignore = "Requires packaged Windows libmpv"]
+fn libmpv_reopens_independent_windows_sessions() {
+    let runtime = test_mpv_runtime();
+    for _ in 0..12 {
+        let mut player = ffi::Mpv::new(&runtime, None).unwrap();
+        assert_eq!(player.string("pause").as_deref(), Some("yes"));
+        player.set("pause", "no").unwrap();
+    }
+}
+
 #[test]
 #[ignore = "Requires prepared libmpv runtime and ffmpeg"]
 fn libmpv_applies_every_step_in_a_seek_burst() {

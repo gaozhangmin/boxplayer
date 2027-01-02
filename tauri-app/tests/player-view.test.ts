@@ -592,3 +592,42 @@ it('closes the cast panel on escape without connecting to a device', async () =>
     expect(wrapper.find('.cast-popover__panel').exists()).toBe(false)
   } finally { wrapper.unmount() }
 })
+
+it('copies the whole locked title without exposing editing commands', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { userAgent: 'Windows NT', platform: 'Win32', clipboard: { writeText } })
+  vi.mocked(native.playerState).mockResolvedValue({ ...initial, displayPath: 'C:\\Users\\demo\\Test.mp4' })
+  const view = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    const input = view.get<HTMLInputElement>('.top-bar__input')
+    expect(input.element.value).toBe('C:\\Users\\demo\\Test.mp4')
+    input.element.setSelectionRange(0, 0)
+    await input.trigger('contextmenu', { clientX: 10, clientY: 20 })
+    const actions = view.findAll('.address-actions button')
+    expect(actions).toHaveLength(2)
+    await actions[0].trigger('click')
+    expect(writeText).toHaveBeenCalledWith(input.element.value)
+    expect(view.find('.address-actions').exists()).toBe(false)
+  } finally { view.unmount() }
+})
+
+it('keeps an address selection on empty paste and replaces only that selection on paste', async () => {
+  const readText = vi.fn().mockResolvedValueOnce('').mockResolvedValueOnce('two')
+  vi.stubGlobal('navigator', { userAgent: 'Windows NT', platform: 'Win32', clipboard: { readText } })
+  const view = mount(Player, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    listener({ payload: { ...initial, sequence: 9, state: 'idle' } })
+    await flushPromises()
+    const input = view.get<HTMLInputElement>('.top-bar__input')
+    await input.setValue('https://one.invalid/file.mkv')
+    input.element.setSelectionRange(8, 11)
+    for (const host of ['one', 'two']) {
+      await input.trigger('contextmenu', { clientX: 10, clientY: 20 })
+      await view.findAll('.address-actions button')[2].trigger('click')
+      await flushPromises()
+      expect(input.element.value).toBe(`https://${host}.invalid/file.mkv`)
+    }
+  } finally { view.unmount() }
+})

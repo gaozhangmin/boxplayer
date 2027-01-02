@@ -8,7 +8,7 @@
 
 | 实施计划M7验收条件 | 当前证据与边界 |
 | --- | --- |
-| 字幕/弹幕入口及媒体/字幕头一致 | Soia原版字幕菜单Find online subtitles实屏打开工具；五处请求走nativeFetch；subtitleApi/discovery/encoding/selector与native带头会话/刷新回归；弹幕解析/屏蔽回归。公开服务实测HTTP403明确记录，不把403当搜索成功；真实提供商后置。 |
+| 字幕/弹幕入口及媒体/字幕头一致 | 原版字幕菜单Find online subtitles实屏打开工具；五处请求走nativeFetch；subtitleApi/discovery/encoding/selector与native带头会话/刷新回归；弹幕解析/屏蔽回归。公开服务实测HTTP403明确记录，不把403当搜索成功；真实提供商后置。 |
 | 音乐入口真实文件可打开 | sample.wav原生播放及暂停、seek、队列接线；独立mpv音频引擎真实load/speed/seek/stop测试通过，音乐/视频引擎独立。WebView解码优先，失败回退mpv。 |
 | 音乐库/舞台/窗口 | 原版库、歌曲/艺人/专辑/歌单/队列/封面模块复用；本地统一扫描实际入库；Three.js舞台实屏；控制栏按钮分离/返回，独立窗只显示播放器，0:16/0:20暂停进度及80%音量保留。切换存在短暂重载，不承诺无缝。 |
 | 歌词与独立透明窗口 | 原版歌词搜索/自定义/同步模块接原生传输，timeline/富配置回归；用户确认桌面流光实际显示、移开鼠标只剩透明文字、悬浮显示设置；字号/配色同步组件回归。公开歌词供应商命中率及真实服务最终结果未逐个实测。 |
@@ -21,14 +21,14 @@
 | Office/代码/图片/MHTML | 实际文件入口DOCX正文、XLSX工作表、JSON文本、PNG图像、MHTML安全正文通过；原生asset范围、Range、回收、安全过滤回归。 |
 | 受限外部工具缺失可诊断 | 实际DOCX转换入口明确提示缺少本机LibreOffice；固定程序、隔离profile、限时限大小、owner与迟到结果回归。没有安装LibreOffice，不声称已执行真实Office→PDF转换。 |
 | 网页预览UA/Referer | 原生loopback实测请求头，URL拒绝与远端命令隔离回归。 |
-| 可选小窗 | 使用Soia原版PiP按钮，原生缩小至480×270并恢复原尺寸；称小窗，不冒称系统PiP。 |
+| 可选小窗 | 使用原版PiP按钮，原生缩小至480×270并恢复原尺寸；称小窗，不冒称系统PiP。 |
 
 ## 最终自动检查与产物
 
 - 全前端：`/tmp/m7-final-completion-tests.log`，285文件通过/2跳过，2569测试通过/7明确跳过。真实作品/播客用例在常规全量中不自动联网，跳过不计通过。
 - 真实书籍加reader专项：`/tmp/m7-final-reader-validation.log`，3文件11项通过，无跳过。
 - 后端：`/tmp/m7-final-all-native.log`，284通过、15既有ignored。独立音频引擎ignored用例先前已单独执行通过；未用15ignored冒充全通过。后续仅前端变化。
-- 源码保真：files207映射/21 exact/2assets；library35/14/4；media121/24；Soia59。用户明确要求的改造有精确adaptation记录，窗口插槽还原后比较原模板。
+- 源码保真：files207映射/21 exact/2assets；library35/14/4；media121/24；当时的播放器文件 59 份。用户明确要求的改造有精确adaptation记录，窗口插槽还原后比较原模板。
 - typecheck、签名debug构建和`codesign --verify --deep --strict`通过；日志`/tmp/m7-final-effects-build.log`。
 - 最终可执行SHA256：`3b541eeaf00c6e4966d1a91d58f4d50593dc8f750054116c1a230475d528f8e5`；包名BoxPlayer Dev.app、313.77MiB。通过原生Quit→确认退出→完整bundle路径启动，独立开发数据目录。
 

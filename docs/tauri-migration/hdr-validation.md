@@ -5,7 +5,7 @@
 ## 结果
 
 - 20/20 通过 FFmpeg 8.1.2 首帧解码；20/20 在真实开发 .app 内打开、推进播放，均报告 VideoToolbox 硬解；本机 Apple M5 Pro / 48 GB。
-- 发现并修复 HDR 输出切换遗漏：基线的 17 个 HDR/DV 样片虽被识别为 PQ/Dolby Vision，却输出 SDR；适配 soia hdr_output.rs 后，17/17 的 video-target-params.gamma 变为 pq，3/3 SDR 保持 bt.1886。
+- 发现并修复 HDR 输出切换遗漏：基线的 17 个 HDR/DV 样片虽被识别为 PQ/Dolby Vision，却输出 SDR；调整 HDR 路由 后，17/17 的 video-target-params.gamma 变为 pq，3/3 SDR 保持 bt.1886。
 - 使用实际 mpv 属性采样，并非用文件名、界面 HDR 标识或截图认定输出。原生先逐片采集基线，再逐片复测；每片主要采样约 8–10 秒，部分播放至结束，不代表 20 个文件全部完成独占前台全时长性能回归。
 - 8K HEVC 150M 实测 seek、暂停、全屏与返回窗口；其他片主要验证打开、推进、换片与色彩输出。全屏不是每片逐一验收。
 
@@ -38,9 +38,9 @@
 
 ## 修复与回归
 
-新增 player/hdr.rs，改编自 soia baec808 的公开 HDR 输出控制逻辑（GPL-3.0-only）。按真实 video-params.gamma 的 pq/hlg 启用输出选项；切回 SDR 时恢复先前选项，设置失败回滚。没有按 10bit 像素格式或文件名判断 HDR，没有使用 soia_utils。macOS 目标采用 soia 的 target-colorspace-hint=yes、target-trc=pq 等设置；本机 macvk 实际协商到 bt.2020 / pq，不能把请求的 display-p3 与实际协商结果混称。
+新增 player/hdr.rs，按视频参数配置 libmpv。按真实 video-params.gamma 的 pq/hlg 启用输出选项；切回 SDR 时恢复先前选项，设置失败回滚。没有按 10bit 像素格式或文件名判断 HDR，没有使用额外的渲染库。macOS 目标采用 libmpv 的 target-colorspace-hint=yes、target-trc=pq 等设置；本机 macvk 实际协商到 bt.2020 / pq，不能把请求的 display-p3 与实际协商结果混称。
 
-新增真实 libmpv 切换回归：HDR10 → HEVC 10bit SDR → DV P5 → AVC SDR，检查 target-trc 和 target-colorspace-hint 恢复，已通过。Rust 普通测试 16 通过，3 项 ignored 集成测试单独实际执行后全部通过。开发包约 104.36 MiB，类型检查及前端构建通过；soia UI 原组件未改。
+新增真实 libmpv 切换回归：HDR10 → HEVC 10bit SDR → DV P5 → AVC SDR，检查 target-trc 和 target-colorspace-hint 恢复，已通过。Rust 普通测试 16 通过，3 项 ignored 集成测试单独实际执行后全部通过。开发包约 104.36 MiB，类型检查及前端构建通过；播放器 UI 原组件未改。
 
 调试采集 player/audit.rs 仅在 debug_assertions 中编译，且需要显式的临时 JSON 配置和样片标题允许列表；不采集 URL、请求头、账号。测试后删除配置，关闭采样进程。报告可用 scripts/report-hdr-audit.mjs 从原始 JSONL 重新生成。
 

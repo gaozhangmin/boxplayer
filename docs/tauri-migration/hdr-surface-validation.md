@@ -31,7 +31,7 @@ scripts/generate-hdr-charts.py 生成 testVideo/calibration 下三段 1080p/10bi
 
 ## 回归与边界
 
-Rust 普通测试 16 通过、3 ignored；本轮单独重跑 HDR→SDR 选项恢复集成测试通过。cargo check、fmt、debug .app 构建通过，包约 104.43 MiB。soia 原组件未改。测试结束关闭采样进程并删除临时启用配置。
+Rust 普通测试 16 通过、3 ignored；本轮单独重跑 HDR→SDR 选项恢复集成测试通过。cargo check、fmt、debug .app 构建通过，包约 104.43 MiB。原组件未改。测试结束关闭采样进程并删除临时启用配置。
 
 原 20 文件的 VideoToolbox/掉帧结果仍以原专项报告为准；FFV1 测试图采用软件解码，不计入该硬解结论。Windows/Linux/macOS Intel 未运行；Electron、Apple 原生 macOS/iOS/iPadOS/tvOS、Android 手机/平板/TV 均未修改或代验。
 
