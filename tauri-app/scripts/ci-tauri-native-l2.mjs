@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { measureDirectoryArtwork, startDirectoryFixture } from './ci-tauri-directory-l2.mjs'
 import { measureSearchPage, startSearchFixture } from './ci-tauri-search-l2.mjs'
+import { diagnoseFailedTimeline, preserveTimelineFailure } from './ci-tauri-timeline-color-diagnostic.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const tauriAppRoot = resolve(scriptDir, '..')
@@ -320,7 +321,19 @@ async function verifyPlayerTimeline(sessionId, platform) {
       || Math.abs(afterRelease.position - nextPaused.position) > 0.3) {
       throw new Error(`The previous drag changed the new episode: ${JSON.stringify({ nextPaused, afterRelease })}`)
     }
-    const nextColor = await waitForFrameColor(platform, 'magenta', 'green')
+    let nextColor
+    try {
+      nextColor = await waitForFrameColor(platform, 'magenta', 'green')
+    } catch (error) {
+      if (platform !== 'linux' || process.env.BOXPLAYER_SYNTHETIC_L2_DIAGNOSTIC !== '1') throw error
+      await preserveTimelineFailure(error, () => diagnoseFailedTimeline({
+        originalError: error,
+        expected: nextPaused,
+        state: () => wdInvoke(sessionId, 'player_state', {}, AbortSignal.timeout(5000)),
+        capture: () => wdInvoke(sessionId, 'video_notes_capture_frame', {}, AbortSignal.timeout(5000)),
+        screen: () => screenColors(platform),
+      }))
+    }
     return {
       before: paused.position, target: seeked.position, releaseToPositionMs, releaseToColorMs,
       seekBursts,
