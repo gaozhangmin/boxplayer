@@ -1,31 +1,20 @@
 name: Tauri Cross-OS UI & Playback QA
 
 on:
-  push:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
   workflow_dispatch:
     inputs:
+      expected_wrapper_sha:
+        description: Exact reviewed QA wrapper SHA
+        required: true
+        type: string
       run_playback_tests:
-        description: Run headless libmpv playback integration tests
-        required: false
+        description: Run required headless libmpv playback integration tests
+        required: true
         default: true
         type: boolean
-  pull_request:
-    branches:
-      - main
-      - 'fleet/**'
-    paths:
-      - 'tauri-app/**'
-      - '.github/workflows/tauri-qa.yml'
-      - '.github/workflows/tauri-release.yml'
-      - '.github/workflows/macos-native.yml'
+
+permissions:
+  contents: read
 
 jobs:
   tauri-typecheck:
@@ -36,6 +25,39 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Verify immutable QA source and approved test scope
+        shell: bash
+        env:
+          RUN_PLAYBACK_TESTS: ${{ inputs.run_playback_tests }}
+          EXPECTED_WRAPPER_SHA: ${{ inputs.expected_wrapper_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/qa/tauri-115-baidu-rebased-20270102
+          test "$RUN_PLAYBACK_TESTS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED_WRAPPER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = f2a590f9becf105ef9467c662579419631929057
+          test "$(git rev-parse HEAD^^)" = 5d9588f973dc8f95a75768a3dea99d5d08bb86f3
+          test "$(git rev-parse HEAD^^^)" = 6a679059c0abc19037366d8e17a84885a66e0dc9
+          test "$(git diff --name-only HEAD^^^ HEAD^^)" = "$(printf '%s\n' tauri-app/src-tauri/src/baidu.rs tauri-app/src-tauri/src/commands.rs tauri-app/tests/media-refresh.test.ts)"
+          test "$(git diff --name-only HEAD^^ HEAD^)" = "$(printf '%s\n' tauri-app/src-tauri/src/commands.rs tauri-app/src-tauri/src/drive115.rs)"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/tauri-qa.yml
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/aliyun_web.rs)" = 47c5d3f95f28a05a2c9dea249143b46f4f705bb8
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/baidu.rs)" = 1bc7d229474c4a08dabf38137ed789cb7753528e
+          test "$(git rev-parse HEAD^^:tauri-app/src-tauri/src/commands.rs)" = aedc215823745d10bb85053e7ba47e686017e3ec
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/commands.rs)" = bbb7c852834173553bdeb2e03a0d96ad64686c75
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/drive115.rs)" = 48d959746842cbca7755f41a172b6227ee7de8de
+          test "$(git rev-parse HEAD:tauri-app/tests/media-refresh.test.ts)" = d8997df61ef8e22c3a7732e043ec7c3009146bda
+          test "$(git rev-parse HEAD:tauri-app/src/features/media/electron/layout/PageMusic.vue)" = d1e2c6e522b11222890a076dece6d496072094d7
+          test "$(git rev-parse HEAD:tauri-app/src/features/music/queueOrder.ts)" = 108181dc7682c0e53b25093fc42d4cc29fc2e929
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/queue-order.test.ts)" = 3183b136552baa34add5fad890255611c94df060
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/resident-player-load.test.ts)" = ee6c04a01f1afcdd1358fe5accb85d6f0878ccd8
+          echo "QA product=f2a590f9becf105ef9467c662579419631929057 wrapper=$GITHUB_SHA; all nine exact product blobs and workflow-only overlay verified"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -59,8 +81,12 @@ jobs:
           pnpm --ignore-workspace install --frozen-lockfile
           pnpm typecheck
           node scripts/check-player-runtime.mjs
+          pnpm exec vitest run tests/media-refresh.test.ts
+          pnpm exec vitest run tests/mineradio/queue-order.test.ts
+          pnpm exec vitest run tests/mineradio/resident-player-load.test.ts -t 'restores the actual player shuffle queue after insert/remove'
 
   tauri-qa:
+    needs: tauri-typecheck
     name: Tauri QA & package (${{ matrix.os_id }})
     strategy:
       fail-fast: false
@@ -81,6 +107,38 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: tauri-app
+          fetch-depth: 4
+          persist-credentials: false
+
+      - name: Verify immutable QA source and approved test scope
+        shell: bash
+        env:
+          RUN_PLAYBACK_TESTS: ${{ inputs.run_playback_tests }}
+          EXPECTED_WRAPPER_SHA: ${{ inputs.expected_wrapper_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/qa/tauri-115-baidu-rebased-20270102
+          test "$RUN_PLAYBACK_TESTS" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED_WRAPPER_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = f2a590f9becf105ef9467c662579419631929057
+          test "$(git rev-parse HEAD^^)" = 5d9588f973dc8f95a75768a3dea99d5d08bb86f3
+          test "$(git rev-parse HEAD^^^)" = 6a679059c0abc19037366d8e17a84885a66e0dc9
+          test "$(git diff --name-only HEAD^^^ HEAD^^)" = "$(printf '%s\n' tauri-app/src-tauri/src/baidu.rs tauri-app/src-tauri/src/commands.rs tauri-app/tests/media-refresh.test.ts)"
+          test "$(git diff --name-only HEAD^^ HEAD^)" = "$(printf '%s\n' tauri-app/src-tauri/src/commands.rs tauri-app/src-tauri/src/drive115.rs)"
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/tauri-qa.yml
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/aliyun_web.rs)" = 47c5d3f95f28a05a2c9dea249143b46f4f705bb8
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/baidu.rs)" = 1bc7d229474c4a08dabf38137ed789cb7753528e
+          test "$(git rev-parse HEAD^^:tauri-app/src-tauri/src/commands.rs)" = aedc215823745d10bb85053e7ba47e686017e3ec
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/commands.rs)" = bbb7c852834173553bdeb2e03a0d96ad64686c75
+          test "$(git rev-parse HEAD:tauri-app/src-tauri/src/drive115.rs)" = 48d959746842cbca7755f41a172b6227ee7de8de
+          test "$(git rev-parse HEAD:tauri-app/tests/media-refresh.test.ts)" = d8997df61ef8e22c3a7732e043ec7c3009146bda
+          test "$(git rev-parse HEAD:tauri-app/src/features/media/electron/layout/PageMusic.vue)" = d1e2c6e522b11222890a076dece6d496072094d7
+          test "$(git rev-parse HEAD:tauri-app/src/features/music/queueOrder.ts)" = 108181dc7682c0e53b25093fc42d4cc29fc2e929
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/queue-order.test.ts)" = 3183b136552baa34add5fad890255611c94df060
+          test "$(git rev-parse HEAD:tauri-app/tests/mineradio/resident-player-load.test.ts)" = ee6c04a01f1afcdd1358fe5accb85d6f0878ccd8
+          echo "QA product=f2a590f9becf105ef9467c662579419631929057 wrapper=$GITHUB_SHA; all nine exact product blobs and workflow-only overlay verified"
 
       - uses: pnpm/action-setup@v3
         with:
@@ -139,6 +197,17 @@ jobs:
         shell: bash
         working-directory: tauri-app
         run: bash scripts/stage-linux-mpv.sh
+
+      - name: Verify standard macOS 15 ARM64 runner
+        if: matrix.os_id == 'macos'
+        shell: bash
+        run: |
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
 
       - name: Build the same macOS playback runtime as Release
         if: matrix.os_id == 'macos'
@@ -269,14 +338,27 @@ jobs:
           if (-not (Test-Path $executable)) { throw "The installer did not package the BoxPlayer executable" }
           "BOXPLAYER_L2_BINARY=$executable" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload QA package
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-qa-package-${{ matrix.os_id }}
-          path: tauri-app/.local/ci-packages/
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 7
+      - name: Run exact 115 cancellation, Baidu HTTP evidence, Aliyun session and signed-upload Rust regressions
+        shell: bash
+        working-directory: tauri-app
+        run: |
+          set -euo pipefail
+          pnpm exec vitest run tests/media-refresh.test.ts
+          for test_name in \
+            drive115::diagnostic_tests::diagnostics_only_extract_nonzero_numeric_codes \
+            drive115::diagnostic_tests::cancelled_refresh_does_not_reserve_immediately_available_turn \
+            drive115::diagnostic_tests::cancelled_refresh_leaves_queued_and_sleeping_turns_without_advancing_deadline \
+            drive115::diagnostic_tests::scoped_cancelled_media_refresh_reaches_production_rate_gate \
+            drive115::diagnostic_tests::concurrent_open_requests_are_spaced \
+            commands::media_refresh_tests::baidu_source_http_evidence_survives_refresh_delivery \
+            aliyun_web::tests::successful_web_response_with_null_error_fields_is_not_a_failure \
+            aliyun_web::tests::web_session_only_publishes_valid_response_on_initial_and_retry_paths \
+            transfer::upload::tests::aliyun_signed_storage_accepts_only_public_presigned_multipart_put
+          do
+            cargo test --locked --manifest-path src-tauri/Cargo.toml "$test_name" -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/provider-focused.log"
+            grep -F "test $test_name ... ok" "$RUNNER_TEMP/provider-focused.log"
+            grep -F "test result: ok. 1 passed; 0 failed; 0 ignored" "$RUNNER_TEMP/provider-focused.log"
+          done
 
       - name: Cache tauri-driver
         if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id != 'macos' }}
@@ -324,14 +406,6 @@ jobs:
           PLAYWRIGHT_MODULE_PATH: ${{ runner.temp }}/pw-runner/node_modules/playwright
           BOXPLAYER_UI_OUT_DIR: ${{ runner.temp }}/tauri-ui-screenshots
         run: node scripts/ci-ui-smoke.mjs
-
-      - name: Upload L1 Tauri UI screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-ui-screenshots-${{ matrix.os_id }}
-          path: ${{ runner.temp }}/tauri-ui-screenshots
-          if-no-files-found: warn
 
       - name: Run L2 Native Tauri Window E2E (Windows Edge WebDriver)
         if: ${{ !cancelled() && steps.package.outcome == 'success' && matrix.os_id == 'windows' }}
@@ -403,14 +477,6 @@ jobs:
         env:
           BOXPLAYER_L2_OUT_DIR: ${{ runner.temp }}/tauri-native-l2
         run: node scripts/ci-tauri-native-l2.mjs --mode macos-native
-
-      - name: Upload L2 Native Tauri screenshots & summary
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: tauri-native-l2-${{ matrix.os_id }}
-          path: ${{ runner.temp }}/tauri-native-l2
-          if-no-files-found: warn
 
       - name: Run frontend and sidecar unit tests
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
