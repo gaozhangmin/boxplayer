@@ -17,7 +17,7 @@ Windows 和 Linux 的 QA 与发行流程共用平台暂存脚本和 `verify-pack
 
 Windows 和 Linux 端稀疏检出 `tauri-app/`，用合成应用注册配置调用 Tauri CLI。Windows 使用 LZMA 生成 NSIS 安装程序。Windows 从 MSYS2 CLANG64 或 CLANGARM64、Linux 从 Ubuntu 软件包收集 libmpv 及其动态依赖。Windows 与 Linux 原生窗口测试运行从安装器提取的程序，打开生成的样片并检查视频尺寸和播放进度。工作流核对原生程序和 sidecar，并运行前端、sidecar、Rust、UI 与播放器测试。
 
-发行工作流在上传产物前，从每个最终 NSIS、DEB、RPM 和 AppImage 安装包中验证运行库。检查已暂存的依赖是否都进入包内。Linux 还逐一核对包内共享库和别名的 ELF 架构，防止系统同名库掩盖随包库错误。对应原生架构加载 libmpv 并调用公开的客户端 API，确认生成样片的播放时间推进。恢复既有草稿时同样要求来源工作流的四个构建任务均已通过这一步；来源未执行、跳过或失败均停止。
+发行工作流在上传产物前，从每个最终 NSIS、DEB、RPM 和 AppImage 安装包中验证运行库。检查已暂存的依赖是否都进入包内。Linux 随包提供部分桌面环境缺少的 libXpresent.so.1，核心 X11 库仍由系统提供。Linux 还逐一核对包内共享库和别名的 ELF 架构，防止系统同名库掩盖随包库错误。对应原生架构加载 libmpv 并调用公开的客户端 API，确认生成样片的播放时间推进。恢复既有草稿时同样要求来源工作流的四个构建任务均已通过这一步；来源未执行、跳过或失败均停止。
 
 手动运行发行工作流时，可指定 `verify_only=true` 执行相同的打包和验证。产物只保存在工作流中，GitHub Release 保持原状。
 

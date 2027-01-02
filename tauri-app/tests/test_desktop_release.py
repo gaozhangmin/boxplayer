@@ -13,6 +13,26 @@ dispatch = runpy.run_path(str(APP / "scripts/dispatch-macos.py"))
 
 
 class DesktopRelease(unittest.TestCase):
+    def test_linux_stages_present_extension_without_host_x11(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = (APP / "scripts/stage-linux-mpv.sh").read_text()
+            script = script.replace('/usr/lib/$(gcc -print-multiarch)', tmp)
+            for name in ("libmpv.so.2", "libbluray.so.2", "libudfread.so.0"):
+                (root / name).touch()
+            mocks = """
+ldd() {
+    echo "libXpresent.so.1 => $1 (0x01)"
+    echo "libX11.so.6 => $1 (0x02)"
+}
+patchelf() { :; }
+dpkg-query() { :; }
+"""
+            subprocess.run(["bash", "-c", mocks + script], cwd=root, check=True)
+            runtime = root / ".local/runtime/linux"
+            self.assertTrue((runtime / "libXpresent.so.1").is_file())
+            self.assertFalse((runtime / "libX11.so.6").exists())
+
     def test_require_successful_native_playback(self):
         run = dict(display_title="desktop-test", head_branch="main", event="workflow_dispatch",
                    actor={"login": "gaozhangmin"}, path=".github/workflows/desktop-runtime.yml",

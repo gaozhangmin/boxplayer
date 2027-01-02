@@ -21,6 +21,8 @@ done | awk '/=> not found/ {print > "/dev/stderr"; exit 1} /=> \// {print $1, $3
 while read -r soname source; do
   case "$soname" in
     libc.so.*|libm.so.*|libmvec.so.*|libdl.so.*|libpthread.so.*|libresolv.so.*|librt.so.*|libutil.so.*|libanl.so.*|libnss_*.so.*|libstdc++.so.*|libgcc_s.so.*) continue ;;
+    # Optional X extension missing on clean desktops, required by libmpv.
+    libXpresent.so.*) ;;
     libGL*.so.*|libEGL*.so.*|libvulkan.so.*|libdrm*.so.*|libgbm.so.*|libwayland-*.so.*|libX*.so.*|libxcb*.so.*|libpulse*.so.*|libasound.so.*|libglib-*.so.*|libgobject-*.so.*|libgio-*.so.*) continue ;;
   esac
   cp -L "$source" "$runtime/$soname"
