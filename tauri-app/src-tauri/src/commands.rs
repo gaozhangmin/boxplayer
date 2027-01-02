@@ -1600,6 +1600,44 @@ mod media_refresh_tests {
     }
 
     #[test]
+    fn baidu_source_http_evidence_survives_refresh_delivery() {
+        for (status, body, expected_status) in [
+            (401, br#"{"errno":0}"#.as_slice(), Some(401)),
+            (403, br#"{"errno":0}"#.as_slice(), Some(403)),
+            (429, b"not json".as_slice(), Some(429)),
+            (503, b"not json".as_slice(), Some(503)),
+            (302, br#"{"errno":403}"#.as_slice(), None),
+            (204, b"".as_slice(), None),
+            (200, br#"{"errno":403}"#.as_slice(), None),
+            (200, br#"{"errno":-6}"#.as_slice(), None),
+            (200, b"not json".as_slice(), None),
+        ] {
+            let provider_error = crate::baidu::decode_metadata_response(status, body).unwrap_err();
+            assert_eq!(provider_error.code, "BAIDU");
+            assert!(!provider_error.retryable);
+            let public = serde_json::to_value(&provider_error).unwrap();
+            let observed = public.get("sourceHttpStatus").and_then(serde_json::Value::as_u64);
+            assert_eq!(observed, expected_status.map(u64::from));
+            // The WebView forwards only numeric 4xx/5xx evidence, not provider errno or text.
+            // This is also covered by the Baidu media-refresh frontend fixtures.
+            let failure = observed.map(|http_status|
+                serde_json::from_value::<RefreshFailure>(serde_json::json!({"httpStatus": http_status})).unwrap());
+            let (send, mut waiting) = tokio::sync::oneshot::channel();
+            let pending = Mutex::new(HashMap::from([("baidu".to_owned(), request(send))]));
+            deliver_media_refresh(&pending, "baidu", None, Some(provider_error.message), failure);
+            let error = waiting.try_recv().unwrap().err().unwrap();
+            assert_eq!(error.code, "PROVIDER_PENDING");
+            assert_eq!(error.source_http_status, expected_status);
+            let context = crate::playback_diagnostics::FailureContext::from_resolution(&error, 272);
+            assert_eq!(context.http_status, expected_status);
+            assert_eq!(context.http_status_source, expected_status.map(|_| "source_api"));
+            assert_eq!(context.gateway_error.as_deref(), Some("provider_pending"));
+        }
+        let success = crate::baidu::decode_metadata_response(200, br#"{"errno":0,"list":[{"fs_id":9007199254740993}]}"#).unwrap();
+        assert_eq!(success["list"][0]["fs_id"].as_u64(), Some(9007199254740993));
+    }
+
+    #[test]
     fn an_active_resolution_failure_reaches_the_requester() {
         let (send, mut waiting) = tokio::sync::oneshot::channel();
         let pending = Mutex::new(HashMap::from([("active".into(), request(send))]));

@@ -101,6 +101,21 @@ describe('playback media refresh', () => {
     } finally { stop() }
   })
 
+  it.each([
+    [{ code: 'BAIDU', sourceHttpStatus: 403, message: '百度取链请求失败' }, { httpStatus: 403 }],
+    [{ code: 'BAIDU', sourceHttpStatus: 503, message: '百度取链请求失败' }, { httpStatus: 503 }],
+    [{ code: 'BAIDU', message: '百度取链返回错误，请重新登录或检查下载权限（errno=403）' }, undefined],
+  ] as const)('forwards only actual Baidu source HTTP evidence for %j', async (error, failure) => {
+    resolve.mockRejectedValueOnce(error)
+    const stop = await listenForMediaRefresh({ accounts: [{ ...account, providerId: 'baidu' }], refresh })
+    try {
+      emit('media:refresh-request', { ...request, fileId: '9007199254740993' })
+      await vi.waitFor(() => expect(nativeCall).toHaveBeenCalledWith('media_refresh_complete', {
+        requestId: request.requestId, media: null, error: error.message, ...(failure && { failure }),
+      }))
+    } finally { stop() }
+  })
+
   it('forwards provider failure message when resolution throws before cancellation', async () => {
     resolve.mockRejectedValueOnce(new Error('123 下载地址请求失败（5113）'))
     const stop = await listenForMediaRefresh({ accounts: [account], refresh })
